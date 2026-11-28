@@ -947,7 +947,7 @@ impl Engine<'_, '_, '_> {
                 if [
                     "echo", "printf", "pwd", "cd", "whoami", "cat", "wc", "ls", "mkdir", "touch",
                     "rm", "rmdir", "export", "test", "exit", "return", "break", "continue", "true",
-                    "false", "ps", "sleep", "wait", "users", "log", "fd", "mv", "cp", "stat",
+                    "false", "ps", "runtime", "sleep", "wait", "users", "log", "fd", "mv", "cp", "stat",
                     "find", "du", "fsstat", "owned", "vfs", "app", "cache", "umask", "chmod", "chgrp",
                     "getfacl", "setfacl", "groupadd", "groupmem", "groups", "id", "sh", "exec",
                     "source", ".", "su", "passwd", "useradd", "clear", "help", "info", "local",
@@ -1756,11 +1756,11 @@ impl Engine<'_, '_, '_> {
                 append(
                     &mut out,
                     format!(
-                        "[{}] {:?} uid {} {}\n",
+                        "[{}] {:?} uid {} {} qos={} session={} task={} parent={:?}\n",
                         job.id.number(),
                         job.state,
                         job.owner_uid,
-                        job.label
+                        job.label, job.context.qos, job.context.session, job.context.id, job.context.parent
                     )
                     .as_bytes(),
                 )?;
@@ -2274,6 +2274,11 @@ pub fn execute(
         Entry::new(Boundary::Program),
     )
 }
+fn entry_failure(error: impl std::fmt::Display) -> Report {
+    Report { completion: Completion::Finished, pipelines: Vec::new(), status: 2, stdout: Vec::new(),
+        stderr: format!("Error: runtime admission: {error}\n").into_bytes(), steps: 0,
+        mode: ExecutionMode::InProcessBuffered { byte_limit: MAX_OUTPUT } }
+}
 fn execute_entry<'scope, 'env>(
     list: &List,
     root: &'env DataRoot,
@@ -2295,6 +2300,23 @@ fn execute_entry<'scope, 'env>(
                 byte_limit: MAX_OUTPUT,
             },
         };
+    }
+    let mut entry = entry;
+    if entry.worker.is_none() {
+        let runtime = match modules.task_runtime() {
+            super::modules::RuntimeBinding::Available(runtime) => runtime,
+            super::modules::RuntimeBinding::Unavailable => entry.jobs.as_ref().map(super::jobs::JobTable::runtime).unwrap_or_default(),
+        };
+        let admission = runtime.context(user.session_uid(), crate::task_runtime::QosClass::Interactive)
+            .map_err(std::io::Error::from)
+            .and_then(|context| super::control::Control::scheduled(context).worker());
+        match admission {
+            Ok(worker) => entry.worker = Some(worker),
+            Err(error) => return entry_failure(error),
+        }
+    }
+    if let Some(worker) = &entry.worker {
+        if let Err(error) = modules.bind_task(worker.context()) { return entry_failure(error); }
     }
     // One live row per foreground invocation; sh/source/exec reuse this engine.
     // Scoped workers already have a JobTable row and must not duplicate it here.
@@ -2321,7 +2343,7 @@ fn execute_entry<'scope, 'env>(
         .vars
         .entry("USER".into())
         .or_insert_with(|| user.name.clone());
-    let work_class = if entry.id.is_some() {
+    let work_class = if entry.worker.as_ref().is_some_and(|worker| worker.context().identity().qos != crate::task_runtime::QosClass::Interactive) {
         super::streaming::WorkClass::Utility
     } else {
         super::streaming::WorkClass::Foreground

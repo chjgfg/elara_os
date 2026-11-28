@@ -34,9 +34,6 @@ pub(super) fn execute(
     name: &str,
     args: &[String],
 ) -> Result<CommandOutput, String> {
-    if name == "app" && args.first().is_some_and(|arg| arg == "run") {
-        return super::application::run(root, user, cwd, &args[1..]);
-    }
     let kind = if name == "app" {
         ResourceKind::Application
     } else {

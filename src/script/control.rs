@@ -1,4 +1,5 @@
 //! Cooperative execution control, not host signals or an OS scheduler.
+use crate::task_runtime::{QosClass, Runtime, TaskContext, WorkerLease};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -17,6 +18,7 @@ enum CancellationParent {
     Linked(Arc<State>),
 }
 struct State {
+    context: TaskContext,
     parent: CancellationParent,
     flags: Mutex<Flags>,
     wake: Condvar,
@@ -26,6 +28,7 @@ pub struct Control {
     state: Arc<State>,
 }
 struct Slot {
+    _lease: WorkerLease,
     control: Control,
     stopped: AtomicBool,
 }
@@ -66,22 +69,43 @@ impl Default for Control {
 }
 impl Control {
     pub fn new() -> Self {
+        Self::scheduled(
+            Runtime::default()
+                .context(0, QosClass::Interactive)
+                .expect("fresh runtime context"),
+        )
+    }
+    pub(crate) fn scheduled(context: TaskContext) -> Self {
         Self {
             state: Arc::new(State {
+                context,
                 parent: CancellationParent::Independent,
                 flags: Mutex::new(Flags::default()),
                 wake: Condvar::new(),
             }),
         }
     }
-    pub(crate) fn child(parent: &Self) -> Self {
+    pub(crate) fn scheduled_child(parent: &Self, context: TaskContext) -> Self {
         Self {
             state: Arc::new(State {
+                context,
                 parent: CancellationParent::Linked(parent.state.clone()),
                 flags: Mutex::new(Flags::default()),
                 wake: Condvar::new(),
             }),
         }
+    }
+    #[cfg(test)]
+    pub(crate) fn child(parent: &Self) -> Self {
+        let context = parent
+            .state
+            .context
+            .child(parent.state.context.identity().qos)
+            .expect("live parent context");
+        Self::scheduled_child(parent, context)
+    }
+    pub fn context(&self) -> TaskContext {
+        self.state.context.clone()
     }
     pub(crate) fn is_descendant_of(&self, ancestor: &Self) -> bool {
         let mut parent = &self.state.parent;
@@ -104,6 +128,7 @@ impl Control {
         Ok(false)
     }
     pub fn worker(&self) -> io::Result<Worker> {
+        let lease = self.state.context.worker()?;
         let mut flags = self.state.flags.lock().map_err(|_| poisoned())?;
         flags.workers = flags
             .workers
@@ -111,6 +136,7 @@ impl Control {
             .ok_or_else(|| io::Error::other("worker counter overflow"))?;
         Ok(Worker {
             slot: Arc::new(Slot {
+                _lease: lease,
                 control: self.clone(),
                 stopped: AtomicBool::new(false),
             }),
@@ -184,7 +210,18 @@ impl Worker {
     pub fn control(&self) -> Control {
         self.slot.control.clone()
     }
+    pub fn context(&self) -> TaskContext {
+        self.slot.control.context()
+    }
     pub fn checkpoint(&self) -> io::Result<()> {
+        self.check_control()?;
+        self.slot
+            .control
+            .state
+            .context
+            .checkpoint(|| self.check_control())
+    }
+    fn check_control(&self) -> io::Result<()> {
         let state = &self.slot.control.state;
         let mut flags = state.flags.lock().map_err(|_| poisoned())?;
         loop {
@@ -233,8 +270,9 @@ impl Worker {
     pub fn sleep(&self, duration: Duration) -> io::Result<()> {
         let state = &self.slot.control.state;
         let mut remaining = duration;
+        self.checkpoint()?;
         loop {
-            self.checkpoint()?;
+            self.check_control()?;
             if remaining.is_zero() {
                 return Ok(());
             }

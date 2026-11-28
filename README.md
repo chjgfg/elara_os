@@ -1,6 +1,6 @@
 # ElaraOS · 星澜
 
-本轮当前Windows整树验收已完成：1152通过、0失败、6忽略，全目标严格Clippy、默认构建、265文件前后冻结及默认程序额外双启动通过。文件系统第7/8项在该范围收口；完整OS内核模块仍未实现。证据见[最新验收](docs/filesystem.md#windows-fs78-full-acceptance-2026-11-28)。
+文件系统 V1 冻结快照（先于任务运行时V1）：Windows 整树1152通过、0失败、6忽略，全目标严格Clippy、默认构建、265文件前后冻结及默认程序额外双启动通过。文件系统第7/8项在该范围收口；完整OS内核模块仍未实现。证据见[文件系统冻结验收](docs/filesystem.md#windows-fs78-full-acceptance-2026-11-28)。新增任务运行时源码的当前验证范围见[任务运行时V1](docs/task-lifecycle.md#task-runtime-v1-2026-11-29)，不外推旧快照的整树通过结论。
 
 2026-11-28接续已推进到任务模块：普通任务ID的TERM/INT、真实worker join、终态wait和会话退休见[任务生命周期](docs/task-lifecycle.md)。文件系统本轮新增宿主水位/StorageFull单次恢复、Store工作集预留、显式数值TCP端点、跨根认证归档；命令、成本和Windows实测见[当前增量账本](docs/filesystem.md#filesystem-pressure-portable-2026-11-28)。当前新源码不继承下方历史Linux/VM回执的通过结论。
 
@@ -113,6 +113,7 @@ Cargo 在项目 `target` 目录构建；程序启动后读取 `.env`，再初始
 - [tests/script_language.rs](tests/script_language.rs)：按词法、语法、运行/模块、Shell 接入分组加载 `tests/script/`，全部调用实际模块库接口。
 - [tests/script_cli.rs](tests/script_cli.rs)：真实程序运行脚本文件、语法检查、source 持久状态与错误恢复的验收，不使用当前 `.env` 指向的数据根。
 - [src/tasks.rs](src/tasks.rs)：程序内部任务表，`sleep` 后台任务、状态与等待；与宿主进程无关。
+- [src/task_runtime/mod.rs](src/task_runtime/mod.rs)：任务运行时与资源调度模块入口；已接五类 QoS、任务归属、共享 worker 名额、合作式 grant、有界就绪队列与交互席位保留，贯通 Shell、脚本、管道和同步应用，范围与验收见[任务运行时V1](docs/task-lifecycle.md#task-runtime-v1-2026-11-29)。
 - [src/users.rs](src/users.rs)：`/etc/passwd` 账户表与 `/etc/shadow` 加盐 SHA-256 密码；`root` 为唯一管理员；账户与宿主账户无关。
 - [src/permissions.rs](src/permissions.rs)：访问规则；普通用户不可读 `/root`、`/var/log`、`/etc/shadow`，只可写自己的 home 与 `/tmp`；Windows 大小写别名不能绕过规则。
 - [src/sha256.rs](src/sha256.rs)：无依赖的 SHA-256 实现，含 FIPS 测试向量。

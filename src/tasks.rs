@@ -3,6 +3,7 @@
 //! anything outside the virtual system.
 use crate::filesystem::{DataRoot, FsError, JobObservation, ObservationKind, RuntimeJobState};
 use std::fmt;
+use crate::task_runtime::{QosClass, Runtime, RuntimeError, TaskContext, TaskIdentity, WorkerLease};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{
     atomic::{AtomicI64, Ordering},
@@ -43,11 +44,13 @@ pub enum TaskError {
     WorkerUnavailable(std::io::ErrorKind),
     InvalidDuration(String),
     TableFull,
+    Runtime(RuntimeError),
 }
 
 impl fmt::Display for TaskError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Runtime(error) => write!(output, "{error}"),
             Self::UnknownTask(id) => write!(output, "No task with id {id}."),
             Self::NotCancellable(id) => write!(output, "Task {id} is not a cancellable background timer."),
             Self::WorkerUnavailable(kind) => write!(output, "Cannot start task worker: {kind:?}."),
@@ -103,9 +106,11 @@ pub(crate) struct ForegroundTask {
     pub(crate) id: TaskId,
     source: Arc<ObservedTask>,
     sender: Option<mpsc::Sender<ExitStatus>>,
+    lease: Option<WorkerLease>,
 }
 impl ForegroundTask {
     pub(crate) fn finish(mut self, status: ExitStatus) {
+        self.lease.take();
         self.source.set(TaskState::Exited(status));
         if let Some(sender) = self.sender.take() {
             let _ = sender.send(status);
@@ -139,6 +144,7 @@ pub enum TerminationOutcome {
 
 struct Task {
     class: TaskClass,
+    context: TaskContext,
     id: TaskId,
     command: String,
     source: Arc<ObservedTask>,
@@ -163,12 +169,15 @@ impl Drop for Task {
 }
 
 pub struct TaskSnapshot {
+    pub context: TaskIdentity,
     pub id: TaskId,
     pub command: String,
     pub state: TaskState,
 }
 
 pub struct TaskTable {
+    runtime: Runtime,
+    context: Option<TaskContext>,
     next_id: TaskId,
     tasks: Vec<Task>,
     capacity: usize,
@@ -185,12 +194,31 @@ pub fn parse_seconds(text: &str) -> Result<Duration, TaskError> {
 }
 
 impl TaskTable {
-    pub fn new(capacity: usize) -> Self {
+    pub fn new(capacity: usize) -> Self { Self::with_runtime(capacity, Runtime::default()) }
+    pub fn with_runtime(capacity: usize, runtime: Runtime) -> Self {
         Self {
+            runtime,
+            context: None,
             next_id: 1,
             tasks: Vec::new(),
             capacity,
         }
+    }
+
+    pub(crate) fn runtime_parent(&self) -> crate::task_runtime::ExecutionParent {
+        match &self.context { Some(context) => crate::task_runtime::ExecutionParent::Task(context.clone()), None => crate::task_runtime::ExecutionParent::Session }
+    }
+    pub fn runtime(&self) -> Runtime { self.runtime.clone() }
+    pub(crate) fn bind_context(&mut self, context: TaskContext) -> Result<(), TaskError> {
+        if !self.runtime.same_instance(&context.runtime()) { return Err(TaskError::Runtime(RuntimeError::StaleSession)); }
+        self.context = Some(context);
+        Ok(())
+    }
+    fn make_context(&self, uid: u32, qos: QosClass) -> Result<TaskContext, TaskError> {
+        match &self.context {
+            Some(context) => context.child(qos),
+            None => self.runtime.context(uid, qos),
+        }.map_err(TaskError::Runtime)
     }
 
     /// Start a timer task that runs in the background and exits successfully.
@@ -218,12 +246,25 @@ impl TaskTable {
         // Only the table owns the observation and the worker join capability.
         let (cancel, cancelled) = mpsc::channel();
         self.tasks.last_mut().ok_or(TaskError::TableFull)?.cancel = Some(cancel);
+        let lease = task.lease.take();
+        let context = self.tasks.last().ok_or(TaskError::TableFull)?.context.clone();
         let worker = thread::Builder::new().name(format!("elara-timer-{id}")).spawn(move || {
-            let status = match cancelled.recv_timeout(duration) {
+            let _lease = lease;
+            let mut cancellation = None;
+            let mut disconnected = false;
+            let granted = context.checkpoint(|| match cancelled.try_recv() {
+                Ok(status) => { cancellation = Some(status); Err(std::io::ErrorKind::ConnectionAborted.into()) }
+                Err(TryRecvError::Disconnected) => { disconnected = true; Err(std::io::ErrorKind::ConnectionAborted.into()) }
+                Err(TryRecvError::Empty) => Ok(()),
+            });
+            if disconnected { return; }
+            let status = if let Some(status) = cancellation { status }
+            else if granted.is_err() { ExitStatus::Failure(1) }
+            else { match cancelled.recv_timeout(duration) {
                 Ok(status) => status,
                 Err(mpsc::RecvTimeoutError::Timeout) => ExitStatus::Success,
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
-            };
+            }};
             if let Some(source) = source.upgrade() { source.set(TaskState::Exited(status)); }
             let _ = sender.send(status);
         });
@@ -263,6 +304,9 @@ impl TaskTable {
         }
         let id = self.next_id;
         let next = id.checked_add(1).ok_or(TaskError::TableFull)?;
+        let qos = match class { TaskClass::Background => QosClass::Utility, TaskClass::Foreground => QosClass::Interactive };
+        let context = self.make_context(observation.map_or(0, |(_, uid)| uid), qos)?;
+        let lease = context.worker().map_err(TaskError::Runtime)?;
         let source = Arc::new(ObservedTask::new(TaskState::Running));
         if let Some((root, uid)) = observation {
             root.observe_job(uid, u64::from(id), source.clone())
@@ -271,6 +315,7 @@ impl TaskTable {
         let (sender, receiver) = mpsc::channel();
         self.next_id = next;
         self.tasks.push(Task {
+            context,
             class,
             id,
             command: command.to_owned(),
@@ -283,14 +328,18 @@ impl TaskTable {
             id,
             source,
             sender: Some(sender),
+            lease: Some(lease),
         })
     }
 
     /// Record a task that already finished in the foreground.
     pub fn record_finished(&mut self, command: &str, status: ExitStatus) -> Result<TaskId, TaskError> {
         let id = self.next_id;
-        self.next_id = id.checked_add(1).ok_or(TaskError::TableFull)?;
+        let next = id.checked_add(1).ok_or(TaskError::TableFull)?;
+        let context = self.make_context(0, QosClass::Interactive)?;
+        self.next_id = next;
         self.tasks.push(Task {
+            context,
             class: TaskClass::Foreground,
             id,
             command: command.to_owned(),
@@ -306,6 +355,7 @@ impl TaskTable {
     /// Retire session records without reusing IDs. Dropping cancellation senders
     /// wakes and joins timers; workers own no file capabilities or strong sources.
     pub(crate) fn retire_session(&mut self) {
+        self.context = None;
         self.tasks.clear();
     }
 
@@ -349,6 +399,7 @@ impl TaskTable {
         self.tasks
             .iter()
             .map(|task| TaskSnapshot {
+                context: task.context.identity(),
                 id: task.id,
                 command: task.command.clone(),
                 state: task.source.get(),

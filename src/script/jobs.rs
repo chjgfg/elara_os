@@ -4,9 +4,10 @@ use super::modules::{ModuleCommands, ModuleFork};
 use super::parser::List;
 use super::runtime::{self, Context, Report};
 use crate::filesystem::DataRoot;
+use crate::task_runtime::{QosClass, Runtime, TaskIdentity};
 use crate::users::Account;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{Scope, ScopedJoinHandle};
 use std::time::Duration;
@@ -84,6 +85,7 @@ pub struct Snapshot {
     pub label: String,
     pub state: JobState,
     pub owner_uid: u32,
+    pub context: TaskIdentity,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PauseOutcome {
@@ -124,6 +126,8 @@ struct Registry<'scope> {
     reaping: BTreeMap<JobId, Control>,
 }
 struct Core<'scope, 'env> {
+    runtime: Runtime,
+    session: AtomicU64,
     scope: &'scope Scope<'scope, 'env>,
     registry: Mutex<Registry<'scope>>,
     changed: Condvar,
@@ -143,8 +147,19 @@ impl Clone for JobTable<'_, '_> {
 }
 impl<'scope, 'env> JobTable<'scope, 'env> {
     pub fn new(scope: &'scope Scope<'scope, 'env>, uid: u32, capacity: usize) -> Self {
+        Self::with_runtime(scope, uid, capacity, Runtime::default())
+    }
+    pub fn with_runtime(
+        scope: &'scope Scope<'scope, 'env>,
+        uid: u32,
+        capacity: usize,
+        runtime: Runtime,
+    ) -> Self {
+        let session = runtime.snapshot().expect("fresh job runtime").session;
         Self {
             core: Arc::new(Core {
+                runtime,
+                session: AtomicU64::new(session),
                 scope,
                 registry: Mutex::new(Registry {
                     next: 1,
@@ -157,6 +172,9 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
                 capacity: capacity.min(16),
             }),
         }
+    }
+    pub fn runtime(&self) -> Runtime {
+        self.core.runtime.clone()
     }
     fn authorize(&self, uid: u32) -> Result<(), String> {
         if self.core.owner.load(Ordering::Acquire) == uid {
@@ -253,9 +271,23 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
             .ok_or("job ids exhausted; no wrap/reuse")?;
         // Reserve admission under the registry lock before granting module
         // capabilities; fork is a nonblocking clone, never a script callback.
+        let scheduling_context = match parent {
+            Some(parent) => parent.context().child(QosClass::Utility),
+            None => match modules.runtime_parent() {
+                super::modules::RuntimeParent::Task(context) => context.child(QosClass::Utility),
+                super::modules::RuntimeParent::Session => {
+                    let runtime = match modules.task_runtime() {
+                        super::modules::RuntimeBinding::Available(runtime) => runtime,
+                        super::modules::RuntimeBinding::Unavailable => self.core.runtime.clone(),
+                    };
+                    runtime.context(user.session_uid(), QosClass::Utility)
+                }
+            },
+        }
+        .map_err(|e| e.to_string())?;
         let control = match parent {
-            Some(parent) => Control::child(&parent.control()),
-            None => Control::new(),
+            Some(parent) => Control::scheduled_child(&parent.control(), scheduling_context),
+            None => Control::scheduled(scheduling_context),
         };
         let worker = control.worker().map_err(|e| e.to_string())?;
         let mut modules = match modules.fork(root, user, worker.clone())? {
@@ -356,6 +388,7 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
                     label: record.label.clone(),
                     state: Self::state(record)?,
                     owner_uid: uid,
+                    context: record.control.context().identity(),
                 })
             })
             .collect()
@@ -559,6 +592,21 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
         {
             return Err("job owner switch requires completed shutdown".into());
         }
+        let generation = self
+            .core
+            .runtime
+            .snapshot()
+            .map_err(|e| e.to_string())?
+            .session;
+        let generation = if generation == self.core.session.load(Ordering::Acquire) {
+            self.core
+                .runtime
+                .retire_session()
+                .map_err(|e| e.to_string())?
+        } else {
+            generation
+        };
+        self.core.session.store(generation, Ordering::Release);
         self.core.owner.store(uid, Ordering::Release);
         self.core.closing.store(false, Ordering::Release);
         Ok(())

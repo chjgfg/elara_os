@@ -9,20 +9,14 @@ use crate::{filesystem::DataRoot, logging::Logger, users::Account, virtual_path:
 use std::sync::Arc;
 use std::vec;
 
-pub(super) fn run(
-    root: &DataRoot,
-    caller: &Account,
-    cwd: &VirtualPath,
-    args: &[String],
-) -> Result<CommandOutput, String> {
-    run_controlled(root, caller, cwd, args, None)
-}
 pub(super) fn run_controlled(
     root: &DataRoot,
     caller: &Account,
     cwd: &VirtualPath,
     args: &[String],
     worker: Option<super::control::Worker>,
+    parent: Option<crate::task_runtime::TaskContext>,
+    scheduler: crate::task_runtime::Runtime,
 ) -> Result<CommandOutput, String> {
     if let Some(worker) = &worker {
         worker.checkpoint().map_err(|e| e.to_string())?;
@@ -45,11 +39,28 @@ pub(super) fn run_controlled(
     let resources = Resources::for_application(
         &actor,
         Arc::new(Logger::open(root).map_err(|e| e.to_string())?),
+        scheduler,
     )?;
     context.prepare_identity(&actor);
     context.set_application_parameters(prepared.parameters);
+    let worker = match worker {
+        Some(worker) => Some(worker),
+        None => match parent {
+            Some(context) => Some(
+                super::control::Control::scheduled(context)
+                    .worker()
+                    .map_err(|e| e.to_string())?,
+            ),
+            None => None,
+        },
+    };
     std::thread::scope(|scope| {
-        let jobs = super::jobs::JobTable::new(scope, actor.session_uid(), 16);
+        let jobs = super::jobs::JobTable::with_runtime(
+            scope,
+            actor.session_uid(),
+            16,
+            resources.runtime(),
+        );
         let mut modules = SharedModules::new(root, &actor, &resources).with_worker(worker.clone());
         let report = runtime::execute_application(
             &prepared.ast,

@@ -1061,7 +1061,7 @@ state: TaskExited(0)"
     let after = text.split("RETIRED").nth(1).unwrap();
     assert!(
         after.starts_with(
-            "ID    STATE      COMMAND
+            "ID    STATE      COMMAND  QOS UID SESSION TASK PARENT
 "
         ),
         "{text}"

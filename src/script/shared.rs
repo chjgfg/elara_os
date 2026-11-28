@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub struct Resources {
+    runtime: crate::task_runtime::Runtime,
     tasks: Arc<Mutex<TaskTable>>,
     files: Arc<Mutex<FdSession>>,
     pub logger: Arc<Logger>,
@@ -21,15 +22,20 @@ pub struct Resources {
 }
 impl Resources {
     pub fn new(uid: u32, logger: Arc<Logger>, task_capacity: usize) -> Result<Self, String> {
+        Self::with_runtime(uid, logger, task_capacity, crate::task_runtime::Runtime::default())
+    }
+    pub fn with_runtime(uid: u32, logger: Arc<Logger>, task_capacity: usize, runtime: crate::task_runtime::Runtime) -> Result<Self, String> {
         Ok(Self {
-            tasks: Arc::new(Mutex::new(TaskTable::new(task_capacity))),
+            tasks: Arc::new(Mutex::new(TaskTable::with_runtime(task_capacity, runtime.clone()))),
+            runtime,
             files: Arc::new(Mutex::new(FdSession::new(uid).map_err(|e| e.to_string())?)),
             logger,
             domain: None,
         })
     }
-    pub(crate) fn for_application(user: &Account, logger: Arc<Logger>) -> Result<Self, String> {
-        let mut resources = Self::new(user.session_uid(), logger, 16)?;
+    pub fn runtime(&self) -> crate::task_runtime::Runtime { self.runtime.clone() }
+    pub(crate) fn for_application(user: &Account, logger: Arc<Logger>, runtime: crate::task_runtime::Runtime) -> Result<Self, String> {
+        let mut resources = Self::with_runtime(user.session_uid(), logger, 16, runtime)?;
         resources.domain = Some(user.application_domain().ok_or("missing application domain")?.clone());
         Ok(resources)
     }
@@ -39,6 +45,7 @@ impl Resources {
         let mut tasks = self.tasks.lock().map_err(|_| "task resource lock poisoned")?;
         let mut files = self.files.lock().map_err(|_| "descriptor resource lock poisoned")?;
         tasks.retire_session();
+        self.runtime.retire_session().map_err(|e| e.to_string())?;
         Ok(files.switch_owner(uid))
     }
 }
@@ -47,6 +54,7 @@ pub struct SharedModules<'a> {
     user: Account,
     resources: Resources,
     worker: Option<Worker>,
+    execution: Option<crate::task_runtime::TaskContext>,
     active_task: Option<crate::filesystem::TaskScopeId>,
 }
 impl<'a> SharedModules<'a> {
@@ -56,6 +64,7 @@ impl<'a> SharedModules<'a> {
             user: user.clone(),
             resources: resources.clone(),
             worker: None,
+            execution: None,
             active_task: None,
         }
     }
@@ -73,6 +82,17 @@ impl<'a> SharedModules<'a> {
     }
 }
 impl ModuleCommands for SharedModules<'_> {
+    fn runtime_parent(&self) -> super::modules::RuntimeParent {
+        match &self.execution { Some(context) => super::modules::RuntimeParent::Task(context.clone()), None => super::modules::RuntimeParent::Session }
+    }
+    fn task_runtime(&self) -> super::modules::RuntimeBinding { super::modules::RuntimeBinding::Available(self.resources.runtime()) }
+    fn bind_task(&mut self, context: crate::task_runtime::TaskContext) -> Result<(), String> {
+        if context.identity().uid != self.user.session_uid() || !self.resources.runtime.same_instance(&context.runtime()) {
+            return Err("runtime actor/session mismatch".into());
+        }
+        self.execution = Some(context);
+        Ok(())
+    }
     fn execute_as(&mut self, actor: &Account, request: Request<'_>) -> Result<Dispatch, String> {
         if !actor.same_execution_domain(&self.user) { return Err("module session mismatch".into()); }
         let old = std::mem::replace(&mut self.user, actor.clone());
@@ -102,6 +122,7 @@ impl ModuleCommands for SharedModules<'_> {
             root,
             user: user.clone(),
             resources: self.resources.clone(),
+            execution: Some(worker.context()),
             worker: Some(worker),
             active_task: None,
         })))
@@ -134,8 +155,21 @@ impl ModuleCommands for SharedModules<'_> {
         // Joining applications must never hold caller task or FD locks.
         if request.name == "app" && request.args.first().is_some_and(|s| s == "run") {
             return super::application::run_controlled(
-                self.root, &self.user, request.cwd, &request.args[1..], self.worker.clone(),
+                self.root, &self.user, request.cwd, &request.args[1..], self.worker.clone(), self.execution.clone(), self.resources.runtime(),
             ).map(Dispatch::Handled);
+        }
+        if request.name == "runtime" {
+            if self.user.application_domain().is_some() { return Err("application domain cannot inspect session runtime".into()); }
+            if !request.args.is_empty() { return Err("Usage: runtime".into()); }
+            let snapshot = self.resources.runtime.snapshot().map_err(|e| e.to_string())?;
+            let mut text = format!("runtime: cooperative host grants; session={} workers={}/{} peak={} queued={} rejected={} cancelled-waits={} quantum-us={} interactive-reserve={}\n",
+                snapshot.session, snapshot.workers.iter().sum::<usize>(), snapshot.limits.workers, snapshot.peak_workers,
+                snapshot.queued, snapshot.rejected_workers, snapshot.cancelled_waits, snapshot.limits.quantum.as_micros(), snapshot.limits.interactive_reserve);
+            for (index, qos) in crate::task_runtime::QosClass::ALL.into_iter().enumerate() {
+                text.push_str(&format!("qos={qos} workers={} grants={} throttled={} grants-per-quantum={}\n",
+                    snapshot.workers[index], snapshot.granted[index], snapshot.throttled[index], snapshot.limits.grants[index]));
+            }
+            return Ok(Self::result(0, text));
         }
         if request.name == "sleep" {
             let (seconds, background) = match request.args {
@@ -147,13 +181,16 @@ impl ModuleCommands for SharedModules<'_> {
             if !background {
                 let id = if let Some(worker) = &self.worker {
                     worker.sleep(duration).map_err(|e| e.to_string())?;
-                    self.resources.tasks.lock().map_err(|_| "task resource lock poisoned")?
-                        .record_finished(&format!("sleep {seconds}"), ExitStatus::Success).map_err(|e| e.to_string())?
+                    let mut tasks = self.resources.tasks.lock().map_err(|_| "task resource lock poisoned")?;
+                    tasks.bind_context(worker.context()).map_err(|e| e.to_string())?;
+                    tasks.record_finished(&format!("sleep {seconds}"), ExitStatus::Success).map_err(|e| e.to_string())?
                 } else {
-                    let task = self.resources.tasks.lock().map_err(|_| "task resource lock poisoned")?
-                        .begin_observed(self.root, self.user.session_uid(), &format!("sleep {seconds}"))
+                    let mut tasks = self.resources.tasks.lock().map_err(|_| "task resource lock poisoned")?;
+                    if let Some(context) = &self.execution { tasks.bind_context(context.clone()).map_err(|e| e.to_string())?; }
+                    let task = tasks.begin_observed(self.root, self.user.session_uid(), &format!("sleep {seconds}"))
                         .map_err(|e| e.to_string())?;
                     let id = task.id;
+                    drop(tasks);
                     std::thread::sleep(duration);
                     task.finish(ExitStatus::Success);
                     id
@@ -196,6 +233,7 @@ impl ModuleCommands for SharedModules<'_> {
             .tasks
             .lock()
             .map_err(|_| "task resource lock poisoned")?;
+        if let Some(context) = &self.execution { tasks.bind_context(context.clone()).map_err(|e| e.to_string())?; }
         let mut files = self
             .resources
             .files

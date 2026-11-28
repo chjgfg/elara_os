@@ -129,6 +129,7 @@ fg %2
 - 一个提示符程序中的同步调用和 `&` 后代共用同一个 `Arc<Budget>`，总计 4096 步；新提示符程序创建新 invocation。不能用递归 `&` 重置预算。
 - Shell exit、EOF、IO 错误先取消并 join 全部作用域作业。su 在改变实际 Account 前先 join 旧作业、关闭旧 FD（保留代际）、丢弃旧私有输出并清 Context；不能只改 owner 标签。
 - 旧 `sleep N bg / ps / wait ID` 仍是 TaskTable 接口；数字 ID 与作用域 `%ID` 是两个命名空间。后台 worker 不允许创建 detached 旧计时器或阻塞等待旧 TaskTable；应使用作用域 `& / wait %ID`。这不等于旧任务模块已经拥有一般进程调度能力。
+- [任务运行时V1](task-lifecycle.md#task-runtime-v1-2026-11-29)已接真实执行门：前台/管道继承QoS，后台子任务不得自行提升；timer、作业和同步应用共用worker/grant预算。额度等待检查暂停/取消，管道全部worker准入后才启动；失败释放名额。runtime只读计量，ps/jobs追加上下文；内核抢占与物理内存仍未实现。
 
 ## 4. 跨模块命令契约
 

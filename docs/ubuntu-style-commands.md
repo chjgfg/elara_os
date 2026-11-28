@@ -65,9 +65,9 @@ fsstat沿用transaction_io字段与原scope，现包含ownership/access/install/
 | 部分可用 | 已有命令，但与 Ubuntu 的常见能力有差异 | 只使用明确列出的子集，先补契约再扩展 |
 | 待实现 | 当前入口没有此能力 | 用于选模块和定验收，不得报告为初始化后已经能运行 |
 
-**本表列三十五个常用系统/会话命令：`help`、`info`、`pwd`、`cd`、`ls`、`cat`、`mkdir`、`touch`、`rm`、`rmdir`、`mv`、`cp`、`stat`、`find`、`du`、`fsstat`、`echo`、`sleep`、`ps`、`wait`、`jobs`、`fg`、`bg`、`kill`、`whoami`、`users`、`useradd`、`passwd`、`su`、`log`、`sh`、`source`、`fd`、`clear`、`exit`。`.` 为 `source` 别名，`&` 是语法操作符，`fd` 子命令不重复计。共同语言另有 `printf/wc/test/true/false/export/:` 等内建；新增对象归属桥以文件系统账本为准，不将三十五误称全部可解析命令总数。创建了 Ubuntu 风格目录，不等于对应内核、服务或工具已经实现。**
+**本表列三十六个常用系统/会话命令：`help`、`info`、`pwd`、`cd`、`ls`、`cat`、`mkdir`、`touch`、`rm`、`rmdir`、`mv`、`cp`、`stat`、`find`、`du`、`fsstat`、`echo`、`sleep`、`ps`、`runtime`、`wait`、`jobs`、`fg`、`bg`、`kill`、`whoami`、`users`、`useradd`、`passwd`、`su`、`log`、`sh`、`source`、`fd`、`clear`、`exit`。`.` 为 `source` 别名，`&` 是语法操作符，`fd` 子命令不重复计。共同语言另有 `printf/wc/test/true/false/export/:` 等内建；新增对象归属桥以文件系统账本为准，不将三十六误称全部可解析命令总数。创建了 Ubuntu 风格目录，不等于对应内核、服务或工具已经实现。**
 
-`owned` 是额外的受管普通对象接口，不计入上面的 34 个常用命令子集；语法见下表与文件系统账本。
+`owned` 是额外的受管普通对象接口，不计入上面的 36 个常用命令子集；语法见下表与文件系统账本。
 
 交互与脚本共用词法/AST/求值入口，支持常用语法、嵌套 `sh/source`、适用内建阶段的并发流式管道和作用域 `&` 作业。非适用阶段显式回退到64KiB缓冲；不是完整 Bash、内核 IPC 或进程组，每次提示符输入仍要求完整单行程序。
 
@@ -191,7 +191,8 @@ Windows 路径的权限比较同时覆盖大小写别名，例如 `/ROOT`、`/VA
 | `rmdir` | `rmdir empty-dir` | 逐个删除空目录 | 部分可用；非空目录报错；无递归；系统目录被拒绝 |
 | `echo` | `echo hello`、`echo -n "$X"` | 已展开参数按空格连接，默认换行；`-n`不换行 | 部分可用；变量与重定向通过共同语言求值 |
 | `sleep` | `sleep 2`、`sleep 5 bg`、`sleep 5 &` | 前台等待并记旧任务；bg参数为旧计时器；&为作用域脚本worker | 部分可用；整数0–3600秒；worker内sleep可合作式暂停/取消，不是宿主调度 |
-| `ps` | `ps` | 列出legacy TaskTable的ID、状态、命令 | 不列宿主进程；状态同时投影到`/proc/jobs`为`legacy-task`，作用域脚本作业用jobs查看，两个ID命名空间分开 |
+| `ps` | `ps` | 列出legacy TaskTable的ID、状态、命令、QoS及用户/会话/父任务 | 不列宿主进程；状态同时投影到`/proc/jobs`为`legacy-task`，作用域脚本作业用jobs查看，两个ID命名空间分开 |
+| `runtime` | `runtime` | 只读查看共享worker名额和逐类grant/throttled | 合作式原型；自身占一项Interactive；不是CPU时间/内存/IOPS；见[运行时账本](task-lifecycle.md#task-runtime-v1-2026-11-29) |
 | `wait` | `wait 2`、`wait %2` | 数字ID等旧任务；%ID等脚本作业、收集输出、移除并join | 一次一个ID；作用域ID回收后不复用；worker不能等待自身或阻塞等旧任务 |
 | `jobs` | `jobs` | 列出当前UID的作用域作业及实际状态 | 部分可用；完成未wait仍占槽，总记录最多16 |
 | `fg` | `fg %2` | 请求恢复、等待并回收作用域作业 | 合作式，不切换宿主TTY进程组 |

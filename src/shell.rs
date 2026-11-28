@@ -144,7 +144,7 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
             return output.flush().map(|_| 2);
         }
     };
-    let jobs = script::jobs::JobTable::new(scope, user.uid, TASK_CAPACITY);
+    let jobs = script::jobs::JobTable::with_runtime(scope, user.uid, TASK_CAPACITY, resources.runtime());
     let result = (|| -> io::Result<u8> {
         loop {
             if interactive {
@@ -338,7 +338,8 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
                         output,
                         "sleep  - sleep N seconds; legacy 'sleep N bg'; scoped 'sleep N &'"
                     )?;
-                    writeln!(output, "ps     - list ElaraOS tasks (never host processes)")?;
+                    writeln!(output, "ps     - list ElaraOS tasks with QoS, owner and session (never host processes)")?;
+                    writeln!(output, "runtime - inspect shared cooperative worker/grant budgets")?;
                     writeln!(
                         output,
                         "wait   - wait ID for legacy tasks; wait %ID joins/reaps a scoped job"
@@ -962,12 +963,12 @@ mod tests {
         };
         assert_eq!(
             ps(),
-            "ID    STATE      COMMAND\n1     running    held task\n"
+            "ID    STATE      COMMAND  QOS UID SESSION TASK PARENT\n1     running    held task  Interactive 0 1 1 Session\n"
         );
         task.finish(ExitStatus::Success);
         assert_eq!(
             ps(),
-            "ID    STATE      COMMAND\n1     exited 0   held task\n"
+            "ID    STATE      COMMAND  QOS UID SESSION TASK PARENT\n1     exited 0   held task  Interactive 0 1 1 Session\n"
         );
     }
     #[test]
@@ -978,19 +979,19 @@ mod tests {
         );
         assert!(text.contains("[1] exited 0\n"));
         assert!(text.contains("[2] started: sleep 1\n"));
-        assert!(text.contains("ID    STATE      COMMAND\n"));
+        assert!(text.contains("ID    STATE      COMMAND  QOS UID SESSION TASK PARENT\n"));
         // Logging before ps may outlast the real timer. Running rendering is
         // proved above with a held completion capability, without a clock race.
-        let before_wait = text.split("ID    STATE      COMMAND\n").nth(2).unwrap();
+        let before_wait = text.split("ID    STATE      COMMAND  QOS UID SESSION TASK PARENT\n").nth(2).unwrap();
         let before_wait = before_wait.split("[2] exited 0\n").next().unwrap();
         assert!(
             before_wait.lines().any(|row| {
-                row == "2     running    sleep 1" || row == "2     exited 0   sleep 1"
+                (row.starts_with("2     running    sleep 1  Utility ") || row.starts_with("2     exited 0   sleep 1  Utility ")) && row.contains("Utility 0 1 ")
             }),
             "{text}"
         );
         assert!(text.contains("[2] exited 0\n"));
-        assert!(text.contains("2     exited 0   sleep 1\n"));
+        assert!(text.contains("2     exited 0   sleep 1  Utility 0 1 "));
         assert!(text.contains("No task with id 99."));
         assert!(text.contains("'abc' is not a duration"));
         assert!(text.contains("Usage: sleep <seconds> [bg]"));

@@ -33,7 +33,12 @@ pub enum ModuleFork<'a> {
     Ready(Box<dyn ModuleCommands + Send + 'a>),
     Unsupported,
 }
+pub use crate::task_runtime::ExecutionParent as RuntimeParent;
+pub enum RuntimeBinding { Available(crate::task_runtime::Runtime), Unavailable }
 pub trait ModuleCommands {
+    fn runtime_parent(&self) -> RuntimeParent { RuntimeParent::Session }
+    fn task_runtime(&self) -> RuntimeBinding { RuntimeBinding::Unavailable }
+    fn bind_task(&mut self, _context: crate::task_runtime::TaskContext) -> Result<(), String> { Ok(()) }
     fn task_finished(&mut self, _id: crate::filesystem::TaskScopeId) -> Result<(), String> {
         Ok(())
     }
@@ -76,6 +81,12 @@ pub struct SystemModules<'a> {
     pub files: &'a mut super::fd::FdSession,
 }
 impl ModuleCommands for SystemModules<'_> {
+    fn runtime_parent(&self) -> RuntimeParent { self.tasks.runtime_parent() }
+    fn task_runtime(&self) -> RuntimeBinding { RuntimeBinding::Available(self.tasks.runtime()) }
+    fn bind_task(&mut self, context: crate::task_runtime::TaskContext) -> Result<(), String> {
+        if context.identity().uid != self.user.session_uid() { return Err("runtime actor mismatch".into()); }
+        self.tasks.bind_context(context).map_err(|e| e.to_string())
+    }
     fn execute_as(&mut self, actor: &Account, request: Request<'_>) -> Result<Dispatch, String> {
         if !actor.same_execution_domain(self.user) {
             return Err("module session mismatch".into());
@@ -125,6 +136,10 @@ impl ModuleCommands for SystemModules<'_> {
         let mut out = Vec::new();
         let mut status = 0;
         match name {
+            "app" if args.first().is_some_and(|argument| argument == "run") => {
+                let parent = match self.tasks.runtime_parent() { RuntimeParent::Session => None, RuntimeParent::Task(context) => Some(context) };
+                return super::application::run_controlled(self.root, self.user, cwd, &args[1..], None, parent, self.tasks.runtime()).map(Dispatch::Handled);
+            }
             "app" | "cache" => {
                 return super::resources::execute(self.root, self.user, cwd, name, args)
                     .map(Dispatch::Handled)
@@ -196,14 +211,14 @@ impl ModuleCommands for SystemModules<'_> {
                 if !args.is_empty() {
                     return Err("ps takes no arguments".into());
                 }
-                writeln!(out, "ID    STATE      COMMAND").map_err(|e| e.to_string())?;
+                writeln!(out, "ID    STATE      COMMAND  QOS UID SESSION TASK PARENT").map_err(|e| e.to_string())?;
                 for task in self.tasks.snapshot() {
                     writeln!(
                         out,
-                        "{:<5} {:<10} {}",
+                        "{:<5} {:<10} {}  {} {} {} {} {:?}",
                         task.id,
                         task.state.to_string(),
-                        task.command
+                        task.command, task.context.qos, task.context.uid, task.context.session, task.context.id, task.context.parent
                     )
                     .map_err(|e| e.to_string())?;
                 }

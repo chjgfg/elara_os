@@ -9,6 +9,7 @@ pub mod permissions;
 pub mod script;
 mod sha256;
 pub mod shell;
+pub mod task_runtime;
 pub mod tasks;
 mod terminal;
 pub mod users;
