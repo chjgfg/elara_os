@@ -1,0 +1,25 @@
+[package]
+name = "elara-memory-kernel"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+# Shared policy also compiles in the root crate, where this host-only feature
+# is declared. Recognize that condition without enabling a std host adapter.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("memory-host"))'] }
+
+[[bin]]
+name = "elara-memory-kernel"
+path = "main.rs"
+
+[profile.dev]
+panic = "abort"
+opt-level = 1
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+codegen-units = 1

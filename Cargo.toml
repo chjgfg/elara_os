@@ -5,6 +5,10 @@ edition = "2021"
 rust-version = "1.89"
 publish = false
 
+[features]
+default = ["memory-host"]
+memory-host = []
+
 [[bin]]
 name = "elara-host"
 path = "src/main.rs"

@@ -3,6 +3,7 @@
 ## 模块组织
 
 - 一个模块一个文件夹；文件系统和 Shell 脚本模块是现有组织方式的参照。
+- 内存管理统一位于 src/memory/，入口 mod.rs，硬件 unsafe 限定在其独立 baremetal crate。任务页、内核堆 backing 和压力回收复用同一 PhysicalMemory；宿主文件映射须复用 OpenFile 授权门，能力及边界见[内存管理账本](docs/memory-management.md)。
 - 新增 Rust 模块使用 `src/<module>/mod.rs` 作为入口，对外导出集中在入口，内部按职责拆分子模块。
 - 任务运行时与资源调度模块位于 `src/task_runtime/`，上下文/预算调度、QoS、就绪队列和测试分别组织在该目录内。
 - 同步应用、后代作业和管道必须复用发起者的 Runtime，不能通过新建默认 Runtime 绕过共同预算。独立 API 的独立运行时与 Shell 会话共享运行时须明确区分。
