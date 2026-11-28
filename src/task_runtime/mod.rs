@@ -4,6 +4,7 @@
 mod qos;
 mod ready_queue;
 mod scheduler;
+pub mod policy;
 
 pub use qos::QosClass;
 pub use ready_queue::{AdmissionError, Dispatch, ReadyQueue};

@@ -1,6 +1,8 @@
 # ElaraOS · 星澜
 
-文件系统 V1 冻结快照（先于任务运行时V1）：Windows 整树1152通过、0失败、6忽略，全目标严格Clippy、默认构建、265文件前后冻结及默认程序额外双启动通过。文件系统第7/8项在该范围收口；完整OS内核模块仍未实现。证据见[文件系统冻结验收](docs/filesystem.md#windows-fs78-full-acceptance-2026-11-28)。新增任务运行时源码的当前验证范围见[任务运行时V1](docs/task-lifecycle.md#task-runtime-v1-2026-11-29)，不外推旧快照的整树通过结论。
+任务运行时与资源调度新增独立的单核 x86-64 后端：IRQ 抢占、实时预算与截止期、硬件计时轮、传递优先级捐赠、统一受管物理页及 Jetsam、真实 ATA I/O 整形。当前能力、运行命令及最终验收状态统一见[内核后端账本](docs/task-runtime-kernel.md)；默认程序继续运行宿主 Shell，完整 OS 的其余模块按各自账本推进。
+
+文件系统 V1 冻结快照（先于任务运行时V1）：Windows 整树1152通过、0失败、6忽略，全目标严格Clippy、默认构建、265文件前后冻结及默认程序额外双启动通过。文件系统第7/8项在该范围收口；完整 OS 仍有其他模块待实现。证据见[文件系统冻结验收](docs/filesystem.md#windows-fs78-full-acceptance-2026-11-28)。新增任务运行时源码的当前验证范围见[任务运行时V1](docs/task-lifecycle.md#task-runtime-v1-2026-11-29)和[内核后端](docs/task-runtime-kernel.md)，不外推旧快照的整树通过结论。
 
 2026-11-28接续已推进到任务模块：普通任务ID的TERM/INT、真实worker join、终态wait和会话退休见[任务生命周期](docs/task-lifecycle.md)。文件系统本轮新增宿主水位/StorageFull单次恢复、Store工作集预留、显式数值TCP端点、跨根认证归档；命令、成本和Windows实测见[当前增量账本](docs/filesystem.md#filesystem-pressure-portable-2026-11-28)。当前新源码不继承下方历史Linux/VM回执的通过结论。
 
@@ -114,6 +116,7 @@ Cargo 在项目 `target` 目录构建；程序启动后读取 `.env`，再初始
 - [tests/script_cli.rs](tests/script_cli.rs)：真实程序运行脚本文件、语法检查、source 持久状态与错误恢复的验收，不使用当前 `.env` 指向的数据根。
 - [src/tasks.rs](src/tasks.rs)：程序内部任务表，`sleep` 后台任务、状态与等待；与宿主进程无关。
 - [src/task_runtime/mod.rs](src/task_runtime/mod.rs)：任务运行时与资源调度模块入口；已接五类 QoS、任务归属、共享 worker 名额、合作式 grant、有界就绪队列与交互席位保留，贯通 Shell、脚本、管道和同步应用，范围与验收见[任务运行时V1](docs/task-lifecycle.md#task-runtime-v1-2026-11-29)。
+- [共享内核策略](src/task_runtime/policy/mod.rs)、[单核硬件后端](src/task_runtime/baremetal/main.rs)、[验收工具](tools/task_runtime/acceptance.py)：统一置于任务运行时模块内。独立内核使用实际硬件 IRQ、物理页和设备端口；宿主执行模型的边界见[能力账本](docs/task-runtime-kernel.md)。
 - [src/users.rs](src/users.rs)：`/etc/passwd` 账户表与 `/etc/shadow` 加盐 SHA-256 密码；`root` 为唯一管理员；账户与宿主账户无关。
 - [src/permissions.rs](src/permissions.rs)：访问规则；普通用户不可读 `/root`、`/var/log`、`/etc/shadow`，只可写自己的 home 与 `/tmp`；Windows 大小写别名不能绕过规则。
 - [src/sha256.rs](src/sha256.rs)：无依赖的 SHA-256 实现，含 FIPS 测试向量。
