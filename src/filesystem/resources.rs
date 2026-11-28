@@ -1,5 +1,6 @@
 //! Durable registration and exact reclaim of administrative application/cache data.
 //! All callers with a `_locked` suffix already hold the namespace transaction gate.
+use super::maintenance::{self, SourceTag};
 use super::{
     access_model::AccessCatalog,
     ownership::payload,
@@ -20,6 +21,24 @@ pub struct ResourceRecovery {
     pub files: usize,
     pub directories: usize,
     pub deferred: usize,
+    pub maintenance: MaintenanceStatus,
+}
+impl ResourceRecovery {
+    fn merge(&mut self, other: Self) {
+        self.resources += other.resources;
+        self.files += other.files;
+        self.directories += other.directories;
+        self.deferred += other.deferred;
+        self.maintenance.merge(other.maintenance);
+    }
+    fn observe_commit(&mut self, source: SourceTag, receipt: CommitReceipt) {
+        maintenance::observed(
+            source,
+            &mut self.maintenance,
+            receipt.directory_durability,
+            receipt.cleanup,
+        );
+    }
 }
 fn admin(actor: &Account) -> Result<(), FsError> {
     if actor.is_admin() {
@@ -180,7 +199,7 @@ impl DataRoot {
             None => Ok(CreationResource::Ordinary),
         }
     }
-    fn resource_usage_locked(
+    pub(super) fn resource_usage_locked(
         &self,
         access: &AccessCatalog,
         record: &ResourceRecord,
@@ -202,7 +221,9 @@ impl DataRoot {
                 .filter(|f| f.delete_condition == DeleteCondition::ResourceDelete(record.id))
             {
                 bound(record, &info)?;
-                if !counted.insert(info.id) { continue; }
+                if !counted.insert(info.id) {
+                    continue;
+                }
                 let metadata = self.dir.symlink_metadata(payload(&info))?;
                 if super::backend::linked(&metadata) || !metadata.is_file() {
                     return Err(FsError::ResourceDetached);
@@ -219,34 +240,44 @@ impl DataRoot {
     pub(super) fn check_resource_directory_locked(
         &self,
         condition: DeleteCondition,
-    ) -> Result<(), FsError> {
+        path: &str,
+        guard: &super::transaction::NamespaceGuard<'_>,
+    ) -> Result<super::cache_pressure::PressureOutcome, FsError> {
         let DeleteCondition::ResourceDelete(id) = condition else {
-            return Ok(());
+            return Ok(super::cache_pressure::PressureOutcome::Unchanged);
         };
-        let access = self.load_access_catalog()?;
-        let record = access.resources.get(&id).ok_or(FsError::ResourceDetached)?;
-        active(record)?;
-        if self.resource_usage_locked(&access, record)?.objects >= record.limits.objects {
-            return Err(FsError::ResourceQuota);
-        }
-        Ok(())
+        self.ensure_resource_capacity_locked(
+            super::cache_pressure::CapacityRequest {
+                resource: id,
+                before: ResourceUsage::default(),
+                application_before: ResourceUsage::default(),
+                after: ResourceUsage {
+                    bytes: 0,
+                    objects: 1,
+                },
+                local: true,
+                protected_path: path,
+                protected_file: None,
+            },
+            guard,
+        )
     }
     pub(super) fn check_resource_write_locked(
         &self,
         info: &OwnedFileInfo,
         length: u64,
-        creating: bool,
-    ) -> Result<(), FsError> {
+        charge: super::cache_pressure::WriteCharge,
+        guard: &super::transaction::NamespaceGuard<'_>,
+    ) -> Result<super::cache_pressure::PressureOutcome, FsError> {
         let DeleteCondition::ResourceDelete(id) = info.delete_condition else {
-            return Ok(());
+            return Ok(super::cache_pressure::PressureOutcome::Unchanged);
         };
         let access = self.load_access_catalog()?;
         let record = access.resources.get(&id).ok_or(FsError::ResourceDetached)?;
         active(record)?;
         bound(record, info)?;
-        let mut usage = self.resource_usage_locked(&access, record)?;
-        if creating {
-            usage.objects += 1;
+        let before = if charge == super::cache_pressure::WriteCharge::Create {
+            ResourceUsage::default()
         } else {
             let store = self
                 .existing_owner_store()?
@@ -261,19 +292,30 @@ impl DataRoot {
                 return Err(FsError::ResourceDetached);
             }
             bound(record, &current)?;
-            usage.bytes = usage
-                .bytes
-                .checked_sub(self.dir.metadata(payload(&current))?.len())
-                .ok_or(FsError::ResourceDetached)?;
-        }
-        usage.bytes = usage
-            .bytes
-            .checked_add(length)
-            .ok_or(FsError::ResourceQuota)?;
-        if usage.bytes > record.limits.bytes || usage.objects > record.limits.objects {
-            return Err(FsError::ResourceQuota);
-        }
-        Ok(())
+            ResourceUsage {
+                bytes: self.dir.metadata(payload(&current))?.len(),
+                objects: 1,
+            }
+        };
+        self.ensure_resource_capacity_locked(
+            super::cache_pressure::CapacityRequest {
+                resource: id,
+                before,
+                application_before: if charge == super::cache_pressure::WriteCharge::Replace {
+                    ResourceUsage::default()
+                } else {
+                    before
+                },
+                after: ResourceUsage {
+                    bytes: length,
+                    objects: 1,
+                },
+                local: true,
+                protected_path: &info.path,
+                protected_file: Some(info.id),
+            },
+            guard,
+        )
     }
     pub(super) fn resource_rename_locked(
         &self,
@@ -343,6 +385,10 @@ impl DataRoot {
             return Err(FsError::ResourceInactive);
         }
         let id = record.id;
+        if record.kind == ResourceKind::Application {
+            self.check_application_idle_locked(id, &guard)?;
+        }
+        let mut result = ResourceRecovery::default();
         if record.state != state {
             let mut new = old.clone();
             new.resources.get_mut(&id).ok_or(FsError::NotFound)?.state = state;
@@ -356,9 +402,11 @@ impl DataRoot {
                 }
             }
             new.bump()?;
-            self.commit_policy_locked(old, new, None, &guard)?;
+            let receipt = self.commit_policy_locked(old, new, None, &guard)?;
+            result.observe_commit(SourceTag::UninstallState, receipt);
         }
-        self.reap_resource_group_locked(id, &guard)
+        result.merge(self.reap_resource_group_locked(id, &guard)?);
+        Ok(result)
     }
     pub fn recover_resources(&self) -> Result<ResourceRecovery, FsError> {
         let guard = self.namespace_guard()?;
@@ -379,37 +427,58 @@ impl DataRoot {
                 continue;
             }
             let report = self.reap_resource_group_locked(record.id, &guard)?;
-            result.resources += report.resources;
-            result.files += report.files;
-            result.directories += report.directories;
-            result.deferred += report.deferred;
+            result.merge(report);
         }
         Ok(result)
     }
-    fn reap_resource_group_locked(
+    pub(super) fn reap_resource_group_locked(
         &self,
         id: ResourceId,
         guard: &super::transaction::NamespaceGuard<'_>,
     ) -> Result<ResourceRecovery, FsError> {
         let catalog = self.load_access_catalog()?;
         let mut result = ResourceRecovery::default();
+        if let Some(record) = catalog.resources.get(&id).filter(|record| {
+            record.kind == ResourceKind::Application && record.state == ResourceState::Removing
+        }) {
+            // Retired trees still depend on the application's root witness.
+            // Do not reap either its children or its root before retirement.
+            match super::application_update::retire_application_versions_locked(
+                self,
+                id,
+                &record.path,
+                guard,
+                &mut result.maintenance,
+            ) {
+                Ok(super::application_update::VersionRetirement::Complete) => {}
+                Ok(super::application_update::VersionRetirement::Deferred(kind)) => {
+                    result.maintenance.defer(kind);
+                    result.deferred = 1;
+                    return Ok(result);
+                }
+                Ok(super::application_update::VersionRetirement::NotAttempted) => {
+                    result.maintenance.defer(std::io::ErrorKind::Other);
+                    result.deferred = 1;
+                    return Ok(result);
+                }
+                Err(error) => {
+                    result.maintenance.defer(maintenance::error_kind(&error));
+                    result.deferred = 1;
+                    return Ok(result);
+                }
+            }
+        }
         for child in catalog
             .resources
             .values()
             .filter(|r| r.association == ResourceAssociation::Application(id))
         {
             let report = self.reap_resource_locked(child.id, guard)?;
-            result.resources += report.resources;
-            result.files += report.files;
-            result.directories += report.directories;
-            result.deferred += report.deferred;
+            result.merge(report);
         }
         if result.deferred == 0 {
             let report = self.reap_resource_locked(id, guard)?;
-            result.resources += report.resources;
-            result.files += report.files;
-            result.directories += report.directories;
-            result.deferred += report.deferred;
+            result.merge(report);
         }
         Ok(result)
     }
@@ -438,13 +507,20 @@ impl DataRoot {
                 .filter(|f| f.delete_condition == DeleteCondition::ResourceDelete(id))
             {
                 bound(record, &info)?;
-                if self
-                    .remove_owned_file_locked(&reaper, &info.path, guard)
-                    .is_ok()
-                {
-                    result.files += 1;
-                } else {
-                    result.deferred += 1;
+                match self.remove_owned_file_locked(&reaper, &info.path, guard) {
+                    Ok(commit) => {
+                        maintenance::observed(
+                            SourceTag::UninstallFile,
+                            &mut result.maintenance,
+                            commit.directory_durability,
+                            commit.cleanup,
+                        );
+                        result.files += 1;
+                    }
+                    Err(error) => {
+                        result.maintenance.defer(maintenance::error_kind(&error));
+                        result.deferred += 1;
+                    }
                 }
             }
         }
@@ -458,13 +534,15 @@ impl DataRoot {
             .collect();
         directories.sort_by(|a, b| b.path.len().cmp(&a.path.len()));
         for info in directories {
-            if self
-                .remove_directory_locked(&info.path, &reaper, guard)
-                .is_ok()
-            {
-                result.directories += 1;
-            } else {
-                result.deferred += 1;
+            match self.remove_directory_locked(&info.path, &reaper, guard) {
+                Ok(receipt) => {
+                    result.observe_commit(SourceTag::UninstallDirectory, receipt);
+                    result.directories += 1;
+                }
+                Err(error) => {
+                    result.maintenance.defer(maintenance::error_kind(&error));
+                    result.deferred += 1;
+                }
             }
         }
         if result.deferred == 0 {
@@ -476,7 +554,8 @@ impl DataRoot {
                 new.resources.get_mut(&id).ok_or(FsError::NotFound)?.state = ResourceState::Active;
             }
             new.bump()?;
-            self.commit_policy_locked(old, new, None, guard)?;
+            let receipt = self.commit_policy_locked(old, new, None, guard)?;
+            result.observe_commit(SourceTag::UninstallCatalog, receipt);
             result.resources = 1;
         }
         Ok(result)

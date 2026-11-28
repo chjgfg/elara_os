@@ -42,3 +42,6 @@ mod vfs_tests;
 
 #[path = "script/resources.rs"]
 mod resource_tests;
+
+#[path = "script/application.rs"]
+mod application_tests;

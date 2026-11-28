@@ -41,13 +41,9 @@ impl DataRoot {
         if mode.writable() {
             self.ensure_write_allowed(virtual_path)?;
         }
-        // Read-only opens need no namespace mutation lock. Lock failure on a
-        // writable open is an error, never an unlocked fallback.
-        let _guard = if mode.writable() {
-            Some(self.namespace_guard()?)
-        } else {
-            None
-        };
+        // Even a read-only descriptor publishes a data pin: unlink must remain
+        // visible to independent-process accounting until the last clone closes.
+        let guard = self.namespace_guard()?;
         if mode.writable() {
             self.ensure_write_allowed(virtual_path)?;
             path = match mode.creation() {
@@ -76,12 +72,26 @@ impl DataRoot {
         }
         let file = self
             .dir
-            .open_with(path, &options)
+            .open_with(&path, &options)
             .map_err(|error| classify_open_error(error.into()))?;
         if !file.metadata()?.is_file() {
             return Err(FsError::NotFile);
         }
-        Ok(OpenFile::new(file, mode, canonical.to_string()))
+        let domain = std::sync::Arc::new(self.clone_file_domain()?);
+        let (id, token) = self.register_ordinary_open_locked(&path, &file, &guard)?;
+        drop(guard);
+        let lease = super::host_locks::OpenLease {
+            root: domain,
+            id,
+            file: Some(token),
+        };
+        Ok(OpenFile::new_pinned(
+            file,
+            mode,
+            canonical.to_string(),
+            self.host_io.clone(),
+            lease,
+        ))
     }
 }
 

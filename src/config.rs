@@ -40,9 +40,12 @@ pub(crate) struct RootFsDefaults {
 
 pub(crate) const PRIVATE_LOG_DIRECTORY: &str = ".elara-logs";
 pub(crate) const PRIVATE_OWNER_DIRECTORY: &str = ".elara-objects";
+pub(crate) const PRIVATE_IO_LEDGER: &str = ".elara-io-ledger";
+pub(crate) const PRIVATE_IO_LOCK: &str = ".elara-io-lock";
 pub(crate) const LOG_SEGMENT_BYTES: usize = 64 * 1024;
 pub(crate) const LOG_ARCHIVES: usize = 4;
 pub(crate) const LOG_TAIL_BYTES: usize = 1024 * 1024;
+pub(crate) const POOL_WORKING_SET_BYTES: usize = 512 * 1024 * 1024;
 
 pub(crate) const ROOTFS_DEFAULTS: RootFsDefaults = RootFsDefaults {
     marker_filename: ".elara-root",

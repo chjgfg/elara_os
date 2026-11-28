@@ -1,5 +1,6 @@
 //! Atomic replacement transactions. Staging is confined to a marked private
 //! store under virtual /tmp. No copy-overwrite fallback is permitted.
+use super::accounting::HostIo;
 use super::backend::{linked, DataRoot};
 use super::types::FsError;
 use crate::config::ROOTFS_DEFAULTS;
@@ -16,17 +17,36 @@ pub(super) const PAYLOAD: &str = "payload";
 pub(super) const TX_MAGIC: &[u8] = b"ELARA_REPLACE_TRANSACTION_V1\n";
 pub(super) const LOG_GENERATION_TX_MAGIC: &[u8] = b"ELARA_LOG_GENERATION_TX_V2\n";
 static NEXT: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+#[path = "../../tests/filesystem/accounting_transactions.rs"]
+mod accounting_tests;
 
 use super::{CleanupStatus, CommitReceipt};
+
+#[path = "accounting_transaction_space.rs"]
+pub(super) mod space_accounting;
 
 pub(super) fn store_path() -> PathBuf {
     Path::new("tmp").join(ROOTFS_DEFAULTS.transaction_directory)
 }
 
+#[cfg(test)]
 pub(super) fn read_magic(dir: &Dir, name: &str, expected: &[u8]) -> io::Result<bool> {
+    read_magic_from(dir.open(name)?, expected)
+}
+
+pub(super) fn read_transaction_magic(
+    io: &HostIo,
+    dir: &Dir,
+    name: &str,
+    expected: &[u8],
+) -> io::Result<bool> {
+    read_magic_from(io.meter(dir.open(name)?), expected)
+}
+
+fn read_magic_from(file: impl Read, expected: &[u8]) -> io::Result<bool> {
     let mut bytes = Vec::new();
-    dir.open(name)?
-        .take(expected.len() as u64 + 1)
+    file.take(expected.len() as u64 + 1)
         .read_to_end(&mut bytes)?;
     Ok(bytes == expected)
 }
@@ -39,41 +59,52 @@ pub(super) enum MarkerPublication {
     Shared,
     Independent { link_error: io::ErrorKind },
 }
-pub(super) fn validate_replace_owner(store: &Dir) -> io::Result<bool> {
+pub(super) fn validate_replace_owner(io: &HostIo, store: &Dir) -> io::Result<bool> {
     match store.symlink_metadata(REPLACE_OWNER) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
         Ok(metadata) => {
-            if linked(&metadata) || !metadata.is_file()
-                || !read_magic(store, REPLACE_OWNER, TX_MAGIC)?
+            if linked(&metadata)
+                || !metadata.is_file()
+                || !read_transaction_magic(io, store, REPLACE_OWNER, TX_MAGIC)?
             {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid shared transaction owner"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid shared transaction owner",
+                ));
             }
             Ok(true)
         }
     }
 }
-pub(super) fn write_transaction_owner(store: &Dir, stage: &Dir) -> io::Result<MarkerPublication> {
-    write_transaction_owner_with(store, stage, |from, source, to, target| {
+pub(super) fn write_transaction_owner(
+    io: &HostIo,
+    store: &Dir,
+    stage: &Dir,
+) -> io::Result<MarkerPublication> {
+    write_transaction_owner_with(io, store, stage, |from, source, to, target| {
         from.hard_link(source, to, target)
     })
 }
 // Both callers hold the namespace lock. The injected operation exercises the
 // fallback in tests without depending on the host filesystem's link support.
 pub(super) fn write_transaction_owner_with(
+    io: &HostIo,
     store: &Dir,
     stage: &Dir,
     mut link: impl FnMut(&Dir, &str, &Dir, &str) -> io::Result<()>,
 ) -> io::Result<MarkerPublication> {
-    let shared = validate_replace_owner(store)?;
+    let shared = validate_replace_owner(io, store)?;
     let fallback = if shared {
         match link(store, REPLACE_OWNER, stage, TX_OWNER) {
             Ok(()) => return Ok(MarkerPublication::Shared),
             Err(error) => Some(error.kind()),
         }
-    } else { None };
+    } else {
+        None
+    };
     let mut owner = stage.open_with(TX_OWNER, OpenOptions::new().write(true).create_new(true))?;
-    owner.write_all(TX_MAGIC)?;
+    io.meter(&mut owner).write_all(TX_MAGIC)?;
     owner.sync_all()?;
     drop(owner);
     if let Some(link_error) = fallback {
@@ -83,7 +114,9 @@ pub(super) fn write_transaction_owner_with(
     match link(stage, TX_OWNER, store, REPLACE_OWNER) {
         Ok(()) => Ok(MarkerPublication::Seeded),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
-        Err(error) => Ok(MarkerPublication::Independent { link_error: error.kind() }),
+        Err(error) => Ok(MarkerPublication::Independent {
+            link_error: error.kind(),
+        }),
     }
 }
 
@@ -100,7 +133,8 @@ pub(super) fn validate_store(data: &DataRoot) -> Result<Dir, FsError> {
     };
     if linked(&metadata)
         || !metadata.is_file()
-        || !read_magic(
+        || !read_transaction_magic(
+            &data.transaction_io,
             &store,
             STORE_MARKER,
             ROOTFS_DEFAULTS.transaction_store_magic,
@@ -131,7 +165,9 @@ pub(super) fn ensure_store(data: &DataRoot) -> Result<Dir, FsError> {
                 STORE_MARKER,
                 OpenOptions::new().write(true).create_new(true),
             )?;
-            marker.write_all(ROOTFS_DEFAULTS.transaction_store_magic)?;
+            data.transaction_io
+                .meter(&mut marker)
+                .write_all(ROOTFS_DEFAULTS.transaction_store_magic)?;
             marker.sync_all()?;
             drop(marker);
             validate_store(data)
@@ -159,7 +195,7 @@ pub(super) fn lock_store(store: &Dir) -> Result<fs::File, FsError> {
     Ok(file)
 }
 
-pub(super) fn discard_owned(store: &Dir, name: &OsStr) -> Result<bool, FsError> {
+pub(super) fn discard_owned(io: &HostIo, store: &Dir, name: &OsStr) -> Result<bool, FsError> {
     let Some(text) = name.to_str() else {
         return Ok(false);
     };
@@ -185,12 +221,20 @@ pub(super) fn discard_owned(store: &Dir, name: &OsStr) -> Result<bool, FsError> 
         entries.push(file_name);
     }
     if !entries.is_empty() {
-        let replace = read_magic(&transaction, TX_OWNER, TX_MAGIC).unwrap_or(false);
+        let replace = read_transaction_magic(io, &transaction, TX_OWNER, TX_MAGIC).unwrap_or(false);
         let log_generation =
-            read_magic(&transaction, TX_OWNER, LOG_GENERATION_TX_MAGIC).unwrap_or(false);
+            read_transaction_magic(io, &transaction, TX_OWNER, LOG_GENERATION_TX_MAGIC)
+                .unwrap_or(false);
         let object =
-            read_magic(&transaction, TX_OWNER, super::ownership::OWNED_TX_MAGIC).unwrap_or(false);
-        let host_lease = read_magic(&transaction, TX_OWNER, super::host_locks::CONTAINER_MAGIC).unwrap_or(false);
+            read_transaction_magic(io, &transaction, TX_OWNER, super::ownership::OWNED_TX_MAGIC)
+                .unwrap_or(false);
+        let host_lease = read_transaction_magic(
+            io,
+            &transaction,
+            TX_OWNER,
+            super::host_locks::CONTAINER_MAGIC,
+        )
+        .unwrap_or(false);
         if !replace && !log_generation && !object && !host_lease {
             return Ok(false);
         }
@@ -224,11 +268,32 @@ enum ProtocolPayload<'a> {
 
 pub(super) struct NamespaceGuard<'a> {
     root: &'a DataRoot,
+    _io: super::accounting_persistent::DurableBatch,
     _file: fs::File,
 }
 impl<'a> NamespaceGuard<'a> {
-    pub(super) fn from_locked(root: &'a DataRoot, file: fs::File) -> Self {
-        Self { root, _file: file }
+    pub(super) fn acquire(
+        root: &'a DataRoot,
+        store: impl FnOnce() -> Result<Dir, FsError>,
+    ) -> Result<Self, FsError> {
+        // Validation transfers belong to this group too. The ledger update
+        // releases its lock before acquiring the namespace lock.
+        let io = root.durable_io.batch()?;
+        let file = lock_store(&store()?)?;
+        Ok(Self {
+            root,
+            _io: io,
+            _file: file,
+        })
+    }
+    #[cfg(test)]
+    pub(super) fn from_locked(root: &'a DataRoot, file: fs::File) -> Result<Self, FsError> {
+        let io = root.durable_io.batch()?;
+        Ok(Self {
+            root,
+            _io: io,
+            _file: file,
+        })
     }
     pub(super) fn require_root(&self, root: &DataRoot) -> Result<(), FsError> {
         if std::ptr::eq(self.root, root) {
@@ -238,12 +303,25 @@ impl<'a> NamespaceGuard<'a> {
         }
     }
 }
-
 impl DataRoot {
+    /// Published operation intents use the same counter as their staging writes.
+    /// Preserve the ownership reader's link/type and limit+1 gates.
+    pub(super) fn read_operation_intent(
+        &self,
+        dir: &Dir,
+        path: &Path,
+        limit: usize,
+    ) -> Result<Vec<u8>, FsError> {
+        super::ownership::read_bounded_from(
+            self.transaction_io
+                .meter(super::ownership::bounded_file(dir, path)?),
+            limit,
+        )
+    }
+
     /// Namespace changes and recovery use the same cross-process lock.
     pub(super) fn namespace_guard(&self) -> Result<NamespaceGuard<'_>, FsError> {
-        let file = lock_store(&ensure_store(self)?)?;
-        let guard = NamespaceGuard::from_locked(self, file);
+        let guard = NamespaceGuard::acquire(self, || ensure_store(self))?;
         self.recover_namespace_catalogs_locked(&guard)?;
         Ok(guard)
     }
@@ -318,21 +396,24 @@ impl DataRoot {
         };
         let stage = store.open_dir(&name)?;
         let prepared = (|| -> io::Result<()> {
-            let _marker_publication = write_transaction_owner(&store, &stage)?;
+            let _marker_publication =
+                write_transaction_owner(&self.transaction_io, &store, &stage)?;
             let mut payload =
                 stage.open_with(PAYLOAD, OpenOptions::new().write(true).create_new(true))?;
             #[cfg(test)]
             if self.transaction_fault == super::types::TransactionFault::PartialStage {
-                payload.write_all(&contents[..contents.len().min(3)])?;
+                self.host_io
+                    .meter(&mut payload)
+                    .write_all(&contents[..contents.len().min(3)])?;
                 return Err(io::Error::other("injected partial staging failure"));
             }
-            payload.write_all(contents)?;
+            self.host_io.meter(&mut payload).write_all(contents)?;
             payload.sync_all()?;
             Ok(())
         })();
         if let Err(error) = prepared {
             drop(stage);
-            let _ = discard_owned(&store, OsStr::new(&name));
+            let _ = discard_owned(&self.transaction_io, &store, OsStr::new(&name));
             return Err(error.into());
         }
         // Recheck policy and links after preparation. The actual operation still
@@ -353,7 +434,7 @@ impl DataRoot {
             Ok(path) => path,
             Err(error) => {
                 drop(stage);
-                let _ = discard_owned(&store, OsStr::new(&name));
+                let _ = discard_owned(&self.transaction_io, &store, OsStr::new(&name));
                 return Err(error);
             }
         };
@@ -378,7 +459,7 @@ impl DataRoot {
         };
         drop(stage);
         if let Err(error) = replaced {
-            let _ = discard_owned(&store, OsStr::new(&name));
+            let _ = discard_owned(&self.transaction_io, &store, OsStr::new(&name));
             return Err(match publication {
                 Publication::ReplaceExisting => FsError::AtomicReplaceUnavailable(error),
                 Publication::CreateExclusive if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -394,7 +475,7 @@ impl DataRoot {
             parent
         };
         let directory_durability = super::metadata::sync_relative_directory(self, parent);
-        let cleanup = match discard_owned(&store, OsStr::new(&name)) {
+        let cleanup = match discard_owned(&self.transaction_io, &store, OsStr::new(&name)) {
             Ok(true) => CleanupStatus::Complete,
             Ok(false) => CleanupStatus::Deferred(io::ErrorKind::InvalidData),
             Err(FsError::Io(error)) => CleanupStatus::Deferred(error.kind()),
@@ -488,12 +569,26 @@ impl DataRoot {
         };
         let stage = store.open_dir(&name)?;
         let prepared = (|| -> io::Result<()> {
-            let _marker_publication = write_transaction_owner(&store, &stage)?;
+            let _marker_publication =
+                write_transaction_owner(&self.transaction_io, &store, &stage)?;
             match &payload {
                 ProtocolPayload::Bytes(contents) => {
                     let mut payload = stage
                         .open_with(PAYLOAD, OpenOptions::new().write(true).create_new(true))?;
-                    payload.write_all(contents)?;
+                    #[cfg(test)]
+                    if self.transaction_fault
+                        == super::types::TransactionFault::PartialProtocolStage
+                    {
+                        self.transaction_io
+                            .meter(&mut payload)
+                            .write_all(&contents[..contents.len().min(3)])?;
+                        return Err(io::Error::other(
+                            "injected partial protocol staging failure",
+                        ));
+                    }
+                    self.transaction_io
+                        .meter(&mut payload)
+                        .write_all(contents)?;
                     payload.sync_all()?;
                 }
                 ProtocolPayload::Link(source) => self.dir.hard_link(source, &stage, PAYLOAD)?,
@@ -502,7 +597,7 @@ impl DataRoot {
         })();
         if let Err(error) = prepared {
             drop(stage);
-            let _ = discard_owned(&store, OsStr::new(&name));
+            let _ = discard_owned(&self.transaction_io, &store, OsStr::new(&name));
             return Err(error.into());
         }
         self.inspect_relative(parent)?;
@@ -513,10 +608,10 @@ impl DataRoot {
         };
         drop(stage);
         if let Err(error) = published {
-            let _ = discard_owned(&store, OsStr::new(&name));
+            let _ = discard_owned(&self.transaction_io, &store, OsStr::new(&name));
             return Err(FsError::AtomicPublishUnavailable(error));
         }
-        let cleanup = match discard_owned(&store, OsStr::new(&name)) {
+        let cleanup = match discard_owned(&self.transaction_io, &store, OsStr::new(&name)) {
             Ok(true) => CleanupStatus::Complete,
             _ => CleanupStatus::Deferred(io::ErrorKind::Other),
         };

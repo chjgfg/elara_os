@@ -92,8 +92,7 @@ impl DataRoot {
             self.verify_public_binding(&info, &guard)?;
             self.check_host_io_locked(&info, None, false, &guard)?;
             let mut bytes = Vec::new();
-            self.dir
-                .open(payload(&info))?
+            self.host_io.meter(self.dir.open(payload(&info))?)
                 .take(limit.saturating_add(1))
                 .read_to_end(&mut bytes)?;
             if bytes.len() as u64 > limit {
@@ -119,8 +118,7 @@ impl DataRoot {
             return Err(FsError::NotFile);
         }
         let mut bytes = Vec::new();
-        self.dir
-            .open(relative)?
+        self.host_io.meter(self.dir.open(relative)?)
             .take(limit.saturating_add(1))
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > limit {
@@ -193,7 +191,10 @@ impl DataRoot {
         self.stat_host_locked(user, &path, &guard)
     }
     pub(super) fn stat_host_locked(
-        &self, user: &Account, path: &str, guard: &super::transaction::NamespaceGuard<'_>,
+        &self,
+        user: &Account,
+        path: &str,
+        guard: &super::transaction::NamespaceGuard<'_>,
     ) -> Result<FileStat, FsError> {
         guard.require_root(self)?;
         let access = self.load_access_catalog()?;
@@ -205,7 +206,9 @@ impl DataRoot {
             let catalog = self.load_owner_catalog(&store)?;
             let canonical = key(path)?;
             if let Some(info) = catalog.entries.get(&canonical) {
-                if info.kind.is_regular() { self.authorize_file(user, &info, true, false)?; }
+                if info.kind.is_regular() {
+                    self.authorize_file(user, &info, true, false)?;
+                }
                 self.verify_public_binding(&info, guard)?;
                 if let super::HostFileKind::Symlink { target } = info.kind {
                     let mut stat = self.stat(path)?;
@@ -292,7 +295,8 @@ impl DataRoot {
                 share,
                 options.umask,
             )?;
-            return super::OpenFile::new_virtual(file, mode, path.to_owned()).bind_application(self, user);
+            return super::OpenFile::new_virtual(file, mode, path.to_owned())
+                .bind_application(self, user);
         }
         if let super::vfs::Route::Mounted {
             volume,
@@ -316,7 +320,8 @@ impl DataRoot {
                 share,
                 options.umask,
             )?;
-            return super::OpenFile::new_virtual(file, mode, path.to_owned()).bind_application(self, user);
+            return super::OpenFile::new_virtual(file, mode, path.to_owned())
+                .bind_application(self, user);
         }
         // Existing file opens grant capabilities, not a new lifecycle record.
         // New-file creation below always requires condition(), including /run.
@@ -333,7 +338,17 @@ impl DataRoot {
             user_path(user, path, Access::Write)?;
         }
         let guard = self.namespace_guard()?;
-        let resolved_path = self.resolve_host_locked(user, path, if mode.writable() { Access::Write } else { Access::Read }, mode.creation() != super::FileCreation::Exclusive, &guard)?;
+        let resolved_path = self.resolve_host_locked(
+            user,
+            path,
+            if mode.writable() {
+                Access::Write
+            } else {
+                Access::Read
+            },
+            mode.creation() != super::FileCreation::Exclusive,
+            &guard,
+        )?;
         let path = resolved_path.as_str();
         let canonical = key(path)?;
         self.search_locked(user, path, &self.load_access_catalog()?)?;
@@ -379,8 +394,23 @@ impl DataRoot {
                     if share != super::vfs::ShareMode::Shared {
                         return Err(super::vfs::Error::Unsupported.into());
                     }
-                    let file = self.dir.open_with(relative, &existing_options(mode))?;
-                    return super::OpenFile::new(file, mode, path.to_owned()).bind_application(self, user);
+                    let file = self.dir.open_with(&relative, &existing_options(mode))?;
+                    let domain = std::sync::Arc::new(self.clone_file_domain()?);
+                    let (id, token) = self.register_ordinary_open_locked(&relative, &file, &guard)?;
+                    drop(guard);
+                    let lease = super::host_locks::OpenLease {
+                        root: domain,
+                        id,
+                        file: Some(token),
+                    };
+                    return super::OpenFile::new_pinned(
+                        file,
+                        mode,
+                        path.to_owned(),
+                        self.host_io.clone(),
+                        lease,
+                    )
+                    .bind_application(self, user);
                 }
                 Err(FsError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                     if mode.creation() == super::FileCreation::Existing {
@@ -427,7 +457,12 @@ impl DataRoot {
             } else {
                 self.dir.metadata(payload(&info))?.len()
             };
-            self.check_resource_write_locked(&info, length, false)?;
+            self.check_resource_write_locked(
+                &info,
+                length,
+                super::cache_pressure::WriteCharge::Resize,
+                &guard,
+            )?;
         }
         let root = std::sync::Arc::new(self.clone_file_domain()?);
         let (id, lease_file) = self.register_host_open_locked(
@@ -477,7 +512,10 @@ impl DataRoot {
             .existing_owner_store()?
             .ok_or(FsError::UnownedOwnershipStore)?;
         let catalog = self.load_owner_catalog(&store)?;
-        let info = catalog.entries.get(&key(&path)?).ok_or(FsError::LegacyOwnershipUnknown)?;
+        let info = catalog
+            .entries
+            .get(&key(&path)?)
+            .ok_or(FsError::LegacyOwnershipUnknown)?;
         self.verify_public_binding(&info, &guard)?;
         let revision = catalog.revision;
         drop(guard);

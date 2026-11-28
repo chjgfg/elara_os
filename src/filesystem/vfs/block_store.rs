@@ -17,6 +17,10 @@ pub type Records = BTreeMap<Key, Vec<u8>>;
 pub trait Device: Read + Write + Seek {
     fn sync(&mut self) -> io::Result<()>;
     fn resize(&mut self, bytes: u64) -> io::Result<()>;
+    /// Identify AEAD failures so root recovery can try the other COW generation.
+    fn is_authentication_failure(&self, _error: &io::Error) -> bool {
+        false
+    }
 }
 impl Device for std::fs::File {
     fn sync(&mut self) -> io::Result<()> {
@@ -29,6 +33,7 @@ impl Device for std::fs::File {
 #[derive(Debug)]
 pub enum Error {
     Io(io::Error),
+    Authentication,
     Invalid,
     NoSpace,
     ReadOnly,
@@ -138,7 +143,13 @@ impl<D: Device> Cache<D> {
         let mut bytes = vec![0; BLOCK];
         self.device
             .seek(SeekFrom::Start(u64::from(slot) * BLOCK as u64))?;
-        self.device.read_exact(&mut bytes)?;
+        if let Err(error) = self.device.read_exact(&mut bytes) {
+            return Err(if self.device.is_authentication_failure(&error) {
+                Error::Authentication
+            } else {
+                Error::Io(error)
+            });
+        }
         self.stats.bytes_read = self.stats.bytes_read.saturating_add(BLOCK as u64);
         self.put(slot, bytes.clone(), false)?;
         Ok(bytes)
@@ -214,6 +225,19 @@ impl<D: Device> Store<D> {
         }
         Ok(())
     }
+    /// Validate enough manifest space to publish the same initial graph twice.
+    pub(crate) fn validate_two_roots(
+        records: &Records,
+        total: u32,
+        cache_pages: usize,
+    ) -> Result<(), Error> {
+        Self::validate_initial(records, total, cache_pages)?;
+        let pages = (records.len() * ENTRY).div_ceil(BLOCK);
+        if records.len() + 2 * pages + 2 > total as usize {
+            return Err(Error::NoSpace);
+        }
+        Ok(())
+    }
     /// Requires a brand-new empty object; never formats existing bytes.
     pub fn format(mut device: D, total: u32, cache_pages: usize) -> Result<Self, Error> {
         if !(8..=65536).contains(&total) || device.seek(SeekFrom::End(0))? != 0 {
@@ -249,14 +273,27 @@ impl<D: Device> Store<D> {
             recovery: Recovery::Clean,
         };
         let mut damaged = false;
+        let mut authentication_failed = false;
         for index in 0..2 {
-            let bytes = store.cache.read(index as u32)?;
+            let bytes = match store.cache.read(index as u32) {
+                Ok(bytes) => bytes,
+                Err(Error::Authentication) => {
+                    damaged = true;
+                    authentication_failed = true;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             if bytes.iter().all(|b| *b == 0) {
                 continue;
             }
             match store.decode_root(&bytes) {
                 Ok(root) => store.roots[index] = Some(root),
                 Err(Error::Invalid) => damaged = true,
+                Err(Error::Authentication) => {
+                    damaged = true;
+                    authentication_failed = true;
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -266,6 +303,7 @@ impl<D: Device> Store<D> {
             }
             (Some(_), None) => 0,
             (None, Some(_)) => 1,
+            _ if authentication_failed => return Err(Error::Authentication),
             _ => return Err(Error::Invalid),
         };
         let generation = store.current()?.generation;
@@ -382,6 +420,11 @@ impl<D: Device> Store<D> {
             records.insert(key, self.read(key)?.ok_or(Error::Invalid)?);
         }
         Ok(records)
+    }
+    pub(crate) fn materialized_shape(&self) -> Result<(usize,usize),Error> {
+        let entries=&self.current()?.entries;
+        let bytes=entries.values().try_fold(0usize,|n,l|n.checked_add(l.length as usize)).ok_or(Error::Bounds)?;
+        Ok((bytes,entries.len()))
     }
     fn used(&self) -> BTreeSet<u32> {
         let mut used = BTreeSet::from([0, 1]);

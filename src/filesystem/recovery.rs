@@ -2,7 +2,7 @@
 //! destination files, never follows links and never sweeps ordinary /tmp data.
 use super::backend::{linked, DataRoot};
 use super::transaction::{
-    discard_owned, lock_store, store_path, validate_store, NamespaceGuard, STORE_MARKER,
+    discard_owned, store_path, validate_store, NamespaceGuard, STORE_MARKER,
 };
 use super::types::FsError;
 use std::io;
@@ -21,8 +21,7 @@ impl DataRoot {
             }
             Ok(_) => {}
         }
-        let store = validate_store(self)?;
-        let lock = NamespaceGuard::from_locked(self, lock_store(&store)?);
+        let lock = NamespaceGuard::acquire(self, || validate_store(self))?;
         self.recover_transactions_locked(&lock)
     }
 
@@ -34,6 +33,7 @@ impl DataRoot {
         guard.require_root(self)?;
         self.recover_namespace_catalogs_locked(guard)?;
         self.recover_host_opens_locked(guard)?;
+        super::application_update::recover_retired_versions_locked(self, guard)?;
         let store = validate_store(self)?;
         let mut names = Vec::new();
         for result in store.entries()? {
@@ -43,7 +43,7 @@ impl DataRoot {
                 continue;
             }
             if name == super::transaction::REPLACE_OWNER {
-                super::transaction::validate_replace_owner(&store)?;
+                super::transaction::validate_replace_owner(&self.transaction_io, &store)?;
                 continue;
             }
             names.push(name);
@@ -51,7 +51,7 @@ impl DataRoot {
         let mut discarded = 0;
         let mut preserved = 0;
         for name in names {
-            if discard_owned(&store, &name)? {
+            if discard_owned(&self.transaction_io, &store, &name)? {
                 discarded += 1;
             } else {
                 preserved += 1;

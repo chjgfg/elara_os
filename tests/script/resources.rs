@@ -95,7 +95,12 @@ fn resources_commands_associate_locations_and_uninstall_the_group() {
     let out = String::from_utf8_lossy(&report.stdout);
     assert!(out.contains("ApplicationData"), "{out}");
     assert!(
-        out.contains("ResourceRecovery { resources: 3, files: 2, directories: 3, deferred: 0 }"),
+        out.lines().any(|line| {
+            line.starts_with(std::concat!(
+                "ResourceRecovery { resources: 3, files: 2, directories: 3, deferred: 0, ",
+                "maintenance: Observed { directory_durability: ",
+            )) && line.ends_with(", cleanup: Complete } }")
+        }),
         "{out}"
     );
     assert!(root.resources_as(&user).unwrap().is_empty());

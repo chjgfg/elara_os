@@ -7,6 +7,8 @@ fn fixture() -> PathBuf {
 }
 
 mod access;
+mod accounting;
+mod accounting_intents;
 mod binding;
 mod boundary;
 mod default_acl;
@@ -49,3 +51,16 @@ mod directory_model;
 mod host_symlinks;
 
 mod host_rename;
+
+mod application_quota;
+mod cache_pressure;
+mod application_update;
+mod install;
+
+mod shared_store;
+mod shared_live;
+mod sealed_shared;
+mod secure_domain;
+mod network_fs;
+mod domain_faults;
+mod domain_powercut;

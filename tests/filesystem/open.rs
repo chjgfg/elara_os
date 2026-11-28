@@ -179,13 +179,13 @@ fn an_unowned_transaction_store_never_causes_unlocked_mutation_fallback() {
         data.rename("/home/keep", "/home/moved"),
         Err(FsError::UnownedTransactionStore)
     ));
-    assert_eq!(
-        data.open_file("/home/keep", FileMode::READ)
-            .unwrap()
-            .read(8)
-            .unwrap(),
-        b"keep"
-    );
+    // A read descriptor also publishes a cross-process data pin. Unknown
+    // transaction storage cannot grant an unregistered fallback capability.
+    assert!(matches!(
+        data.open_file("/home/keep", FileMode::READ),
+        Err(FsError::UnownedTransactionStore)
+    ));
+    assert_eq!(fs::read(root.join("home/keep")).unwrap(), b"keep");
     assert!(!root.join("home/new").exists());
     assert!(!root.join("home/moved").exists());
     assert_eq!(fs::read(store.join("unknown")).unwrap(), b"not-ours");

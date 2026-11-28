@@ -2,6 +2,20 @@ use super::fixture;
 use crate::filesystem::*;
 use crate::users::Account;
 use std::{assert, assert_eq, matches};
+fn assert_completed_recovery(report: ResourceRecovery, counts: [usize; 3]) {
+    assert_eq!([report.resources, report.files, report.directories], counts);
+    assert_eq!(report.deferred, 0);
+    assert!(
+        matches!(
+            report.maintenance,
+            MaintenanceStatus::Observed {
+                cleanup: CleanupStatus::Complete,
+                ..
+            }
+        ),
+        "{report:?}"
+    );
+}
 fn admin() -> Account {
     Account {
         identity: Default::default(),
@@ -27,6 +41,63 @@ fn info(root: &DataRoot, path: &str) -> OwnedFileInfo {
         other => panic!("{other:?}"),
     }
 }
+#[test]
+fn resources_maintenance_recovery_merges_first_child_receipt() {
+    use super::super::maintenance::{with_degraded, Source};
+    let root = DataRoot::open(&fixture()).unwrap();
+    let user = admin();
+    root.register_resource_as(&user, "/opt/a", ResourceKind::Application, limits(32, 8))
+        .unwrap();
+    root.register_application_location_as(
+        &user,
+        "/opt/a",
+        "/root/a-data",
+        ResourceKind::ApplicationData,
+        limits(32, 8),
+    )
+    .unwrap();
+    root.create_owned_file(
+        &user,
+        "/root/a-data/f",
+        b"data",
+        VirtualMode::new(0o600).unwrap(),
+    )
+    .unwrap();
+    {
+        let guard = root.namespace_guard().unwrap();
+        let old = root.load_access_catalog().unwrap();
+        let mut new = old.clone();
+        for record in new.resources.values_mut() {
+            record.state = ResourceState::Removing;
+        }
+        new.bump().unwrap();
+        root.commit_policy_locked(old, new, None, &guard).unwrap();
+    }
+    let (report, hits) = with_degraded(Source::UninstallFile, || root.recover_resources());
+    let report = report.unwrap();
+    assert_eq!(hits, 1);
+    assert_eq!(
+        (
+            report.resources,
+            report.files,
+            report.directories,
+            report.deferred
+        ),
+        (2, 1, 2, 0)
+    );
+    assert_eq!(
+        report.maintenance,
+        MaintenanceStatus::Observed {
+            directory_durability: DirectoryDurability::Unconfirmed(std::io::ErrorKind::Unsupported),
+            cleanup: CleanupStatus::Deferred(std::io::ErrorKind::WouldBlock),
+        }
+    );
+    assert_eq!(
+        root.recover_resources().unwrap(),
+        ResourceRecovery::default()
+    );
+}
+
 #[test]
 fn resources_registration_and_catalogs_roundtrip_without_adopting_existing_data() {
     let path = fixture();
@@ -236,6 +307,16 @@ fn resources_uninstall_preserves_unknown_names_and_resumes_after_restart() {
     let result = root.remove_resource_as(&user, "/opt/a").unwrap();
     assert_eq!(result.files, 1);
     assert_eq!(result.deferred, 1);
+    assert!(
+        matches!(
+            result.maintenance,
+            MaintenanceStatus::Observed {
+                cleanup: CleanupStatus::Deferred(_),
+                ..
+            }
+        ),
+        "{result:?}"
+    );
     assert_eq!(
         root.resource_info_as(&user, "/opt/a").unwrap().0.state,
         ResourceState::Removing
@@ -279,15 +360,7 @@ fn resources_live_fd_cannot_write_after_removal_begins() {
     ));
     let report = root.remove_resource_as(&user, "/opt/a").unwrap();
     if report.deferred == 0 {
-        assert_eq!(
-            report,
-            ResourceRecovery {
-                resources: 1,
-                files: 1,
-                directories: 1,
-                deferred: 0
-            }
-        );
+        assert_completed_recovery(report, [1, 1, 1]);
         assert!(matches!(
             file.write_at(0, b"X"),
             Err(FsError::ResourceDetached)
@@ -325,15 +398,7 @@ fn resources_cache_clear_retains_registration_and_unknown_contents() {
     std::fs::write(root.root().join("var/cache/a/unknown"), b"keep").unwrap();
     let id = root.resource_info_as(&user, "/var/cache/a").unwrap().0.id;
     let report = root.clear_cache_as(&user, "/var/cache/a").unwrap();
-    assert_eq!(
-        report,
-        ResourceRecovery {
-            resources: 1,
-            files: 1,
-            directories: 1,
-            deferred: 0
-        }
-    );
+    assert_completed_recovery(report, [1, 1, 1]);
     let (record, usage) = root.resource_info_as(&user, "/var/cache/a").unwrap();
     assert_eq!(record.id, id);
     assert_eq!(record.state, ResourceState::Active);
@@ -439,15 +504,7 @@ fn resources_reaper_preserves_substituted_file_and_recovers_only_registered_bind
     std::fs::rename(path.join("opt/a/f"), path.join("home/substitute-preserved")).unwrap();
     std::fs::rename(path.join("home/registered-original"), path.join("opt/a/f")).unwrap();
     let report = root.recover_resources().unwrap();
-    assert_eq!(
-        report,
-        ResourceRecovery {
-            resources: 1,
-            files: 1,
-            directories: 1,
-            deferred: 0
-        }
-    );
+    assert_completed_recovery(report, [1, 1, 1]);
     assert_eq!(
         std::fs::read(path.join("home/substitute-preserved")).unwrap(),
         b"substitute"
@@ -527,15 +584,7 @@ fn resources_cache_eviction_restart_blocks_writes_and_preserves_registration_id(
     drop(file);
     drop(root);
     let root = DataRoot::open(&path).unwrap();
-    assert_eq!(
-        root.recover_resources().unwrap(),
-        ResourceRecovery {
-            resources: 1,
-            files: 1,
-            directories: 0,
-            deferred: 0
-        }
-    );
+    assert_completed_recovery(root.recover_resources().unwrap(), [1, 1, 0]);
     let (record, usage) = root.resource_info_as(&user, "/var/cache/a").unwrap();
     assert_eq!(record.id, id);
     assert_eq!(record.state, ResourceState::Active);
@@ -599,15 +648,7 @@ fn resources_application_locations_roundtrip_and_uninstall_as_one_group() {
     drop(root);
     let root = DataRoot::open(&path).unwrap();
     let report = root.remove_resource_as(&user, "/opt/a").unwrap();
-    assert_eq!(
-        report,
-        ResourceRecovery {
-            resources: 3,
-            files: 1,
-            directories: 3,
-            deferred: 0
-        }
-    );
+    assert_completed_recovery(report, [3, 1, 3]);
     assert!(root.resources_as(&user).unwrap().is_empty());
     assert_eq!(
         root.read_file_as(&user, "/root/unrelated", 16).unwrap(),
@@ -680,15 +721,7 @@ fn resources_application_uninstall_freezes_children_and_resumes_without_adoption
     )
     .unwrap();
     let report = root.recover_resources().unwrap();
-    assert_eq!(
-        report,
-        ResourceRecovery {
-            resources: 2,
-            files: 1,
-            directories: 2,
-            deferred: 0
-        }
-    );
+    assert_completed_recovery(report, [2, 1, 2]);
     root.register_resource_as(&user, "/opt/a", ResourceKind::Application, limits(8, 8))
         .unwrap();
     assert_eq!(root.resources_as(&user).unwrap().len(), 1);
@@ -946,25 +979,54 @@ fn resources_registration_publish_denial_keeps_intent_and_recovers_exact_id() {
     );
 }
 
-
 #[test]
 fn application_domain_confines_paths_links_admin_and_root_family() {
     let path = fixture();
     let root = DataRoot::open(&path).unwrap();
     let user = admin();
-    root.register_resource_as(&user, "/opt/app", ResourceKind::Application, limits(8192, 32)).unwrap();
-    root.register_application_location_as(&user, "/opt/app", "/root/app-data", ResourceKind::ApplicationData, limits(8192, 32)).unwrap();
-    root.create_owned_file(&user, "/opt/app/image", b"echo app", VirtualMode::new(0o700).unwrap()).unwrap();
-    root.create_owned_file(&user, "/root/secret", b"secret", VirtualMode::new(0o600).unwrap()).unwrap();
-    root.symlink_as(&user, "/root/secret", "/opt/app/escape").unwrap();
+    root.register_resource_as(
+        &user,
+        "/opt/app",
+        ResourceKind::Application,
+        limits(8192, 32),
+    )
+    .unwrap();
+    root.register_application_location_as(
+        &user,
+        "/opt/app",
+        "/root/app-data",
+        ResourceKind::ApplicationData,
+        limits(8192, 32),
+    )
+    .unwrap();
+    root.create_owned_file(
+        &user,
+        "/opt/app/image",
+        b"echo app",
+        VirtualMode::new(0o700).unwrap(),
+    )
+    .unwrap();
+    root.create_owned_file(
+        &user,
+        "/root/secret",
+        b"secret",
+        VirtualMode::new(0o600).unwrap(),
+    )
+    .unwrap();
+    root.symlink_as(&user, "/root/secret", "/opt/app/escape")
+        .unwrap();
     let actor = root.application_account_as(&user, "/opt/app").unwrap();
     assert!(!actor.is_admin());
-    assert_eq!(root.read_file_as(&actor, "/opt/app/image", 64).unwrap(), b"echo app");
+    assert_eq!(
+        root.read_file_as(&actor, "/opt/app/image", 64).unwrap(),
+        b"echo app"
+    );
     assert!(root.read_file_as(&actor, "/root/secret", 64).is_err());
     assert!(root.read_file_as(&actor, "/opt/app/escape", 64).is_err());
     assert!(root.list_as(&actor, "/root").is_err());
     assert!(root.create_file_as(&actor, "/opt/app/write").is_err());
-    root.create_file_as(&actor, "/root/app-data/allowed").unwrap();
+    root.create_file_as(&actor, "/root/app-data/allowed")
+        .unwrap();
     assert!(root.create_file_as(&actor, "/root/app-data-other").is_err());
     assert!(root.resources_as(&actor).is_err());
     assert!(root.upgrade_catalog_as(&actor).is_err());
@@ -972,8 +1034,12 @@ fn application_domain_confines_paths_links_admin_and_root_family() {
     let other = DataRoot::open(&fixture()).unwrap();
     assert!(other.credentials_as(&actor).is_err());
     assert!(other.read_file_as(&actor, "/opt/app/image", 64).is_err());
-    root.resource_quota_as(&user, "/opt/app", limits(16384, 32)).unwrap();
-    assert!(root.read_file_as(&actor, "/opt/app/image", 64).is_err(), "changed resource snapshot must revoke the old domain");
+    root.resource_quota_as(&user, "/opt/app", limits(16384, 32))
+        .unwrap();
+    assert!(
+        root.read_file_as(&actor, "/opt/app/image", 64).is_err(),
+        "changed resource snapshot must revoke the old domain"
+    );
 }
 
 #[test]
@@ -981,25 +1047,72 @@ fn application_domain_rejects_setid_cross_mount_and_other_application() {
     let root = DataRoot::open(&fixture()).unwrap();
     let user = admin();
     for app in ["/opt/a", "/opt/b"] {
-        root.register_resource_as(&user, app, ResourceKind::Application, limits(8192, 32)).unwrap();
+        root.register_resource_as(&user, app, ResourceKind::Application, limits(8192, 32))
+            .unwrap();
     }
-    root.mount_memory_as(&user, "/mnt/external", vfs::Limits { bytes: 8192, inodes: 32 }).unwrap();
-    root.create_file_with_options(&user, "/mnt/external/private", b"mounted-secret", CreationOptions::default()).unwrap();
-    root.create_owned_file(&user, "/opt/b/private", b"other-app", VirtualMode::new(0o600).unwrap()).unwrap();
-    root.symlink_as(&user, "/mnt/external/private", "/opt/a/mounted").unwrap();
-    root.symlink_as(&user, "/opt/b/private", "/opt/a/other").unwrap();
+    root.mount_memory_as(
+        &user,
+        "/mnt/external",
+        vfs::Limits {
+            bytes: 8192,
+            inodes: 32,
+        },
+    )
+    .unwrap();
+    root.create_file_with_options(
+        &user,
+        "/mnt/external/private",
+        b"mounted-secret",
+        CreationOptions::default(),
+    )
+    .unwrap();
+    root.create_owned_file(
+        &user,
+        "/opt/b/private",
+        b"other-app",
+        VirtualMode::new(0o600).unwrap(),
+    )
+    .unwrap();
+    root.symlink_as(&user, "/mnt/external/private", "/opt/a/mounted")
+        .unwrap();
+    root.symlink_as(&user, "/opt/b/private", "/opt/a/other")
+        .unwrap();
     let actor = root.application_account_as(&user, "/opt/a").unwrap();
     for path in ["/opt/a/mounted", "/opt/a/other", "/opt/b/private"] {
         assert!(root.read_file_as(&actor, path, 64).is_err(), "{path}");
     }
-    assert!(root.mount_memory_as(&actor, "/mnt/forbidden", vfs::Limits { bytes: 8192, inodes: 32 }).is_err());
+    assert!(root
+        .mount_memory_as(
+            &actor,
+            "/mnt/forbidden",
+            vfs::Limits {
+                bytes: 8192,
+                inodes: 32
+            }
+        )
+        .is_err());
     for (name, bits) in [("suid", 0o4700), ("sgid", 0o2700)] {
         let path = std::format!("/opt/a/{name}");
-        root.create_owned_file(&user, &path, b"echo forbidden", VirtualMode::new(bits).unwrap()).unwrap();
+        root.create_owned_file(
+            &user,
+            &path,
+            b"echo forbidden",
+            VirtualMode::new(bits).unwrap(),
+        )
+        .unwrap();
         let image = root.load_executable_as(&actor, &path, 64).unwrap();
-        assert!(image.execution_account(&root, &actor).is_err(), "{name} must not drop the application domain");
+        assert!(
+            image.execution_account(&root, &actor).is_err(),
+            "{name} must not drop the application domain"
+        );
     }
-    root.create_owned_file(&user, "/opt/a/plain", b"true", VirtualMode::new(0o700).unwrap()).unwrap();
+    root.create_owned_file(
+        &user,
+        "/opt/a/plain",
+        b"true",
+        VirtualMode::new(0o700).unwrap(),
+    )
+    .unwrap();
     let image = root.load_executable_as(&actor, "/opt/a/plain", 64).unwrap();
     assert_eq!(image.execution_account(&root, &actor).unwrap(), actor);
 }
@@ -1009,19 +1122,45 @@ fn application_open_handles_and_clones_revoke_without_revoking_admin_handles() {
     let path = fixture();
     let root = DataRoot::open(&path).unwrap();
     let user = admin();
-    root.register_resource_as(&user, "/opt/app", ResourceKind::Application, limits(8192, 32)).unwrap();
-    root.register_application_location_as(&user, "/opt/app", "/root/app-data", ResourceKind::ApplicationData, limits(8192, 32)).unwrap();
-    root.create_owned_file(&user, "/root/app-data/file", b"kept", VirtualMode::new(0o600).unwrap()).unwrap();
+    root.register_resource_as(
+        &user,
+        "/opt/app",
+        ResourceKind::Application,
+        limits(8192, 32),
+    )
+    .unwrap();
+    root.register_application_location_as(
+        &user,
+        "/opt/app",
+        "/root/app-data",
+        ResourceKind::ApplicationData,
+        limits(8192, 32),
+    )
+    .unwrap();
+    root.create_owned_file(
+        &user,
+        "/root/app-data/file",
+        b"kept",
+        VirtualMode::new(0o600).unwrap(),
+    )
+    .unwrap();
     // Unknown read-only legacy files must not escape the same revocation policy.
     std::fs::write(path.join("opt/app/legacy"), b"legacy").unwrap();
     let actor = root.application_account_as(&user, "/opt/app").unwrap();
-    let handle = root.open_file_as(&actor, "/root/app-data/file", rw()).unwrap();
+    let handle = root
+        .open_file_as(&actor, "/root/app-data/file", rw())
+        .unwrap();
     let clone = handle.clone();
-    let legacy = root.open_file_as(&actor, "/opt/app/legacy", FileMode::READ).unwrap();
-    let administrative = root.open_file_as(&user, "/root/app-data/file", rw()).unwrap();
+    let legacy = root
+        .open_file_as(&actor, "/opt/app/legacy", FileMode::READ)
+        .unwrap();
+    let administrative = root
+        .open_file_as(&user, "/root/app-data/file", rw())
+        .unwrap();
     assert_eq!(handle.read_at(0, 4).unwrap(), b"kept");
     assert_eq!(legacy.read_at(0, 6).unwrap(), b"legacy");
-    root.resource_quota_as(&user, "/opt/app", limits(16384, 32)).unwrap();
+    root.resource_quota_as(&user, "/opt/app", limits(16384, 32))
+        .unwrap();
     for revoked in [&handle, &clone] {
         assert!(revoked.read(1).is_err());
         assert!(revoked.read_at(0, 1).is_err());
@@ -1036,37 +1175,86 @@ fn application_open_handles_and_clones_revoke_without_revoking_admin_handles() {
     }
     assert!(legacy.read_at(0, 6).is_err());
     assert_eq!(administrative.read_at(0, 4).unwrap(), b"kept");
-    assert_eq!(std::fs::read(path.join("root/app-data/file")).unwrap(), b"kept");
+    assert_eq!(
+        std::fs::read(path.join("root/app-data/file")).unwrap(),
+        b"kept"
+    );
     // A freshly admitted domain receives the changed grant, not the stale one.
     let current = root.application_account_as(&user, "/opt/app").unwrap();
-    assert_eq!(root.open_file_as(&current, "/root/app-data/file", rw()).unwrap().read_at(0, 4).unwrap(), b"kept");
+    assert_eq!(
+        root.open_file_as(&current, "/root/app-data/file", rw())
+            .unwrap()
+            .read_at(0, 4)
+            .unwrap(),
+        b"kept"
+    );
 }
 
 #[test]
 fn application_virtual_handle_binding_checks_revocation_before_volume_io() {
     let root = DataRoot::open(&fixture()).unwrap();
     let user = admin();
-    root.register_resource_as(&user, "/opt/app", ResourceKind::Application, limits(8192, 32)).unwrap();
-    root.mount_memory_as(&user, "/mnt/probe", vfs::Limits { bytes: 8192, inodes: 32 }).unwrap();
-    root.create_file_with_options(&user, "/mnt/probe/file", b"kept", CreationOptions::default()).unwrap();
+    root.register_resource_as(
+        &user,
+        "/opt/app",
+        ResourceKind::Application,
+        limits(8192, 32),
+    )
+    .unwrap();
+    root.mount_memory_as(
+        &user,
+        "/mnt/probe",
+        vfs::Limits {
+            bytes: 8192,
+            inodes: 32,
+        },
+    )
+    .unwrap();
+    root.create_file_with_options(
+        &user,
+        "/mnt/probe/file",
+        b"kept",
+        CreationOptions::default(),
+    )
+    .unwrap();
     let actor = root.application_account_as(&user, "/opt/app").unwrap();
     // Internal capability binding test; the public path gate denies this mount.
     assert!(root.open_file_as(&actor, "/mnt/probe/file", rw()).is_err());
-    let handle = root.open_file_as(&user, "/mnt/probe/file", rw()).unwrap().bind_application(&root, &actor).unwrap();
+    let handle = root
+        .open_file_as(&user, "/mnt/probe/file", rw())
+        .unwrap()
+        .bind_application(&root, &actor)
+        .unwrap();
     assert_eq!(handle.read_at(0, 4).unwrap(), b"kept");
-    root.resource_quota_as(&user, "/opt/app", limits(16384, 32)).unwrap();
+    root.resource_quota_as(&user, "/opt/app", limits(16384, 32))
+        .unwrap();
     assert!(handle.read_at(0, 4).is_err());
     assert!(handle.write_at(0, b"bad").is_err());
     assert!(handle.info().is_err());
-    assert_eq!(root.read_file_as(&user, "/mnt/probe/file", 64).unwrap(), b"kept");
+    assert_eq!(
+        root.read_file_as(&user, "/mnt/probe/file", 64).unwrap(),
+        b"kept"
+    );
 }
 
 #[test]
 fn application_directory_and_cwd_revoke_without_refreshing_cached_names() {
     let root = DataRoot::open(&fixture()).unwrap();
     let user = admin();
-    root.register_resource_as(&user, "/opt/app", ResourceKind::Application, limits(8192, 32)).unwrap();
-    root.create_owned_file(&user, "/opt/app/first", b"kept", VirtualMode::new(0o600).unwrap()).unwrap();
+    root.register_resource_as(
+        &user,
+        "/opt/app",
+        ResourceKind::Application,
+        limits(8192, 32),
+    )
+    .unwrap();
+    root.create_owned_file(
+        &user,
+        "/opt/app/first",
+        b"kept",
+        VirtualMode::new(0o600).unwrap(),
+    )
+    .unwrap();
     let actor = root.application_account_as(&user, "/opt/app").unwrap();
     let mut cursor = root.open_directory_as(&actor, "/opt/app").unwrap();
     let mut administrative = root.open_directory_as(&user, "/opt/app").unwrap();
@@ -1074,13 +1262,30 @@ fn application_directory_and_cwd_revoke_without_refreshing_cached_names() {
     cursor.refresh().unwrap();
     assert_eq!(cursor.read(32).unwrap().len(), 1);
     cwd.validate_as(&root, &actor).unwrap();
-    root.resource_quota_as(&user, "/opt/app", limits(16384, 32)).unwrap();
-    root.create_owned_file(&user, "/opt/app/later", b"new", VirtualMode::new(0o600).unwrap()).unwrap();
+    root.resource_quota_as(&user, "/opt/app", limits(16384, 32))
+        .unwrap();
+    root.create_owned_file(
+        &user,
+        "/opt/app/later",
+        b"new",
+        VirtualMode::new(0o600).unwrap(),
+    )
+    .unwrap();
     cursor.rewind();
-    assert!(cursor.read(32).is_err(), "cached names remain behind the domain gate");
+    assert!(
+        cursor.read(32).is_err(),
+        "cached names remain behind the domain gate"
+    );
     assert!(cursor.seek(0).is_err());
-    assert!(cursor.refresh().is_err(), "revoked refresh must not observe new names");
-    assert_eq!(cursor.len(), 1, "failed refresh preserves the old local snapshot");
+    assert!(
+        cursor.refresh().is_err(),
+        "revoked refresh must not observe new names"
+    );
+    assert_eq!(
+        cursor.len(),
+        1,
+        "failed refresh preserves the old local snapshot"
+    );
     assert!(cwd.validate_as(&root, &actor).is_err());
     administrative.refresh().unwrap();
     assert_eq!(administrative.read(32).unwrap().len(), 2);
@@ -1090,18 +1295,40 @@ fn application_directory_and_cwd_revoke_without_refreshing_cached_names() {
 fn application_uninstall_revokes_live_handles_cursors_and_cwd() {
     let root = DataRoot::open(&fixture()).unwrap();
     let user = admin();
-    root.register_resource_as(&user, "/opt/app", ResourceKind::Application, limits(8192, 32)).unwrap();
-    root.create_owned_file(&user, "/opt/app/file", b"kept", VirtualMode::new(0o600).unwrap()).unwrap();
+    root.register_resource_as(
+        &user,
+        "/opt/app",
+        ResourceKind::Application,
+        limits(8192, 32),
+    )
+    .unwrap();
+    root.create_owned_file(
+        &user,
+        "/opt/app/file",
+        b"kept",
+        VirtualMode::new(0o600).unwrap(),
+    )
+    .unwrap();
     let actor = root.application_account_as(&user, "/opt/app").unwrap();
-    let file = root.open_file_as(&actor, "/opt/app/file", FileMode::READ).unwrap();
+    let file = root
+        .open_file_as(&actor, "/opt/app/file", FileMode::READ)
+        .unwrap();
     let clone = file.clone();
-    let administrative = root.open_file_as(&user, "/opt/app/file", FileMode::READ).unwrap();
+    let administrative = root
+        .open_file_as(&user, "/opt/app/file", FileMode::READ)
+        .unwrap();
     let mut cursor = root.open_directory_as(&actor, "/opt/app").unwrap();
     let cwd = root.working_directory_as(&actor, "/opt/app").unwrap();
-    assert!(file.compare_identity(&clone).is_err(), "application identity probes are not granted");
+    assert!(
+        file.compare_identity(&clone).is_err(),
+        "application identity probes are not granted"
+    );
     assert!(administrative.compare_identity(&file).is_err());
     assert!(file.compare_identity(&administrative).is_err());
-    assert_eq!(administrative.compare_identity(&administrative).unwrap(), ObjectBinding::SameObject);
+    assert_eq!(
+        administrative.compare_identity(&administrative).unwrap(),
+        ObjectBinding::SameObject
+    );
     root.remove_resource_as(&user, "/opt/app").unwrap();
     assert!(file.read_at(0, 4).is_err());
     assert!(clone.info().is_err());
@@ -1116,43 +1343,101 @@ fn application_generation_prevents_quota_and_cache_aba() {
     let path = fixture();
     let root = DataRoot::open(&path).unwrap();
     let user = admin();
-    root.register_resource_as(&user, "/opt/app", ResourceKind::Application, limits(8192, 32)).unwrap();
-    root.register_application_location_as(&user, "/opt/app", "/var/cache/app", ResourceKind::Cache, limits(8192, 32)).unwrap();
-    root.create_owned_file(&user, "/opt/app/image", b"kept", VirtualMode::new(0o600).unwrap()).unwrap();
+    root.register_resource_as(
+        &user,
+        "/opt/app",
+        ResourceKind::Application,
+        limits(8192, 32),
+    )
+    .unwrap();
+    root.register_application_location_as(
+        &user,
+        "/opt/app",
+        "/var/cache/app",
+        ResourceKind::Cache,
+        limits(8192, 32),
+    )
+    .unwrap();
+    root.create_owned_file(
+        &user,
+        "/opt/app/image",
+        b"kept",
+        VirtualMode::new(0o600).unwrap(),
+    )
+    .unwrap();
     let actor = root.application_account_as(&user, "/opt/app").unwrap();
-    let handle = root.open_file_as(&actor, "/opt/app/image", FileMode::READ).unwrap();
-    root.resource_quota_as(&user, "/opt/app", limits(16384, 32)).unwrap();
-    root.resource_quota_as(&user, "/opt/app", limits(8192, 32)).unwrap();
-    assert!(root.read_file_as(&actor, "/opt/app/image", 32).is_err(), "quota ABA must not revive the old domain");
+    let handle = root
+        .open_file_as(&actor, "/opt/app/image", FileMode::READ)
+        .unwrap();
+    root.resource_quota_as(&user, "/opt/app", limits(16384, 32))
+        .unwrap();
+    root.resource_quota_as(&user, "/opt/app", limits(8192, 32))
+        .unwrap();
+    assert!(
+        root.read_file_as(&actor, "/opt/app/image", 32).is_err(),
+        "quota ABA must not revive the old domain"
+    );
     assert!(handle.read_at(0, 4).is_err());
     let current = root.application_account_as(&user, "/opt/app").unwrap();
-    assert_eq!(root.read_file_as(&current, "/opt/app/image", 32).unwrap(), b"kept");
+    assert_eq!(
+        root.read_file_as(&current, "/opt/app/image", 32).unwrap(),
+        b"kept"
+    );
     root.clear_cache_as(&user, "/var/cache/app").unwrap();
-    assert_eq!(root.resource_info_as(&user, "/var/cache/app").unwrap().0.state, ResourceState::Active);
-    assert!(root.read_file_as(&current, "/opt/app/image", 32).is_err(), "cache state ABA must not revive the old domain");
+    assert_eq!(
+        root.resource_info_as(&user, "/var/cache/app")
+            .unwrap()
+            .0
+            .state,
+        ResourceState::Active
+    );
+    assert!(
+        root.read_file_as(&current, "/opt/app/image", 32).is_err(),
+        "cache state ABA must not revive the old domain"
+    );
     let catalog = root.load_access_catalog().unwrap();
     let bytes = catalog.encode().unwrap();
-    assert!(bytes.starts_with(b"ELARA_ACCESS_CATALOG_V8
-"));
-    assert_eq!(super::super::access_model::AccessCatalog::decode(&bytes).unwrap(), catalog);
+    assert!(bytes.starts_with(
+        b"ELARA_ACCESS_CATALOG_V8
+"
+    ));
+    assert_eq!(
+        super::super::access_model::AccessCatalog::decode(&bytes).unwrap(),
+        catalog
+    );
     assert!(catalog.resources.values().all(|r| r.generation == 2));
     let reopened = DataRoot::open(&path).unwrap();
-    assert_eq!(reopened.load_access_catalog().unwrap().encode().unwrap(), bytes);
+    assert_eq!(
+        reopened.load_access_catalog().unwrap().encode().unwrap(),
+        bytes
+    );
     let fresh = reopened.application_account_as(&user, "/opt/app").unwrap();
-    assert_eq!(reopened.read_file_as(&fresh, "/opt/app/image", 32).unwrap(), b"kept");
+    assert_eq!(
+        reopened.read_file_as(&fresh, "/opt/app/image", 32).unwrap(),
+        b"kept"
+    );
 }
 
 #[test]
 fn application_generation_refuses_overflow_without_publishing() {
     let root = DataRoot::open(&fixture()).unwrap();
     let user = admin();
-    root.register_resource_as(&user, "/opt/app", ResourceKind::Application, limits(8192, 32)).unwrap();
+    root.register_resource_as(
+        &user,
+        "/opt/app",
+        ResourceKind::Application,
+        limits(8192, 32),
+    )
+    .unwrap();
     let original = root.load_access_catalog().unwrap();
     let mut old = original.clone();
     old.resources.values_mut().next().unwrap().generation = u64::MAX;
     let mut new = old.clone();
     new.resources.values_mut().next().unwrap().limits.bytes = 16384;
-    assert!(matches!(super::super::resource_model::advance_generations(&old, &mut new), Err(FsError::OwnershipIdentityExhausted)));
+    assert!(matches!(
+        super::super::resource_model::advance_generations(&old, &mut new),
+        Err(FsError::OwnershipIdentityExhausted)
+    ));
     assert_eq!(root.load_access_catalog().unwrap(), original);
 }
 
@@ -1161,17 +1446,156 @@ fn application_retained_handle_rejects_copied_resource_marker() {
     let path = fixture();
     let root = DataRoot::open(&path).unwrap();
     let user = admin();
-    root.register_resource_as(&user, "/opt/app", ResourceKind::Application, limits(8192, 32)).unwrap();
-    root.create_owned_file(&user, "/opt/app/file", b"kept", VirtualMode::new(0o600).unwrap()).unwrap();
+    root.register_resource_as(
+        &user,
+        "/opt/app",
+        ResourceKind::Application,
+        limits(8192, 32),
+    )
+    .unwrap();
+    root.create_owned_file(
+        &user,
+        "/opt/app/file",
+        b"kept",
+        VirtualMode::new(0o600).unwrap(),
+    )
+    .unwrap();
     let actor = root.application_account_as(&user, "/opt/app").unwrap();
-    let file = root.open_file_as(&actor, "/opt/app/file", FileMode::READ).unwrap();
+    let file = root
+        .open_file_as(&actor, "/opt/app/file", FileMode::READ)
+        .unwrap();
     assert_eq!(file.read_at(0, 4).unwrap(), b"kept");
     // Test fixture only: equal marker bytes on another object are not authority.
     let marker = path.join("opt/app/.elara-dir-owner");
     let bytes = std::fs::read(&marker).unwrap();
     std::fs::rename(&marker, path.join("opt/app/original-marker")).unwrap();
     std::fs::write(&marker, &bytes).unwrap();
-    assert!(file.read_at(0, 4).is_err(), "copied marker must not authorize retained IO");
+    assert!(
+        file.read_at(0, 4).is_err(),
+        "copied marker must not authorize retained IO"
+    );
     assert_eq!(std::fs::read(path.join("opt/app/file")).unwrap(), b"kept");
-    assert_eq!(std::fs::read(path.join("opt/app/original-marker")).unwrap(), bytes);
+    assert_eq!(
+        std::fs::read(path.join("opt/app/original-marker")).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn application_run_lease_holder_child() {
+    let Some(path) = std::env::var_os("ELARA_TEST_APPLICATION_RUN_ROOT") else {
+        return;
+    };
+    let root = DataRoot::open(std::path::Path::new(&path)).unwrap();
+    let (account, _lease) = root.begin_application_run_as(&admin(), "/opt/app").unwrap();
+    assert_eq!(
+        root.read_file_as(&account, "/opt/app/main", 32).unwrap(),
+        b"package"
+    );
+    println!("APPLICATION_RUN_HELD");
+    std::io::Write::flush(&mut std::io::stdout()).unwrap();
+    let mut command = String::new();
+    std::io::stdin().read_line(&mut command).unwrap();
+    assert_eq!(command.trim_end(), "exit-without-drop");
+    std::process::exit(86);
+}
+
+#[test]
+fn application_run_lease_blocks_other_process_and_recovers_after_exit() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Child, Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct Holder(Child);
+    impl Drop for Holder {
+        fn drop(&mut self) {
+            if self.0.try_wait().ok().flatten().is_none() {
+                let _ = self.0.kill();
+            }
+            let _ = self.0.wait();
+        }
+    }
+    let path = fixture();
+    let root = DataRoot::open(&path).unwrap();
+    let user = admin();
+    for app in ["/opt/app", "/opt/other"] {
+        root.register_resource_as(&user, app, ResourceKind::Application, limits(8192, 32))
+            .unwrap();
+    }
+    root.create_owned_file(
+        &user,
+        "/opt/app/main",
+        b"package",
+        VirtualMode::new(0o700).unwrap(),
+    )
+    .unwrap();
+    let before = root.resource_info_as(&user, "/opt/app").unwrap();
+    let mut holder = Holder(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "filesystem::tests::resources::application_run_lease_holder_child",
+                "--nocapture",
+            ])
+            .env("ELARA_TEST_APPLICATION_RUN_ROOT", &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = holder.0.stdout.take().unwrap();
+    let (send, ready) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let line = line.unwrap();
+            if line == "APPLICATION_RUN_HELD" {
+                let _ = send.send(());
+            }
+        }
+    });
+    ready
+        .recv_timeout(Duration::from_secs(30))
+        .expect("child holds the run lease");
+    let ledger = path.join("var/.elara-objects/open.catalog");
+    assert!(std::fs::read(&ledger)
+        .unwrap()
+        .starts_with(b"ELARA_OPEN_CATALOG_V5\n"));
+    assert!(
+        matches!(
+            root.remove_resource_as(&user, "/opt/app"),
+            Err(FsError::Vfs(vfs::Error::Busy))
+        ),
+        "a real running instance must prevent uninstall before changing state"
+    );
+    assert_eq!(root.resource_info_as(&user, "/opt/app").unwrap(), before);
+    assert_eq!(
+        root.remove_resource_as(&user, "/opt/other")
+            .unwrap()
+            .resources,
+        1
+    );
+    holder
+        .0
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"exit-without-drop\n")
+        .unwrap();
+    assert_eq!(holder.0.wait().unwrap().code(), Some(86));
+    reader.join().unwrap();
+    assert!(std::fs::read(&ledger)
+        .unwrap()
+        .starts_with(b"ELARA_OPEN_CATALOG_V5\n"));
+    let reopened = DataRoot::open(&path).unwrap();
+    assert_eq!(
+        reopened
+            .remove_resource_as(&user, "/opt/app")
+            .unwrap()
+            .resources,
+        1
+    );
+    assert!(std::fs::read(ledger)
+        .unwrap()
+        .starts_with(b"ELARA_OPEN_CATALOG_V4\n"));
 }

@@ -314,6 +314,7 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
                         output,
                         "du     - report logical bytes/counts; physical allocation is unknown"
                     )?;
+                    writeln!(output, "fsstat [full | io | pools | blocks <image> ... | log <segment_bytes> <archives> | versions | transactions | leases | tasks | registered <segment_bytes> <archives>] - admin accounting; payload space, scoped IO, mounted pages, explicit block images, manifest log, application versions, fixed transaction controls or registered open-lease controls")?;
                     writeln!(
                         output,
                         "echo   - display expanded arguments; -n omits newline"
@@ -346,7 +347,7 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
                         output,
                         "jobs/fg/bg - scoped jobs; fg %ID resumes and waits, bg %ID resumes"
                     )?;
-                    writeln!(output, "kill   - [-STOP|-CONT|-TERM|-INT] %ID; cooperative requests, no host signals")?;
+                    writeln!(output, "kill   - [-TERM|-INT] TASK_ID joins an owned timer; [-STOP|-CONT|-TERM|-INT] %ID controls a scoped job")?;
                     writeln!(output, "whoami - show the current ElaraOS user")?;
                     writeln!(output, "users  - list accounts from /etc/passwd")?;
                     writeln!(
@@ -922,6 +923,54 @@ mod tests {
     }
 
     #[test]
+    fn ps_reports_a_held_task_before_and_after_completion() {
+        use crate::logging::Logger;
+        use crate::script::modules::{Dispatch, ModuleCommands, Request, SystemModules};
+        use crate::tasks::{ExitStatus, TaskTable};
+        use crate::virtual_path::VirtualPath;
+        let (_, data) = fixture();
+        crate::users::ensure_passwd(&data).unwrap();
+        let user = crate::users::load(&data).unwrap().remove(0);
+        let logger = Logger::open(&data).unwrap();
+        let mut tasks = TaskTable::new(1);
+        let task = tasks.begin_observed(&data, user.uid, "held task").unwrap();
+        let mut files = crate::script::fd::FdSession::new(user.uid).unwrap();
+        let cwd = VirtualPath::root();
+        let mut modules = SystemModules {
+            root: &data,
+            user: &user,
+            tasks: &mut tasks,
+            logger: &logger,
+            files: &mut files,
+        };
+        let mut ps = || {
+            let Dispatch::Handled(output) = modules
+                .execute(Request {
+                    creation: Default::default(),
+                    name: "ps",
+                    args: &[],
+                    stdin: &[],
+                    cwd: &cwd,
+                })
+                .unwrap()
+            else {
+                panic!("ps must be handled")
+            };
+            assert_eq!(output.status, 0);
+            assert!(output.stderr.is_empty());
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert_eq!(
+            ps(),
+            "ID    STATE      COMMAND\n1     running    held task\n"
+        );
+        task.finish(ExitStatus::Success);
+        assert_eq!(
+            ps(),
+            "ID    STATE      COMMAND\n1     exited 0   held task\n"
+        );
+    }
+    #[test]
     fn tasks_are_listed_waited_and_never_host_processes() {
         let text = transcript(
             "sleep 0\nps\nsleep 1 bg\nps\nwait 2\nps\nwait 99\nsleep abc\nsleep 1 fg\nexit\n",
@@ -930,7 +979,16 @@ mod tests {
         assert!(text.contains("[1] exited 0\n"));
         assert!(text.contains("[2] started: sleep 1\n"));
         assert!(text.contains("ID    STATE      COMMAND\n"));
-        assert!(text.contains("2     running    sleep 1\n"));
+        // Logging before ps may outlast the real timer. Running rendering is
+        // proved above with a held completion capability, without a clock race.
+        let before_wait = text.split("ID    STATE      COMMAND\n").nth(2).unwrap();
+        let before_wait = before_wait.split("[2] exited 0\n").next().unwrap();
+        assert!(
+            before_wait.lines().any(|row| {
+                row == "2     running    sleep 1" || row == "2     exited 0   sleep 1"
+            }),
+            "{text}"
+        );
         assert!(text.contains("[2] exited 0\n"));
         assert!(text.contains("2     exited 0   sleep 1\n"));
         assert!(text.contains("No task with id 99."));
@@ -941,7 +999,6 @@ mod tests {
             "ps must not list the host process"
         );
     }
-
     #[test]
     fn user_commands_manage_accounts_only_inside_the_virtual_root() {
         let (root, data) = fixture();

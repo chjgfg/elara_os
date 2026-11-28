@@ -394,6 +394,77 @@ fn block_store_initial_capacity_is_checked_before_creating_owned_image() {
 }
 
 #[test]
+fn sealed_block_image_roundtrip_and_wrong_key_are_confined_to_owned_file() {
+    let base = fixture();
+    let root = DataRoot::open(&base).unwrap();
+    let actor = admin();
+    root.mount_memory_as(
+        &actor,
+        "/mnt/a",
+        vfs::Limits {
+            bytes: 65536,
+            inodes: 64,
+        },
+    )
+    .unwrap();
+    root.create_owned_file(
+        &actor,
+        "/mnt/a/file",
+        b"before",
+        VirtualMode::new(0o600).unwrap(),
+    )
+    .unwrap();
+    root.create_image_key_as(&actor, "/root/key").unwrap();
+    root.create_sealed_block_image_as(
+        &actor,
+        "/mnt/a",
+        "/root/sealed",
+        "/root/key",
+        64,
+        1,
+    )
+    .unwrap();
+    root.replace_owned_file(&actor, "/mnt/a/file", b"after").unwrap();
+    root.save_sealed_block_image_as(
+        &actor,
+        "/mnt/a",
+        "/root/sealed",
+        "/root/key",
+        1,
+    )
+    .unwrap();
+    root.unmount_as(&actor, "/mnt/a").unwrap();
+    drop(root);
+
+    let raw = std::fs::read(base.join("root/sealed")).unwrap();
+    assert!(!raw.windows(5).any(|window| window == b"after"));
+    let root = DataRoot::open(&base).unwrap();
+    assert_eq!(
+        root.load_sealed_block_image_as(
+            &actor,
+            "/root/sealed",
+            "/root/key",
+            "/mnt/b",
+            1,
+        )
+        .unwrap(),
+        Recovery::Clean
+    );
+    assert_eq!(root.read_file_as(&actor, "/mnt/b/file", 64).unwrap(), b"after");
+    root.create_image_key_as(&actor, "/root/wrong-key").unwrap();
+    assert!(matches!(
+        root.load_sealed_block_image_as(
+            &actor,
+            "/root/sealed",
+            "/root/wrong-key",
+            "/mnt/c",
+            1,
+        ),
+        Err(FsError::Vfs(vfs::Error::Crypto))
+    ));
+}
+
+#[test]
 fn persistent_snapshot_block_repair_preserves_frozen_mode_after_recovery() {
     let base = fixture();
     let root = DataRoot::open(&base).unwrap();

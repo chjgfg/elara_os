@@ -1,10 +1,119 @@
 # 文件系统实现与验收
 
-> 当前任务来源：用户确认“当前会话做文件系统，另一会话做 Shell 脚本解析”，要求实现和测试按职责分开，并进一步要求完整文件系统能力版图“全都做”。本文是文件系统实现与验收的单一账本，不替代命令账本或脚本会话的文档。
+当前第7/8项Windows完整冻结验收见[最新证据](#windows-fs78-full-acceptance-2026-11-28)；能力增量见[水位、工作集、端点与归档](#filesystem-pressure-portable-2026-11-28)。旧第11项Linux VM回执只适用于当时源码，不借用旧回执。
+
+<a id="windows-fs78-full-acceptance-2026-11-28"></a>
+## 第7/8项最新Windows完整冻结验收（2026-11-28）
+
+第7/8项已完成当前Windows冻结源码验收：全目标严格Clippy和默认build均exit0；22个Cargo主目标合计1152通过、0失败、6忽略，完整all-targets耗时4163.609s。默认程序额外真实双进程共享卷合并/重开及四种fsstat通过；265个Rust/测试/Cargo文件测前测后及烟测后完全一致。
+
+执行命令（项目根目录，子进程环境CARGO_INCREMENTAL=0）：
+
+```text
+cargo clippy --offline --locked --all-targets -- -D warnings
+cargo build --offline --locked
+cargo test --offline --locked --all-targets --no-fail-fast
+```
+
+| Cargo主目标 | 通过 | 失败 | 忽略 | 秒 |
+|---|---:|---:|---:|---:|
+| unittests src/lib.rs | 875 | 0 | 4 | 2036.84 |
+| unittests src/main.rs | 0 | 0 | 0 | 0 |
+| tests/accounting_cli.rs | 15 | 0 | 0 | 104.91 |
+| tests/accounting_global_cli.rs | 3 | 0 | 2 | 46.12 |
+| tests/cache_pressure_cli.rs | 3 | 0 | 0 | 50.21 |
+| tests/default_acl_cli.rs | 2 | 0 | 0 | 28.66 |
+| tests/dependency_cli.rs | 1 | 0 | 0 | 51 |
+| tests/domain_network_cli.rs | 1 | 0 | 0 | 75.13 |
+| tests/execution_cli.rs | 26 | 0 | 0 | 259.79 |
+| tests/fd_cli.rs | 5 | 0 | 0 | 149.73 |
+| tests/filesystem_cli.rs | 1 | 0 | 0 | 14.15 |
+| tests/host_boundary_cli.rs | 3 | 0 | 0 | 19.72 |
+| tests/logging_cli.rs | 1 | 0 | 0 | 29.66 |
+| tests/ownership_cli.rs | 1 | 0 | 0 | 33.1 |
+| tests/quota_cli.rs | 1 | 0 | 0 | 26.9 |
+| tests/script_cli.rs | 1 | 0 | 0 | 106.54 |
+| tests/script_language.rs | 208 | 0 | 0 | 953.32 |
+| tests/sealed_shared_cli.rs | 1 | 0 | 0 | 28.79 |
+| tests/setgid_cli.rs | 1 | 0 | 0 | 23.17 |
+| tests/sticky_cli.rs | 1 | 0 | 0 | 39.43 |
+| tests/task_lifecycle_cli.rs | 1 | 0 | 0 | 5.85 |
+| tests/terminal_pty.rs | 1 | 0 | 0 | 2.88 |
+
+统计每个主目标的最终0 filtered out总结，不重复计算父测试启动的helper。6个ignored中5个为父测试带夹具显式调用的进程helper；1个为本轮Windows未运行的Linux VM掉电helper。Clippy耗时1.547s，默认build耗时0.469s，三阶段exit_code均为0。
+
+第7项实证：accounting_global_cli三父测试3/0/2辅助忽略；四进程累计写480/读9840字节、十通道in_flight全零，独立重开保留累计；另一进程持有已unlink旧代时仍盘点到12字节真实data pin。默认fsstat/full/io/pools的范围与同步标识均通过。
+
+第8项实证：共享Store工作集、live持久写、snapshot/overlay/COW/合并/回收、双根恢复、冲突拒绝与共享域生命周期守卫均包含在875/0/4核心组；208/0脚本组及26/0执行CLI完整通过。旧execution_cli两失败在本轮同一冻结整组转绿，保留旧1084/2/3失败记录作为历史。
+
+额外默认程序双启动：第一进程创建main/base/work、写overlay并合并到main，视图数3；卸载并删除work/base、修复后，第二独立进程重开main得到FS78_OVERLAY与revision4，视图数1。两个进程分别14.516s、5.984s，均exit0且stderr为空；每进程四份报告Synchronized且十通道in_flight全零。只读重开后镜像字节、根marker、夹具配置、根外sentinel及用户.env均不变。
+
+源码冻结算法：相对POSIX路径Ordinal排序，以path:原始字节数:小写SHA256逐行LF连接（无末尾换行）后SHA256。265文件前后摘要为cb4d0730195f5c3a2425d0bf767f25a34288eac96d85ecc5629c1ac10a0bbeca；changed_source_paths=[]。测前旧29ae8539摘要未按该算法复现，已记录，不能替代本轮冻结证据。
+
+当前默认二进制为target/debug/elara-host.exe，75973965字节，PE头MZ，SHA256 f7845e086e8fb1165ae586074da29590b17ac069fbe422553f953c2afcddaaae。本轮Cargo整树构建后的二进制重新取证，与额外双启动使用的文件完全一致；不混用测前旧二进制摘要。
+
+可再导入的[正式JSON回执](filesystem-7-8-acceptance-2026-11-28.json)已写入/回读/JSON往返验证，包含265文件前后清单、阶段命令/退出码/耗时、22主目标统计、ignored原因、默认程序逐字命令及两进程stdout。恢复原session64619续读，没有重跑已结束的全量组。
+
+范围：本节只确认当前Windows宿主原型。当前源码Linux/VM、宿主物理断电、物理满盘、非loopback跨机器网络及独立内核不在本次通过范围；旧Linux/VM回执保留原源码范围。未改Rust/Cargo、测试源码、阈值或宿主配置；既有dirty保留，无提交推送、清理或定时任务。
+
+修订：原第7/8项in_progress现按上述终态改判complete（当前Windows冻结范围）；本节为最新验收入口，旧过程中的待验/失败只表示对应历史快照。
+
+<a id="filesystem-v1-delivery-2026-11-28"></a>
+## 文件系统V1交付清单（原十一项执行计划）
+
+本清单随仓库发布，是原十一项计划的正式状态入口；各项保留所列验收范围。当前Windows源码已统一通过上方1152/0/6完整冻结验收，旧Linux/VM回执不外推到当前源码。宿主原型文件系统V1进入维护，独立内核与其余OS模块仍保留原未实现边界。
+
+| 顺序 | 工作项 | 当前执行状态及未完成内容 |
+|---|---|---|
+| 1 | 应用安装事务 | 本机冻结验收已收口；安装快照证据不覆盖后续更新源码 |
+| 2 | 应用更新与回滚 | complete（Windows本机冻结）：修后配对批次 `bbyykru8v` 严格 Clippy、默认 build、legacy 格式7/0、两个卸载入口1/0、更新/回滚CLI1/0、全目标705/0，182文件前后指纹一致；仅证明本机进程故障边界，不含Linux原生、真实断电或后续能力，证据见[单一能力账本](filesystem.md#application-update-2026-11-19) |
+| 3 | 自包含依赖管理 | complete（Windows本机冻结）：正式源码已接入；批次 `dependency-landed-freeze` 严格Clippy、默认build均exit 0，全目标741/0/0（507核心、191脚本、43其他），189文件前后指纹一致。默认程序依赖CLI五进程1/0包含在全量中；Linux原生/真实断电未验证。证据见[正式集成账本](filesystem.md#dependency-integration-2026-11-26) |
+| 4 | 应用聚合配额 | complete（Windows本机冻结）：正式源码、app budget和峰值门已验收；严格Clippy、默认build均exit 0，全目标754/0/0，192文件前后指纹一致。证据见[聚合配额](filesystem.md#application-quota-2026-11-26)；不外推Linux或断电 |
+| 5 | 后台应用与取消联动 | complete（Windows专项）：前轮控制8/0、应用2/0、真实CLI3/0；本轮完整脚本193/0、332.14s、exit0，收口前轮悬空终态。该快照早于缓存增量，见[后台应用](filesystem.md#background-application-2026-11-26) |
+| 6 | 自动缓存配额压力驱逐 | complete（Windows历史冻结范围）：受管逻辑字节/对象及应用聚合配额压力驱逐已接，管理员显式授权，默认manual；197文件摘要一致，串行全目标exit0。未含宿主磁盘水位、OS ENOSPC重试或页缓存压力，见[缓存边界](filesystem.md#cache-pressure-2026-11-26) |
+| 7 | 统一空间与IO总账 | complete（当前Windows冻结范围）：全根普通/私有名字、原生allocation去重、普通/受管FD真实data pin、十通道跨进程持久IO、受管镜像发现与Store退门关闭口径已验收。当前22主目标1152/0/6、严格Clippy/build及默认双进程四模式fsstat均通过，265文件前后冻结；见[最新权威证据](filesystem.md#windows-fs78-full-acceptance-2026-11-28) |
+| 8 | 共享块快照与live overlay | complete（当前Windows冻结范围）：共享持久块、snapshot/overlay/COW/合并/回收、冲突与恢复、工作集预算及共享域生命周期守卫已通过875核心与208脚本全组；默认程序双进程合并重开通过，最新全目标1152/0/6；O(pool)解码及边界保留，见[最新权威证据](filesystem.md#windows-fs78-full-acceptance-2026-11-28)和[实现记录](filesystem.md#shared-live-store-2026-11-28) |
+| 9 | 透明加密与全局去重 | complete（显式安全域模式、Windows/Linux VM受影响专项）：ELARAKR1 KEK封套轮换、认证发现、ELARADM1域内独立镜像池共享物理blob与持久路径/FD已验收；260文件冻结及必要性反例通过。旧shared-sealed格式保留，非任意跨安全域去重，轮换非DEK全盘重加密；见[权威章节](filesystem.md#secure-domain-network-2026-11-28) |
+| 10 | 网络FS与跨DataRoot身份 | complete（数值loopback、Windows/Linux VM受影响专项）：真实TCP、root/domain/pool/inode身份pin、PSK认证加密、固定revision checkout/CAS、持久回执重连重试与取消已验收；默认程序五进程双根Windows1/0（49.34s）、Linux VM1/0（135.14s）。外部端点不在本轮授权范围，非逐读缓存一致或分布式POSIX锁；见[权威章节](filesystem.md#secure-domain-network-2026-11-28) |
+| 11 | Linux原生、真实断电与Windows验收 | complete（本轮Windows/Linux VM受影响范围）：Linux交叉check/ELF构建、严格全目标Clippy（67.31s）通过；实际Linux五核心组31/0/1、新旧CLI各1/0、无断电对照及六边界VM突然掉电6/6通过，7个boot_id互异，完整49876 exit0 / LINUX_VM_ACCEPTANCE_OK。Windows新增严格全目标Clippy通过（43.88s），原Windows冻结保留；内存故障模型与VM突然掉电分列。宿主物理断电未验证；后续当前Windows整树1152/0/6已通过[最新冻结验收](filesystem.md#windows-fs78-full-acceptance-2026-11-28)，当前源码Linux/VM未重跑，不外推全平台或宿主物理掉电。见[最终权威证据](filesystem.md#linux-vm-acceptance-2026-11-28) |
+
+<a id="filesystem-pressure-portable-2026-11-28"></a>
+## 水位、工作集、端点与归档（2026-11-28）
+
+| 入口 | 实现与边界 |
+|---|---|
+| cache space | 管理员查询HostSpaceSample的available_bytes和allocation_granularity；前后核对路径与已授权根的native身份。路径采样是诊断，不是空间预留或无竞争原子快照，写入仍走原根能力。 |
+| cache policy PATH storage RESERVE_BYTES | RESERVE_BYTES必须非零，仅Cache可启用StoragePressure；V11严格canonical编码，原manual/pressure继续保持旧字节格式。 |
+| StoragePressure回收 | 宿主低水位即使本资源配额尚足也可触发；只取同资源或同应用显式授权缓存，保护目标/活FD/cwd，未知或替换对象不认领。以实际allocated_size预估，删除后重新采样，候选不足不先删。 |
+| StorageFull重试 | 仅载荷write/set_len等已接线primitive，实际释放足够空间后最多重试一次；不重放write_all已写前缀、整份事务或sync。失败通过CachePressureBlocked保留不可逆回收成本，PressureOutcome::Reclaimed携带实际进度。元数据建票等更早失败不保证自动恢复。 |
+| vfs working-set | 当前进程默认Store预算域的预留工作单位与512MiB上限；open_with_budget显式传入的独立预算由其usage查询，不混作默认域总量。不是OS RSS、全文件系统heap或live Volume页缓存上限。 |
+| Store::open_with_budget | 可显式共享PoolMemoryBudget；从已验证manifest估算，在解码payload前申请；候选create/commit及snapshot/overlay扩容先过预算门，Drop归还，失败用WorkingSet结构错误报告requested/reserved/limit。 |
+| vfs net-serve-at DESCRIPTOR POOL TOKENFILE ADDRESS PEER_IP | 显式数值IP端点与单一数值对端名单；拒绝通配/多播监听，不改原loopback默认。认证、pin、AEAD、CAS、回执幂等与取消门继续使用同一实现。 |
+| vfs net-mount-at ADDRESS IDENTITY TOKENFILE MOUNT | 显式数值远端；没有DNS解析、实时逐读一致性、分布式POSIX锁或多用户远端ACL。真实TCP验收只在loopback，没有宣称已跨机器验收。 |
+| vfs domain-export DESCRIPTOR ARCHIVE_KEY OUTPUT | 管理员32字节私有归档密钥，ELARAXP1随机nonce及ChaCha20-Poly1305认证封装；完整池、revision、frozen与回执。仅Clean域，新输出且不覆盖。当前整个归档上限1MiB，过大明确拒绝。 |
+| vfs domain-import ARCHIVE ARCHIVE_KEY DESCRIPTOR ARENA KEYFILE SLOTS | 先认证、验证完整文件图及双根容量，再创建新root/domain身份与随机DEK重加密。源域不变；中途失败返回DomainImportIncomplete，明确新输出可能保留，不擅自删未知对象。 |
+
+工作集估算保留32MiB固定余量、8倍载荷和每条目512单位，候选按现存blob、输入及引用数量保守计费；预留不随每次小提交缩减，随Store关闭释放。底层块校验和pool解码仍是全池工作，未通过跳过校验声称增量加载。只覆盖Store工作空间，不能承诺整个进程不会OOM。
+
+独立预校验也需要临时预留，函数结束即释放；format_named持有Store预留期间调用预校验会同时计费，不能只用最终Store.stats当作该调用的峰值预留。这是保守工作单位，不是实测heap。
+
+必要性对照：同时撤去共享/域create和commit的reserve_candidate接线，两项工作集测试均在成功编译后精确0 passed / 2 failed，命中WorkingSet业务断言；非编译失败。三生产文件随后逐字节恢复并分别校验SHA-256，正常门已rg回读。临时摘线产生的两个dead_code告警不属于恢复后的生产快照，最终全目标严格Clippy已通过。
+
+实现源：[水位诊断](../src/filesystem/host_space.rs)、[缓存压力](../src/filesystem/cache_pressure.rs)、[工作集](../src/filesystem/vfs/working_set.rs)、[可移植归档](../src/filesystem/secure_domain/portable.rs)、[网络端点](../src/filesystem/network_fs.rs)。密钥轮换不能撤回已经导出的历史归档。
+
+首验Windows专项：完整cache_pressure 26/0（59.42s）、secure_domain 7/0（51.64s）、network_fs 5/0（19.88s）、shared_store 10/0（4.35s，含2项工作集）、domain_faults 2/0（0.78s）、sealed_shared 6/0/1（59.41s）、shared_live 7/0/1（54.61s），按测试名去重63 passed / 0 failed / 2辅助ignored。首次独立工作集2/0不重复加总。真实默认程序cache_pressure_cli 3/0（67.99s）、domain_network_cli 1/0（91.82s，含跨根归档、独立重启、显式TCP）、sealed_shared_cli 1/0（21.72s）。首验结束时预算preflight、压力错误进度小修和任务增量仍待最终检查；最终结果见下一段，不将首验标为整树全绿。
+
+最终配对98055完整exit0：预算preflight及压力错误进度修正后，cache_pressure26/0（71.92s）、shared_store10/0（4.76s）复验通过。真实CLI再次cache3/0（50.12s）、domain1/0（55.72s）、sealed1/0（22.57s），另有任务CLI1/0。与任务/作业组一起共73/0/0；全目标严格Clippy（82.641s）、默认build（57.546s）、四新增文件格式和diff --check通过。265个Rust/测试/Cargo文件前后摘要一致，详见[当前完整验收](#windows-fs78-full-acceptance-2026-11-28)。首验与反例不重复累计，不外推整树全量、当前源码Linux/VM、跨机器或物理断电。
+
+> 文件系统范围来源：用户此前确认文件系统与Shell解析按职责分开，后续要求完整文件系统能力版图“全都做”，本轮又明确继续推进其他OS模块。本文仍只承担文件系统实现与验收的单一账本；新增任务模块另见README入口和任务生命周期账本。
 
 ## 完整能力账本
 
-**当前增量：2026-11-16。** 最新完整冻结基线为627 passed / 0 failed（400核心、189脚本、38其余），严格Clippy与默认程序双进程实跑通过，详见[跨后端解析验收](#cross-backend-2026-11-16)。不以测试数替代九层完成率。
+**前序快照**：[任务租约空间与统一已登记协议查询](#accounting-task-and-registered-space-2026-11-27)已完成其Windows受影响范围验收；当前第7项主体状态见下一条及本文末的主体账本。
+
+**当前验收（2026-11-28）**：第7/8项当前Windows完整冻结验收complete，1152/0/6，证据见[最新权威记录](#windows-fs78-full-acceptance-2026-11-28)。第9/10项当前源码随同通过本轮Windows全量；旧Linux VM五核心31/0/1、两CLI及六边界掉电6/6只适用于原快照，宿主物理断电未验证，原回执见[Linux VM记录](#linux-vm-acceptance-2026-11-28)。
+
+**安装阶段快照：2026-11-19。** 应用安装事务已通过本轮专项 12/12、恢复门负对照、真实双进程 CLI、严格 Clippy、默认构建及全目标串行回归 673/0；详细证据见[应用安装事务](#application-install-2026-11-18)。这不是 Linux 原生或真实断电证据。不以测试数替代能力完成度。
 
 “基础已有”不等于整项完成；宿主实现不等于自有磁盘格式或独立内核实现。后续按依赖顺序持续推进，不删掉尚未完成的项。
 
@@ -19,19 +128,19 @@
 | 7 | 虚拟链接 | 内部卷硬链接/符号链接已实现；硬链接共享 inode；普通symlink保留卷内语义；显式symlink-global跨内部挂载，不跟随宿主链接。 |
 | 8 | 虚拟 stat 与元数据 | 内部卷有独立 inode/nlink/逻辑时钟及带卷 ID 的身份域；宿主后端保持原 ObjectId/代际。逻辑时钟不伪装为宿主时间。 |
 | 9 | 所有者/组/umask/ACL/特权 | 执行 setuid/file SGID 和写入清位已验收；内部卷接 access/default ACL、继承 umask、chgrp、执行映像。路径/类别上界仍生效。 |
-| 10 | 写入归属与生命周期 | 受管文件、任务临时对象及 RuntimeState 租约已接；/run 与 /var/run 新对象强制有效任务 scope，精确回收、活任务及未知/替换对象保留；应用/缓存登记、关联位置及整组卸载已验收，压力自动驱逐未接 |
+| 10 | 写入归属与生命周期 | 受管文件、任务临时对象及 RuntimeState 租约已接；/run 与 /var/run 新对象强制有效任务 scope，精确回收、活任务及未知/替换对象保留；应用/缓存登记、关联位置及整组卸载已验收，管理员显式启用的缓存配额压力驱逐已接，宿主磁盘水位与StorageFull单次恢复已接（见上方当前增量），页缓存压力未接 |
 | 11 | 并发/共享打开/锁/删除语义 | 内部卷共享/独占打开、强制共享/独占锁、打开后 unlink/覆盖 rename 已接；受管Host协作锁/独占共享已接并通过V3全量验收（未知归属Host仍Unsupported），跨卷 rename 明确拒绝。 |
 | 12 | 自有缓存 | ELARABK1显式镜像IO接有界1..512页LRU、脏淘汰/写回与命中统计；不是透明挂载缓存，disk-load仍完整物化内存卷。 |
 | 13 | 数据/目录同步 | 句柄 sync_data/sync_all、目录同步、原子提交及rename父目录凭据已实现；真实断电未测 |
 | 14 | 分配/空闲空间/碎片/耗尽 | 根内镜像4KiB槽分配、双代引用保护、空闲孔洞复用、耗尽拒绝及最大连续空闲段统计已接；碎片/容量专项通过。不是宿主真实磁盘分配器。 |
 | 15 | 自有磁盘布局 | ELARAFS1压缩/去重checkpoint保留；新增ELARABK1双超级块、稳定inode/目录元数据分页和稀疏原始数据页，显式disk-save只写变化数据和新清单/根。 |
-| 16 | 磁盘级一致性与恢复 | ELARABK1持久COW：保护两代引用→写新数据/清单→同步→发布另一根→同步；故障后只读，重开旧版或完整新版。未做真实断电试验，无透明逐次写入持久化。 |
+| 16 | 磁盘级一致性与恢复 | ELARABK1持久COW：保护两代引用→写新数据/清单→同步→发布另一根→同步；故障后只读，重开旧版或完整新版。shared-mount及shared-sealed-mount的普通写入已接透明持久提交；普通disk-load仍使用显式保存。未做真实断电试验。 |
 | 17 | 校验/坏块/只读降级/修复 | checkpoint双副本校验保留；块镜像校验根/清单/记录，最新坏只读回退，皆坏拒绝；disk-repair验证图后重发幸存根，不恢复已丢失新数据，不接真实设备。 |
 | 18 | 注册/挂载/卸载/繁忙检测 | 内部注册、卸载、文件/目录打开引用及 Arc pin 繁忙检测已接；不挂载宿主目录。cwd/search-only 父目录租约与嵌套挂载已验收；显式symlink-global跨内部挂载已验收。 |
 | 19 | 特殊文件系统 | 内存卷、显式 pseudo 及默认 /proc /sys /dev 已接；默认 provider 已通过完整回归。提供虚拟身份/版本/运行时间/上限与 null/zero/full，不读取宿主进程或设备；资源租约、scoped JobState目录与legacy TaskTable计时观察已接（见下文），前台解释器执行目录已接，扩展验收中。 |
-| 20 | 容量与配额 | 内部卷逻辑字节、inode、UID 配额已接；目录项/配额记录另有 4096 上限。运行态登记/租约/精确回收已验收；应用/缓存逻辑字节/注册对象配额及关联整组卸载已通过专项；完整物理计量仍未实现。 |
-| 21 | 统计与只读诊断 | list、句柄 info、stat、有界 walk 与逻辑 usage 已实现；stat/find/du 已接命令，逐节点授权且不返回冒充完整的部分结果；日志可查协议预算；物理空间/全量 IO 统计待实现 |
-| 22 | 高级能力 | 快照/克隆改为复制元数据和共享 4KiB 不可变数据页，写入时按页 COW；镜像 RLE/去重已接。共享成本正反对照已通过；磁盘显式COW已接；认证加密checkpoint、卷内运行时页去重和冻结overlay专项通过；独立镜像保存冻结快照已通过专项；共享块快照目录管理、live overlay及网络FS仍未实现 |
+| 20 | 容量与配额 | 内部卷逻辑字节、inode、UID 配额已接；目录项/配额记录另有 4096 上限。运行态登记/租约/精确回收已验收；应用/缓存逻辑字节/注册对象配额及关联整组卸载已通过专项；宿主原生allocation由[第7项全根盘点](#accounting-global-space-and-io-2026-11-27)另列，配额仍按逻辑字节/对象，不冒充物理磁盘水位。 |
+| 21 | 统计与只读诊断 | list、句柄 info、stat、有界 walk 与逻辑 usage 已实现；stat/find/du 已接命令，逐节点授权且不返回冒充完整的部分结果；日志可查协议预算；[第7项全根原生allocation与跨进程持久十通道IO](#accounting-global-space-and-io-2026-11-27)已通过[当前Windows完整冻结验收](#windows-fs78-full-acceptance-2026-11-28) |
+| 22 | 高级能力 | 原共享卷及加密live写入保留；[安全域与网络FS](#secure-domain-network-2026-11-28)已完成Windows受影响专项冻结：KEK封套轮换、域内独立镜像池共享物理blob、认证发现和数值loopback真实TCP，含固定revision checkout、CAS/幂等/取消。Linux交叉构建/严格Clippy已通过；Linux VM运行与六边界VM突然掉电6/6已通过；宿主物理断电未验收；当前Windows整树已通过[最新冻结验收](#windows-fs78-full-acceptance-2026-11-28)，Linux VM仍为[原源码证据](#linux-vm-acceptance-2026-11-28) |
 
 实施顺序：对象/句柄 → 目录/命名/元数据 → 归属/生命周期/权限/一般锁 → VFS/内存与特殊后端 → 缓存/配额/同步 → 根内自有镜像格式/恢复/校验 → 高级后端。自有格式只使用虚拟根内的普通镜像文件，不操作真实磁盘、分区、启动配置或宿主挂载。
 
@@ -434,7 +543,9 @@ main/doc-tests0项。原始输出结果行按ASCII字节及hex核对，输出无
 - 替换这条硬门的生产编辑被auto审批以`Security Weaken`拒绝。**没有换工具、改权限配置或包装命令重试移除此门**。继续实现了不依赖该变更的目录SGID；将两项未来语义反例明确改判为“尚未实现/审批阻塞”，现有测试验证旧owner门仍成立，不能拿它们绿了宣称sticky完成。
 - sticky仍不接受；要落实其真实命名语义，需要明确批准受管非sticky目录由父w+x授权改名/删除，以及sticky目录的owner限制。未登记父目录保留旧owner/root门，未知对象仍拒绝；不改变宿主权限。未获该批准前不进入依赖这一步的后续层。
 
-### 已批准的后续顺序（当前状态，范围不缩减）
+### 已批准的后续顺序（历史九层阶段，范围不缩减）
+
+> 2026-11-26修订：下表保留九层阶段的当时状态，不是当前完成清单。后续Host/内部卷链接、应用执行域、安装/依赖、聚合配额及授权压力驱逐已继续实现；当前十一项执行状态见[正式交付清单](#filesystem-v1-delivery-2026-11-28)，正式能力与实测以本账本各项最新日期章节为准。
 
 修订：此前本表保留了增量前的“待实现”描述，已就地同步；各项仍以实际后端与测试边界区分，不把专项计数当完成率。
 
@@ -684,8 +795,8 @@ main/doc-tests0项。原始输出结果行按ASCII字节及hex核对，输出无
 - 旧代资源FD即使宿主仍保留打开数据，也不能再写，返回 ResourceDetached；Removing/Evicting 中返回 ResourceInactive。UserData旧FD语义不变。同资源文件/子目录可改名，禁止跨资源移动和资源根改名。
 - 卸载先持久进入 Removing，再只遍历登记对象，核验原对象绑定并逐项回收；未知对象、额外内容、替换/无法确认绑定保留并计deferred，登记保留供下次启动恢复。命令遇deferred返回状态1，不冒充卸载成功。
 - cache clear 先持久进入 Evicting，回收已登记子对象，完成后回Active且保留原资源ID/根目录；未知cache文件从不自动纳入额度或删除。这是明确登记缓存的生命周期操作，不是全盘扫描清理工具。
-- 配额是**当前已登记payload的逻辑字节**，不计暂存峰值、catalog/标记、未知对象、宿主分配块和已删除但仍打开的旧代；不是物理磁盘上限、全系统配额或应用身份沙箱。每次资源写会有界扫描登记对象和读取大小，尚无增量空间账本或性能保证。
-- 当前 Application/Cache/ApplicationData 是管理员资源记录，不是软件包安装器；已新增应用到缓存/数据位置的不可变ID关联及整组卸载，未提供依赖管理、每应用独立执行身份和压力驱逐。自有读缓存/写回属于另一层，不能把这里的磁盘缓存生命周期记作页缓存已完成。
+- 本节原独立资源配额仅计**已登记payload的逻辑字节**，其489项历史证据不覆盖暂存峰值、catalog/标记、未知对象、宿主分配块及已删除但仍打开的旧代。2026-11-26修订：后续应用Aggregate预算已纳入旧代/归档及候选副本峰值，见[应用聚合配额](#application-quota-2026-11-26)；它仍不是物理磁盘上限或全系统配额。每次资源写仍有界扫描登记对象和读取大小，尚无增量空间账本或性能保证。
+- 本节原阶段的Application/Cache/ApplicationData仅是管理员资源记录。2026-11-26就地修订：后续已接应用执行域、安装/更新、[自包含依赖](#dependency-integration-2026-11-26)及[授权压力驱逐](#cache-pressure-2026-11-26)，撤回此处“尚无依赖/执行身份/压力驱逐”的当前状态表述；原独立资源证据不能外推这些后续功能。自有读缓存/写回属于另一层，不能把磁盘缓存生命周期记作页缓存已完成。
 
 首次专项6/7通过；唯一失败是测试把Windows平台名等同于deny-delete共享模式。读取实际打开门确认未要求该模式，实际旧FD存在时也可删除。修订为先确定性进入Removing验证拒绝，再按实际删除结果分别验证Inactive/Detached，仍断言旧字节不变和最终登记清空。额外加入旧代替换、同名再注册ID不复用、宿主替换保留、跨DataRoot并发预算、缓存驱逐重启测试。
 
@@ -962,6 +1073,1429 @@ main/doc-tests0项。原始输出结果行按ASCII字节及hex核对，输出无
 - 持久代次：资源记录新增 generation 字段，零值兼容V6/V7旧字节；首次变更升级V8，每次 commit_access_intent 统一推进，溢出返回 OwnershipIdentityExhausted 且不发布。pending 意图校验要求非零代次单调+1。配额改回原值、缓存Evicting后恢复Active不再复活旧身份。
 
 - 应用域切换重置cwd：prepare_identity 在应用域变化时将cwd设为新应用home，旧域的cwd pin不保留；同UID跨应用变量/函数/trap不泄漏。
-- bqibluh13完整回归（本轮源码）：all-targets --no-fail-fast 共 657 passed / 3 failed / 660。分解：429 核心、188/191 脚本、其余 40/40（main 0、default_acl_cli 2、execution_cli 23、fd_cli 5、filesystem_cli 1、host_boundary_cli 3、logging_cli 1、ownership_cli 1、script_cli 1、setgid_cli 1、sticky_cli 1、terminal_pty 1）。失败仍为 job_tests 三项既有 2 秒时限：cancellation_prevents_later_effects_and_wait_reports_observed_cancellation、exit_cancels_and_joins_unfinished_jobs_instead_of_leaving_detached_work、cancellation_crosses_nested_sh_source_and_conditionals_without_running_traps；未提高阈值、未跳过、未隐藏，且与 b8stugzd2 对旧版源码的对照复现一致。严格 Clippy bfna7dbxc 19.31s 通过。该批命令只包含 cargo test，未带内打印 SOURCE_BEFORE；以文件mtime交叉验证：输出结束于23:32:10，171个源码文件最大mtime为23:13:47，早于按各目标耗时（合计732.25s）反推的批次启动时刻约6分钟，可证明批次运行期间源码未被改动；随后默认程序验收批次b0c2yrkbx/bzqmt7vul前后指纹相同。657 通过不等于全绿，也不把三个时限失败改判为通过。
+- bqibluh13完整回归（本轮源码）：all-targets --no-fail-fast 共 657 passed / 3 failed / 660。分解：429 核心、188/191 脚本、其余 40/40（main 0、default_acl_cli 2、execution_cli 23、fd_cli 5、filesystem_cli 1、host_boundary_cli 3、logging_cli 1、ownership_cli 1、script_cli 1、setgid_cli 1、sticky_cli 1、terminal_pty 1）。失败仍为 job_tests 三项既有 2 秒时限：cancellation_prevents_later_effects_and_wait_reports_observed_cancellation、exit_cancels_and_joins_unfinished_jobs_instead_of_leaving_detached_work、cancellation_crosses_nested_sh_source_and_conditionals_without_running_traps；未提高阈值、未跳过、未隐藏，且与 b8stugzd2 对旧版源码的对照复现一致。严格 Clippy bfna7dbxc 19.31s 通过。该批命令只包含 cargo test，未带内打印 SOURCE_BEFORE；修订证据分级：文件mtime不能证明批次运行期间源码字节不变，本轮不标为前后指纹冻结验收；随后默认程序验收bzqmt7vul的配对指纹只覆盖该默认程序批次。657 通过不等于全绿，也不把三个时限失败改判为通过。
 - 默认程序双进程验收bzqmt7vul：默认`cargo build`成功（33.25s，在首跑批次完成；后续复跑命中缓存0.09s）；两个独立进程共用同一DataRoot。进程一`app register /opt/demo`、`app data /opt/demo /root/demo`，写入并chmod应用镜像后`app run`：父进程`PRIVATE=parent`未被继承，应用输出`APP_SMOKE:unset`、状态0，应用只写入关联data路径，父进程随后仍可写`/root/parent-data`。进程二重开DataRoot后`app locations`读到`ApplicationData`及`generation: 0`，`app uninstall`返回`ResourceRecovery { resources: 2, files: 2, directories: 2, deferred: 0 }`，应用目录与关联data均被移除，`.env`与根外哨兵字节不变。SOURCE_BEFORE与SOURCE_AFTER均为171文件a0f10b836eb22bcb17dae69e29691370c5168319889f259e729407a165f5b87a（169个src/tests Rust文件加Cargo.toml、Cargo.lock；较bmmc1nowf的169个多出两个应用模块）。
 - 验收夹具错误记录（非引擎缺陷）：首跑把应用镜像62字节登记在32字节配额下，写入按配额拒绝；第二、三跑因外层printf格式含`%s`无参和Python转义层把`\n`变成真实换行，分别得到`printf has unused arguments`与`script byte 7: unclosed quote`，重定向留下的未登记文件随后被chmod以Legacy ownership拒绝。最终改用4096字节配额和`chr(92)`字面换行后通过；未修改源码、阈值或产品路径。三次失败夹具目录保留在`target/test-data/app-default-*`，不写入项目根。
+
+
+<a id="application-install-2026-11-18"></a>
+## 应用安装事务（2026-11-18，已通过本机验收）
+
+- 入口：`app install SOURCE TARGET BYTES OBJECTS` → `DataRoot::install_application_as`。仅管理员；SOURCE为虚拟根内已受管Host目录树，TARGET为`/opt`或`/srv`下全新应用根，不能覆盖、嵌套或重叠已有资源。不是下载器，不执行宿主程序，不操作宿主挂载。
+- 一把跨进程namespace锁覆盖源树捕获、持久意图、逐节点受管创建和提交；所有子事务走锁内入口。`install.pending`是canonical JSON，绑定不可复用ResourceId、目标及配额。移除意图是提交点；重开先完成嵌套事务恢复，再按精确ID回收未提交应用。ID、目录标记或公共对象身份不符时拒绝回收；未知内容保留，阻断时保留意图，不按路径盲删。
+- 源树完整预检后才发布意图。只收普通受管文件/目录；拒绝mounted源、链接、未知对象、非UTF-8名称、源ACL/default ACL和特殊mode位07000。硬链接的每个名称复制为独立文件，不保留硬链接拓扑。文件字节和普通mode保留，owner/group使用目标创建策略；安装目录构造时清除继承ACL并在完成时恢复包目录mode。适用范围修订：当前公开接口不能给未登记的布局目录`/opt`、`/srv`设置default ACL；在已登记应用下嵌套安装则被资源重叠门拒绝。因此不宣称已验收“带default ACL父目录下安装成功”，实际守卫验证重叠拒绝且父策略不变，以及源default ACL在发布意图前拒绝。
+- 捕获上限：配额最多64MiB/4096对象，单文件受1MiB事务上限约束，深度最多64。属于有界内存捕获，不是流式大包安装。配额同时包含根目录和后代。
+- `InstallReceipt`返回resource、bytes、objects及DirectoryDurability/CleanupStatus。复制失败同步回滚返回`InstallRolledBack`；恢复阻断返回`InstallRecoveryPending`，须先恢复再重试。Windows目录同步PermissionDenied显式保留；子进程骤退恢复不等于真实断电耐久。
+- 原始宿主读取可看到构造中的目录；锁保证的是遵守同一namespace协议的受管入口，不是OS安全沙箱，不承诺所有无锁诊断原子。
+- 源码：`src/filesystem/install.rs`、`install/capture.rs`、`install/protocol.rs`；测试：`tests/filesystem/install.rs`和`tests/execution_cli.rs`。修正非法挂载夹具及未登记应用目录/未管理ACL测试判据后，安装核心12 passed/0 failed；摘除`recover_install_locked`后恢复断言按预期失败，原调用已恢复；真实双进程安装/重开/运行/卸载1 passed/0 failed；严格Clippy通过；`cargo build --offline`通过；全目标串行回归673 passed/0 failed（441核心、232其余）。这是Windows本机与进程故障证据，不代表Linux原生、真实断电或所有竞争负载已验收。冻结批次 `b2seygb0c` exit 0：严格 Clippy、同口径全量 673/0、默认 build、默认目标目录真实双进程 1/0。175 个 Rust/Cargo 文件批次前后 SHA-256 均为 `2ff8dedbe5df21276ffd926423d947f1b02ec9584a7986417c0983379467df5c`；该指纹只覆盖安装快照。
+- 后续顺序不变：更新/回滚→依赖→聚合配额→后台取消→自动缓存驱逐→空间/IO总账→共享块快照/live overlay→透明加密/全局去重→网络FS/跨根身份→Linux/断电/Windows验收。网络仍需独立端点与范围授权。
+
+
+<a id="application-update-2026-11-19"></a>
+## 应用更新与回滚（2026-11-19，Windows本机冻结已通过；后续平台验收未完成）
+
+- 命令入口：`app update SOURCE TARGET`、`app rollback TARGET`、`app version TARGET`。真实四进程 CLI 已通过；修后 Windows 本机冻结批次 `bbyykru8v` 完成全部配对门，结果见本节末尾。
+- 当前修订目标：在已显式迁移的联合账本上构造完整私有树，持久预留候选 inode/目录 ID，先验证旧活动树与新候选树，再按根内目录项切换并以一次联合 `namespace.catalog` 发布作为版本选择点。提交前恢复旧树，提交后恢复新版。保留应用根身份和关联 data/cache；更新不覆盖 data/cache。
+- Windows 不支持应用根目录在打开游标期间任意 rename，故切换尝试保留根目录本身、仅在锁内移动其登记子项。该路径不承诺对直接观察 Host 文件树的无锁调用者全程原子，也不等于真实掉电耐久；目录同步限制合并进显式 `DirectoryDurability`。
+- legacy 分离 catalog 不静默改写；需先运行 `vfs catalog-upgrade`，并在 update 前拒绝其他状态。候选身份不得复用；撤回版本后也推进资源 generation。
+- 专项证据：`bxpbvmm4t` 为 5 passed/0 failed、59.26s，覆盖八个整阶段故障点和 AfterApply 子进程骤退；该结果不覆盖后续新增守卫。`bkb4lx47l` 为 6 passed/2 failed、89.95s：旧 FD 打开时返回 Deferred/WouldBlock、保留 backup 见证，关闭后 rollback 重试回收已通过；同字节替换 backup marker 和陌生子项的前置阻断失败。修订为恢复前先核验 stage/backup 根 marker 物理绑定及成员后，`bqylaawum` 为 8 passed/0 failed、126.71s；两项保留对象判据由红转绿。未配对源码指纹，不充作冻结验收。
+- 回执/容量旧快照：`b8i75fuk6`先证明联合提交后误报rolled back（0 passed/1 failed）；修订后新增`ApplicationUpdateCommitted { active, error }`保留错误链并提示do not retry，Preparing发布前预算最大Ready记录、ledger与manifest，decoder预算包含magic。`bpxc1ivuj`为12 passed/0 failed、114.47s，`bn9o3ptz7`严格Clippy通过，`bd3hfe9g2`真实三进程CLI为1 passed/0 failed、29.29s，`b253ae0fl`默认build成功。这些均为退休修订前快照，且无配对指纹。
+- 退休/卸载负对照：`b78xrz820`为9 passed/4 failed、99.63s，实际暴露前缀认领陌生目录、卸载遗留归档/ledger、旧FD打开时丢失登记及同字节替换payload仍完成卸载。当前修订将归档版本显式登记在V2 ledger，以V3归档的独立硬链接见证验证owner/manifest/payload；不扫描前缀授予删除权。卸载门接在任何关联资源/应用根回收之前；Busy或身份不明保留登记并deferred。这四项负对照的修后复验结果见下一条，不以修复接线本身当作通过。
+- 退休修订复验：`bop7t3wro`为16 passed/0 failed/0 ignored、167.85s，四项负对照全部转绿。扩大守卫后`bfzz5ep62`为20 passed/0 failed/0 ignored、327.20s：覆盖8阶段恢复后再更新/卸载、连续退休、owner/manifest/三个外部见证替换阻断与恢复、联合提交前后真实子进程退出；`b5fclpdaw`资源回归30 passed/0 failed、122.02s。`bej542yjo`真实四进程CLI为1 passed/0 failed、60.31s，实际data/cache与源包/配置/sentinel核验通过；`bcpb7csdp`严格Clippy通过，112s含构建锁等待。均未配对新源码指纹，不充作全目标/默认产物冻结验收；指纹包装及独立hash读取受工具安全分类器不可用阻断。
+- 持久格式契约（实施中）：ledger V1保留旧字段规范字节往返；V2以`archive_format: "WitnessedV3"`和有界、严格递增的`archive_versions`明确授权，即使列表清空仍保持V2身份。manifest V1/V2继续可解码，但不因此取得V3的删除权限；V3 owner/manifest/payload分别与根内独立硬链接见证验证同一物理对象。pending V1可读，缺少新见证时阻断保留，不暗中认领；V2登记新协议意图。未知字段、非规范编码及超量记录拒绝。旧格式完整恢复迁移仍未通过验收。
+- 恢复/卸载顺序（实施中）：联合提交前保留完整旧程序，已发布的旧活动归档写回明确登记；未提交候选仅凭pending精确撤回。提交后选择完整新版。卸载先退休旧树及登记归档，再回收关联资源和应用根；旧FD、绑定失败或未知对象使`ResourceRecovery.deferred > 0`，保留应用登记及根见证，不把目录前缀当作删除权。`app version`只读且不主动退休。
+- 查询只读修订：`bo7gdyx19`在真实文件锁造成一次Deferred退休后解锁，再执行版本查询，实测0 passed/1 failed、12.48s——`NotAttempted`回执下仍隐式删归档。已将非必要的旧树/归档退休移至显式`recover_transactions`，普通namespace取锁只恢复pending一致性，不顺带退休；显式恢复遇Deferred返回带ErrorKind的错误而非悄悄报成功。修后恢复回归`br3ri992p`已实跑22 passed/0 failed、158.36s，严格Clippy`bxjr5lybq`通过、39.77s；`bu066uhqm`默认`cargo build --offline`通过、128s、exit 0，已读完整输出。应用专项`bvid9nijs`完整输出为21 passed/0 failed/0 ignored、563.37s，版本查询隐式删除负对照已转绿；默认产物四进程`bzxpht6ii`为1 passed/0 failed、95.67s；安装事务回归`b0tab27mt`为12 passed/0 failed、181.96s。均已读取完整输出、exit 0，但无配对指纹，不构成最终冻结。
+- 私有对象退休切点：`b0p7hpid9`原实现负对照0 passed/1 failed、11.63s，确认backup已移除而旧私有payload/marker仍存时会误报完成并丢掉退休登记。已补统一完成后置条件：只有快照明确列出的旧私有payload、文件marker、非活动根目录见证均不存在才可Complete；缺少物理证明时保留对象和ledger，不按名字/marker字节猜删。新会话不沿用未收尾的 `b21o633z1`：重新执行 `cargo test --offline retirement_keeps_its_ledger_when_backup_is_gone_but_private_objects_remain -- --nocapture`，编译 1m40s，目标测试 1 passed / 0 failed / 0 ignored，11.89s。覆盖原始私有对象和同字节替换两种情况，验证保留退休登记、已提交版本仍可读、卸载延期；不是实际断电或冻结全量验收。
+- 提交回执增量：`ApplicationVersion`成功切换提供`commit_durability`和`commit_cleanup`，版本查询两项为`None`，退休状态单列。聚合pending发布/移除、归档成员/见证/rename、ledger与tree reserve/build/detach/activate/catalog共11类来源。逐源注入正向1/1、19.05s；同时摘除新旧归档合并的负对照0/1、6.50s，在ArchiveMember断言按预期转红，恢复接线后通过。只证明回执传播，不证明实际掉电或各步均能产生真实清理故障。严格Clippy前一快照28.85s通过。最新`cargo test --offline filesystem::tests::application_update:: -- --nocapture`完整输出19 passed/0 failed、268.60s、exit 0；不含格式模块/真实CLI，也没有配对指纹，不是冻结验收。
+- Unlink 及 legacy 准备态恢复补测：归档删除测试在真实 unlink 后中断，覆盖payload/manifest/owner成员和对应见证、归档目录删除；`archive_unlink_interruption_requires_physical_proof_before_retirement` 七切点 1 passed/0 failed、144.62s。payload/manifest 成员unlink分支由测试夹具从存活见证hard_link恢复原物理对象的名字后才验证恢复，并非生产自动重建；owner成员或manifest/owner见证已删时缺乏权威manifest/owner proof，保持Removing登记和 retired 目录，不猜删。目录删除后同字节payload witness负对照仍deferred；去除替代物后恢复完成并确认对象存储无app/archive/retired/stage/ledger残留。恢复门额外扫描格式允许的有界payload witness编号，仅作为残留阻断，不按名称回收。legacy V1 Preparing 意图在`AfterNewArchiveMember`真实切点构造，验证旧归档已发布、候选仅部分发布；修复前复现恢复清除pending但留下未登记旧归档并导致后续update失败。现恢复只有在旧归档未登记、pending digest匹配且V3见证及manifest均可验证后才移除；`legacy_preparing_update_without_tree_is_idempotent_and_keeps_updates_usable` 1 passed/0 failed、25.10s，重复恢复后旧版本完整、stage/候选/未登记归档清除，后续update与rollback通过。`application_update::format_tests` 七项 7/0；真实多进程更新回滚CLI 1/0、62.55s。以上专项不是最新配对指纹冻结；该快照之后的维护回执与全量状况见下方，不据此推断未构造的 legacy 字段组合。
+- 已补逐子项恢复点：在多项旧/新包中分别于首个detach rename和activate rename后注入中断，重开后重复恢复两次，精确核对旧版本、资源generation、main/sidecar字节及stage/backup/pending消失。`update_recovers_after_each_partial_child_exchange` 1 passed/0 failed、18.70s；既有整阶段恢复矩阵在增加归档逐成员/rename、首个新树payload故障点后重跑`update_interruption_selects_tree_at_joint_catalog_commit`，1 passed/0 failed、106.19s。另加V1 pending缺失tree字段、旧ledger、V1无见证归档Ready恢复的真实隔离根守卫：移除旧见证、重放规范旧格式意图后，恢复两次落回旧程序，`legacy_ready_update_without_tree_restores_its_v1_archive` 1 passed/0 failed、16.59s。该旧Ready结果仅覆盖所构造的格式组合，不代表历史二进制原生快照；其与前述legacy Preparing及unlink专项互补，均不构成冻结全量。
+- 维护回执：`ApplicationVersion.maintenance` 与 `ResourceRecovery.maintenance` 分别汇总版本退休与资源清理步骤。`NotAttempted` 表示未产生维护观测（例如普通 `app version` 查询）；`Observed { directory_durability, cleanup }` 独立保留首次 `Unconfirmed` 和首次 `Deferred`，后续成功不掩盖此前降级。`VersionRetirement` / `ResourceRecovery.deferred` 仍描述对象回收进度，不能替代目录耐久性。Windows 实测卸载可以同时出现 `deferred: 0`、`cleanup: Complete` 与 `directory_durability: Unconfirmed(PermissionDenied)`。提交回执与维护回执单列；显式 `recover_transactions` 保持原有返回接口。维护专项 3/0（57.76s），摘除 `ArchiveRename` 上报的负对照 0/1、精确命中来源缺失，接线已恢复；故障注入仅验证回执传播。
+- 修后 Windows 冻结批次 `bbyykru8v`：`SOURCE_BEFORE 182 a2db4853b7ec91c638e00b97b354f825c9aeb88a6ddc81f3a1434106a9645468`，`SOURCE_AFTER` 相同，`FINGERPRINT_MATCH True`，`FAILURES []`。严格 Clippy exit 0、默认 build exit 0、legacy format 7 passed / 0 failed、卸载两个入口各1 passed / 0 failed、更新/回滚 CLI 1 passed / 0 failed；`cargo test --offline --all-targets --no-fail-fast -- --test-threads=1` 为 705 passed / 0 failed，exit 0。核心 474/0，`execution_cli` 25/0，`script_language` 191/0，其余目标通过。此前两条旧 `ResourceRecovery` 输出断言已改为精确匹配计数、`Observed` 和 `cleanup: Complete`，不绑定 Windows 目录同步错误。该冻结仅证明 Windows 本机及进程故障边界，不代表 Linux 原生、授权 VM/虚拟盘真实断电、网络FS或第3—10项完成。
+
+<a id="dependency-recovery-2026-11-26"></a>
+## 自包含依赖：恢复前校验候选（2026-11-26）（落盘前快照）
+
+- 落盘前快照：依赖解析、内容锁、包组装、安装/更新/回滚候选当时未抄入仓库；当时只验证内存候选。后续用户明确授权直接落盘，当前状态改以[正式集成](#dependency-integration-2026-11-26)为准。
+- 溯源：已实证读取2026-11-21最后一批输出文件及其mtime；历史更新/回滚两条摘线负对照均0/1，生产metadata通过，原版4/0。重建仅取已审阅会话候选并在内存组合当前真实库/安装/更新模块，写文件及子进程调用在重建阶段被阻断；编译产物只在target。
+- 根因：旧候选先执行TreePlan恢复及stage清理，再校验保留归档的依赖锁。新守卫让外层manifest/pending摘要保持一致，只破坏依赖内容锁；旧候选严格编译通过，但实际恢复先移动/删除目录后才报依赖错误。对照1项0/1、24.42s，准确命中目录状态断言；前移校验候选同项1/0、14.87s。
+- 本轮候选：用RecoveryDecision::KeepOld/KeepNew统一联合账本判定；先校验本次恢复需要保留的归档，再取得绑定同一UpdateIntent与NamespaceGuard的VerifiedRecovery；归档登记必须消费该凭据。未提交且应撤回的新候选不要求通过内层依赖锁，仍由原物理见证门授权撤回。Preparing阶段尚未发布的归档允许仍在其受管stage中，保留原stage归属检查，不能预先假定所有见证都不存在。
+- 验收范围：Preparing、部分子项切换、提交后分支，重复失败不得改变opt及对象账本树；恢复正确归档后精确回到联合账本选择的版本，重复恢复幂等且后续卸载收敛。另单独验证坏的未提交候选能撤回，不重新解析原更新源；旧AfterDetach守卫从允许1或2修正为精确旧版1，依据真实catalog提交门。
+- 本轮终态：最终候选严格Clippy测试构建通过（69.12s）；依赖更新/恢复7/0（205.29s）、真实DataRoot安装3/0（70.16s）、包组装12/0、manifest/lock格式11/0、原更新22/0（799.21s）、旧格式7/0（14.37s）、原安装12/0（65.91s），共74个不同测试通过，runner exit0；非测试严格metadata exit0。PowerShell直接执行恢复守卫1/0、32.35s，该重复项不另计。
+- 可运行命令：`./target/elara-dependency-recovery-final-tests.exe filesystem::dependency_update_tests::recovery_rejects_bad_retained_dependency_before_moving_any_tree --exact --nocapture`。这是内存候选产物；默认cargo程序仍使用原有在库源码。
+- 指纹：内存候选UTF-8 SHA-256 `8c930b8d868f8a50e7140054c705d47578d2a621efe2113b5dc025ea2da47e11`；本轮182个源文件前后摘要均为 `b56dcdb986f3cf64491f18e938cf390633ff8e01a1cc65ef3d077f7a7e8ec2d2`，FINGERPRINT_MATCH True（src/tests所有.rs与Cargo.toml/Cargo.lock；按相对路径排序后对[path,文件SHA-256]数组的紧凑JSON再SHA-256）。
+- 真实候选程序：同一finalLib以非测试rlib严格编译exit0（29.64s），原src/main.rs链接为target/elara-dependency-host.exe，严格构建exit0（2.92s）。它不是target/debug下的默认Cargo程序；可执行文件SHA-256 `5a820a0a86b4a6f6a3868e796b28ab19a09a533760a136b365cd187853500c53`。
+- 五个独立CLI进程：安装10.025s、更新4.091s、重启2.723s、回滚10.785s、卸载2.069s；均exit0、stderr为空、stdout无Error。真实命令app install/update/version/run/rollback/uninstall贯通；安装lock与独立JS整树指纹一致，更新后lock及payload转为新版；先破坏两个原安装源的manifest/payload，再回滚，原lock逐字节恢复且依赖为old。卸载deferred:0、cleanup:Complete，应用目录与归档/pending/stage/retired前缀残留检查为空。Windows目录耐久回执仍为Unconfirmed(PermissionDenied)，不改判为耐久已确认。
+- 隔离验收根：`D:/develop/workspace/rust_workspace/elara_os/target/test-data/dependency-cli-verified-1795626051111`；配置fixture.env与外侧sentinel前后不变，只使用该测试根，未打开真实.env数据根。首次CLI夹具把printf格式中的转义换行变成真实LF，导致unclosed quote且安装退为Legacy，该轮明确不计通过；核对ord后改用char92+110，在全新根重新执行上述五进程并校验实际lock。一次内存文本检查因转义字符串解析失败，改为nl拼接；未执行生产变更。
+- 本轮工具修订：Node子进程不继承PowerShell中的GNU工具链配置，首次调用rustup选到未安装MSVC；改显式使用已有GNU clippy-driver及原生库路径，未安装工具链或修改系统配置。首次分组包装把--groups直接传给libtest，0测试运行；改为逐组调用同一已编译产物。两次源码锚点断言只中止内存组装，无Rust文件影响。
+- 边界：本轮是内存集成候选的74项相关回归及同候选真实CLI验收，不是已入库源码的Cargo全目标冻结；默认cargo程序仍未接依赖候选。历史705项仅属于原在库快照，不外推到本候选、Linux原生或真实断电。第3项尚待手抄入库及Cargo整体冻结，第4—11项保持pending；文件系统完成后再盘点其他模块。
+
+<a id="dependency-integration-2026-11-26"></a>
+## 自包含依赖正式集成（2026-11-26）
+
+- 授权与修订：用户明确要求将上文全部代码写入文件，本次撤销手抄限制。前述未落盘结论仅描述候选快照，本节是当前执行状态。
+- 溯源：集成来源为上一节SHA-256为8c930b8d868f8a50e7140054c705d47578d2a621efe2113b5dc025ea2da47e11的完整已验证候选。拆分为相对模块路径，保留现有工作区改动；新增6个实现/单测文件及tests/dependency_cli.rs，修改既有5个源码文件，未添加crate依赖。
+- 正式入口：src/filesystem/application_dependencies.rs与其format模块提供有界解析/规范原锁验证；install/package_digest.rs和bundle.rs提供整树摘要、捕获包组装及stored验证；install.rs、application_update.rs/tree.rs与FsError接入安装、更新、回滚、恢复前凭据门。坏的保留依赖先拒绝再移动目录；应撤回的新候选继续走原物理见证门。
+- 默认程序守卫：`tests/dependency_cli.rs`使用Cargo的`CARGO_BIN_EXE_elara-host`，独立固定摘要向量，覆盖安装→更新→独立重启→破坏源后回滚→卸载；核对原lock逐字节恢复、依赖payload、配置/外侧哨兵及归档残留，不打开真实.env。`cargo test --offline --test dependency_cli -- --nocapture`独立运行1 passed / 0 failed（25.88s），冻结全量中再次1/0（20.31s）；重复项不重复计入全量。
+- 当前验证：正式集成Windows本机冻结批次 `dependency-landed-freeze` 已完成，runner exit 0且输出 `FREEZE_COMMANDS_OK`。`cargo clippy --offline --all-targets -- -D warnings` exit 0（冻结0.70s；首次57.62s）；`cargo test --offline --all-targets --no-fail-fast -- --test-threads=1` exit 0（2119.02s），15个Cargo测试目标汇总741 passed / 0 failed / 0 ignored：核心507（1337.89s）、脚本191（345.27s）、其他43。`execution_cli`25/0、`fd_cli`5/0，三项既有脚本取消/退出时限守卫均通过，未提高阈值或跳过。最终 `cargo build --offline` exit 0（53.91s）。
+- 冻结证据与边界：189个 `src/**/*.rs`、`tests/**/*.rs`及Cargo.toml/Cargo.lock文件的验证前后SHA-256均为 `8ba9f36b4bff74a1cb87485f12d23445ee08c28b7a607bf5bdc9ca28965e50a8`，`match: true`；文档不计入源码指纹。测试编译有一条Windows incremental session目录收尾AccessDenied（os error 5）警告，编译/全部测试/默认build均成功，未删缓存或修改宿主权限。仅本机Windows及进程故障恢复；Linux原生和真实断电未验证，第4—11项仍按原执行账本保留。无提交、推送或宿主系统配置变更。
+
+<a id="application-quota-2026-11-26"></a>
+## 应用聚合配额（2026-11-26，Windows本机冻结通过）
+
+- 当前状态：ApplicationQuota::PerResource/Aggregate、ApplicationUsage及app budget已正式落盘，第4项完成Windows本机冻结；结果只适用于192文件配对快照，不覆盖后续后台取消更改。
+- 计量契约：应用根、所有关联data/cache、登记保留归档和存活退休树合计逻辑payload字节及文件/目录对象；根目录计一个对象，硬链接按ObjectId去重。协议元数据和见证链接不重复收费，独立缓存仍只受自己的局部限额约束；不是宿主物理空间总账。
+- 分配门：局部limits先检查，再检查父应用聚合预算。路径/FD write、append、write_at、truncate、文件及目录创建、关联根登记均接入；replace按旧对象加新私有副本的峰值，update/rollback按候选树及尚未登记的归档预留峰值。现有跨进程namespace锁串行覆盖测量、预检、物化和发布；pending记录精确对象与提交选择，重开先恢复再接受下一分配，不另放可漂移的内存计数器。
+- 更新独立数字：旧包3字节/2对象、data4字节/2对象，当前7/4；首次切换到4字节/2对象新包，新增旧归档3/2、新归档4/2、候选树4/2，峰值18/10，正常退休后15/8。已有两归档的rollback只新增旧候选树3/2，峰值18/10。旧FD保留时18/10继续计费；关闭后只读查询不退休，显式恢复完成才降为15/8。
+- 格式与授权：Aggregate只允许Application记录，ACCESS V9规范往返；旧缺字段默认PerResource，旧格式字节不追加新字段，旧头不能隐藏新策略。设置/查询限管理员，降额低于现存用量拒绝，坏归档或身份不明拒绝后续分配。
+- 新增守卫在tests/filesystem/application_quota.rs及tests/quota_cli.rs。修后专项核心12/0（125.09s）、真实默认程序五进程1/0（28.80s）；全目标冻结已再次执行这些用例，合计不重复相加。严格Clippy全目标-D warnings exit 0（41.86s）；cargo test --offline --all-targets --no-fail-fast -- --test-threads=1 exit 0（3555.34s），16目标实际754 passed/0 failed/0 ignored（519核心、191脚本、44其他）；cargo build --offline exit 0（52.36s）。192个Rust/测试/Cargo文件前后SHA-256均为8688b7eaf0fcfb8bb653408c7f1d2d533624f528b805bec362273f153e470037。
+- 已实测的必要性：不验证退休私有payload与旧树绑定时，同字节替换反例0/1（7.64s），命中用量查询应拒绝断言；修后已通过。摘除父应用总额度拒绝门后0/1（11.42s），命中FD write_at超额断言；摘除更新峰值预留0/1（5.54s），命中预算17应拒绝断言。两次生产摘线均自动恢复且回读确认，最终原版上述13项全部通过。
+- 判据修订：recover_archive_registration在KeepOld时保留已发布并验证的旧活动归档；因此AfterReady/AfterApply恢复的合计是10/6（活动7/4加归档3/2），不能误期望全部回到7/4。测试已按原协议同时断言registered、versions和total，未改预算阈值或恢复生产门。
+
+- 额外真实进程竞额：在独立D:/develop/workspace/rust_workspace/elara_os/target/test-data/quota-process-race-1795631792234中先登记7字节/6对象并设置8/7预算，再并发启动两个默认程序分别向data/cache追加1字节。两个进程均exit 0，stdout恰好一次quota exceeded；实际payload为["old","abcX","z"]，合计8字节，无超卖；fixture.env及外侧sentinel不变。程序SHA-256 f6a7edba24395e4769e56debe40eee841f5eedf3e197c87c5b8b3e4606b5f151。该独立用例不计入Cargo全目标总数。
+
+<a id="background-application-2026-11-26"></a>
+## 后台应用与取消联动（2026-11-26，Windows专项及完整脚本回归通过）
+
+- 正式源码：app run可由作用域worker执行；应用继续创建私有Context、Resources和JobTable，但runtime和模块调用接入调用者Worker。应用run租约覆盖解释器、私有作业shutdown/join及task清理的整个作用域。
+- 取消模型：Control以Independent/Linked显式区分根与子控制，后代检查不可变祖先链；取消父任务传到后代，取消子任务不影响父或兄弟。仍保留管道局部Interrupt的独立语义；STOP/CONT只承诺指定control的合作式ACK，不宣称全树暂停。
+- 锁与权限：SharedModules在取得caller任务/FD锁之前进入app run，避免join时反向等待这些锁；应用身份、路径、变量、FD及私有job编号隔离沿用原门，不因后台支持放宽。
+- 原实现必要性反例：最终夹具cargo test --offline --test script_language application_tests:: -- --test-threads=1退出101，0 passed/2 failed（9.66s）；第一项在应用尚未进入时失败，第二项明确观察后代Running而不是Cancelled。两项断言均在关闭任务表之前取证，随后先cleanup再断言，避免失败测试泄漏60秒任务。
+- 夹具修订：内存候选首跑1/1失败，最终更新被ApplicationUpdateRequiresJointCatalog拒绝；按已有update门补upgrade_catalog_as前置步骤后，候选2/0（25.40s）。曾发现内存测试变量字面值带NUL，正式反例前已修正并回读为${PRIVATE-unset}；正式验证不采用错误夹具结果。
+- 正式测试：tests/script/control.rs五项控制守卫、tests/script/application.rs两项真实DataRoot握手场景，以及tests/execution_cli.rs新增实际程序后台取消/自然EOF trap/运行租约场景。前轮严格Clippy20.64s、script核心8/0、应用握手2/0及真实CLI3/0通过。本次接续重新执行cargo test --offline --test script_language -- --test-threads=1，193 passed / 0 failed / 0 ignored、332.14s、exit 0，收口前轮未确认的脚本终态。该结果对应本轮缓存策略接入前编译的后台应用快照，不外推后续缓存源码或Linux/真实断电。
+- 工具边界：独立内存库最初因模块路径和Cargo编译环境包装失败，修正包装后严格全库metadata及独立集成程序编译通过；这不是正式Cargo冻结证据。自动衔接脚本在任务已启动后调用过期nodeRepl.write报exec context not found，后台Cargo仍有实际日志，已读取终态并手动继续；未丢弃或重置持久日志。
+
+<a id="cache-pressure-2026-11-26"></a>
+## 自动缓存配额压力驱逐（2026-11-26，Windows串行冻结通过）
+
+- 入口：[压力策略与规划](../src/filesystem/cache_pressure.rs)、[统一写入门](../src/filesystem/resources.rs)、[持久策略](../src/filesystem/resource_model.rs)、[核心守卫](../tests/filesystem/cache_pressure.rs)、[真实程序守卫](../tests/cache_pressure_cli.rs)。命令为`cache policy PATH [manual|pressure]`；省略策略只查询。管理员显式授予Pressure，默认Manual，旧记录省略新字段并保留旧格式规范字节；含授权选择AccessCatalog V10，旧版本拒绝未知字段/版本。取消授权仍推进资源generation，不复用旧能力。
+- 触发范围是受管Host资源的逻辑字节/对象配额，以及应用Aggregate总额度；普通用户数据永不作为受害者，不跨应用借用缓存。保留本地额度与应用副本峰值双门；替换一次规划同时检查净增长与副本峰值，避免先驱逐再发现峰值必然不足。未实现宿主磁盘剩余量水位、OS ENOSPC重试、页缓存压力或后台定时清理，不把这些计为已完成。
+- 受害者必须是已授权且Active的Cache，先选择目标资源，再按ResourceId/ObjectId确定顺序；不是LRU或mtime推断。以完整inode及全部登记硬链接为一项计费；排除当前写入inode、被保护的更新源树、存活跨进程FD和cwd。优先普通文件，仍缺对象额度才选择可清空的非根目录。规划先证明有足够登记额度，证明不足则不驱逐；满足后停止，不整目录清空。
+- 写入源头覆盖创建、追加、替换、打开时截断、FD顺序/定位写与truncate、目录创建、关联位置登记，以及更新/回滚峰值门。驱逐和最终写入共持跨进程namespace guard；创建/目录/登记重进入口重载快照，更新重建含全catalog的TreePlan。不能把驱逐前的旧快照提交回来。
+- 每个受害者复用既有精确身份删除事务；不按前缀认领陌生对象。多受害者之间不承诺整体原子，已删除缓存不会因后续目标写入失败而回滚。维护自身中断返回`CachePressureBlocked { progress, error }`，progress明确给出已删除名称、已回收逻辑额度与MaintenanceStatus；保留错误链和DirectoryDurability/Deferred成本。成功写入没有新增持久维护统计，统一空间/IO总账仍待后续实现。重启恢复既有删除intent，目标写入不会由压力恢复自动重放。
+- 必要性反例：仅接入持久授权、尚无驱逐时，正式Cargo两项1 passed / 1 failed、2.96s；失败精确落在已授权的新文件创建仍返回ResourceQuota。接线后首批8/0、20.62s；合并替换峰值及更新快照重载后扩大12/0、33.50s。大小门修订后最新核心专项16 passed / 0 failed / 0 ignored、45.08s、exit0，严格Clippy全目标-D warnings通过、15.19s。真实CLI两项2 passed / 0 failed / 0 ignored、17.17s、exit0，覆盖三进程FD/授权重启/切回manual拒绝，以及真实双进程竞额无透支、无旧catalog复活。
+- 拒绝门修订：首轮全目标四线程验收在主动中止时未见失败，但未执行完，不能算通过。只读审查发现创建/替换的事务大小限制原先位于压力门之后；新增两项反例实跑0 passed / 2 failed、4.91s，均在请求正确返回IoRequestTooLarge后发现原缓存已不存在。修订将共用check_payload_size前移，并将文件创建ACL/intent容量、目录/关联位置intent容量、替换目标别名及代次溢出检查放在驱逐之前；后续目标IO仍可能失败，不承诺驱逐与目标写入整体原子。修后重新验收，不沿用中止批次或旧指纹。
+- 四线程修后批次终态：核心540/0（1225.97s）、缓存CLI2/0（11.19s）、默认ACL CLI2/0（8.49s）、依赖CLI1/0（118.09s），execution_cli为25/1（404.59s），Cargo exit1并未执行余下目标。唯一失败在后台应用守卫15秒ready前置等待；输出显示取消先于嵌套sh进入，后续取消130、更新和自然EOF trap均有输出，不能据此宣称取消传播失败或四线程全绿。197文件前后摘要一致；原源码/断言/15秒阈值不变的精确单项复验1/0（49.07s）。正式冻结恢复此前串行全目标口径，开启no-fail-fast收齐所有目标；串行批次已于本次接续取回终态：cargo test --offline --all-targets --no-fail-fast -- --test-threads=1，exit 0；明确读到核心540/0（1735.73s）、脚本193/0（292.50s），其余目标亦由Cargo成功终态覆盖。最后一次日志读取的显示输出被工具截断，故不据不完整的逐目标行计算总项数。默认cargo build --offline exit 0（51.31s）。串行前、全量后和默认构建后197个Rust/测试/Cargo文件SHA-256均为adb8b569798d3c49be3853d9d04c096253e9d19a78142111be9db627217f037a。原断言及时限未改；四线程失败仍保留，不外推为并行全绿。
+- 验收边界：上述均是Windows本机受管根、逻辑额度及故障注入证据，不是裸盘/系统盘清理、Linux原生或真实断电。所有运行夹具仅在项目target/test-data，未读取真实.env数据根；现有dirty基线来自已授权前轮，继续保留。
+
+<a id="accounting-2026-11-26"></a>
+## 统一空间与IO总账（2026-11-26，第7项实施中）
+
+- 当前增量索引：Host payload、block image Device、log body/journal/metadata、shared transaction、namespace catalog、application version及lease共九个明确scope事件IO通道；空间现有受管载荷代/同family旧FD、显式镜像集合、挂载页样本及[当前Host命名空间控制记录](#accounting-namespace-control-space-2026-11-27)。最新空间增量221文件配对六组213/0/0；[lease 219文件/219项](#accounting-lease-protocol-2026-11-26)等旧批次保留各自源码边界，不累计或外推全目标/Linux/断电。
+
+- 当前实现入口：[总账API与Host计量器](../src/filesystem/accounting.rs)、[挂载页采样模型](../src/filesystem/vfs/accounting.rs)、[真实DataRoot守卫](../tests/filesystem/accounting.rs)。本阶段提供管理员查询和明确范围的读数，不将第7项整体标为完成。
+- Host载荷计量以单个DataRoot::open创建的进程内family为范围；能力clone及FD/dup共用，重新open和其他进程分别计数。记录实际成功传输字节、EOF/失败调用，不用请求长度或最外层Result推算；已写入而随后发布/游标确认失败的字节仍计入。计数饱和显式标Saturated。协议目录/marker/catalog、私有日志实现和持久块池IO不混入本通道；不是OS磁盘IO或跨进程持久总数。
+- 空间保留原资源/应用计量门：资源视图与包含其关联资源/归档的应用视图重叠，不相加。Host物理占用继续显式UnavailableOnHostBackend，块池全局汇总为NotAggregated。挂载成员采样时固定，各卷分别取样，非跨后端同一时刻事务快照；只统计样本中挂载卷的页，排除未挂载快照及元数据。
+- 共享页按Arc分配身份去重，采样使用Weak保留分配身份以避免地址复用，不增加strong_count，不人为把独占页变成共享页。分别报告observed_unique_data_bytes与referenced_data_bytes，前者不是全进程独占内存或宿主物理占用。
+- 先做必要性对照：总账API已存在、Host实际字节边界尚未接线时，cargo test --offline --lib accounting_host_ -- --test-threads=1，0 passed / 2 failed（1.38s），精确命中路径应为5字节、写后游标失败应保留3字节而均为0。生产计量接线随后实施，正向结果待本轮实际终态。
+- Host首次正向接线复验2 passed / 0 failed（1.19s）；扩大核心9/0（6.19s），含短IO后错误、计数饱和、并发能力clone、超限读取的实际消耗、发布失败已写字节、查询不驱逐，以及共享页/COW不重复收费且不污染strong_count。脚本fsstat入口1/0（1.17s），参数门及不可覆盖系统命令门通过；真实CLI及进一步边界正在验收，不外推第7项或当前全量完成。
+- 进一步核心12/0（9.38s）通过，新增legacy FD/路径/截断/同步、应用与关联资源重叠视图、硬链接去重，以及挂载卷open orphan释放和未挂载快照排除。共享页必要性对照将unique字段错误接成引用字节和，精确用例0/1（0.32s），命中16384应为8192；finally逐字节恢复SOURCE_RESTORED True并回读。严格Clippy及真实CLI随后验收，不能把负对照快照用于正向结论。
+- 首个202文件快照b87ba2953103693de32dcd799c0d2e614d84badfad217eb9deaa3b141ae4d54a已完成严格Clippy全目标40.33s、受影响回归115/0及默认build42.35s，前后指纹一致。115为本批明确分组的专项总和（新CLI1、命令适配9、总账12、对象9、IO10、open7、受管open10、事务10、VFS31、缓存16），不是all-targets全量。随后继续补块镜像Device独立通道；上述快照不外推后续源码。
+- 块镜像第二通道：block_image_io使用同一family范围，在创建/保存/加载/检查/修复共用的Device入口计实际Read/Write字节，包含镜像header/index；与普通文件内容通道分开，Store每次open的缓存Stats不冒充全局驻留/空间。Seek/sync/resize直接委托，sync/resize失败不吞掉，也不以扩容长度伪造写入字节。未接线反例0/1（1.01s）精确命中已格式化镜像计数仍0。首轮接线14/1（9.41s），唯一失败为新夹具8192字节小于原Store::open最小8块而在Read前被正确拒绝；已读原门后保留该无IO前置分支，另加32768字节无有效header夹具验证读后Invalid。未修改原尺寸门或生产协议，修后专项15/0（10.91s）通过，后续配对验收见下。
+
+- 块通道最终受影响批次accounting-final-relevant-freeze已读完整终态：exit 0 / ACCOUNTING_FINAL_RELEVANT_FREEZE_OK。严格Clippy全目标-D warnings通过（29.19s）；下列明确过滤组共145 passed / 0 failed / 0 ignored；默认cargo build --offline通过（44.27s）；5个新增文件定点rustfmt --check通过。该批不是all-targets全量测试，也不把首阶段115项重复加到145项中。
+
+| 实跑命令/过滤组 | passed / failed | 测试耗时 |
+|---|---|---|
+| cargo test --offline --test accounting_cli -- --test-threads=1 | 1 / 0 | 24.73s |
+| cargo test --offline --test script_language fs_command_tests:: -- --test-threads=1 | 9 / 0 | 17.20s |
+| cargo test --offline --lib accounting_ -- --test-threads=1 | 15 / 0 | 8.69s |
+| --lib filesystem::tests::objects:: | 9 / 0 | 1.02s |
+| --lib filesystem::tests::io:: | 10 / 0 | 0.71s |
+| --lib filesystem::tests::open:: | 7 / 0 | 0.47s |
+| --lib filesystem::tests::owned_open:: | 10 / 0 | 53.58s |
+| --lib filesystem::tests::transaction:: | 10 / 0 | 2.97s |
+| --lib filesystem::tests::vfs:: | 31 / 0 | 0.95s |
+| --lib filesystem::tests::cache_pressure:: | 16 / 0 | 55.69s |
+| --lib filesystem::tests::block_store:: | 10 / 0 | 7.08s |
+| --lib filesystem::tests::execution:: | 5 / 0 | 7.41s |
+| --lib filesystem::tests::install:: | 12 / 0 | 66.40s |
+
+- 上表后10行均为cargo test --offline命令，并同样指定-- --test-threads=1；按实际test result计数。202个src/**/*.rs、tests/**/*.rs及Cargo.toml/Cargo.lock在批次前后SHA-256均为5945fdff1815d26e281b6ce44c30333ef4173c4b4f3715eb5f8b8bcff4a4bfd8。CLI的1项测试实际启动4个默认elara-host进程：普通载荷/FD、重启后零计数、块镜像创建仅块写非零、另一个进程检查镜像仅块读非零；fixture.env、根外sentinel及原文件aXY逐字节核验。
+- 测试编译报告incremental session目录收尾AccessDenied（os error 5），相关编译与测试仍成功；严格Clippy阶段没有该告警。未清理缓存或修改宿主权限。
+- 145项快照之后仅修订vfs/accounting.rs顶部Weak注释：Weak短期保留分配身份，并非立即释放分配；运行逻辑未改，但原始字节指纹因此改变，以上145项冻结不冒称是修订注释后的同字节快照。
+- 注释修订后的最终复验accounting-comment-final已读完整终态：exit 0 / ACCOUNTING_COMMENT_FINAL_OK；严格Clippy全目标-D warnings通过（22.98s）、总账15/0（13.08s）、真实四进程CLI 1/0（12.03s）、默认build通过（16.48s）、5个新增文件定点rustfmt --check通过。本次202文件前后SHA-256均为f10bdc1f7fd9d804aca9a564923c6cc95de677c64e6ae918e50e5959af0ea4f6。它复验了修订注释后的源码，145项受影响回归仍归属于上一个同逻辑、不同注释字节的快照。
+- 收口审计：README、能力账本、命令表、设计原则及执行账本共308项本地链接/锚点missing []；git diff --check exit 0，仅既有LF/CRLF提示。第7项保持in_progress：Host物理占用、普通/私有协议全空间、跨进程持久IO、块池全局空间/驻留缓存未完成；第8—11项维持原范围，不用本增量替代。
+
+
+### Host受管载荷空间增量（2026-11-26，Windows受影响验收通过）
+
+- 入口：[空间模型与采样](../src/filesystem/accounting_space.rs)、[空间守卫](../tests/filesystem/accounting_space.rs)。新增host_managed_payload_space，scope为CurrentCatalogAndFamilyRetainedGenerations；catalog按当前受管文件catalog中的(ObjectId, storage_generation)计唯一载荷，family_retained按同一DataRoot::open family中仍存活、但已不在当前catalog中的文件代计量，两个集合互斥后合成total。所有数值为载荷逻辑长度与代数，不是物理分配、名称总数或整根空间。
+- 目录、legacy/未知宿主对象、未由catalog列出的私有协议/归档及其他family/其他进程单独保留的旧代不在该空间范围。受管虚拟symlink若存在，计其存储载荷，不遍历目标。资源/应用视图与该视图重叠，不另加到total上。块镜像若作为受管普通对象存在，计完整镜像逻辑长度，不冒充块槽分配量。
+- 样本复用原namespace/recovery门。每个公开别名都经过原物理绑定门，不能在去重后跳过后续别名校验；任一失败即不发布整份报告。family观察表仅保存文件能力Weak，取metadata不改变FD游标或载荷IO读数，且不把FileObject/OpenLease留活；避免在namespace守卫内释放最后一个租约导致重入。插入与采样时都剔除失效Weak，禁止长期open/close留下无限陈旧观察项。
+- 首轮真实DataRoot空间守卫7/0（17.79s）：硬链接/多次open/dup去重、替换后旧代追加、稀疏删除后FD、最后关闭释放、family clone与独立open隔离、同字节替换后一个别名拒绝、重复open观察表收敛及溢出拒绝。初次cargo check全目标通过（34.25s），发现write_at局部mut已不需要，已移除；当轮另有incremental收尾os error 5，未清缓存或改权限。必要性摘线与CLI仍待实际终态，不外推全量。
+- 新空间视图必要性摘线已完整读到三次Cargo exit101：移除observe后旧代应1代/3字节而为0/0（2.25s）；移除catalog去重后应2代/3字节而为3代/6字节（2.82s）；移除公开别名物理绑定后本应OwnershipBindingUnconfirmed却返回报告（1.15s）。均运行到精确断言，非编译失败，每次finally逐字节SOURCE_RESTORED True，已回读三处正常接线。第一次摘线的dead_code告警只属于临时反例快照。
+- 代价明确：每个Host文件描述增加一个Arc<File>分配，不复制OS句柄或载荷；每个受管open登记一条Weak，dup复用已有描述。查询按catalog名字做绑定探测、按唯一载荷代和存活旧代取metadata，成本随名字/活跃描述数增长；沿用原open记录容量门，插入/采样收敛陈旧Weak，不引入后台任务或定时扫描。
+
+- 空间增量最终受影响批次 `accounting-space-relevant-freeze` 已完整读到终态：exit 0 / `ACCOUNTING_SPACE_RELEVANT_FREEZE_OK`。严格 Clippy 全目标 `-D warnings` 通过（34.80s）；下面19个明确过滤命令合计202 passed / 0 failed / 0 ignored；默认 `cargo build --offline` 通过（54.24s）；空间实现、空间单测和真实CLI三个文件定点 `rustfmt --check` 通过。所有测试命令均为 `cargo test --offline` 并指定 `-- --test-threads=1`，该批是相关回归，不是all-targets全量，也不与历史145项重复累加。
+
+| 实跑命令/过滤组 | passed / failed | 测试耗时 |
+|---|---|---|
+| `--lib accounting_` | 22 / 0 | 27.20s |
+| `--test script_language fs_command_tests::` | 10 / 0 | 24.78s |
+| `--test accounting_cli` | 1 / 0 | 13.57s |
+| `--lib filesystem::tests::objects::` | 9 / 0 | 1.03s |
+| `--lib filesystem::tests::io::` | 10 / 0 | 0.62s |
+| `--lib filesystem::tests::open::` | 7 / 0 | 0.46s |
+| `--lib filesystem::tests::owned_open::` | 10 / 0 | 66.22s |
+| `--lib filesystem::tests::transaction::` | 10 / 0 | 2.38s |
+| `--lib filesystem::tests::vfs::` | 31 / 0 | 0.93s |
+| `--lib filesystem::tests::cache_pressure::` | 16 / 0 | 46.62s |
+| `--lib filesystem::tests::block_store::` | 10 / 0 | 8.90s |
+| `--lib filesystem::tests::execution::` | 5 / 0 | 5.78s |
+| `--lib filesystem::tests::install::` | 12 / 0 | 116.94s |
+| `--lib filesystem::tests::host_links::` | 7 / 0 | 26.31s |
+| `--lib filesystem::tests::host_locks::` | 13 / 0 | 204.63s |
+| `--lib filesystem::tests::host_rename::` | 8 / 0 | 34.99s |
+| `--lib filesystem::tests::host_symlinks::` | 11 / 0 | 57.06s |
+| `--lib filesystem::tests::handles::` | 8 / 0 | 1.01s |
+| `--lib filesystem::tests::modes::` | 2 / 0 | 0.00s |
+
+- 配对源码指纹：204个 `src/**/*.rs`、`tests/**/*.rs` 及 Cargo.toml/Cargo.lock 文件，按相对路径排序并依次加入路径、NUL和原始字节的SHA-256；验收前后均为 `5c8ab9258522ffb5e6dd5dd90cfaf9c4c03d8eb0fb3a40190cdc117035842278`，equal true。批次运行至后指纹完成期间没有修改Rust/Cargo；文档不计入源码指纹。
+- 当前真实CLI的1项测试实际启动五个默认 `elara-host` 进程：保留原四进程载荷/FD、重启清零、块镜像创建/另进程读取断言，第五进程实际unlink后由FD读取旧3字节；关闭一个dup后旧代仍1代/3字节，最后关闭后为0/0，再次查询仍0/0。配置、根外sentinel与原文件aXY逐字节核验，held名称确已删除。脚本适配另验证后一个别名身份损坏时，不输出半份空间或IO报告。
+- 默认构建后的独立smoke：在全新 `target/test-data/accounting-space-smoke-1795669476102` 使用其 `fixture.env` 自动初始化根，直接运行 `target/debug/elara-host.exe`（6.309s，exit0，stderr为空，stdout无Error）。创建3字节→open/dup→rm→readat仍读到abc→fsstat→关闭一个dup→fsstat→closeall→fsstat；family_retained实测依次1代/3字节、1代/3字节、0代/0字节，catalog始终0/0。fixture.env和外侧sentinel逐字节不变，held名称不存在；未读取真实.env数据根。该独立smoke不计入202项Cargo测试总数。
+- 本增量仅收口Windows本机受影响验收；第7项继续in_progress。Host物理占用、普通/私有协议全空间、其他family/进程保留旧代及跨进程持久IO、块池全局空间/驻留缓存仍未完成，第8—11项保持原范围。旧145项和注释复验15项均保留为各自历史快照，不改判为当前源码全量。
+- 收口复审：README、能力账本、命令表、设计原则及执行账本共311项本地链接/锚点审计missing []；git diff --check exit0，仅既有LF/CRLF提示。入口与权威账本均保留第7项in_progress及历史快照边界；没有提交、推送、还原、清理夹具或宿主配置变更。
+
+<a id="accounting-block-images-2026-11-26"></a>
+### 显式块镜像集合空间增量（2026-11-26，Windows受影响验收通过）
+
+- 入口：[集合模型与采样](../src/filesystem/accounting_blocks.rs)、[原镜像能力门](../src/filesystem/block_images.rs)、[核心守卫](../tests/filesystem/accounting_blocks.rs)、[真实CLI守卫](../tests/accounting_cli.rs)。核心API为accounting_with_block_images_as(actor, images)，命令为fsstat blocks IMAGE...；至少一个、最多16个输入名称，相对路径按会话cwd解析。默认fsstat不改变原NotAggregated范围。
+- 只检查显式指定的受管UserData镜像，不按magic扫描整根、不自动登记、不认领legacy/未知对象。与Host总账共持原namespace门；每个输入名都先经过原解析、祖先search、管理员/所有者、物理绑定及Host锁检查，然后按(ObjectId, storage_generation)去重。两个字节完全相同但不同身份的镜像分别计量；后一个别名损坏或后一个镜像无效则整份报告拒绝。
+- scope为ExplicitManagedImageGenerations。容量为固定4096字节槽的逻辑容量，分区为verified_used_bytes（所有已验证根的manifest/data引用并集，另含两个保留header槽）、writable_free_bytes（仅Clean镜像余量）和read_only_unclassified_bytes（RecoveredReadOnly的其余槽，不能承诺可写或可复用）。容量等于三项之和；恢复状态及block_generation逐镜像保留，损坏不自动repair。该检查证明块协议结构/摘要与槽引用，不替代load_block_records对完整文件系统图的语义校验。
+- 镜像容量与Host受管载荷逻辑长度重叠，禁止相加；未显式选择的镜像、已被替换后仅由旧FD持有的代及外部Store不在该集合。查询每次重新打开当前受管代，不缓存上次读数或沿旧路径标签补齐。
+- cache_scope为TransientInspectionsClosed：每个检查Store最多缓存2页，逐镜像关闭，返回时不保留检查Store/能力；不报告上次检查页数为当前驻留，也不宣称全进程或OS缓存为零。Store::open会验证两根相关的全部记录和数据块，读取成本不是只读header；16名上限先于namespace/IO，别名去重后每个代只读一次。检查共持namespace锁，可能阻塞其他受管变更；没有定时任务、后台扫描或持久格式变更。
+- 检查读取使用原block_image_io实际Device通道，并在采样该计数前完成；即使后一个镜像拒绝报告，已发生的读取仍保留，不能因完整报告失败而清零。路径载荷IO、镜像字节及权限不因查询改变。无参数查询仍不打开块镜像。
+- 核心首验8/0（11.52s，编译57.94s，exit0）；当时脚本、真实CLI、摘线与配对验收尚未完成，该首验不外推全量。后续实际终态、失败修订与最终配对证据均保留如下。
+
+- 首轮适配验收已读终态exit0：脚本2/0（4.02s）、accounting_cli两项2/0（22.00s），两项CLI合计九个真实进程。新增四进程依次覆盖选集/重复名、独立重启、损坏最新header的RecoveredReadOnly与后一个无效镜像时无半份报告；配置、哨兵与损坏后镜像字节不变。测试编译另有incremental目录收尾os error5，未清缓存或改权限。
+- 三条必要性摘线已逐字节恢复：取消去重导致重复计量（实际4、期望2，1.86s）；错误将恢复只读余量当可写，实际90112、期望0（1.63s）；提前采样IO漏掉本次检查，实际0、期望16384（1.37s）。三次均Cargo101、精确0/1且到达业务断言，finally均SOURCE_RESTORED True。最初配对批次12598随后在严格Clippy拒绝测试中的多余unit结构模式，未执行本批测试/build；仅修正该测试写法并保留失败记录，修后配对批次86822随后完成，最终相关验收与指纹证据见下；该失败修订不认领all-targets全量。
+- 可分配边界：writable_free_bytes仅表示Clean块协议内尚未被两根引用的槽量，不授予写权限，不保证宿主磁盘剩余量、单次最大payload或下一次commit成功；COW双根保留、manifest开销、宿主错误和原权限/锁/容量门仍独立生效。核心API的空images等同默认总账，命令blocks分支则要求至少一个名字。
+
+- 修后最终配对批次accounting-block-set-relevant-freeze（86822）已完整读到exit0 / ACCOUNTING_BLOCK_SET_RELEVANT_FREEZE_OK。严格Clippy全目标-D warnings通过（22.70s）；下列19个明确过滤命令合计213 passed / 0 failed / 0 ignored；默认cargo build --offline通过（38.12s）；accounting_blocks实现/单测与accounting_cli三文件定点rustfmt --check通过。所有测试命令均为cargo test --offline并指定-- --test-threads=1，不是all-targets全量，不把历史202项或本轮首验重复加总。
+
+| 实跑命令/过滤组 | passed / failed | 测试耗时 |
+|---|---|---|
+| `--lib accounting_` | 30 / 0 | 38.21s |
+| `--test script_language fs_command_tests::` | 12 / 0 | 25.89s |
+| `--test accounting_cli` | 2 / 0 | 22.30s |
+| `--lib filesystem::tests::objects::` | 9 / 0 | 1.29s |
+| `--lib filesystem::tests::io::` | 10 / 0 | 0.69s |
+| `--lib filesystem::tests::open::` | 7 / 0 | 0.61s |
+| `--lib filesystem::tests::owned_open::` | 10 / 0 | 50.69s |
+| `--lib filesystem::tests::transaction::` | 10 / 0 | 4.39s |
+| `--lib filesystem::tests::vfs::` | 31 / 0 | 1.62s |
+| `--lib filesystem::tests::cache_pressure::` | 16 / 0 | 49.78s |
+| `--lib filesystem::tests::block_store::` | 10 / 0 | 7.44s |
+| `--lib filesystem::tests::execution::` | 5 / 0 | 6.45s |
+| `--lib filesystem::tests::install::` | 12 / 0 | 69.23s |
+| `--lib filesystem::tests::host_links::` | 7 / 0 | 28.00s |
+| `--lib filesystem::tests::host_locks::` | 13 / 0 | 152.79s |
+| `--lib filesystem::tests::host_rename::` | 8 / 0 | 35.78s |
+| `--lib filesystem::tests::host_symlinks::` | 11 / 0 | 58.17s |
+| `--lib filesystem::tests::handles::` | 8 / 0 | 1.00s |
+| `--lib filesystem::tests::modes::` | 2 / 0 | 0.01s |
+
+- 206个src/**/*.rs、tests/**/*.rs及Cargo.toml/Cargo.lock文件按相对路径、NUL、原始字节计算SHA-256；验收前后均为dcc1c67a76c2ec2860666fe4be5f65778cc14312a4369ef22c23f335933e6f62，equal true。测试期间Rust/Cargo保持不变，后指纹完成后仅同步文档；旧d1967092...是lint拒绝批次，不能用来认领本批。
+- 同构建独立程序smoke：D:/develop/workspace/rust_workspace/elara_os/target/test-data/accounting-block-set-smoke-1795671315998内创建全新fixture.env及外侧sentinel，直接运行默认target/debug/elara-host.exe，6.715s、exit0、stderr空、stdout无Error。创建64槽镜像后普通fsstat→重复名显式集合→普通fsstat，选集仅1镜像；实际capacity 262144、verified_used 28672、writable_free 233472、read_only_unclassified 0字节，分区合计一致。block_image_io.bytes_read依次0→28672→28672；最后普通查询不变更块IO。配置/哨兵逐字节不变，镜像逻辑长度262144；该smoke不计入213项Cargo测试。
+- 当前两项accounting_cli在本批再次2/0（22.30s），内部实际九个进程（旧五进程加新增四进程），不是九项测试；核心总账30项包含本轮8项，命令12项包含新增2项。两次首验及摘线不重复计数。所有夹具仅target/test-data，不读取真实.env。
+- 代价与边界复审：镜像打开器返回原已校验OwnedFileInfo副本以便按身份去重，不复制镜像载荷；检查仍需验证已引用数据并持有namespace门。没有新增依赖、持久格式、自动发现或驻留Store。第7项仍in_progress：Host物理分配、普通/私有协议全空间、其他family/进程旧代与持久IO、块池全局自动发现/空间及驻留缓存未完成；本节的显式集合不替代这些能力，第8—11项维持原范围。
+- 本显式集合增量收口审计：README、能力账本、命令表、设计原则及执行账本共319项本地链接/锚点missing []；git diff --check exit0，仅既有LF/CRLF提示。入口索引及第7项未完成边界已同步，历史失败和旧快照保留，不混作当前验收。
+
+<a id="accounting-log-body-2026-11-26"></a>
+### 日志API载荷IO独立通道（2026-11-26）
+
+- 实现入口：[统一快照与计量器](../src/filesystem/accounting.rs)、[日志实际传输](../src/filesystem/log_store.rs)、[真实日志守卫](../tests/filesystem/accounting_logs.rs)；命令仍为fsstat及fsstat blocks，不增加写入开关或新的持久格式。新增log_body_io_scope = ProcessFamilyLogApiBodySinceOpen与log_body_io；同一DataRoot::open family的clone共用，独立open/其他进程分别从零开始。
+- 范围为日志API实际进行的body Read/Write：managed校验、tail和stats读取，普通append，正常/未发布/部分构造的轮换代写入，以及legacy只读tail。每次重新校验的读取都计入，即使请求tail只返回一行；同一内容被多次实际读取会重复计传输，不能把bytes_read解释成返回给用户的字节数。
+- 在真实传输层复用PayloadIo/HostIo，短IO、EOF、失败调用和Saturated口径与既有通道相同。已成功传输、随后hash/UTF-8/长度/提交校验失败的字节保留，不按外层Result回滚计数；协议拒绝本身不增加Read/Write错误数。失败前尚未进入body IO时不凭请求长度计费。
+- 原文件类型/链接检查、有界读取、hash与journal门、namespace锁、轮换发布/恢复及HostBuffered回执保留；默认query自身不打开日志body；2026-11-27后续显式日志空间查询会校验body，见[后续日志空间范围](#accounting-log-space-2026-11-27)。系统shell在执行fsstat前仍会记录命令，因此连续两次命令查询可以看到日志读写增加，这与直接API查询无IO不同。普通文件API对同一日志公开视图的读取，仍属于原Host载荷通道；这里区分API传输事件，不主张底层文件集合互斥。
+- 未覆盖journal、manifest、owner/maintenance marker、共享事务stage/恢复元数据、目录操作、sync和resize；不是私有协议全IO、宿主物理IO、追加逻辑长度或跨进程持久统计。校验读取、截断修复或后续回收都不退款既有传输；不改变日志空间/缓存统计，也不自动接管legacy文件。计数新增每次传输的短Mutex临界区和每family一个Arc计量器，不持有日志载荷或新增长期缓存。
+- 首轮核心7 passed/0 failed/0 ignored（8.86s，编译45.36s）。首次真实CLI0/1（6.79s）因测试错误地要求Host启动账户读取为0而失败，实际既有13字节；读原启动路径后改为同进程日志操作前后Host完整读数相等及跨进程同口径对照，未改生产实现或数值阈值。修后真实默认目标两进程CLI1/0（6.48s，编译12.60s）通过；失败历史保留，后续正式配对结果另列。
+
+- 正式受影响配对批次18802完整终态exit0 / ACCOUNTING_LOG_BODY_RELEVANT_FREEZE_OK：严格Clippy全目标44.04s、以下12组相关测试133 passed / 0 failed / 0 ignored、默认build38.79s和四文件定点rustfmt均通过。三项CLI内部11个真实进程已包含于133，不重复加首轮7项、首验CLI或下方独立smoke。207个src/tests Rust及Cargo.toml/Cargo.lock文件批次前后SHA-256均为55eec549f5291aac11b0f32b1e4d951852a5492d53b297d49cc9c537e02175e8，equal true。
+
+| 分组 | passed / failed / ignored | 秒 |
+|---|---|---|
+| `--lib accounting_` | 37 / 0 / 0 | 61.43 |
+| 日志协议 `filesystem::tests::log_store::` | 19 / 0 / 0 | 38.44 |
+| 日志门面 `logging::tests::` | 3 / 0 / 0 | 1.34 |
+| 脚本 `fs_command_tests::` | 12 / 0 / 0 | 27.51 |
+| 真实 `accounting_cli`（内部11进程） | 3 / 0 / 0 | 24.98 |
+| objects | 9 / 0 / 0 | 1.34 |
+| io | 10 / 0 / 0 | 0.70 |
+| open | 7 / 0 / 0 | 0.63 |
+| owned_open | 10 / 0 / 0 | 50.25 |
+| transaction | 10 / 0 / 0 | 3.01 |
+| handles | 8 / 0 / 0 | 1.07 |
+| execution | 5 / 0 / 0 | 7.37 |
+
+- 必要性摘线84193完整exit0 / LOG_BODY_NEGATIVES_OK：去掉managed body read、普通append、轮换代body write、legacy tail read四处计量后，各自Cargo exit101且精确0 passed/1 failed，依次命中应6字节却0（0.87s）、应6却0（0.62s）、应12却0（1.40s）、应7却0（0.18s）的业务断言。每次finally逐字节恢复；原log_store.rs SHA-256为4d81bcf7d2b56754403311f8ee20d208d79456c76133dd7147b0353cca44cfd4，并已回读正常接线。
+- 默认构建的独立两进程smoke：全新target/test-data/accounting-log-body-smoke-1795672835639及fixture.env，第一进程6.945s、第二进程1.063s，均exit0、stderr空且无Error。首次fsstat日志读取/写入为24/56字节，log 1后再次fsstat为250/117；重新启动后为465/56，明确是新family写入读数与存量日志重新校验。首进程两份Host载荷读数一致，配置与根外sentinel逐字节不变。没有打开真实.env。
+- 工具与边界复审：测试编译出现Windows incremental session收尾os error5及其后续缓存回显，测试和构建成功，未清缓存或改权限；这不是已修复的宿主工具链问题。字段log_body_io和log_body_io_scope已核对UTF-8/ASCII hex。源代码仅新增一个family计量器和实际传输包装，没有新依赖、unsafe、持久格式、定时任务、驻留缓存或自动扫描。
+- 本增量仅完成Windows受影响范围验收，不是最新all-targets全量、Linux原生或断电矩阵。第7项整体仍in_progress：Host物理分配、普通/私有协议全空间及全IO、其他family/进程旧代、跨进程持久IO、块池全局自动发现/空间与驻留仍未完成；第8—11项保持原范围。没有提交、推送、还原或清理既有夹具。
+
+- 收口引用审计：README、能力账本、命令表、设计原则及执行账本共326项本地路径/锚点，missing []；git diff --check exit0，仅既有LF/CRLF提示。最终207文件源码摘要仍为55eec549f5291aac11b0f32b1e4d951852a5492d53b297d49cc9c537e02175e8。状态入口已同步，第7项整体in_progress及第8—11项pending保留。
+
+<a id="accounting-shared-transactions-2026-11-26"></a>
+### 共享事务与私有暂存 IO（2026-11-26）
+
+- 实现入口：[总账快照与事务计量器](../src/filesystem/accounting.rs)、[共享原子替换/恢复](../src/filesystem/transaction.rs)、[事务总账守卫](../tests/filesystem/accounting_transactions.rs)。`fsstat`新增`transaction_io_scope`和`transaction_io`，scope为`ProcessFamilySharedTransactionSinceOpen`；DataRoot clone共用family计数，独立open/进程从零开始。
+- 覆盖共享事务owner标记的校验读取、创建写入、清理/恢复辨认，以及通用原子替换中私有stage payload的实际读写。按底层成功传输字节计数：后续提交或校验失败不撤销已发生的IO；hard link发布只发布同一对象，不伪造复制字节。
+- `fsstat`本身经过共享事务store校验，故报告会计入本次owner读取；首次访问还可能创建并写入owner标记。这是实际副作用和计数，不把查询描述为纯读。
+- 此scope不是宿主物理磁盘IO或全套私有协议IO；日志专用body仍由`log_body_io`记录。journal/manifest/其他直接协议文件、目录操作、sync/resize、跨family与跨进程累计以及空间统计仍不在本增量中；不能把不同API归属通道相加后称作磁盘总IO。
+- 新增3项核心守卫，分别验证owner/失败暂存实际传输保留、clone共享且新open隔离、查询自身校验读取计入计数。配对验收的93项去重相关回归、严格全目标Clippy及默认offline build通过；三项计量接线摘除反例分别命中stage应35实29字节、二次查询读数未增加、owner应写29实0字节的业务断言，随后逐字节恢复源码。
+- 本增量补齐Windows受影响范围证据，不代表当前all-targets全量、Linux原生或断电验收；统一总账仍有其他私有协议IO与物理空间待补。本轮未提交或推送。
+
+<a id="accounting-log-journal-2026-11-26"></a>
+### 日志Journal实际IO独立通道（2026-11-26）
+
+- 实现入口：[总账scope/快照](../src/filesystem/accounting.rs)、[日志代journal校验/追加/轮换](../src/filesystem/log_store.rs)、[专项守卫](../tests/filesystem/accounting_logs.rs)、[真实CLI守卫](../tests/accounting_cli.rs)。fsstat新增log_journal_io_scope和log_journal_io，scope为ProcessFamilyLogJournalSinceOpen。
+- 实际计数范围：每次受管代owner路径验证读取journal、完整承诺校验读取、append proof追加、创建新代的journal header/初始proof及新数据proof。计入journal实际传输，不按载荷body、manifest逻辑大小或底层同步操作估算。
+- clone共享同一family计数，独立open与进程不汇总。直接accounting API查询不额外读取journal；shell在执行fsstat前记录命令会触发日志校验及追加，因而连续CLI查询的读写数可增长。新进程写入调用数按操作验证，字节数因proof行内长度字段增长而不保证相等。
+- 未覆盖manifest/owner/maintenance标记、协议stage/恢复元数据、目录IO、set_len、sync以及宿主物理设备IO；body和共享事务仍各自走原有通道，几个事件通道不是一份可相加的磁盘IO总数。现有头检查与随后完整校验是两次真实读取，均分别记入。
+- 验证：严格全目标Clippy和默认offline build均exit0；日志总账专项7/0/0、日志协议19/0/0、总账相关40/0/0、真实日志CLI1/0/0、脚本fsstat1/0/0。轮换新代proof写入摘线后，守卫0/1并精确观测应161字节、实93字节；计量接回后专项7/0/0。首轮两条测试失败为取样点及对proof字节长度的错误假设，按真实API事件修正断言，没有改生产计数或降低阈值。
+- 本轮接续配对补验：旧源码208个Rust/测试/Cargo文件SHA-256为772e96638af4d09afbc59bd630938542cf64a490404d01178cb05f34a0d93da2；核心7/0（10.51s）、真实默认CLI1/0（1.29s，内部两进程）、脚本fsstat1/0（1.09s）均exit0，前后摘要相同。只为这三组补齐配对，不把上一轮Clippy/协议19项/总账40项伪装成本次同批冻结，也不外推后续metadata增量。全仓及原定点格式检查仍有既有差异，未全文件重排。
+- 修订记录：依据API取样和shell日志入口，就地改正先前“报告自身会读取journal”的错误归因；共享事务owner自身读取的口径仍成立。
+
+<a id="accounting-log-metadata-2026-11-26"></a>
+### 日志控制元数据实际IO（2026-11-26）
+
+- complete（Windows受影响范围）：新增log_metadata_io_scope = ProcessFamilyLogMetadataSinceOpen及log_metadata_io。覆盖manifest有界读取、store.owner校验/创建、maintenance标记校验/创建的直接Read/Write；复用既有实际传输计量器，未改变权限、类型/链接、有界读取、校验、提交、恢复与同步门。实现见[日志协议](../src/filesystem/log_store.rs)、[统一快照](../src/filesystem/accounting.rs)和[专项](../tests/filesystem/accounting_log_metadata.rs)。
+- manifest发布的stage字节继续属于transaction_io，硬链接或rename发布不额外伪造写入；日志代transaction.owner仍属于共享事务，body/journal保持原通道。直接metadata、body和journal依然不是宿主物理IO；其他协议元数据、目录、sync/resize、全私有空间及跨进程持久IO仍未补齐。
+- 首验历史：新增核心7 passed/0 failed/0 ignored（7.85s，编译76s，exit0），精确覆盖初始化、append/tail/stats、clone/独立open、坏/超界manifest、坏owner、坏maintenance、两类轮换断点恢复及legacy/无效输入不凭空计费。当时真实CLI、摘线及配对尚未完成；最终验收见下方，不将这些首验重复加总。第7项整体仍in_progress。
+- 扩大首验：增加owner/manifest/maintenance目录冒充文件时的逐路径前置拒绝守卫，专项8/0/0（12.17s，编译24.09s）；真实默认目标两进程CLI1/0/0（6.77s，编译41.30s）。CLI精确对照同进程读取增长、metadata写入不随普通append增加，以及重新启动相同命令的metadata读写重新计数；配置与根外sentinel不变，Host/块通道保持原判据。
+- 实际传输口径复用已有PayloadIo/HostIo：计入成功传输、短IO、EOF及调用级错误；后续类型/格式/hash/发布拒绝不退款，校验拒绝不伪造Read错误。初始化新日志的直接marker写入为store.owner 19字节加maintenance 25字节，共44；manifest内容进入共享stage，不加到metadata。每family仅增加一个Arc/Mutex计量器，不持有日志数据或新增驻留缓存。
+
+| 暂时摘除的计量点 | 精确失败的业务断言（应计 / 实计字节） | Cargo终态 |
+|---|---|---|
+| manifest直接读取 | 25 / 19 | 101，0 passed / 1 failed |
+| store.owner校验读取 | 3 / 0 | 101，0 passed / 1 failed |
+| maintenance校验读取 | 70 / 51 | 101，0 passed / 1 failed |
+| store.owner创建写入 | 44 / 25 | 101，0 passed / 1 failed |
+| maintenance创建写入 | 44 / 19 | 101，0 passed / 1 failed |
+
+- 五路必要性反例完整终态METADATA_NEGATIVES_OK / exit0；每轮只绕开计量、不绕开原验证门，均先成功编译再命中上表业务断言。每轮finally均SOURCE_RESTORED True；log_store.rs摘线前后SHA-256均28aa4465a3a51721baa799a26a52a9bfc627a36cabc5c45df3fb681a4c99937d。后续以恢复后源码执行正式受影响回归。
+
+- 正式配对批次53801完整终态exit0 / LOG_METADATA_RELEVANT_FREEZE_OK：严格全目标Clippy -D warnings通过（25.453s，含命令总耗时），以下六组去重相关回归95 passed / 0 failed / 0 ignored，默认offline build通过（33.0s）。新增测试文件rustfmt --check与git diff --check均exit0；全仓既有格式差异未重排。
+
+| 分组 | passed / failed / ignored | 测试执行秒数 |
+|---|---|---|
+| --lib accounting_（含新增metadata 8项） | 48 / 0 / 0 | 59.15 |
+| 日志协议 filesystem::tests::log_store:: | 19 / 0 / 0 | 39.68 |
+| 日志门面 logging::tests:: | 3 / 0 / 0 | 1.37 |
+| 共享事务 filesystem::tests::transaction:: | 10 / 0 / 0 | 2.61 |
+| 脚本命令 fs_command_tests:: | 12 / 0 / 0 | 25.65 |
+| 真实accounting_cli | 3 / 0 / 0 | 20.09 |
+
+- src/tests下所有Rust及Cargo.toml/Cargo.lock共209文件，按相对Windows路径大小写不敏感排序，以路径UTF-8 + NUL + 原始文件字节计算SHA-256；配对前后均f3bd3a182647ccfe7774880db46037b70505d60b6ea0d1c6646ff70ab7c65b36，EQUAL True。该摘要不包含文档或构建/运行夹具；验收期间Rust/Cargo未更改。
+- 当前只完成本机受影响范围，不是最新all-targets全量、Linux原生或真实断电验收。其他协议直接IO与全私有空间、Host物理空间、其他family/进程旧代、跨进程持久IO及块池全局空间/驻留仍未完成；第8—11项保留原目标。未新增依赖、unsafe、持久格式、自动扫描、定时任务或系统配置更改；没有提交、推送或清理既有数据。
+- 收口审计：README、能力账本、执行清单、设计原则及命令表共350项本地路径/锚点missing []；真实CLI三项内部5+4+2共11个实际进程已包含在95项中。最终209文件源码摘要再次匹配f3bd3a182647ccfe7774880db46037b70505d60b6ea0d1c6646ff70ab7c65b36，git diff --check exit0，仅既有LF/CRLF提示；当前清单逐项核对为1—11无漏行。新增公开字段及scope已核对ASCII hex，文档收口未改变Rust/Cargo。
+- 额外检查失败保留：一次为去掉Git提示而加上的命令级core.autocrlf=false覆盖使CRLF被当作尾随CR，git diff检查exit1；该覆盖从未持久化，也未写源码。正式验收及最终复核仍使用仓库原配置下的git diff --check，不用该错误调用替代正式结果。
+
+<a id="accounting-namespace-catalog-2026-11-26"></a>
+### Host命名空间catalog实际IO（2026-11-26）
+
+- complete（Windows受影响冻结范围）。新增catalog_io_scope = ProcessFamilyNamespaceCatalogSinceOpen及catalog_io，覆盖V1文件catalog/access.catalog、V2 namespace.catalog、catalog.migration的实际读取及迁移准备/恢复时的目录表比较读取，以及ownership store.owner校验读取/初始化直接写入。实现见[目录表协议](../src/filesystem/namespace_catalog.rs)、[原读取门及store创建](../src/filesystem/ownership.rs)、[访问表](../src/filesystem/access.rs)、[统一快照](../src/filesystem/accounting.rs)；[核心专项](../tests/filesystem/accounting_catalog.rs)及[真实CLI](../tests/accounting_cli.rs)已接入。
+- 目录表、migration intent和V2 store.owner的原子发布stage继续计入transaction_io，链接/rename不伪造内容复制。V1新store.owner的直接写入为25字节，仅此直接写入进入catalog_io；没有把初始catalog或迁移发布字节重复计算。ownership/access/install操作pending不属于catalog_io，其直接读取现由后续[操作intent增量](#accounting-operation-intents-2026-11-26)计入transaction_io。修订：对象/目录marker直接读取现已由[后续marker增量](#accounting-namespace-markers-2026-11-26)扩展到catalog_io，不能把本段历史冻结视为该能力证据；archive/ledger、DataRoot根标记、symlink_metadata等无内容查询、目录操作、sync/resize仍不属于catalog通道。
+- family clone共享同一计量器，独立open/进程重新计数。报告自身沿原namespace/recovery门读取catalog/owner，包含其实际传输，重复查询可增加catalog_io；直接API不为取样额外打开日志。计量沿用PayloadIo/HostIo：实际成功字节、短IO、EOF、调用级错误、饱和状态；后续解析/规范性/精确比较拒绝保留已发生字节，不伪造底层Read错误。不是宿主物理IO或跨进程持久统计。
+- 共享有界读取拆为同一metadata/link/type门、文件打开和有界reader，不改limit+1、原错误分类及恢复顺序；catalog只在验证后的实际Read外包计量。每family仅增加Arc/Mutex计量器，不新增catalog驻留缓存、扫描或后台任务。
+- 首验核心9/0/0（20.63s）；追加迁移prepare精确断言后核心再次9/0/0（19.52s），真实默认目标两进程CLI1/0/0（7.67s）。覆盖V1/V2精确字节、clone/重开、坏/超界owner及四类catalog、有界读取后拒绝、类型/权限前置拒绝、缺失/存在access两种状态下五个迁移中断点、失败比较保留陌生字节，以及报告自身IO。首验不重复计入后续冻结总数。
+
+| 暂时摘掉的计量接线 | 应计 / 实计字节 | Cargo终态 |
+|---|---|---|
+| store.owner读取 | 25 / 0 | 101，0 passed / 1 failed |
+| store.owner创建写入 | 25 / 0 | 101，0 passed / 1 failed |
+| V1 files读取 | 56 / 25 | 101，0 passed / 1 failed |
+| V1 access读取 | 133 / 0 | 101，0 passed / 1 failed |
+| V2 joint读取 | 207 / 0 | 101，0 passed / 1 failed |
+| migration intent读取 | 158 / 81 | 101，0 passed / 1 failed |
+| migration恢复精确比较 | 158 / 127 | 101，0 passed / 1 failed |
+| migration准备files读取 | 81 / 50 | 101，0 passed / 1 failed |
+| migration准备access读取 | 214 / 81 | 101，0 passed / 1 failed |
+
+- 九路完整终态CATALOG_NEGATIVES_OK / exit0。每路均运行到真实单测二进制后，在精确字节等值断言失败，不以编译错误充当反例；只绕过计量，保留类型、权限、格式、有界和恢复门。每轮finally逐字节恢复，三文件SHA-256复核均True：namespace_catalog.rs为99b754d970553a6427781e287f780575b9d9fbf5c01466b5422f2ee4a5bd9cdf，ownership.rs为c76720179b804466df0fd26264750bad619c2478cb18b95322a6178a2533e818，access.rs为75f1148e94faa06fdd5c2fc80df2e05d06913fff54b1abb4f0d2fc95f08694e9。
+- 包装修订保留：两次Python计划编辑因换行引用在解释阶段SyntaxError，均未执行写入。摘线首路两次实际已达0/25断言失败且源码恢复，但包装正则未收口；第二次四项proof已全true后数字正则仍失败并报nested-set提示，不能归因生产逻辑或直接归因输出着色。最终统一改为splitlines/partition，九路收口通过；未改断言、阈值或原协议门。
+- 当前第7项整体仍in_progress：其他私有协议直接IO与全私有空间、Host物理分配、其他family/进程旧代、跨进程持久IO、块池全局发现/空间/驻留仍未完成；本增量不外推Linux原生、真实断电或all-targets全量。
+- 首次冻结51849保留：严格全目标Clippy通过（31.953s）；accounting组56/1/0（67.88s）停在旧整份快照等值断言，后续各组及build未运行。210文件前后均dfe265578b6d4d09ac0366eead9ea6b5e37c7ced1c39bfeed6a4e6cc16b2bae7。旧守卫只归一transaction_io，误将本增量新增的catalog自身读取（9040→10892字节、196→236次）判成错误；读过accounting取样门后，修订测试为逐次精确验证稳定增量、其他catalog字段不变后才归一比较，继续保留载荷/缓存/陌生字节断言，并补guest拒绝时catalog完全不变。生产逻辑及九路计量接线未改；不是降低阈值。另一处空catalog的整快照对照已核对，其catalog确为零，不作无依据归一。
+- 旧守卫修订后单项1/0/0（1.17s）。随后正式批次33718完整终态exit0 / CATALOG_RELEVANT_FREEZE_OK：严格全目标Clippy -D warnings通过（22.125s），下表10组去重相关回归183 passed / 0 failed / 0 ignored，默认cargo build --offline通过（36.093s）。新增catalog专项、既有accounting专项及真实CLI三文件rustfmt --check通过；git diff --check exit0，仅既有LF/CRLF提示，全仓既有格式差异未重排。
+
+| 实跑分组/过滤（cargo test --offline） | passed / failed / ignored | 测试执行秒数 |
+|---|---|---|
+| --lib accounting_（含新增9项） | 57 / 0 / 0 | 70.80 |
+| --lib filesystem::namespace_catalog::tests:: | 16 / 0 / 0 | 111.79 |
+| --lib filesystem::tests::ownership:: | 14 / 0 / 0 | 17.46 |
+| --lib filesystem::tests::access:: | 21 / 0 / 0 | 57.15 |
+| --lib filesystem::tests::default_acl:: | 15 / 0 / 0 | 34.95 |
+| --lib filesystem::tests::transaction:: | 10 / 0 / 0 | 2.66 |
+| --lib filesystem::tests::install:: | 12 / 0 / 0 | 80.84 |
+| --lib filesystem::tests::application_update:: | 22 / 0 / 0 | 451.38 |
+| --test script_language fs_command_tests:: | 12 / 0 / 0 | 26.34 |
+| --test accounting_cli | 4 / 0 / 0 | 27.55 |
+
+- 上表命令均带-- --test-threads=1，各组路径互斥，未将首验/单项重跑或必要性反例重复加到183项。真实CLI四项内部5+4+2+2共13个默认elara-host进程，包含同进程重复报告增长、重启后重置、配置与根外sentinel逐字节不变；这些进程已包含在4项中，不额外加总。表中是测试执行时间，Clippy/build为完整命令墙钟耗时。
+- 配对前后src/tests下全部Rust及Cargo.toml/Cargo.lock共210文件，按绝对路径大小写不敏感排序，以相对Windows路径UTF-8 + NUL + 原始文件字节计算SHA-256，均为14f10bae8013ad67a7100d200f1264ec2f10d6c523fbe284c4a4be873a01baf6，EQUAL True。文档与target夹具不在摘要内；冻结期间Rust/Cargo未改。字段及scope已核对ASCII hex。
+- 这次仅完成本机受影响范围；未宣称最新all-targets运行矩阵、Linux原生或真实断电完成。第7项整体仍进行中，第8—11项保留原目标。未新增依赖、unsafe、持久格式、驻留catalog缓存、定时任务或系统配置更改；没有提交、推送或清理既有数据。
+- 收口复核：README、能力账本、执行清单、设计原则及命令表五文档360项本地路径/锚点missing []；十一项清单逐行核对为1—11无遗漏。文档同步后再次计算210文件摘要，仍匹配14f10bae8013ad67a7100d200f1264ec2f10d6c523fbe284c4a4be873a01baf6；git diff --check exit0，仅原有行尾提示。文档收口未改变Rust/Cargo。
+
+
+<a id="accounting-operation-intents-2026-11-26"></a>
+### 操作intent直接读取并入事务总账（2026-11-26）
+
+- complete（Windows受影响冻结范围）；本段是本轮单一权威记录。现有transaction_io_scope = ProcessFamilySharedTransactionSinceOpen不变，未新增第八个通道。ownership pending恢复/actor探测、access.pending恢复、install.pending恢复/提交前精确复核、app-update.pending更新/回滚恢复的直接读取归入transaction_io；这些intent的发布stage原已归入该通道，不再次计发布字节。
+- 实现入口：[原有界门](../src/filesystem/ownership.rs)、[共用intent计量](../src/filesystem/transaction.rs)、[访问恢复](../src/filesystem/access.rs)、[安装协议](../src/filesystem/install/protocol.rs)、[安装提交复核](../src/filesystem/install.rs)、[更新恢复读取](../src/filesystem/application_update.rs)及[scope说明](../src/filesystem/accounting.rs)。更新协议抽出原open_record门，普通ledger/archive读取仍用原路径；仅read_pending的Reader加计量，未扩大到archive载荷。
+- 原类型/链接、路径、上界、规范性及恢复门不变。计量包在原内容读取处：缺失/类型/权限的前置拒绝不记内容IO；成功读到的字节、EOF和底层Read错误沿用HostIo/PayloadIo语义，后续解析或规范性拒绝不退款、不伪造Read错误。ownership/access/update上限1MiB，install上限8192，超界最多读取limit+1。
+- 核心专项见[恢复与actor门](../tests/filesystem/accounting_intents.rs)、[安装规范记录复核](../tests/filesystem/accounting_install_intents.rs)、[更新V1/V2与非intent隔离](../tests/filesystem/accounting_update_intents.rs)。首轮12/0/0（8.32s），扩展后15/0/0（10.87s）。[真实CLI](../tests/accounting_cli.rs)新增专项1/0/0（6.45s），内部三个默认elara-host进程，启动恢复有/无intent的事务读取差值精确等于记录字节数；配置、根外sentinel及无关公开目标保持原判据。
+- family clone共用现有计量器，独立open/进程重新计数，不新增缓存或持久计量格式。报告经过恢复门，所以可能读到并完成pending；这是原先即有的恢复行为，新增的是实际读取计量。不是宿主物理设备IO，也非跨进程持久累计。
+
+| 临时摘除计量点 | 精确字节断言（应计 / 实计） | Cargo终态 |
+|---|---|---|
+| ownership恢复读取 | 24 / 0 | 编译成功，101，0 passed / 1 failed |
+| ownership actor探测 | 19 / 0 | 编译成功，101，0 passed / 1 failed |
+| access恢复读取 | 24 / 0 | 编译成功，101，0 passed / 1 failed |
+| install共用reader | 24 / 0 | 编译成功，101，0 passed / 1 failed |
+| update pending读取 | 24 / 0 | 编译成功，101，0 passed / 1 failed |
+
+- 五路只摘计量，保留原验证门、上界和错误分类。每轮finally恢复原始bytes并校验SHA-256，最终INTENT_NEGATIVES_OK；未修改测试期望、阈值或lint让反例成立。
+- 恢复后正式冻结60723已完整结束，INTENT_RELEVANT_FREEZE_OK TESTS 206，exit0。11组不同相关测试共206 passed / 0 failed / 0 ignored；默认cargo build --offline exit0（命令24.844s），六文件定点rustfmt --check与git diff --check均exit0，Git仅报告既有LF/CRLF提示。不是all-targets全量测试，不外推Linux原生或真实断电。
+- 第7项整体继续in_progress。修订：对象/目录marker直接IO已接入[后续marker增量](#accounting-namespace-markers-2026-11-26)，本段213文件intent冻结不覆盖它。修订：archive/ledger直接读取已接后续[version通道](#accounting-application-versions-2026-11-26)，新能力不沿用本段冻结；其余私有协议IO、全私有协议空间、Host物理分配、其他family/进程持有旧代、跨进程持久IO及块池全局发现/空间/驻留仍未完成。第8—11项保留原顺序和边界；本轮无提交、推送、定时任务、清理或系统配置更改。
+
+| 冻结过滤器 / 目标 | 通过数 | 测试秒数 |
+|---|---:|---:|
+| --lib accounting_ | 72 | 79.97 |
+| --lib filesystem::namespace_catalog::tests:: | 16 | 105.51 |
+| --lib filesystem::tests::ownership:: | 14 | 16.64 |
+| --lib filesystem::tests::access:: | 21 | 56.56 |
+| --lib filesystem::tests::default_acl:: | 15 | 34.68 |
+| --lib filesystem::tests::transaction:: | 10 | 2.49 |
+| --lib filesystem::tests::install:: | 12 | 73.48 |
+| --lib filesystem::tests::application_update:: | 22 | 462.79 |
+| --lib filesystem::application_update::format_tests:: | 7 | 12.58 |
+| --test script_language fs_command_tests:: | 12 | 20.88 |
+| --test accounting_cli | 5 | 30.57 |
+
+- 所有测试均使用cargo test --offline及-- --test-threads=1。72项accounting_已包含新增15项核心守卫；accounting_cli五项内部16个真实默认elara-host进程（本轮新增三进程）已包含在206项中，不额外叠加首验、摘线或进程数。
+- 严格全目标cargo clippy --offline --all-targets -- -D warnings首轮exit0（命令48.640s），但编译器另报两条incremental finalizing目录拒绝访问（os5），不将其记作零警告。随后仅对子进程设置CARGO_INCREMENTAL=0再跑相同命令：exit0、warnings 0、命令22.812s，INTENT_CLEAN_CLIPPY_OK。未清缓存或修改持久环境/系统配置；这仅避开本次增量缓存通道，不声称宿主拒绝访问根因已修复。
+- src/tests下所有Rust及Cargo.toml/Cargo.lock共213文件；按相对Windows路径大小写不敏感排序，用路径UTF-8 + NUL + 原始bytes生成SHA-256。正式冻结SOURCE_BEFORE = SOURCE_AFTER = b8107981ec463174b03e8aa9fea157dbe64ae9e202c475d2f48d9a7b18d6101c，EQUAL True；无增量Clippy的前后摘要也相同。此前catalog 183项仅属于其210文件旧快照，不外推到本轮。
+- 修订与包装记录：一次rg给PowerShell未展开的src/filesystem/*.rs报os123，改用目录定位；新专项首次rustfmt --check报告尚未格式化，随后仅定点格式化三项新测试与既有CLI；一次文档工具JavaScript引号层SyntaxError未执行、未写文件，改String.raw后完成。没有生产门、阈值或测试预期修订来换取通过。
+- 收口审计：五文档376项本地路径/锚点missing []，当前执行清单逐项核对为1—11。最终213文件源码摘要再次匹配b8107981ec463174b03e8aa9fea157dbe64ae9e202c475d2f48d9a7b18d6101c；本轮没有提交、推送或清理。
+
+<a id="accounting-namespace-markers-2026-11-26"></a>
+### 对象与目录owner marker实际IO（2026-11-26）
+
+- 实现及Windows受影响冻结已收口，第7项整体仍in_progress。本增量沿用七个事件通道：直接对象/目录marker读取并入catalog_io；owned stage的transaction.owner/object.owner直接写入及复核计入transaction_io。hard link/rename不虚构复制，载荷维持原通道，不重复计量。scope枚举名及公共字段不变，不新增磁盘格式或缓存。
+- [对象marker](../src/filesystem/ownership.rs)覆盖存储校验、stage构建/复核、已有marker发布比较和旧代清退；[目录marker](../src/filesystem/access.rs)覆盖Unicode别名探测、公共/私有双名校验和创建恢复比较；[更新树](../src/filesystem/application_update/tree.rs)覆盖subtree/whole-tree校验、child文件/目录清退、已移除公开树后的私有文件/目录清退六个直接内容入口。仅打开句柄做OS锁身份探测的[binding](../src/filesystem/binding.rs)及目录替换/退役路径没有内容传输，未虚构字节。
+- 所有原前置检查、128字节上界、stage的expected.len()+1读取上界、规范性及绑定门保持。类型/缺失/权限的前置拒绝不计内容IO；坏格式、绑定拒绝及后续清退失败保留已读写字节。短IO、EOF、底层错误、饱和状态沿用PayloadIo/HostIo。公共与私有名即使是同一硬链接对象，真正分别读取时仍各计一次；不按对象去重事件IO。
+- 核心专项：[对象与stage](../tests/filesystem/accounting_markers.rs)、[目录与恢复](../tests/filesystem/accounting_directory_markers.rs)、[更新树](../tests/filesystem/accounting_update_markers.rs)。session7000首验23/0/0（23.11s）；[真实CLI](../tests/accounting_cli.rs)新增三进程专项1/0/0（12.00s），命令成功、配置及根外sentinel保留；读取payload单列增加7字节，重复查询计入自身读取，重启同操作计数一致。初次22项的未使用测试导入已清除，最终首验无该warning。
+- family clone共用现有计量器，独立open/进程重置；不是Host物理设备IO或跨进程持久累计。修订：archive/ledger直接读取由后续[version增量](#accounting-application-versions-2026-11-26)接入，新能力不沿用本段marker冻结；其余私有协议IO、私有协议全空间、Host物理分配、其他family/进程旧代及块池全局空间/驻留仍未完成；第8—11项不前移。
+- 16路仅摘计量反例已全部完成（session85318 exit0，MARKER_NEGATIVES_OK）。每路均完成编译，Cargo101，精确0 passed / 1 failed，在数字相等断言转红；原类型/链接/有界读取/绑定/恢复门不变，没有调整测试期望或阈值。每轮finally恢复原始bytes并核对SHA-256，最终ALL_SOURCE_BYTES_RESTORED通过。
+
+| 摘除的计量点 | 专项应计字节 | 摘线后实计字节 |
+|---|---:|---:|
+| 共用namespace marker读取 | 27 | 0 |
+| owned stage transaction.owner写入 | 52 | 27 |
+| owned stage object.owner写入 | 52 | 25 |
+| owned stage object.owner复核读取 | 52 | 25 |
+| 对象发布时已有私有marker比较 | 54 | 27 |
+| 对象旧代清退marker | 27 | 0 |
+| 目录Unicode别名探测 | 28 | 0 |
+| 目录公共marker校验 | 56 | 28 |
+| 目录私有marker校验 | 56 | 28 |
+| 目录创建恢复比较 | 28 | 25 |
+| 更新subtree目录marker读取源调用 | 83 | 27 |
+| 更新whole-tree目录marker读取源调用 | 83 | 27 |
+| 更新child文件清退 | 27 | 0 |
+| 更新child目录清退 | 28 | 0 |
+| 更新whole私有文件清退 | 55 | 28 |
+| 更新whole私有目录清退 | 55 | 27 |
+
+- 表中为专项调用的总字节，不是每个marker的长度。subtree/whole-tree夹具有两个28字节目录marker及一个27字节文件marker，因此摘同一个循环读取源调用会少56字节。更新树即使位于stage/retired位置，其namespace绑定marker读取也归catalog_io；transaction_io中的stage marker特指共享协议及owned-object的transaction.owner/object.owner传输。
+- 恢复时三个生产文件摘要：ownership.rs为779dcf1b0f6acd45cd9a58305de80e399b440303eecda42063db7deec84b0fb3，access.rs为8b27b5dddb8c0f02ae07d49a8a35f168bef47c5b3bd0db5b9b0c40f50f8dbe80，application_update/tree.rs为61f36660f8883c21fd00ce09db790dacc2b0a2ee3974f722e7692c07541fae9b。摘线后仅补测试显式宏import及别名专项持锁，生产字节复核仍一致；该测试整理后的完整216文件快照已在正式冻结session39964通过，见以下矩阵。
+
+| 冻结分组 | passed / failed / ignored | 测试秒数 | 命令秒数 |
+|---|---:|---:|---:|
+| accounting_ | 95/0/0 | 100.70 | 121.609 |
+| namespace_catalog | 16/0/0 | 104.03 | 105.469 |
+| ownership | 14/0/0 | 15.74 | 16.656 |
+| access | 21/0/0 | 52.07 | 52.438 |
+| default_acl | 15/0/0 | 32.36 | 33.312 |
+| transaction | 10/0/0 | 2.81 | 3.766 |
+| install | 12/0/0 | 65.30 | 66.156 |
+| application_update | 22/0/0 | 459.75 | 462.156 |
+| application_update::format_tests | 7/0/0 | 12.34 | 14.094 |
+| script_language::fs_command_tests | 12/0/0 | 30.46 | 62.047 |
+| accounting_cli | 6/0/0 | 34.83 | 49.531 |
+
+- 正式冻结39964 exit0，MARKER_RELEVANT_FREEZE_OK；严格全目标Clippy单次子进程CARGO_INCREMENTAL=0，exit0、warnings0（26.297s）。默认cargo build --offline通过（22.375s），五生产/三新专项/CLI共九文件rustfmt --check通过（4.047s）。git diff --check通过（0.656s），25项既有LF/CRLF提示如实保留，未改core.autocrlf。
+- 216个src/tests Rust与Cargo文件前后SHA-256均为1a69c3f6cf000a9f3b3be0980900c3c03b15ebd8f1ed6ab91c7e3d824ceab833。回归为上述11组去重相关测试230/0/0，非all-targets全量测试；不外推Linux原生或真实断电。工具断连后本轮续读同一session收回终态，没有重跑已通过分组或篡改阶段结论。
+- 本轮未提交、推送、清理或改系统设置；下个范围先区分archive控制记录、ledger、archive payload与共享stage，不将全部read_bytes误计为intent。
+
+<a id="accounting-application-versions-2026-11-26"></a>
+### 应用version ledger与archive直接读取IO（2026-11-26）
+
+- complete（Windows受影响冻结范围），第7项整体仍in_progress。新增application_version_io_scope = ProcessFamilyApplicationVersionSinceOpen和application_version_io，八个事件IO通道各自有明确范围；不重定义既有catalog/transaction scope，不改磁盘格式或新增缓存。
+- [版本协议reader](../src/filesystem/application_update.rs)的12个现有直接读取源调用覆盖V1/V2 ledger，archive owner、V1/V2/V3 manifest、校验与材料化payload、已有归档比较/摘要、残缺及完整stage清退、retired清退、恢复依赖及登记摘要、legacy Preparing/Ready摘要，含[见证前置manifest读取](../src/filesystem/application_update/archives.rs)。保留open_record的原路径/链接/类型门和128/MAX_RECORD/声明payload长度上界，最多多读1字节判超长；前置拒绝不造IO，后续规范性、摘要或见证失败保留已传输字节。
+- 所有archive member及ledger写入原本就经publish_protocol_locked，其shared stage写入/复核仍只计transaction_io；hard link、rename、unlink、sync、目录枚举和metadata查询不虚构内容字节。更新树namespace owner marker继续归catalog_io，操作pending继续走独立transaction reader，普通Host payload不双计。archive清理位置叫stage不改变该处直接archive owner/manifest/payload读的归属。
+- [DataRoot family接线](../src/filesystem/backend.rs)让clone共享计量器、独立open/进程重置。[统一报告](../src/filesystem/accounting.rs)在资源及应用配额测量后采样，包含自身ledger/archive读取；[fsstat](../src/script/fs_commands.rs)展示完整scope和PayloadIo。不是Host物理设备IO、跨进程持久累计或私有协议全空间。
+- [16项核心专项](../tests/filesystem/accounting_versions.rs)session22757已16/0/0、14.43s；覆盖V1/V2 ledger/legacy archive、真实V3 stage、重复校验/材料化、空payload EOF、坏格式/非规范/超长、同字节替换见证、digest错误、部分/完整stage与retired清退、clone/open隔离和报告自身/拒绝读取。首轮12项8.61s通过，但有一个未使用测试import告警；后续16项复验无该告警，未降低lint。
+- [真实CLI](../tests/accounting_cli.rs)三进程同操作重启/基线对照session30168已1/0/0（13.68s），app version相对fsstat基线精确多读一次ledger，配置/根外sentinel/归档字节和活动payload保持；[脚本scope守卫](../tests/script/fs_commands.rs)1/0/0（1.11s），VERSION_CLI_FIRST_OK。两命令exit0但库编译报告增量缓存finalizing os5告警，未声称零告警或已根治；后续子进程单独关闭增量编译。必要性摘线及下述正式冻结现已完成；首验告警仍保留，不改写为零告警。
+- 其余直接私有协议IO、Host物理分配、私有协议全空间、其他family/进程旧代、跨进程持久IO及块池全局发现/空间/驻留仍未完成；第8—11项按原顺序保留。marker的216文件/230项、intent的213文件/206项均仅对应各自历史快照。
+- 清单就地修订（后续lease增量）：本节version冻结时发现而尚未接计量的[host_locks](../src/filesystem/host_locks.rs) open catalog/retiring owner/lease、[scope](../src/filesystem/scope.rs) task lease、[task_status](../src/filesystem/task_status.rs)状态探测和[sealed_images](../src/filesystem/sealed_images.rs) image_key_as，现已由[租约/密钥增量](#accounting-lease-protocol-2026-11-26)接入并验收；原“尚未实现”判定仅适用于当时version快照。[backend](../src/filesystem/backend.rs)初始根标记读取仍在family构造前，不并入SinceOpen；此清单不是穷尽全IO审计。
+
+- 必要性实验（四处接线，五个验证命令）已完成：reader摘线编译成功、Cargo101，16项中2项无内容IO/共享stage隔离仍绿，14项读取业务断言精确转红；clone接线和报告快照接线各Cargo101、0/1。展示接线摘除后脚本和真实CLI各Cargo101、0/1，准确命中新scope字段断言；真实CLI仍跑三个独立进程。
+
+| 摘线业务守卫 | 应计/报告字节 | 摘线后实计/报告字节 |
+|---|---:|---:|
+| V1 ledger直接读取 / clone共享 / 报告自身读取 | 各65 | 各0 |
+| 非法ledger首例 | 7 | 0 |
+| legacy archive读取首例 | 464 | 0 |
+| V3 manifest校验 / 坏payload摘要 | 各874 | 各0 |
+| 已有archive比较及摘要 | 1715 | 0 |
+| 坏owner上界 | 129 | 0 |
+| 同字节替换owner witness后拒绝 | 867 | 0 |
+| payload超长上界 | 875 | 0 |
+| 残缺stage清退 | 33 | 0 |
+| 完整stage清退 | 907 | 0 |
+| retired archive清退 | 1291 | 0 |
+
+- 数字是首个失败断言所测调用总量，不是各文件固定长度或所有循环分支的枚举；同一专项后续分支由原版正向验证。测试夹具V3 owner33、manifest417、payload7字节，重复manifest读取分别计量。reader一组14红加clone、快照、脚本、真实CLI各1红为18次预期失败，涉及16个不同测试名（clone/快照复用reader组中的专项），重复脚本补验不累计。
+- 包装修订留痕：首批session75876在脚本已精确0/1后，错误要求自定义assert!输出必须含assertion而提前停批；finally四文件均已恢复。补验session4333以实际源码panic行（格式整理前脚本30、CLI135）及报告缺失该scope字段双重确认，各proof全true，VERSION_NEGATIVES_OK，exit0。不是引擎失败或测试阈值修改。
+- 四生产文件摘线前后SHA-256核验：application_update.rs为1e22a11750ea47963c2eb06f8c4235c321713a5c9c5550e4541ef694f9fd4df6；backend.rs为b3e68d97af2c14b2c1e49b7de2983482a158280c95456d84236e755814811c91；accounting.rs为3f5b3acacc8605b8b047141ca92388ba01ca27975ef83a0a1982f65426dcb155；script/fs_commands.rs为de0f2453fda7fa252431ccad9b589a9b3b44a99ad63fdfa9d1f34925f294ebfc。恢复后仅导出及新scope断言片段整理格式，完整217文件快照session71453正式冻结通过，SOURCE_BEFORE/SOURCE_AFTER均为c0eda11f94cba5f42a8adb959e7c5528f52346b1815b73b1e037146d6091f650。
+
+| 正式冻结命令过滤组 | passed / failed / ignored | 测试秒数 | 命令秒数 |
+|---|---:|---:|---:|
+| --lib accounting_ | 111/0/0 | 138.29 | 237.312 |
+| --lib filesystem::tests::application_update:: | 22/0/0 | 502.90 | 504.204 |
+| --lib filesystem::application_update::format_tests:: | 7/0/0 | 10.90 | 12.140 |
+| --lib filesystem::tests::application_quota:: | 12/0/0 | 87.02 | 87.344 |
+| --lib filesystem::dependency_update_tests:: | 7/0/0 | 157.21 | 158.203 |
+| --test script_language fs_command_tests:: | 12/0/0 | 22.34 | 85.375 |
+| --test accounting_cli | 7/0/0 | 43.08 | 52.047 |
+
+- 正式冻结session71453 exit0，VERSION_RELEVANT_FREEZE_OK TESTS 178。严格cargo clippy --offline --all-targets -- -D warnings通过（56.688s），默认cargo build --offline通过（43.141s），均warnings0；所有Cargo子进程单独设置CARGO_INCREMENTAL=0，不修改持久环境或缓存权限。首验的增量缓存os5根因仍未确定，不将该绕开写成根治。
+- 五整文件rustfmt --check通过（0.312s）：accounting.rs、backend.rs、application_update.rs、accounting_versions.rs、accounting_cli.rs；既有未全局格式化文件仅检查真实改动片段：filesystem.rs的accounting导出、script/fs_commands.rs的新字段展示、tests/script/fs_commands.rs的新scope断言，三个SCOPED_FORMAT_OK均通过，不重排周边代码。
+- git diff --check exit0（0.156s），30条LF/CRLF提示如实保留，未更改core.autocrlf。217个src/tests Rust与Cargo文件前后SHA-256均为c0eda11f94cba5f42a8adb959e7c5528f52346b1815b73b1e037146d6091f650；五文档变动不属于源码摘要集合。
+- 178是表中七组去重总数，包含新增16项核心和新增CLI1项（三进程）及加强的既有脚本守卫；不是all-targets全量测试。矩阵与marker的11组230项不同，加入应用聚合配额/依赖更新恢复，不累计各批数字，也不沿用旧快照证明新能力。Linux原生、真实断电和最新完整Windows矩阵仍未完成。
+- 本增量实现、必要性对照及五文档收口完成；第7项整体仍in_progress。修订：当时安排的open catalog、task lease/status及image key直接IO已由后续[租约增量](#accounting-lease-protocol-2026-11-26)完成，其余全空间/跨family/跨进程/块池边界保持。未提交、推送、合并、清理、创建定时任务或修改系统配置。
+- 收口审计：五文档403项本地路径/锚点missing []，执行清单逐项为1—11；最终217文件源码摘要c0eda11f94cba5f42a8adb959e7c5528f52346b1815b73b1e037146d6091f650再次匹配，git diff --check exit0。第7项整体仍in_progress，本次version增量完成。
+
+
+<a id="accounting-lease-protocol-2026-11-26"></a>
+### Host open/catalog、task lease与image key直接IO（2026-11-26）
+
+- complete（Windows受影响冻结范围），第7项整体仍in_progress。新增lease_io_scope = ProcessFamilyLeaseProtocolSinceOpen及lease_io；当前九个事件IO通道各自声明范围，不将事件字节称作宿主物理设备IO，不更改磁盘格式或增加依赖。
+- [open catalog/container](../src/filesystem/host_locks.rs)：直接open.catalog读取及拿到锁后对container owner/payload/witness的逐项校验归lease_io；空/缺失catalog和内容IO前的类型、大小、链接/绑定拒绝不虚构读取。所有V1/V2/V3/V4/V5解析、MAX_BYTES+1上界及原恢复/回收门保持。
+- 容器先行共用transaction-owner helper检查仍归transaction_io；后续持锁逐项读取owner归lease_io。这是两次独立真实读取，各次只经过一个meter。open.catalog及owner/payload的发布stage写入仍只归transaction_io；witness硬链接不虚构复制字节。
+- [task lease](../src/filesystem/scope.rs)创建时直接write_all、恢复时拿锁后的有界读取，以及[task status](../src/filesystem/task_status.rs)可恢复性探测时拿锁后的有界读取归lease_io。保持129字节上限与lock_magic/uid精确校验；WouldBlock只证明LeaseHeld/live，不读取内容，也不新增read_calls。MissingLease/目录类型拒绝不计内容IO；超长/坏内容读取后仍Unconfirmed/deferred并保留实际字节。
+- [image key](../src/filesystem/sealed_images.rs)是受管文件内容，image_key_as的直接读取归现有host_payload_io。权限、UserData/Host、owner/mode/OwnerRequest、公共绑定和Host锁门仍在内容IO前；take33上界与必须32字节门不变。Zeroizing容器保持，计量/命令输出仅含计数，不记录或展示密钥字节。
+- [DataRoot family](../src/filesystem/backend.rs)克隆共享计量器，独立open/进程重置；[公开类型](../src/filesystem.rs)、[AccountingSnapshot](../src/filesystem/accounting.rs)和[fsstat](../src/script/fs_commands.rs)均接入独立scope与真实快照。bootstrap根标记在family构造前读取，明确不并入SinceOpen；不改变启动协议或授权边界。
+- [租约核心16项](../tests/filesystem/accounting_leases.rs)首验session77206为16/0/0、13.47s；覆盖legacy空catalog、V5应用行、缺失/类型/超长前置拒绝、语义拒绝不退款、shared stage归属、活/死文件/cwd/应用租约、同字节替换witness、Pending/Retiring残缺容器、clone/open隔离、报告scope、task创建/存活/状态/坏内容/有效恢复。
+- [密钥核心4项](../tests/filesystem/accounting_keys.rs)复验session8371为4/0/0、6.46s；覆盖重复32字节读取、空/31/33/200字节与33上界、管理员/类别/mode/排他锁前置拒绝和family隔离。首验3/1的原因是夹具用只读FD申请排他锁，被FileObject::set_lock的HandleWriteDenied门拒绝；读门后仅改ReadWrite夹具，未修改生产门或阈值。
+- [真实CLI](../tests/accounting_cli.rs)session8371为1/0/0、12.82s，内部三个独立进程：首进程16次cat后的计量高于同进程初始样本，重启样本低于累计样本且等于第三进程基线；fixture.env、根外sentinel及payload字节保持。[脚本scope守卫](../tests/script/fs_commands.rs)1/0/0、0.97s；LEASE_KEY_CLI_FIRST_OK。首验Cargo子进程已单独CARGO_INCREMENTAL=0，未出现增量缓存告警，不据此认定历史os5根因已修复。
+
+- 必要性对照session72873完整exit0，LEASE_NEGATIVES_OK 10：九处接线、十个命令各自单独摘线；每轮编译成功、Cargo101、running 1 test、精确0 passed/1 failed，并命中原业务断言。前八路是数值等式失败，两路展示是新scope字段缺失；共十个不同测试名，不把编译错误算反例。
+
+| 单独摘线 | 应计字节 | 摘线后实计字节 |
+|---|---:|---:|
+| open catalog直接reader | 42 | 0 |
+| container持锁逐项reader | 212 | 136（仅catalog，缺owner24及两次lease26） |
+| task lease直接write_all | 24 | 0 |
+| task恢复reader | 24 | 0 |
+| task status reader | 24 | 0 |
+| image_key_as两次读取 | 64 | 0 |
+| clone family共享 | 42 | 0 |
+| AccountingSnapshot采样 | 42 | 0 |
+| renderer脚本scope守卫 | 字段应存在 | 缺失，0/1 |
+| renderer真实三进程CLI | 字段应存在 | 缺失，0/1 |
+
+- 数字为各专项首个断言的调用量，不是所有文件/分支固定长度；保留原格式、锁、类型、链接/绑定、uid和恢复门，未放宽判据。每轮finally恢复原bytes并核对SHA-256；七文件最终逐项恢复如下，之后仅执行只读验收：
+
+| 生产文件 | 摘线前/恢复后SHA-256 |
+|---|---|
+| src/filesystem/host_locks.rs | e09bb98541497492a99221bbd88a54fc0233c85c3600bd93a9f38a4ddf55140e |
+| src/filesystem/scope.rs | c5e0c46bf7c334aa24fa81f2c810db860f854396668e8dff1e0c470596da907e |
+| src/filesystem/task_status.rs | e2e30b38276a210b4bd43684349649abc5b1a547676bb9f0406fb2e48fcf953c |
+| src/filesystem/sealed_images.rs | 6c74c07cee682a73f52fbeddce31ab2a6273cbba1154ef247b2626a994b86ee1 |
+| src/filesystem/backend.rs | 0cb35d4eb04c2d2fc0e89ed6c9ed23ee84162718dee23151a858c49cfe3bad5c |
+| src/filesystem/accounting.rs | 209a52b4eaef26ece0970527e4fc44ad149c6afcbe9f7231a77ec76a5b4cf3f2 |
+| src/script/fs_commands.rs | 98cc8e976c7c583b3f0f07bc6573e56f14ef192eedbdd559907bc0f27aa331e3 |
+
+| 正式冻结命令过滤组 | passed / failed / ignored | 测试秒数 | 命令秒数 |
+|---|---:|---:|---:|
+| --lib accounting_ | 131/0/0 | 130.56 | 186.922 |
+| --lib filesystem::tests::host_locks:: | 13/0/0 | 183.08 | 184.250 |
+| --lib filesystem::tests::access:: | 21/0/0 | 53.59 | 54.875 |
+| --lib filesystem::tests::system_providers:: | 13/0/0 | 7.06 | 8.438 |
+| --lib filesystem::tests::host_symlinks:: | 11/0/0 | 68.82 | 69.406 |
+| --lib filesystem::tests::block_store:: | 10/0/0 | 8.38 | 9.516 |
+| --test script_language fs_command_tests:: | 12/0/0 | 35.74 | 75.000 |
+| --test accounting_cli | 8/0/0 | 45.73 | 58.687 |
+
+- 正式冻结session53885完整exit0，LEASE_RELEVANT_FREEZE_OK TESTS 219。cargo clippy --offline --all-targets -- -D warnings零告警通过（37.906s），cargo build --offline零告警通过（36.578s）；八组219项是去重的相关回归，包含20项新增核心及1项新增CLI（三进程），脚本是在既有守卫上加强，不把Clippy全目标冒充全目标测试。
+- 八整文件rustfmt --check通过（0.406s）：accounting.rs、backend.rs、host_locks.rs、scope.rs、sealed_images.rs、accounting_leases.rs、accounting_keys.rs、accounting_cli.rs；filesystem.rs的accounting导出、script/fs_commands.rs新展示、tests/script/fs_commands.rs新断言、task_status.rs新读取表达式四段SCOPED_FORMAT_OK，保留既有长签名和周边格式。
+- git diff --check exit0（0.187s），35条LF/CRLF提示保留，不算Rust告警，不改core.autocrlf；各Cargo子进程单独CARGO_INCREMENTAL=0，未改持久环境或缓存权限。
+- 219个src/tests Rust与Cargo文件SOURCE_BEFORE/SOURCE_AFTER的SHA-256均为cc23b836272838a230919ec4b2b7783364fe138a473c2a5d2cca8d5da3859464；文档不在该集合内。九处接线必要性实验结束后未再改源码，最终五文档收口后另行复核同一摘要。
+
+- 以上仅证明列明的Windows受影响矩阵；version的217文件/178项、marker的216文件/230项均是各自历史快照，不累计也不外推当前全目标测试、Linux原生或真实断电。
+- 修订（2026-11-27）：[当前Host命名空间控制记录空间](#accounting-namespace-control-space-2026-11-27)已实现，但本节lease的219文件冻结不覆盖它。第7项未完：Host物理分配、全私有协议空间、其他family/进程持有旧代、跨进程持久IO和块池全局发现/空间/驻留。bootstrap以及尚未穷尽审计的其他直接IO保留边界；本次补齐上轮逐段发现的四处post-open缺口，不宣称全IO审计完成。第8—11项保持原顺序；本轮不提交、推送、合并、清理、建定时任务或修改系统配置。
+
+- lease收口审计：五文档422项本地路径/锚点MISSING []，执行清单逐项1—11；最终219文件源码摘要cc23b836272838a230919ec4b2b7783364fe138a473c2a5d2cca8d5da3859464再次匹配，七个摘线文件原bytes仍一致，git diff --check exit0。lease增量complete，第7项整体仍in_progress。
+
+<a id="accounting-namespace-control-space-2026-11-27"></a>
+### 当前Host命名空间控制记录空间（2026-11-27）
+
+状态：本增量complete（Windows受影响范围）。源码、专项、必要性、配对验收及五文档收口完成；第7项整体仍为in_progress。
+
+#### 实现、单位与验证门
+
+- [空间实现](../src/filesystem/accounting_namespace.rs)新增NamespaceControlSpace、NamespaceControlSpaceScope::CurrentNamespaceControlRecords和ProtocolSpace；后者只含records及logical_bytes，使用checked arithmetic，add失败时不改变原值。它是当前协议记录空间，不是Host物理分配、文件系统全空间或IO累计。
+- [目录表采样](../src/filesystem/namespace_catalog.rs)复用现有owner_store_state/load_owner_catalog、V1 access reader及V2 joint reader；保留有界解析、格式验证和task归属一致性，再采样活跃记录的metadata长度。有效store不存在时明确为零；损坏、链接/类型异常或绑定失败传播错误，不降级为零或跳过后拼半份报告。
+
+| 分量 | 计数规则 | 不计内容 |
+|---|---|---|
+| catalogs | V1：store.owner + catalog + 存在时的access.catalog；V2：store.owner + namespace.catalog | 缺失的V1 access.catalog不是空文件；V2不把旧V1目录表再相加，入口原有迁移/残留门仍生效 |
+| file_markers | 当前files catalog逐个alias先过verify_public_binding，再按(ObjectId, storage_generation)只计一次私有marker | 公共payload别名、载荷字节、旧代/孤儿/未登记marker |
+| directory_markers | 当前access catalog的每个目录先过原verify_directory_unlocked类型、双marker内容及OS身份门，只计一份私有marker | 与其hard link的公共.elara-dir-owner名称不再计第二份 |
+| total | 上述三个互斥协议角色的checked sum | 不宣称物理inode/已分配块的union，不与资源/应用等重叠视图相加 |
+
+- [文件绑定门](../src/filesystem/ownership.rs)未改；[目录门](../src/filesystem/access.rs)仅扩为同filesystem模块内可见，未更改内容或授权API。每个alias均须校验，即使其代已经计过；内容相同但独立的目录marker仍拒绝。没有目录扫描、文件名前缀/magic猜测认领或新增持久格式/依赖。
+- 采样使用现有NamespaceGuard且先require_root，不重新获取namespace锁，不保留FileObject或新增长期缓存。保证范围沿用合作式namespace门，不是对恶意宿主或多个后端的原子快照；报告入口仍执行原有恢复，采样自身只读。
+- 代价明确：新采样增加有界目录表与marker验证读取和metadata查询；这些真实读取仍计入catalog_io。V1 access或V2 joint为取得各自已验证视图会有重复读取，每次传输单独计数；metadata/open/锁探测不会虚构内容IO。报告在采样后取事件快照，包含自身读取，Host payload与transaction等通道不重计。
+- [统一报告](../src/filesystem/accounting.rs)新增namespace_control_space；[命令适配](../src/script/fs_commands.rs)逐值显示namespace_control_space_scope、namespace_catalog_space、namespace_file_marker_space、namespace_directory_marker_space及namespace_control_total。空间是当前持久状态，独立open/进程可重新采样，不沿用family事件计数的重置语义。
+
+#### 专项与必要性证据
+
+- [13项核心专项](../tests/filesystem/accounting_namespace.rs)：不存在store、V1缺失/存在空access、V2与独立重开、别名去重且逐alias验证、目录hard link去重/相同字节身份拒绝、坏marker/store/catalog拒绝、旧FD/孤儿排除、查询精确IO、异root guard和溢出原子性。首次8702为13/0/0（15.28s）；移除一个未使用导入后52166为13/0/0（24.42s）。
+- [真实CLI](../tests/accounting_cli.rs)新增一项、内部三个默认程序进程：V1后查询、升级V2后查询及再次启动，五字段与API快照逐值核对；catalog记录3→2，文件/目录marker各1。52166实测1/0/0、16.65s；[脚本scope守卫](../tests/script/fs_commands.rs)1/0/0、1.62s。配置仅fixture.env、独立target/test-data根；配置和根外sentinel逐字节核验，不打开真实.env。重复专项不累计为新增测试。
+- 必要性：五处接线、六条命令，五个不同测试名（同一legacy专项分别验证catalog/file-marker两处）。四路数字断言及两个展示断言都在成功编译后Cargo101、精确0 passed / 1 failed / 0 ignored；不摘原业务门、不改测试或阈值。
+
+| 仅摘计量接线 | 应计→摘线后 | 业务证据 |
+|---|---|---|
+| catalogs采样赋值 | 2条/263字节→0/0 | legacy目录表断言转红 |
+| file marker字节 | 1条/27字节→1/0 | 文件marker精确断言转红 |
+| directory marker字节 | 1条/28字节→1/0 | 目录marker精确断言转红 |
+| snapshot total | 4条/491字节→0/0 | API报告与原采样不相等 |
+| fsstat展示（脚本/真实CLI） | 均缺新scope及分量 | 原源码scope断言各0/1 |
+
+- 17291四路核心及脚本反例已读终态；展示脚本准确命中原源码43行，但包装误要求自定义panic正文再包含缺失字段名，提前结束。已对照原断言行和输出确缺scope复核；1729仅补CLI展示反例，按原91行断言核验、exit0。两批finally三个生产文件原bytes/SHA-256一致；未把包装失败算作生产失败或放宽测试。其余包装修订留在本机会话执行账本（不随仓库发布）；正式状态见[交付清单](#filesystem-v1-delivery-2026-11-28)。
+- 保全校验：在内存撤去本轮代码增量、排除两新增源码文件后，原219文件SHA-256精确回到cc23b836272838a230919ec4b2b7783364fe138a473c2a5d2cca8d5da3859464。该检查没有回写旧源码，证明此前dirty原字节没有被本轮混改。
+
+#### Windows配对验收
+
+- 六组测试与默认build在53970成功完成；严格全目标Clippy -D warnings为exit0、warnings0（35.594s）。Cargo仅子进程CARGO_INCREMENTAL=0，保留宿主设置与原增量缓存；不宣称既有os5根因已根治。
+
+| 过滤范围 | passed/failed/ignored | 测试秒数 | 命令秒数 |
+|---|---:|---:|---:|
+| cargo test --lib accounting_ | 144/0/0 | 785.83 | 877.859 |
+| cargo test --lib filesystem::namespace_catalog::tests:: | 16/0/0 | 226.88 | 230.688 |
+| cargo test --lib filesystem::tests::access:: | 21/0/0 | 59.21 | 59.843 |
+| cargo test --lib filesystem::tests::host_symlinks:: | 11/0/0 | 87.29 | 87.766 |
+| cargo test --test script_language fs_command_tests:: | 12/0/0 | 24.64 | 81.109 |
+| cargo test --test accounting_cli | 9/0/0 | 91.66 | 101.172 |
+
+- 六组用例名按二进制去重，合计213/0/0；新13项已包含在144项accounting组中，不再累加。它是受影响回归，不是all-targets全量测试；Linux原生及真实断电未验证。
+- 默认cargo build exit0、warnings0（54.578s）；四整文件rustfmt及五个实际改动片段校验通过。53970整文件格式检查命中namespace_catalog.rs旧349行多行reader写法，包装exit1；基线逆向摘要证明旧段未被修改。独立预检还发现脚本通用assert前缀会误匹配旧21行，原批未执行到该片段；最终QA改为只检查namespace新增方法、以唯一字段确定脚本起点，exit0。源码/测试零改动，同一221文件摘要不变，没有重跑或放宽业务测试。
+- 221文件SOURCE_BEFORE与修正检查器最终SOURCE_FINAL_AFTER均为2417421185d9b7218ac4a96f7144190a1a76b1083a2747f72bfc782fbc83f801；三个必要性摘线生产文件原bytes/SHA-256仍一致。Git diff --check exit0；LF/CRLF提示如实保留，不计作Rust编译告警、不改core.autocrlf。
+- 上述矩阵覆盖src/tests/Cargo.toml/Cargo.lock的同一221文件版本；更早lease、version和marker证据均是历史，不外推当前完整Windows矩阵。
+
+#### 剩余范围
+
+- 本增量仅认领当前命名空间控制记录。其他私有协议空间（日志body/journal/metadata、事务stage/intent/lock、lease、应用archive/ledger等）及未登记/退休记录仍不在此scope；普通/私有协议全空间、Host物理分配、其他family/进程保留旧代、跨进程持久IO和块池全局发现/空间/驻留仍未完成。bootstrap及其他直接IO也未完成穷尽审计。第8—11项继续按原顺序保留；本轮不提交、推送、合并、清理、建定时任务或改系统配置。
+
+- namespace收口审计：五文档440项本地路径/锚点MISSING []，执行清单严格1—11；221文件最终SHA-256 2417421185d9b7218ac4a96f7144190a1a76b1083a2747f72bfc782fbc83f801与冻结起点一致，三个摘线生产文件原bytes仍匹配；四整文件/五改动片段格式及git diff --check均exit0。新增权威章末的一处多余空行已由差异检查抓出并仅去除末空行，随后复核通过。Git的35条LF/CRLF提示保留，不算Rust告警。该空间增量complete，第7项整体in_progress，第8—11项顺序不变。
+
+<a id="accounting-open-lease-control-space-2026-11-27"></a>
+### 已登记open lease控制记录空间（2026-11-27）
+
+状态：本增量complete（Windows受影响范围）。十处接线十一命令必要性及原bytes恢复完成，232文件配对63707十一组去重308/0/0、严格全目标Clippy/默认build零告警、同套格式与前后源码摘要一致；默认程序新建/重开双进程通过。第7项整体in_progress，第8—11项pending。
+
+#### 入口与范围
+
+- [采样实现和公开类型](../src/filesystem/accounting_lease_space.rs)、[共享原恢复前置门](../src/filesystem/host_locks.rs)、[快照/API](../src/filesystem/accounting.rs)、[facade导出](../src/filesystem.rs)。管理员API为accounting_with_open_lease_controls_as；[命令适配](../src/script/fs_commands.rs)与[shell help](../src/shell.rs)新增fsstat leases，无额外参数。
+- scope为RegisteredOpenLeaseControlRecords。只计原解析门验证的当前open.catalog实际逻辑长度、其已登记container中原门验证的transaction.owner长度。按协议角色给records/logical_bytes，total用checked combine；它不表示硬链接去重后的物理union，也不包含目录分配。
+- catalog以NotPublished/Published区分合法缺失与已发布；合法空catalog仍计1条及真实编码长度。rows分别给Pending/Held/Retiring数量；missing_containers、ownerless_containers分别表示原门允许的Pending/Retiring残缺状态。Held缺容器或缺件仍整份拒绝。
+- payload_space固定使用Unvalidated { registered_rows }：登记和长度检查不能证明payload/witness内容或身份。采样不打开它们、不探测活锁、不回收；同长度坏内容或脱离原硬链接的witness可通过这个窄控制范围，原恢复内容/身份门仍会拒绝。task lease、未登记容器、未知文件、stage/intent/退休孤儿及物理分配都被排除。
+- 复用inspect_open_lease_container：原恢复循环中的目录/成员/类型/链接/Pending顺序/Held完整性/owner内容/payload长度门原序抽出；原锁、controlled_binding、内容验证、Retiring持久化和清退逻辑留在恢复流程。catalog最多256行、每容器最多3成员，仍用原有界读取和语义门。
+- 内部ProtocolSpaceSelection枚举替代三个互斥bool；既有公开API及默认fsstat保持各自选择，新字段在默认及未选该scope的模式为NotSelected；2026-11-27后续registered组合查询也选择该scope，见[组合查询修订](#accounting-task-and-registered-space-2026-11-27)，原冻结数字不外推。采样发生在IO快照之前，自身实际catalog读取归lease_io，owner验证归transaction_io；不另建长期缓存。既有namespace门仍可创建事务store/lock并执行namespace目录表恢复，因此整条公开API不承诺绝对无写入，租约采样本身不发布/恢复/删除租约记录。
+
+#### 首验与判据
+
+- [核心17项](../tests/filesystem/accounting_lease_space.rs)：无catalog、四种合法空格式、File/Directory/Application三域活租约、两类残缺计数、owner-only、Held缺失/缺件、Pending顺序、未知成员/错误类型、owner坏内容及limit+1、payload长度、未验证同长度内容/脱离witness、未登记排除、坏catalog、guard/root与管理员前置、默认不选和family重采样。
+- [脚本2项](../tests/script/fs_commands.rs)逐字段核对8行输出、默认不选、多参数拒绝，坏catalog无半份stdout；[真实CLI](../tests/accounting_cli.rs)用父进程实际持有lease，子进程启动恢复后连续查询、参数拒绝、释放后重开，保全配置及根外sentinel。该项内部四次启动独立程序，属于1个测试，不重复累计。
+- 53158核心17/0/0；91801脚本2/0/0、CLI1/0/0通过。91801随后严格Clippy因新测试useless_vec拒绝，改为数组后严格全目标Clippy复验exit0、零告警，原门与断言均未放宽。
+- 修订记录：39530坏catalog脚本首验在写夹具时因owner-store父目录不存在而OS error 3，未执行查询；改为先经公开API建受管文件。工具跨层转义在解析时拒绝，现完整片段统一JSON.stringify，不手拼嵌套换行。唯一性断言阻止过一次模糊test属性插入。均不作为必要性反例。
+
+#### 必要性对照（48558）
+
+- 批次完整exit0：十处接线、十一条精确命令，均先成功编译，再得到Cargo101与0 passed / 1 failed / 0 ignored。只摘计量结果、选择或renderer，不撤业务验证门，不改原断言。catalog长度摘线的unused-variable告警属于故意摘线轮，恢复后的严格Clippy另验零告警。
+
+| 摘除接线 | 原断言实测反例 |
+|---|---|
+| catalog逻辑长度 | 合法V1空catalog 42字节变0，Published精确值拒绝 |
+| container owner长度 | 三域3条/72字节变3条/0字节 |
+| total的owner合计 | 4条/410字节变1条/338字节 |
+| Held登记行数 | held3变0 |
+| missing_containers | 合法缺失2变0 |
+| ownerless_containers | 合法缺owner2变0 |
+| Unvalidated登记行数 | registered_rows4变0 |
+| snapshot选择结果 | 实际采样仍执行，结果改NotSelected，原selected断言拒绝 |
+| 默认不选 | 默认强行采样坏catalog，原默认成功断言拒绝 |
+| renderer（脚本与真实CLI各一次） | catalog字段名缺失，原逐字段/整组输出断言分别失败 |
+
+- 每轮finally原bytes恢复，最终独立SHA-256：accounting_lease_space.rs 80d8c72e9b4efa319403f10b52b4d9757779ae0e1451a6322204063fe7eaf5d5；accounting.rs a18fe332ee44337ab621fd13d068f34bc3abbd2584c15e03177020b65123e906；fs_commands.rs 7e8f7a032b6a898cff0daa67bedf8c13790f128b8e57fd76c9d479ca9f6af5ac。
+- 恢复后232文件摘要9a49a791c729ed71ad8a2d6320bab5d88252557557c9fdd46ff63fe05a41b537。原catalog读写、恢复从锁操作开始的全部尾段、后续登记和锁逻辑与起点字面相同；抽出前置门的原顺序已逐hunk核对。
+- 格式工具修订：首轮合成包装把真实16空格命令臂缩到8，rustfmt因此要求另一种折行；现按真实缩进包装，源码不变。恢复后五整文件（核心实现/核心专项、host_locks、accounting、accounting_cli）、facade/脚本新增专项/renderer/命令臂四片段均通过，shell1054CRLF保持。重组冻结包装时一次误删测试循环导致NameError，只跑了diffcheck，不认领测试或冻结。
+
+#### Windows配对验收（63707）
+
+- 63707完整exit0，按测试二进制与测试名去重308/0/0；严格全目标cargo clippy --all-targets -- -D warnings及默认cargo build均exit0、零Rust告警。Cargo仅在子进程设置CARGO_INCREMENTAL=0，不改缓存或宿主配置。
+
+| 命令范围 | passed/failed/ignored |
+|---|---:|
+| cargo test --lib accounting_ | 221/0/0 |
+| cargo test --lib filesystem::tests::host_locks:: | 13/0/0 |
+| cargo test --lib filesystem::tests::access::host_cwd_ | 5/0/0 |
+| cargo test --lib filesystem::tests::execution:: | 5/0/0 |
+| cargo test --lib filesystem::tests::resources::application_run_ | 2/0/0 |
+| cargo test --lib initialization::tests:: | 8/0/0 |
+| cargo test --lib filesystem::tests::application_quota:: | 12/0/0 |
+| cargo test --lib filesystem::application_update::format_tests:: | 7/0/0 |
+| cargo test --test script_language fs_command_tests:: | 18/0/0 |
+| cargo test --test accounting_cli | 14/0/0 |
+| cargo test --test host_boundary_cli | 3/0/0 |
+
+- 17项新核心已包含在221项会计组；新脚本2项和CLI1项已在18/14项内，不再另加。原Host lease故障阶段、同字节替换witness、Pending/Retiring中断清退、cwd和应用运行跨进程生命周期均在本轮相关回归中；它不是all-targets全量测试，也不代表Linux原生或真实断电证据。
+- 232文件SOURCE_BEFORE与SOURCE_AFTER完全一致：9a49a791c729ed71ad8a2d6320bab5d88252557557c9fdd46ff63fe05a41b537。同一源码下五整文件/四改动片段格式及shell1054CRLF检查通过；git diff --check exit0，35条既有LF/CRLF提示保留，未当作Rust告警或改动换行配置。
+- 冻结脚本的命令列表汇总append缩进位于循环外，终行commands仅列最后cargo build；该汇总字段不作为11组证据。循环内逐命令成功/精确数量断言和(binary,test name)去重均实际执行，终态unique=308及源码配对断言通过；上表对应各条实际COMMAND和测试结果，不补造未留存的各组耗时。
+
+#### 默认程序实跑
+
+- 直接运行已构建target/debug/elara-host.exe，显式使用target/test-data下fixture.env；新建和重开独立双进程各连续执行两次fsstat leases再exit 0，完整输出已读，均exit0、stderr空。新建4.531s、重开0.859s，仅记录本机本次耗时，不作性能承诺。
+- 此空夹具两次均没有open.catalog：8行空间报告逐字一致，catalog=NotPublished、owner0条0字节、三phase及两类缺失计数全0、payload=Unvalidated { registered_rows: 0 }、total0条0字节。不是活租约烟测；活租约证据来自上表真实CLI，父进程持有1条Held，子进程连续两报catalog1条136字节、owner1条24字节、total2条160字节，查询不清退，释放后重开Held归0。
+- 根标记hex 454c4152415f444154415f524f4f545f56310a、显式fixture配置及根外sentinel保全；二进制SHA-256 38194e82fd14d889bc19a5ad1ee932611ed066bb5a8fdbf89c5041e7ba2fb453实跑前后未变，LEASE_SPACE_SMOKE_OK。
+
+#### 既有工作保全
+
+七旧文件起点bytes仅留工具内存。内存撤去本轮七文件变化、排除两新增文件后，原230文件摘要精确回到5a081c63427546e6f9c1fcddd44cf94d06dd44b0c54d7daff31da844724e753f；没有将旧源码回写磁盘。七文件原CR数保留，shell仍1054条CRLF且仅help一行改动。未提交、推送、合并、清理、改系统配置或创建定时任务。
+
+#### 仍未完成
+
+本轮窄控制范围不代表完整租约或全私有协议空间；Host物理分配、其他family/进程旧代、跨进程持久IO、块池全局发现/空间/驻留及根标记以外bootstrap/直接IO穷尽审计仍未完成。第8—11项保持原序，Linux原生、真实断电与最新Windows全量仍待各自验证。
+
+- 租约控制空间收口审计：五文档506项本地路径/锚点MISSING []，执行表严格1—11；232文件最终SHA-256 9a49a791c729ed71ad8a2d6320bab5d88252557557c9fdd46ff63fe05a41b537与63707前后冻结一致。默认binary SHA 38194e82fd14d889bc19a5ad1ee932611ed066bb5a8fdbf89c5041e7ba2fb453匹配实跑；三摘线文件恢复摘要、字面量ord/hex、同套格式和git diff --check均通过，LEASE_SPACE_FINAL_QA_OK。第7项整体in_progress，第8—11项pending；此增量complete（Windows受影响范围），无提交、推送、合并、清理、定时任务或系统配置修改。
+
+<a id="accounting-root-grant-io-2026-11-27"></a>
+### 根授权阶段的标记IO（2026-11-27）
+
+状态：本增量complete（Windows受影响范围）。17项新专项、原8项初始化、脚本/真实CLI首验，九处接线十命令必要性及原bytes恢复已完成；230文件配对冻结90807七组去重263/0/0、严格全目标Clippy/默认build零告警、同套格式检查及前后源码摘要一致。默认程序新建/重开双进程的冻结报告通过，第7项整体仍in_progress，第8—11项pending。
+
+#### 入口、归属与冻结时点
+
+- [计量器与公开类型](../src/filesystem/accounting_grant.rs)复用原HostIo/Metered传输计数，新增RootGrantAccounting { scope, io }；[DataRoot](../src/filesystem/backend.rs)保存完成授权时的快照，clone_file_domain逐字复制，不复制成新的授权事件。[AccountingSnapshot](../src/filesystem/accounting.rs)返回同一份root_grant_io；[fsstat](../src/script/fs_commands.rs)各模式均显示root_grant_io_scope和root_grant_io，无新增参数。[公开导出](../src/filesystem.rs)同步。
+- RootGrantIoScope将两条入口逼进类型：DirectOpenRootMarkerValidation只含DataRoot::open/from_granted_directory的根标记内容验证；PreparedRootMarkerTransfersAndValidation含[prepare_open](../src/initialization.rs)的原有标记读取或创建，以及同一pinned Dir交接后DataRoot的第二次验证。已有根的两次实际读取都计数，新建根的写入和交接读取都计数。
+- 原路径、祖先/目录/链接、标记类型、精确内容、limit+1、有界创建、sync、namespace恢复和capability边界全部保留；不通过另开ambient路径补数，不省略原二次验证。只包装原内容传输，没有额外根标记读取、写入或缓存。根标记内容仍为ELARA_DATA_ROOT_V1加换行，共19字节。
+
+| 入口及状态 | scope | 正常read_calls / bytes_read | 正常write_calls / bytes_written |
+|---|---|---|---|
+| DataRoot::open已标记完整根 | DirectOpenRootMarkerValidation | 2 / 19（含EOF） | 0 / 0 |
+| prepare_open新建/认领空根 | PreparedRootMarkerTransfersAndValidation | 2 / 19 | 1 / 19 |
+| prepare_open已有/补全归属根 | PreparedRootMarkerTransfersAndValidation | 4 / 38 | 0 / 0 |
+
+- 该字段是本次成功授权的冻结事件证据，不是第十条SinceOpen累计通道，也不是全进程bootstrap总账。后续查询、文件读写、capability clone与恢复不会增加它；独立open重新计量自己的验证，bootstrap与直接open不可按同一scope混比。原九条SinceOpen通道保持独立，根标记不重复记入host_payload_io、transaction_io或catalog_io。
+- PayloadIo仍统计真实底层Read/Write调用（包括EOF、错误、部分成功后失败）；Take在limit耗尽时合成的0不虚构底层调用。超长坏标记最多读20字节，缺失/目录/链接等在内容读取前的拒绝不产生内容调用。失败前计量在内部meter保留用于验证；公开入口失败仅返回原FsError，不返回DataRoot，也不公开或持久化失败授权计数，不能把“无成功报告”当作“没有发生IO”。
+- 不含metadata、目录枚举/创建、sync、rename/unlink、内核缓存或物理设备流量；prepare_open成功后的recover_transactions继续记原SinceOpen通道。不是跨进程持久统计、Host空间或私有协议空间采样；其他直接IO仍需继续审计。
+
+#### 首验与边界守卫
+
+- [9项根授权专项](../tests/filesystem/accounting_root_grants.rs)：直接open精确调用/字节及九通道零污染，clone冻结和独立family，报告/管理员门，超长标记limit+1，缺失/目录marker在内容前拒绝，后续目录失败保留已读字节，Read/Write部分成功后报错仍保留3字节与1次错误。75881完整exit0，9/0/0（0.20s）。
+- [8项bootstrap专项](../tests/filesystem/accounting_bootstrap.rs)：新建、认领空根、已有、补全归属根，坏标记保全，非空未归属拒绝，目录marker，以及初验后被夹具改坏而在最终交接门失败（19+3字节全部保留）。75881完整exit0，8/0/0（0.78s）；原initialization::tests::八项8/0/0（0.52s），包括真实junction/祖先交换的capability控制实验。
+- [脚本专项](../tests/script/fs_commands.rs)覆盖默认/transactions/versions的冻结报告与arity拒绝，5899中1/0/0（1.09s）；[真实CLI](../tests/accounting_cli.rs)三个独立进程覆盖新根和已有根各两次查询、直接open作对照，以及第三进程坏根启动exit2且无计量报告，1/0/0（7.10s）。fixture.env与根外sentinel逐字节不变。
+- 五整文件与新增导出/构造/签名/脚本/renderer片段格式预检通过，不全局重排旧初始化模块；七旧文件原bytes压缩只放工具内存，后续做既有dirty保全和配对源码冻结。
+
+修订记录：初次口头/文档将根标记长度口算成18字节；必要性首路原断言回显19字节，回读ROOTFS_DEFAULTS.marker_contents并按len/hex核验后就地改为19字节，双读38字节，上界20字节，后段夹具失败为19+3字节。实现与所有测试从一开始均取原字节串len，未改原断言、阈值或格式。
+
+#### 必要性对照与恢复
+
+87574完整exit0，ROOT_GRANT_NEGATIVES_OK 9 10：九处接线、十条命令、七个不同测试名，全部成功编译后Cargo101，精确0 passed / 1 failed / 0 ignored。仅摘计量、交接、scope或展示接线，原路径/类型/内容/有界读取/最终二次验证门及测试原断言均保留；每轮finally恢复原bytes。编译与包装失败不计作必要性证据。
+
+| 摘线 | 应有结果 → 摘线后 | 命令秒 |
+|---|---|---|
+| reader | 读取19字节 → 0字节，2次调用 → 0次 | 51.656 |
+| writer | 写入19字节/1次 → 0字节/0次 | 59.672 |
+| bootstrap-first-read | 两次验证共38字节/4次调用 → 19字节/2次 | 59.516 |
+| bootstrap-handoff | 新根先前写入19字节/1次 → 0字节/0次 | 65.766 |
+| clone | 克隆证据读取19字节 → 0字节 | 68.218 |
+| snapshot | 报告证据读取19字节 → 0字节 | 73.61 |
+| prepared-provenance | PreparedRootMarkerTransfersAndValidation → DirectOpenRootMarkerValidation | 56.109 |
+| direct-provenance | DirectOpenRootMarkerValidation → PreparedRootMarkerTransfersAndValidation | 56.875 |
+| renderer | 省去scope；脚本23行/CLI124行原断言命中 | 49.75 |
+| renderer | 省去scope；脚本23行/CLI124行原断言命中 | 13.563 |
+
+十条实跑命令（均加-- --exact）如下；与上表同序，重复命令对应不同摘线，不重复计为新测试：
+
+- cargo test --lib filesystem::accounting_grant::tests::accounting_root_grant_direct_open_counts_only_its_bounded_marker_validation -- --exact
+- cargo test --lib initialization::accounting_tests::accounting_bootstrap_fresh_root_includes_write_and_final_validation -- --exact
+- cargo test --lib initialization::accounting_tests::accounting_bootstrap_owned_root_includes_both_real_validation_reads -- --exact
+- cargo test --lib initialization::accounting_tests::accounting_bootstrap_fresh_root_includes_write_and_final_validation -- --exact
+- cargo test --lib filesystem::accounting_grant::tests::accounting_root_grant_clone_keeps_frozen_evidence_after_family_transfers -- --exact
+- cargo test --lib filesystem::accounting_grant::tests::accounting_root_grant_report_preserves_snapshot_and_admin_gate -- --exact
+- cargo test --lib initialization::accounting_tests::accounting_bootstrap_fresh_root_includes_write_and_final_validation -- --exact
+- cargo test --lib filesystem::accounting_grant::tests::accounting_root_grant_direct_open_counts_only_its_bounded_marker_validation -- --exact
+- cargo test --test script_language fs_command_tests::accounting_root_grant_fsstat_reports_frozen_provenance_in_all_modes -- --exact
+- cargo test --test accounting_cli accounting_root_grant_cli_distinguishes_fresh_owned_and_direct_open -- --exact
+
+五个生产文件恢复后独立SHA-256复核：
+
+- src/filesystem/accounting_grant.rs：2c1c9cb1f348ecc3adfca881262160edc3cfdbeb6a14141f04f543f5cda3d85f
+- src/initialization.rs：98c40c6827d196f2525eb341de6f9fd2cf76f4da643758dd7aaf66a2963e2d45
+- src/filesystem/backend.rs：95f4e6b38168f83be785d0872e4991d0e7e0730b6917b2a18492cd6ea634f6fa
+- src/filesystem/accounting.rs：38e9b9e5f260ca497db11cb8cf6b95f9e963e07342d77f7b95cdf8b68a118dbe
+- src/script/fs_commands.rs：b09ee2e01560399477d58bf8973024dfb2631d362d0ceb625a628df0b18e4aba
+
+同套只读格式检查恢复后通过，初始化282条换行全部CRLF。内存撤去七旧文件增量并排除三新文件后，原227文件仍精确回到f2b3e7bd4a476696899ed16a61d6468f5c50939ed70e14783eae2cbb4b04a951；未回写旧源码。恢复后的230文件SHA-256为5a081c63427546e6f9c1fcddd44cf94d06dd44b0c54d7daff31da844724e753f。正式配对批次90807从此摘要启动并完成；回归、默认build与烟测终态见下节。
+
+#### 恢复后配对回归与默认程序实跑
+
+90807完整exit0，ROOT_GRANT_RELEVANT_FREEZE_OK。七组测试按(binary, test name)去重263/0/0，包含原初始化及真实宿主边界测试；这不是all-targets全量测试。Clippy覆盖全目标，默认cargo build另行通过，均零Rust告警。
+
+| 命令 | 结果 | 命令秒 | 测试秒 |
+|---|---|---|---|
+| cargo clippy --all-targets -- -D warnings | exit0，warnings0 | 28.843 | — |
+| cargo test --lib accounting_ | 204/0/0 | 175.688 | 122.4 |
+| cargo test --lib initialization::tests:: | 8/0/0 | 1.094 | 0.62 |
+| cargo test --lib filesystem::tests::application_quota:: | 12/0/0 | 40.937 | 40.6 |
+| cargo test --lib filesystem::application_update::format_tests:: | 7/0/0 | 10.188 | 9.92 |
+| cargo test --test script_language fs_command_tests:: | 16/0/0 | 59.203 | 16.85 |
+| cargo test --test accounting_cli | 13/0/0 | 31.281 | 22.64 |
+| cargo test --test host_boundary_cli | 3/0/0 | 14.422 | 6.11 |
+| cargo build | exit0，warnings0 | 35 | — |
+
+同套五整文件及真实新增片段的rustfmt只读检查、git diff --check均通过。230文件冻结起点/终点均为5a081c63427546e6f9c1fcddd44cf94d06dd44b0c54d7daff31da844724e753f，恢复后的源码才进入正式验收。初始化原272条CRLF保留，新增后282条CRLF；七旧文件内存保全和五生产文件逐hunk审阅见前文。
+
+默认程序target/debug/elara-host.exe使用独立夹具D:\develop\workspace\rust_workspace\elara_os\target\test-data\accounting-root-grant-smoke-1795754014752925300及其中fixture.env；新建和重开两进程均exit0、stderr空，耗时分别3.844s、0.656s。每进程各跑默认fsstat和transactions，两次完整根授权字段均相同；两个进程的计量按各自真实授权入口变化，ROOT_GRANT_SMOKE_OK：
+
+```text
+root_grant_io_scope: PreparedRootMarkerTransfersAndValidation
+root_grant_io: PayloadIo { read_calls: 2, write_calls: 1, bytes_read: 19, bytes_written: 19, read_errors: 0, write_errors: 0, accuracy: Exact }
+root_grant_io: PayloadIo { read_calls: 4, write_calls: 0, bytes_read: 38, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }
+```
+
+根标记hex为454c4152415f444154415f524f4f545f56310a，两次启动原字节相同；配置与根外sentinel逐字节不变。默认NotSelected和事务固定空间3条56字节亦仍通过烟测。根授权IO不包含后续恢复内容传输，目录/metadata/sync等不是字节传输统计；失败授权不公开或持久化其内部计数。其他直接IO仍待穷尽审计，Host物理分配、全私有协议空间、其他family/进程旧代、跨进程持久IO、块池全局发现/空间/驻留及第8—11项保持原序。Linux原生、真实断电和最终全量验收未验证。
+
+根授权IO收口审计：五文档490项本地路径/锚点MISSING []，执行清单严格1—11；第7项整体in_progress、第8—11项pending。230文件最终SHA-256 5a081c63427546e6f9c1fcddd44cf94d06dd44b0c54d7daff31da844724e753f与90807冻结起点/终点一致；ROOT_GRANT_FINAL_QA_OK，默认binary存在，关键字面量hex已复核，git diff --check exit0，35条既有LF/CRLF提示保留。根授权标记IO增量complete（Windows受影响范围）；无提交、推送、合并、清理、定时任务或系统配置修改。
+
+<a id="accounting-transaction-control-space-2026-11-27"></a>
+### 显式共享事务库控制记录空间（2026-11-27）
+
+状态：本增量complete（Windows受影响范围）。12项核心、脚本/真实CLI首验、七处接线八命令必要性及原bytes恢复已完成；227文件配对冻结78211五组去重233/0/0、严格全目标Clippy与默认build零告警、同套格式检查及前后源码摘要一致。默认程序双进程重开完整报告一致；第7项整体仍in_progress，第8—11项保持pending。
+
+#### 入口、固定角色与边界
+
+- [实现](../src/filesystem/accounting_transaction_space.rs)作为[共享事务模块](../src/filesystem/transaction.rs)的子模块，复用validate_store与validate_replace_owner的原路径、类型、内容及limit+1读取门。API为[accounting_with_transaction_controls_as](../src/filesystem/accounting.rs)，共同命令为[fsstat transactions](../src/script/fs_commands.rs)，管理员使用且无额外参数；[help](../src/shell.rs)同步。没有新增持久格式、依赖、目录扫描或后台任务。
+- TransactionControlSpaceAccounting::NotSelected/Current显式区分未选与选中；scope为CurrentTransactionStoreControlRecords。默认fsstat、blocks、log、versions模式不新增此空间采样；原namespace门及其验证IO照常。四种显式选择目前分别查询，无组合选择API。
+
+| 字段 | 权威成员与计量 | 边界 |
+|---|---|---|
+| store_owner | 通过validate_store的store.owner，1条及实际逻辑长度 | 缺失/损坏整份拒绝，不冒充0 |
+| replace_owner | 原validate_replace_owner返回存在且校验成功时为Published(ProtocolSpace) | 不存在为NotPublished；查询不播种seed |
+| held_namespace_lock | NamespaceGuard实际持有的store.lock文件句柄metadata长度，1条 | 空文件仍1条/0字节；不读取内容，不二次获取其锁 |
+| total | 三角色checked sum | 协议角色之和，非Host物理分配或全库inode union |
+
+- 固定记录路径来自原事务协议，lock空间取本查询已持有的句柄，不以名称、内容摘要或锁文件文本猜测身份。可选replace.owner可能与stage里的transaction.owner硬链接；stage不在本scope，不能再将其他重叠视图直接相加。未知名、stage/payload、intent、应用/日志/lease记录、目录自身及其元数据均不计，也不回收。宿主直接恶意替换不在合作式namespace锁保证内。
+- 既有namespace_guard可能创建事务store.owner与store.lock，并执行原命名空间恢复门；本新增采样不创建可选seed、不完成stage清退、不修复坏记录。不能将整条API描述成绝对无写入。guard.require_root先于内容IO，管理员门先于namespace gate；错误无半份报告，已读字节仍归transaction_io，事件快照在新采样之后取得。
+- 新采样成本为一次store.owner有界内容验证，以及存在时一次replace.owner有界内容验证；缺失可选seed无内容读。锁仅取已持句柄metadata，不虚构读调用；不新增长期缓存、计量通道或跨进程持久IO。独立open/进程重新采样持久空间，计数仍各自按family累计。
+- 活open lease未纳入本增量：原恢复门在活锁冲突时刻意不读payload，不能把未验证的内容空间计作已确认。本轮保留这一门，选择可独立精确验证的固定控制记录。
+
+#### 首验、夹具修订与保全
+
+- [12项核心专项](../tests/filesystem/accounting_transaction_space.rs)覆盖fresh无seed两记录、三角色精确合计、stage与未知名保留排除、非空锁长度且无锁内容IO、坏store marker、超长seed的limit+1、目录seed的内容前拒绝、缺store marker报错、异root guard、默认不采seed、快照包含自身读取、管理员先拒绝与重开重采样。90423修后完整exit0：新核心12/0/0（0.86s）、原事务计量3/0/0（0.56s）。
+- 首轮28433为11/12，失败在最终持guard执行fs::read(store.lock)的保全断言（129:24）；计量断言与IO delta已通过。早先误归因成预置fs::write被锁，现按原输出行号就地纠正。预置随后改为ensure_store后、首次取guard前执行；64886因缺测试transaction模块导入E0433未运行。94744仍为11/12，同样在最终fs::read（127:24）被OS33拒绝；现先drop(guard)再做字节保全核对。均只改夹具/显式导入，生产锁门及原断言不变；读写锁文件的所有夹具通道按锁持有区间审过。
+- [脚本专项](../tests/script/fs_commands.rs)初验因support::run先Logger::open，在损坏seed后提前被shared owner门拒绝，0/1；先读support.rs:41及Logger门，再改为先打开logger，随后损坏夹具并经原run_with_modules查询，生产门和无半份stdout断言不变。6456完整exit0：脚本1/0/0（1.45s），[真实CLI](../tests/accounting_cli.rs)1/0/0（6.77s，两个查询进程加一个参数拒绝进程），严格Clippy全目标零告警（35.594s命令）。配置与根外sentinel不变。
+- 四整文件与五新增片段使用同一rustfmt只读检查器预检通过；无全局重排旧适配器。七旧文件起点bytes压缩仅放工具内存，内存撤去增量、排除两新增文件后，225文件精确回到fa17d8f3a7ca6a11207f0c729a62c86fe4a35519ba550f873211d67cdeedb894；未回写旧源码。五生产文件逐hunk只含本scope，七旧文件CR计数不变，shell保留1054个CR。关键类型/命令/API字面量hex已核对。
+
+#### 必要性对照与恢复
+
+12071完整exit0，TRANSACTION_CONTROL_NEGATIVES_OK 7 8：七处接线、八条命令、六个不同测试名，全部成功编译后Cargo101且精确0 passed / 1 failed / 0 ignored。仅摘计量、状态或展示接线，原路径/类型/内容验证门、断言与阈值保留；每轮finally恢复原bytes。编译与包装失败不计作必要性证据。
+
+| 摘线 | 应有结果 → 摘线后 |
+|---|---|
+| store_owner字节 | 1条27字节 → 1条0字节 |
+| replace_owner字节 | Published(1条29字节) → Published(1条0字节) |
+| held_namespace_lock字节 | 36字节 → 0字节 |
+| total | 3条56字节 → 0条0字节，首先命中records原断言 |
+| 可选seed状态 | NotPublished → Published(0条0字节) |
+| snapshot接入 | Current → NotSelected，命中expected selected controls |
+| renderer展示（脚本/真实CLI） | 缺scope分别命中原29/112行断言 |
+
+独立复核三个生产文件SHA-256：accounting_transaction_space.rs为2b89bd9b7805b619bd2db466a60b0fc3a6307cd99358a5f031b17a864433ffa2；accounting.rs为c6ace0db098ce06fdfd0f039506dca7197315c9b6a22d0198fb848260b84d300；fs_commands.rs为c77a1e9ffeccd391a8267e129835115d7be05bfda24b5f636f1e93bda85999e0。恢复后同套格式检查通过，227文件摘要f2b3e7bd4a476696899ed16a61d6468f5c50939ed70e14783eae2cbb4b04a951作为正式配对回归起点。
+
+#### 恢复后配对回归与默认程序实跑
+
+78211完整exit0，TRANSACTION_CONTROL_RELEVANT_FREEZE_OK。下列五组测试按(binary, test name)去重233/0/0；不是all-targets全量测试。Clippy覆盖全目标，默认cargo build另行通过，均零Rust告警。
+
+| 命令 | 结果 | 命令秒 | 测试秒 |
+|---|---|---|---|
+| cargo clippy --all-targets -- -D warnings | exit0，warnings0 | 35.906 | — |
+| cargo test --lib accounting_ | 187/0/0 | 180.516 | 110.71 |
+| cargo test --lib filesystem::tests::application_quota:: | 12/0/0 | 48.859 | 48.48 |
+| cargo test --lib filesystem::application_update::format_tests:: | 7/0/0 | 7.953 | 7.66 |
+| cargo test --test script_language fs_command_tests:: | 15/0/0 | 60.703 | 16.77 |
+| cargo test --test accounting_cli | 12/0/0 | 33.641 | 25.04 |
+| cargo build | exit0，warnings0 | 34.859 | — |
+
+四整文件、五新增片段的同套rustfmt只读检查通过，git diff --check exit0。227文件冻结起点/终点均为f2b3e7bd4a476696899ed16a61d6468f5c50939ed70e14783eae2cbb4b04a951；没有在摘线状态上验收。
+
+随后执行target/debug/elara-host.exe，独立夹具为D:\develop\workspace\rust_workspace\elara_os\target\test-data\accounting-transaction-space-smoke-1795752165527654600及其中fixture.env，仅用target/test-data。两进程均exit0、stderr空，耗时分别4.359s、0.672s。首次默认fsstat为NotSelected，再查询transactions；第二进程重开后五字段逐字一致，TRANSACTION_CONTROL_SMOKE_OK：
+
+```text
+transaction_control_space_scope: CurrentTransactionStoreControlRecords
+transaction_store_owner_space: ProtocolSpace { records: 1, logical_bytes: 27 }
+transaction_replace_owner_space: Published(ProtocolSpace { records: 1, logical_bytes: 29 })
+transaction_held_namespace_lock_space: ProtocolSpace { records: 1, logical_bytes: 0 }
+transaction_control_space_total: ProtocolSpace { records: 3, logical_bytes: 56 }
+```
+
+配置与根外sentinel逐字节不变。正常shell启动已发布seed，因此本次为3条56字节；fresh无seed的2条27字节由核心专项覆盖。这里的56字节是固定协议记录逻辑长度，不能外推为物理分配或stage/intent/lease全私有空间。Linux原生、真实断电及最终全量验收未验证；第7项剩余范围与第8—11项顺序不变。
+
+最终文档审计：五入口474项本地路径/锚点MISSING []，执行清单严格1—11，第8—11项pending；TRANSACTION_CONTROL_FINAL_QA_OK。源码227文件摘要仍与上述冻结一致，默认binary存在；git diff --check exit0，35条LF/CRLF提示保留，不改autocrlf。
+
+<a id="accounting-application-version-space-2026-11-27"></a>
+### 显式登记应用版本记录空间（2026-11-27）
+
+状态：本增量complete（Windows受影响范围）。实现、17项核心、脚本及真实三进程CLI首验、十处接线十一命令必要性及原bytes恢复完成；225文件配对冻结66644五组去重219/0/0、严格全目标Clippy与默认build零告警、同套格式检查及前后摘要通过，默认程序双进程重开报告一致。第7项整体仍为in_progress，第8—11项保持pending。
+
+#### 入口、权威枚举与计量口径
+
+- [版本空间实现](../src/filesystem/accounting_version_space.rs)作为[原应用更新模块](../src/filesystem/application_update.rs)的子模块，复用read_ledger_readonly/decode_ledger、archives::require_witnessed、parse_manifest及open_record的原私有验证门。没有新增持久格式、依赖、目录扫描或按前缀认领。
+- [API](../src/filesystem/accounting.rs)为accounting_with_application_versions_as(actor)，[命令](../src/script/fs_commands.rs)为fsstat versions，[help](../src/shell.rs)同步。ApplicationVersionSpaceAccounting枚举区分NotSelected与Registered(RegisteredApplicationVersionSpace)；scope为RegisteredApplicationVersionRecords。只由当前access catalog的ResourceKind::Application登记和各自ledger.archive_versions枚举，包含仍登记的active/previous以外版本，但不采用未登记archive。
+- 默认fsstat、blocks及log选择不新增版本空间采样，返回application_version_space: NotSelected；原有应用配额/usage查询的验证读取仍照常发生，不能将“未选择空间采样”误写为“没有版本IO”。三个显式选择入口分别查询，尚无组合选择API。
+- 每个ApplicationVersionRecordSpace保留resource、active_version、previous_version、implicit_ledger、archives及excluded_retired_tree_registrations。缺失ledger沿用原隐式版本1，明确implicit_ledger=true且不伪造持久记录；V1无previous的纯ledger可精确计量。legacy ledger存在previous而缺少archive格式时返回OwnershipBindingUnconfirmed，不降级成零；V2登记的archive还须通过原V3 witnessed门，不能借登记采用legacy archive。
+
+| 分量 | 记录及逻辑字节 | 不包含 |
+|---|---|---|
+| ledgers | 存在且通过原有界解析的应用ledger，一应用至多一条 | 隐式ledger不虚构字节 |
+| archive_owners | 每个登记archive的archive.owner，经原精确内容及witness身份门 | witness硬链接别名不另计 |
+| archive_manifests | 每个登记archive的manifest，经格式、资源/版本、路径、数量与摘要验证 | 未登记、未知manifest不采用 |
+| archive_payloads | 已验证manifest引用的每个payload文件；空文件仍是一条/零字节 | 目录、未知payload及witness别名 |
+| 每应用total | 四个ProtocolSpace角色的checked sum | 不是物理分配或inode union |
+| 全表total | 各已登记Application的total checked sum | 不能与Host载荷、资源/应用配额或其他重叠视图直接相加 |
+
+- retired_trees仅报告被排除的登记数量，不计其树、私有存储或对象marker字节；该数量不是对象数或大小。stage、pending intent、transaction.owner、孤儿/退役archive、lease及其他私有协议均不在本scope，目录自身也不计。查询不会为了补数而建立archive、初始化ledger、完成退役或移除未知记录。
+- 损坏ledger、引用缺失、类型/摘要错误、同字节但脱离witness的替换、未确认legacy格式均整份返回错误，不跳过坏应用或发布半份stdout；失败前的真实传输仍留在既有application_version_io中。管理员检查发生在namespace gate及内容IO之前，内部采样先require_root。保留既有namespace/recovery门，不承诺恶意宿主隔离、跨后端原子快照或全部私有空间覆盖。
+- 成本：新采样每应用有界读取一次持久ledger（缺失则无内容读），每登记archive有一次owner、三次manifest（显式witness格式检查，以及原parse_manifest自身及其witness复核）、一次每payload的内容读取；空文件也保留真实EOF调用。随后metadata/open只用于已验证记录长度，不虚构内容IO。快照在空间采样后取事件计数，包含原usage验证和新采样自身IO；无新增IO通道。另一次open/进程重新采样相同持久空间，但事件计数仍属于独立process family。
+
+#### 首验与边界守卫
+
+- [17项核心专项](../tests/filesystem/accounting_version_space.rs)覆盖隐式ledger无写入、四角色/total精确值、空文件计数、孤儿/未知/witness排除、多登记版本、坏ledger保全、legacy previous拒绝、缺失引用不退役、owner/digest失败留IO、同字节witness替换拒绝、legacy archive不采用、精确重复验证成本、默认不选择/自身IO/管理员拒绝、重开重采样、双应用正空间合计、旧FD保留时退役树仅标排除、V1纯ledger及异root guard前拒绝。
+- 首验61230：15核心15/0/0、20.87s；脚本1/0/0、7.04s。CLI前两真实进程查询通过，第三进程损坏ledger后在prepare_open→recover_transactions被启动门拒绝，专项0/1，未误记为查询拒绝通过。独立复现exit2、stderr为Startup refused: Ownership protocol is invalid; contents were preserved.；只改夹具为损坏仍登记archive payload，生产门与原查询断言不变。
+- 28924复验完整exit0：补强后核心17/0/0、24.44s；[脚本逐字段/参数/默认守卫](../tests/script/fs_commands.rs)1/0/0、6.94s；[真实CLI](../tests/accounting_cli.rs)1/0/0、12.60s，内部三个进程，前两重开逐字核对同一持久空间及各应用完整报告，payload为2条/17字节，第三进程查询拒绝且无半份报告。只用target/test-data独立夹具的fixture.env，配置和根外sentinel逐字节不变。
+- 四整文件/五新增片段使用同一套rustfmt只读检查器预检通过；renderer最初片段包装少一层缩进，已只恢复该新增块缩进，未全局重排旧适配器。基线压缩保存在工具内存，未落盘中间文件；在内存撤去七旧文件增量、排除两新增文件后，原223文件SHA-256精确回到66dce789aca0d8f815be3b6234158ed0037e296dcde424855151afd1cd5244c3。
+
+#### 必要性对照与源码恢复（82185）
+
+- 十处接线、十一条命令（七个不同测试名）全部成功编译后Cargo101、精确0 passed / 1 failed / 0 ignored；只摘计量、快照、状态或展示接线。保留原读取、类型、格式、摘要、witness及checked overflow门，不改生产业务验证、原断言或阈值，不把编译错误当成反例。
+
+| 仅摘接线 | 应计或应有状态 → 摘线后 | 原测试 |
+|---|---|---|
+| ledger字节 | 1条/119字节 → 1条/0字节 | 四角色精确值 |
+| archive owner字节 | 1条/33字节 → 1条/0字节 | 同上 |
+| archive manifest字节 | 1条/417字节 → 1条/0字节 | 同上 |
+| archive payload字节 | 2条/7字节 → 2条/0字节 | 同上，保留空文件记录 |
+| 单应用total | 5条/576字节 → 0条/0字节 | 四角色合计 |
+| 全表total | 双应用14条/1502字节 → 0条/0字节 | 两应用均有正空间的合计 |
+| 快照接线 | Registered → NotSelected | 报告选择原断言 |
+| 隐式ledger状态 | true → false | 缺ledger无写入 |
+| 被排除退役树登记 | 1 → 0 | 持有旧FD且不清退 |
+| renderer（脚本/真实CLI） | 均缺原application_version_space_scope字段 | 原54/122行scope断言分别失败 |
+
+- 每轮finally恢复原bytes；三个生产文件恢复后SHA-256再次独立核验一致：accounting_version_space.rs 2043f94be88aa447ec5c65696e041338596b92354e53f491c2ddd8cfcf9955d4；accounting.rs f20634444cfe6910727dca3febbd5a144d8cd545d2bc95886c63b328219fd038；fs_commands.rs 5467b49a3e5e0a1f6137ad336acbd7ba36b75a673c5e54e9df6a9f0d05f77fe5。
+- 恢复后四整文件/五片段用同一检查器再次预检通过；225文件源码/Cargo摘要为fa17d8f3a7ca6a11207f0c729a62c86fe4a35519ba550f873211d67cdeedb894，正式配对冻结66644以该摘要开始。内存撤去七旧文件增量并排除两新增文件后，223文件仍精确回到上轮66dce789aca0d8f815be3b6234158ed0037e296dcde424855151afd1cd5244c3；没有回写旧源码。七旧文件换行计数未变，包含原shell.rs的1054个CR。
+
+#### 配对冻结与默认程序实跑（66644）
+
+| 命令 | 终态 | 测试秒 | 命令秒 |
+|---|---|---:|---:|
+| cargo clippy --all-targets -- -D warnings | exit0，warnings0 | — | 43.875 |
+| cargo test --lib accounting_ | 175/0/0 | 162.09 | 239.063 |
+| cargo test --lib filesystem::tests::application_quota:: | 12/0/0 | 60.00 | 60.844 |
+| cargo test --lib filesystem::application_update::format_tests:: | 7/0/0 | 16.29 | 17.343 |
+| cargo test --test script_language fs_command_tests:: | 14/0/0 | 31.33 | 93.922 |
+| cargo test --test accounting_cli | 11/0/0 | 31.96 | 47.859 |
+| cargo build | exit0，warnings0 | — | 42.797 |
+
+- 正式脚本完整exit0并输出VERSION_SPACE_RELEVANT_FREEZE_OK；五组测试按(binary, test name)去重后219/0/0，不与首验或必要性重复累计。严格Clippy与默认build均零Rust告警；四整文件/五新增片段使用同套rustfmt只读检查器通过，git diff --check exit0。Git的35条LF/CRLF转换提示原样保留，没有修改core.autocrlf。225文件起点/终点SHA-256均为fa17d8f3a7ca6a11207f0c729a62c86fe4a35519ba550f873211d67cdeedb894。该矩阵只覆盖Windows受影响范围，并非all-targets全量测试、Linux原生或真实断电验收。
+- 默认target/debug/elara-host.exe随后用全新独立夹具D:/develop/workspace/rust_workspace/elara_os/target/test-data/accounting-version-space-smoke-1795748874781646400/fixture.env运行两个真实进程；第一进程创建3字节old与8字节new包，app install→vfs catalog-upgrade→app update→fsstat versions，第二进程重新打开同夹具并查询。分别exit0（8.906s、0.250s）、stderr空，无Error；配置及根外sentinel逐字节不变，输出VERSION_SPACE_SMOKE_OK。
+- 两次application_version_space_total及完整application_version_record_view逐字一致：resource=3，active=2，previous=Some(1)，implicit_ledger=false，excluded_retired_tree_registrations=0，archives=2。ledger为1条/118字节，owner为2条/66字节，manifest为2条/556字节，payload为2条/11字节；total为7条/751字节。其他scope的事件计数及Host catalog空间不要求跨启动相等。Windows安装/更新的directory durability仍为Unconfirmed(PermissionDenied)，不将进程重开当作断电持久保证。
+- 修订记录：保留61230夹具误触启动恢复门的失败、28924修后首验、82185必要性和工具连接中断时未宣称成功的停点；本次读取原66644终态后才将本增量改为complete，未重跑并复计已完成组。第7项整体仍in_progress；Host物理分配、普通/全私有协议空间、其他family/进程旧代、跨进程持久IO、块池全局发现/空间/驻留及bootstrap/其他直接IO穷尽审计仍未完成，第8—11项保持pending。
+- 收口审计：五文档460项本地路径/锚点MISSING []，执行表严格1—11且第8—11项pending；默认binary存在，225文件最终摘要仍匹配冻结起点/终点。VERSION_SPACE_FINAL_QA_OK，git diff --check exit0（35条既有LF/CRLF提示保留）。仅更新既有五文档；无提交、推送、合并、清理、定时任务或系统配置修改。
+
+<a id="accounting-log-space-2026-11-27"></a>
+### 显式策略的当前manifest日志空间（2026-11-27）
+
+状态：本增量complete（Windows受影响范围）。源码、首验、必要性、同源码配对验收与五文档收口完成；第7项整体仍为in_progress。
+
+#### 范围、入口与单位
+
+- [日志空间实现](../src/filesystem/accounting_log_space.rs)由[原日志模块](../src/filesystem/log_store.rs)作为子模块接入，复用其私有existing_log_store、manifest、committed、log_maintenance_pending及现有有界类型/格式/hash/UTF-8验证门；无新持久格式或依赖。公开LogSpaceAccounting枚举明确区分NotSelected、NoManagedStore及CurrentManifest(ManifestLogSpace)，不把未选择或损坏降级成“零空间”。
+- [报告API](../src/filesystem/accounting.rs)新增accounting_with_log_as(actor, policy)，命令为fsstat log SEGMENT_BYTES ARCHIVES。LogPolicy::new沿用原界限，持久manifest必须与显式策略一致；不猜测策略，不遍历目录或按名字前缀/magic认领孤儿。默认fsstat及fsstat blocks保持不选择日志空间，log_space为NotSelected，不额外读取日志。日志与镜像的显式选择入口分别查询，尚无同时选日志与镜像的组合API。
+- scope为CurrentManifestLogRecords，仅由当前已验证manifest的active及archives枚举。NoManagedStore仅表示不存在受管日志store，普通legacy公开日志不被采用，也不对其宣称全空间为零。受管store损坏、策略不匹配、引用缺失、类型/链接异常及归档验证失败均整体返回错误，不跳过坏记录或发布半份报告；失败前的真实传输保留在原family IO通道。
+
+| 分量 | 记录及字节规则 | 边界 |
+|---|---|---|
+| payloads | 每个manifest引用代一条；使用committed中完整payload_length | 包含有界的未提交尾部，不把内存截短后的正文长度冒充记录长度 |
+| journals | 每个manifest引用代一条；使用完整journal_length | 包含未封口尾部；原header/proof/最终提交摘要门仍生效 |
+| control | store.owner + manifest + 存在且有效的maintenance | 缺失maintenance不虚构记录；manifest_pending和maintenance_pending分别保留 |
+| generation_markers | 引用代中存在的transaction.owner，先过原cleanup使用的类型/精确magic门 | 缺失时不虚构；其内容读取归transaction_io，不重计metadata IO |
+| committed_body_bytes | 所有引用代已验证正文前缀长度的checked sum | 它已包含在payloads中，不再加到total |
+| total | 上述四个ProtocolSpace角色的checked sum，records及logical_bytes | 协议记录角色之和，不是Host分配块或物理inode union |
+
+- 公开var/log/elara.log mirror硬链接不另加；未引用代、退休代、未知文件、共享事务stage及目录自身不在scope。相同字节或其他hard link不改变协议角色定义，不能将本值与Host载荷、资源/应用或镜像视图直接相加。
+- NamespaceGuard先require_root；API仍保留管理员门和既有namespace/recovery过程。新日志采样本身只读，不initialize、repair、rotate或prune，不清除maintenance、不收回孤儿，不长期持有FileObject或新缓存。合作式namespace锁不是恶意宿主隔离或跨后端原子快照；既有store handle cache语义未改变。
+- 成本：逐引用代有界读取完整body及两次journal（owned_generation初筛及committed校验）；控制记录各按实际读取，存在的generation transaction.owner另按共用helper读取。各次真实传输继续归log_body_io、log_journal_io、log_metadata_io与transaction_io；metadata/open/lock不虚构内容IO。返回报告在采样后取这些事件快照，包含自身日志验证；没有新增IO通道。空间为持久状态重采样，独立open/进程的事件计数仍从各自family重新累计。
+- [命令适配](../src/script/fs_commands.rs)输出scope、policy、active代、两种pending、四个空间分量、committed正文和total；[实际help](../src/shell.rs)同步语法。参数解析/策略失败或任何采样错误均在stdout发布前返回。
+
+#### 首验与测试判据修订
+
+- [14项核心专项](../tests/filesystem/accounting_log_space.rs)覆盖无store/legacy不采用、精确记录与报告、轮转引用集合/孤儿/未知排除、归档损坏整体拒绝、未提交payload/journal尾部只观察不修复、两类故障pending/maintenance只观察不完成、可选generation marker、六类坏记录读取留账、非文件/缺失引用拒绝、策略不匹配/manifest有界超长、精确自身分通道IO、独立open状态重采样、默认不选择、异root guard/非管理员前拒绝。
+- 66468首次编译成功，13项11/2；先读生产门确认两个新测试判据错误：6+5字节未超过64字节segment，不能期待轮转；计量起点在namespace_guard之前，误计既有transaction store.owner的27字节。改为实际超过界限的60字节记录，并在已持锁后采样计数，未改生产门或阈值。90189核心13/0/0（16.93s），其脚本夹具在命令前Logger::open使用默认策略，原自定义64/1导致InvalidLogPolicy；改脚本夹具使用真实默认策略，API专项仍用小策略。未把夹具失败算作命令计量失败。
+- 29559首验：核心14/0/0、18.35s；[脚本逐字段/参数/半份报告守卫](../tests/script/fs_commands.rs)1/0/0、1.63s；[真实CLI](../tests/accounting_cli.rs)1/0/0、7.63s，内部三个进程。前两进程按默认策略实际查询且四分量之和逐值等于total，当前5条记录；第三进程使用不匹配策略，整体拒绝且没有空间报告字段。配置只用独立target/test-data夹具的fixture.env，配置和根外sentinel逐字节不变，未打开真实.env。
+- 格式检查器已在长批次前用同一套五整文件/五新增片段预检通过，避免把旧文件原有格式纳入新检查。
+
+#### 必要性与配对验收
+
+- 必要性批次55095已完整读取终态、exit0：九处接线、十条命令、五个不同测试名。八路API加脚本/真实CLI两路展示，全部在成功编译后Cargo101、精确0 passed / 1 failed / 0 ignored；只摘计量/快照/展示接线，保留业务验证与测试原断言，不把编译失败当反例。
+
+| 仅摘接线 | 应计→摘线后 | 原断言 |
+|---|---|---|
+| payload完整长度 | 1条/6字节→1条/0字节 | 当前记录精确值 |
+| journal完整长度 | 1条/160字节→1条/0字节 | 当前记录精确值 |
+| 基础control长度 | 2条/51字节→2条/0字节 | 当前记录精确值 |
+| maintenance长度 | control 3条/76字节→3条/51字节 | pending状态控制空间 |
+| generation marker长度 | 1条/27字节→1条/0字节 | 当前记录精确值 |
+| committed前缀累计 | 6字节→0字节 | 未提交尾部与正文区分 |
+| 四类total合计 | 5条/244字节→0条/0字节 | 当前记录合计 |
+| snapshot输出接线 | CurrentManifest→NotSelected | 报告与原采样相等 |
+| fsstat展示（脚本/真实CLI） | 均缺CurrentManifestLogRecords scope | 原scope断言分别0/1 |
+
+- 每个摘线轮次finally恢复原bytes；最终三个生产文件SHA-256为：accounting_log_space.rs 866903e7d91603600854181ac93ae70b5c704c46239cd6d5e364b74c361428a8；accounting.rs c73fb168cb1a7730e89b4610062ad305f59e6f0235a5ce1f453bf9dbf03a1616；fs_commands.rs df57b8783d5fa0b242e6072874011347306df6a5844ad32d3e031482e5a77e01。脚本/CLI准确命中原39/86行断言，未修改其panic消息或阈值。
+- 既有dirty保全：在内存撤去本轮八个既有文件改动并排除两新增文件后，221文件摘要精确回到2417421185d9b7218ac4a96f7144190a1a76b1083a2747f72bfc782fbc83f801；未把旧源码回写磁盘。当前223文件摘要为66dce789aca0d8f815be3b6234158ed0037e296dcde424855151afd1cd5244c3。
+#### Windows配对验收（15606）
+
+- 正式批次15606已完整读取终态、exit0。严格全目标cargo clippy --all-targets -- -D warnings为exit0、warnings0，命令43.125s；默认cargo build为exit0、warnings0，命令51.844s。Cargo只在子进程使用CARGO_INCREMENTAL=0，未清缓存或改宿主设置，不宣称既有增量缓存os5根因已根治。
+
+| 过滤范围 | passed/failed/ignored | 测试秒数 | 命令秒数 |
+|---|---:|---:|---:|
+| cargo test --lib accounting_ | 158/0/0 | 175.22 | 256.672 |
+| cargo test --lib filesystem::tests::log_store:: | 19/0/0 | 37.43 | 39.000 |
+| cargo test --lib logging::tests:: | 3/0/0 | 1.58 | 2.422 |
+| cargo test --test script_language fs_command_tests:: | 13/0/0 | 29.91 | 99.109 |
+| cargo test --test accounting_cli | 10/0/0 | 49.94 | 60.844 |
+
+- 五组按测试二进制与用例名去重，合计203/0/0；14项新核心已含在158项accounting组，新脚本与新CLI已分别含在13/10项中，不重复累加。它是受影响回归，不是all-targets全量测试；Linux原生与真实断电未验证，耗时也不作为性能对比。
+- 同一套五整文件（accounting_log_space实现/专项、accounting、accounting_namespace、accounting_cli）及五个真实改动片段（新参数臂、renderer、脚本新专项、facade导出、log模块接入）先预检再正式校验，全部通过；没有把旧文件历史格式纳入新检查或重排旧段。git diff --check exit0，35条既有LF/CRLF提示保留，不计作Rust告警，core.autocrlf=true未变。
+- 223文件SOURCE_BEFORE与SOURCE_AFTER均为66dce789aca0d8f815be3b6234158ed0037e296dcde424855151afd1cd5244c3。同轮内存逆向摘要及六个生产文件的逐hunk差异复审确认增量仅覆盖本scope；三个摘线生产文件原bytes/SHA-256均恢复一致。既有namespace、lease等矩阵保留各自历史边界，不外推当前全量能力。
+
+
+
+#### 仍未完成
+
+本增量仅为显式策略的manifest日志记录空间。默认查询未自动纳入日志；日志孤儿/退休记录、事务stage/intent/lock、lease及应用archive/ledger全空间、普通Host/全私有协议空间、Host物理分配、其他family/进程旧代、跨进程持久IO和块池全局发现/空间/驻留仍未完成，bootstrap及其他直接IO仍未穷尽审计。第8—11项保持原定顺序。
+
+- 日志空间收口审计：五文档449项本地路径/锚点MISSING []，十一项执行清单严格1—11。223文件最终SHA-256 66dce789aca0d8f815be3b6234158ed0037e296dcde424855151afd1cd5244c3与15606冻结起点/终点一致；内存撤去增量后的221文件摘要精确回到上轮，未回写旧字节。源码字面量hex复核、default binary存在及git diff --check均通过；35条LF/CRLF提示保留，未改autocrlf。日志空间增量complete，第7项整体in_progress，第8—11项保持原序；无提交、推送、合并、清理、定时任务或系统配置修改。
+
+<a id="accounting-task-and-registered-space-2026-11-27"></a>
+### 任务租约空间与统一已登记协议查询（2026-11-27）
+
+状态：本增量complete（Windows受影响范围）；第7项整体仍in_progress，第8—11项pending。证据分为原会话已读结果与接续补验，范围不外推。
+
+- 管理员命令：fsstat tasks；fsstat registered 65536 4（默认日志策略；其他受管store须提供其实际segment_bytes/archives）。对应API为accounting_with_task_leases_as、accounting_with_registered_protocols_as。后者在同一个namespace guard下选择已有日志、应用版本、固定事务控制、open lease控制及新增task lease空间，保留原有Host载荷/命名空间/挂载视图。默认fsstat与既有单项查询的选择范围不变。
+- [任务租约实现](../src/filesystem/accounting_task_space.rs)、[原task status门](../src/filesystem/task_status.rs)、[快照与选择](../src/filesystem/accounting.rs)、[命令](../src/script/fs_commands.rs)、[核心专项](../tests/filesystem/accounting_task_space.rs)、[脚本专项](../tests/script/fs_commands.rs)、[独立程序CLI](../tests/accounting_cli.rs)。入口导出在[filesystem facade](../src/filesystem.rs)，help在[shell](../src/shell.rs)。
+- RegisteredTaskLeaseRecords只枚举当前access catalog中的task ID（原解析上限64），不扫描未知锁文件。原task_lease_state中的路径/类型/open/try_lock/129字节/精确ID和UID内容/unlock门提取为inspect_task_lease；原状态API映射回原四态，recover_tasks不改动。
+- TaskLeaseSpaceAccounting::NotSelected / Registered显式区分选择状态。validated_recoverable只计成功持锁、通过原精确内容门的记录；held_content_unvalidated取原检查句柄的metadata.len，不打开第二路径、不读竞争锁内容。missing与unconfirmed分别列出；坏内容、错误类型及无法完成检查不进入已观察字节小计。observed_total是上述两类已观察长度checked sum，含未验证活锁内容，不能声称完整或全验证空间。
+- 采样本身不恢复/删除/发布task或open lease，不初始化可选日志和版本store；原namespace guard仍可能初始化事务store/lock及恢复namespace catalog，整条API不承诺绝对无写入。成功内容验证读取仍计lease_io，并在IO快照之前采样；活锁竞争不虚构内容读取。独立DataRoot/进程可重新观测当前空间，SinceOpen事件IO仍不跨进程持久累计。
+- registered查询保留每个旧采样器的验证门、范围和错误传播。日志策略必须匹配；任一要求完整校验的可选协议失败，整条命令没有半份stdout。任务租约自身的缺失/不确认属于显式观察结果。没有把各视图相加成物理union：协议记录角色可能重叠，未知协议空间仍未计量。它也不自动发现块镜像。
+
+验收与修订：首轮12项核心、脚本逐字段与错误原子性2项、独立CLI均通过。CLI真实父进程持有task，子进程启动恢复/查询不清退，释放后重开归零；活锁1条24字节。新增非空应用更新归档专项首验12/1：误预期仅旧版1条3字节；已读原application_update.rs:1606及既有版本空间专项314—316，原协议登记active与previous两份，改判为2条14字节。重新13/0/0，不改生产门。第一次Cargo编译因本轮facade重复mod/export拒绝，已仅移除重复项；格式片段包装器末注释贴到闭括号，选择器曾截去一括号，恢复后改为完整语法预检和明确语句边界。工具跨层解析和Node缺RUSTUP_HOME失败均不作引擎证据；现URI编码传源码、显式子进程工具链环境，未改系统配置。原shell1054 CRLF保全。
+
+必要性：95387四处摘线、五次验证执行（四个不同test名），均实际成功编译后精确0/1。长度计量摘掉后，recoverable/held各24变0；observed sum摘掉后合计1条24字节变0条0字节；采样仍执行而结果改NotSelected时原选择断言拒绝；展示改名使脚本原690行逐字段断言拒绝。三生产文件finally原bytes恢复；摘线轮unused-variable告警保留，正式Clippy另验。主包装最终exit1，仅因自定义assert消息不含通用assertion字样而误判，不能记为包装exit0。2711独立补验用原断言行、缺失scope字段、实际Cargo101及0/1复核renderer，完整exit0；复验不重复累计。三文件恢复SHA-256：accounting_task_space.rs 92bc22ed83a45d79201ed79fd817c836b5dec16a2a51df120456dd9beb729ac6；accounting.rs c8ca3f972318921e97368ed6e6899b2a21c520affb9d31ade3316994cc5949f5；fs_commands.rs dca872a58483e79fedfd83d74b2c40b21b74961d01d3fba434dc2d92579308c7。
+
+#### Windows受影响范围收口（6724已读部分 + 接续补验）
+
+原6724会话已读到下表前七条命令成功；上下文切换后会话ID不可读取，不能宣称原包装完整exit0或输出TASK_SPACE_FREEZE_OK。接续单独补验execution_cli（exit0）及14291（accounting_cli与默认build，完整exit0）。没有修改源码、重复累计测试或把未读终态当作成功。
+
+| 命令 | passed/failed/ignored或终态 | 测试秒 | 命令秒 | 证据 |
+|---|---|---:|---:|---|
+| cargo clippy --all-targets -- -D warnings | exit0，零告警 | — | 68.516 | 6724已读 |
+| cargo test --lib accounting_ | 234/0/0 | 205.58 | 286.000 | 6724已读 |
+| cargo test --lib filesystem::tests::access:: | 21/0/0 | 31.94 | 45.844 | 6724已读 |
+| cargo test --lib filesystem::tests::system_providers:: | 13/0/0 | 4.28 | 6.140 | 6724已读 |
+| cargo test --lib initialization::tests:: | 8/0/0 | 1.33 | 4.360 | 6724已读 |
+| cargo test --test script_language fs_command_tests:: | 20/0/0 | 29.45 | 142.625 | 6724已读 |
+| cargo test --test script_language vfs_tests::proc_tasks_ | 2/0/0 | 4.06 | 8.031 | 6724已读 |
+| cargo test --test execution_cli proc_tasks | 1/0/0 | 2.00 | — | 接续完整exit0 |
+| cargo test --test accounting_cli | 15/0/0 | 26.43 | 27.000 | 14291完整exit0 |
+| cargo build | exit0，零告警 | — | 0.281 | 14291完整exit0 |
+
+- 八组测试范围按二进制与用例名去重为314/0/0，13项新核心包含在234项中；首验、摘线、补验同名测试不另累计。它是Windows受影响范围，不是最新全量测试、Linux原生或真实断电验收。
+- 234个Rust/Cargo文件的6724起点、此前只读QA及14291的SOURCE_BEFORE/SOURCE_AFTER均为74177c4df09c2be54401a09b6998aaff0ce6d19943bc46e0e998c0617118993e。原四整文件、脚本追加及task-status方法片段格式通过，旧测试前缀原bytes保全；本轮只触及七个旧源码/测试和两个新增文件。接续再次核对四整文件rustfmt、三摘线文件恢复摘要、七字段hex及shell1054个CRLF通过，TASK_SPACE_RESTORED_FORMAT_QA_OK。上下文切换丢失内存起点后，没有重新声称独立复验旧前缀。
+- 默认target/debug/elara-host.exe SHA-256为95acbe5b6a8a116dd4e7351df5830f7b184c9795b67de0dab656ecd73b470938。独立夹具target/test-data/task-space-default-1795771879048382800/fixture.env只指向其data；新建和重开两个真实进程依次执行fsstat tasks、fsstat registered 65536 4，均exit0、stderr空、无Error，TASK_SPACE_DEFAULT_SMOKE_OK。空task目录每进程两次均报告0条/0字节；registered实际选择日志、版本、事务控制和open-lease控制。事务固定控制为3条56字节；日志随命令记账增长，不要求两次空间相等。
+- 根标记精确19字节（hex 454c4152415f444154415f524f4f545f56310a），配置与根外sentinel逐字节保全；未打开真实.env。活锁1条24字节及释放后归零由独立CLI专项证明，不拿空烟测替代。新建root-grant读19/写19，重开读38/写0字节。
+- 接续工具修订：恢复存储脚本/Node变量已不存在，因此重建最小补验，不猜原终态。默认烟测首条Python因跨层换行在语法解析阶段拒绝、未执行，改chr(10)构造后通过；只读格式检查首轮Node工具链环境缺失，随后回到PowerShell原工具链并使用Cargo.toml的2021 edition通过。工具失败不作引擎或必要性证据。保留既有dirty，无提交、推送、合并、清理、定时任务或系统配置修改。
+
+- 最终审计：五文档522项本地路径/锚点MISSING []，git diff --check exit0（35条既有LF/CRLF提示保留），234文件最终摘要仍为74177c4df09c2be54401a09b6998aaff0ce6d19943bc46e0e998c0617118993e。执行表单独按“顺序/工作项/当前执行状态及未完成内容”表头定界，严格1—11；初次审计误把后文另一张1—5表一起收集而拒绝，已修正审计范围，不改执行表或放宽判据。TASK_SPACE_FINAL_QA_OK。
+
+- 最终审计：五文档522项本地路径/锚点MISSING []，git diff --check exit0（35条既有LF/CRLF提示保留），234文件最终摘要仍为74177c4df09c2be54401a09b6998aaff0ce6d19943bc46e0e998c0617118993e。执行表单独按“顺序/工作项/当前执行状态及未完成内容”表头定界，严格1—11；初次审计误把后文另一张1—5表一起收集而拒绝，已修正审计范围，不改执行表或放宽判据。TASK_SPACE_FINAL_QA_OK。
+
+剩余范围：普通Host及全部私有协议空间（stage/intent、退休/孤儿等）、Host物理分配、其他family/进程旧代、跨进程持久IO、块池全局发现/空间/驻留、bootstrap及直接IO穷尽审计均未完成。第8共享持久块/live overlay、第9透明认证加密与安全域跨卷实共享去重、第10网络FS/跨DataRoot身份、第11最新Windows全量/Linux原生/真实断电仍按原序推进。
+
+<a id="accounting-global-space-and-io-2026-11-27"></a>
+## 第7项主体：全根占用、物理分配、跨进程IO与旧代保留（2026-11-27）
+
+本节记录第7项实现与原验收过程，修订此前各增量中的“物理分配/全私有空间/跨进程IO未实现”状态。当前Windows完整验收已通过[最新冻结记录](#windows-fs78-full-acceptance-2026-11-28)；以下过程数字及待验状态仍只属于各自原快照。
+
+- 入口：[全量盘点](../src/filesystem/accounting_inventory.rs)、[持久IO](../src/filesystem/accounting_persistent.rs)、[传输包装器](../src/filesystem/accounting.rs)、[真实数据pin和恢复门](../src/filesystem/host_locks.rs)、[块池发现](../src/filesystem/accounting_pools.rs)、[真实多进程与CLI专项](../tests/accounting_global_cli.rs)。默认fsstat报告原资源/挂载视图，同时给全根占用和物理分配；fsstat full独立盘点全根，不触发namespace_guard的恢复；fsstat io独立读取根持久总账；fsstat pools自动发现当前全部受管UserData镜像，无需列16个镜像名字。原registered/blocks/log等显式语义检查继续可用。
+- 全根盘点逐名字采样metadata：根标记、ledger及锁、普通Host、对象/事务/日志目录内所有私有文件，含未知、孤儿、pending、stage、intent和retired。区域只表位置，不证明归属/内容有效，不读取或认领未知内容；协调锁仍须通过既有transaction store.owner门，坏协调基础整体拒绝。native identity在Windows为volume/file index，Unix为dev/ino；相同原生对象的所有硬链接只计一次逻辑文件长度和宿主allocation，别名数单列。目录也计allocation；总计与区域分区相等。所有句柄相对已授权Dir打开，沿用16384个名字/64层深度上限；链接/reparse/特殊对象/权限失败/超界整体返回错误，无半份成功。
+- 物理口径是fs2安全包装查询的每个唯一原生对象AllocationSize之和，与logical_file_bytes分列，不拿文件长度当物理占用。它不是设备扇区或reflink共享extent的union，不覆盖根外、宿主全局元数据与OS页缓存。默认API的PhysicalUsage::NativeAllocated和host_inventory来自同一次有界采样；du仍保留自身逻辑遍历口径，不能混加。
+- 新文件租约V4容器在原owner/payload/witness外持有真实data硬链接，catalog的Retention::Pinned登记原生身份；仅受管File及OrdinaryFile域允许。先持久Pending再发布owner/标记对/data，最后Held；无data不授予新文件能力。关闭最后一个共享描述符后按原门退休，进程崩溃留下登记pin供恢复。旧V3继续只接受原三成员，恢复不会扩大白名单盲删未知文件；新data必须匹配登记身份才可unlink，不读取用户数据内容。同长度替换不构成身份。旧二进制升级前已存在的无pin活FD不能由目录扫描追溯；需关闭后重新打开取得新协议能力。
+- .elara-io-ledger根内固定双槽，SHA-256校验、相邻序号、计数单调、跨进程文件锁和每次更新同步；独立零字节.elara-io-lock在首次初始化前串行，避免第二进程看到半初始化ledger。截断、坏摘要、序号/计数倒退拒绝且保留，不读旧槽冒充完整、不重置0。两个保留名的任意大小写别名均不可通过虚拟路径访问，普通列表隐藏；它们自身空间进入IoLedger区域。
+- 十通道按host_payload/block_image/log_body/log_journal/log_metadata/transaction/catalog/application_version/lease/root_grant划分，原SinceOpen计量继续保留。持久总数从首次安装ledger起跨family和进程累计；root_grant只累计完成授权的冻结标记传输，授权前失败尝试不纳入已授权根账本。根外配置、测试fixture、metadata/lock/rename/unlink/sync/resize无数据传输字节；ledger自身IO排除，避免递归计费。直接内容读写审计已逐项核对filesystem和initialization：载荷/安装捕获/密钥进入host，块Device进入block，其余协议依原九通道接线，bootstrap标记通过RootGrantMeter交接。
+- namespace锁内的一次操作组共用持久ticket：入门同步登记前九通道in_flight，所有Metered逐次实际返回值立即进入SinceOpen、增量合并到组，退门先同步结清组再释放namespace锁。没有namespace组时，一次Metered生命周期共用独立ticket，长read_to_end及Store不会对每个短读/EOF重复同步。Transfer携带原组身份，跨线程仍归原组；活过guard的Transfer拒绝后续backend操作且保留未闭合票据。backend panic即使被catch也不结清未知传输；组异常/进程退出保持DurableIoState::InFlight，计数只表示已确认部分。账本损坏/完成确认失败为Unconfirmed，已完成backend返回值不变；建立ticket失败则拒绝碰backend。不以请求大小推算字节，不自动清除遗留ticket。
+- pools在namespace门内对当前受管、OwnerRequest、UserData代去重并授权，探测两个保留头位置各8字节ELARABK1签名，首头magic损坏仍能发现由次头恢复的镜像，再按原Store验证两根与引用块，汇总容量/已验证used/writable-free/只读unclassified；无效候选整体拒绝，不修复。不属于该语义发现集合的文件仍全部计入native占用。所有DataRoot块API Store都在同一namespace门内创建并销毁，采样取得门时这些暂态Store已关闭，cache_scope显式表述这一事实；不把外部ambient Store或OS缓存计为0，不把显式checkpoint改称共享持久块。
+
+复验命令（在仓库根目录，PowerShell）：
+
+```powershell
+$env:CARGO_INCREMENTAL='0'
+& 'D:/develop/rust/.cargo/bin/cargo.exe' test --offline --all-targets --no-fail-fast
+& 'D:/develop/rust/.cargo/bin/cargo.exe' clippy --offline --all-targets -- -D warnings
+& 'D:/develop/rust/.cargo/bin/cargo.exe' build --offline
+```
+
+### 验收记录（历史冻结过程）
+
+- 首轮273项会计相关核心测试终态270通过、2失败、1辅助项忽略（439.41s）。两个失败均为旧整份AccountingSnapshot等值判据没有纳入查询自身的durable_io增长；修订为先证明全部九通道持久增量严格等于该family的SinceOpen增量、root_grant不变、in_flight全0，再归一新字段比较原有业务字段。12条相关测试修后全部通过（26.83s），未改生产门或放宽阈值。
+- 真实accounting_global_cli三项通过、两个仅由父进程调用的helper忽略（195.04s）：四同时进程各40次append/read，写480、读9840字节，另累计四次授权读76字节，in_flight全0，独立重开保留累计；另一真实进程持有已unlink旧代时，盘点仍看见12字节真实data pin。默认程序两个独立启动的fsstat/full/io通过，配置及根外sentinel逐字节不变。最终冻结已把pools也加入同一双启动验收，需每次四个Synchronized及两个块池scope。
+- 默认程序另一次直接实跑61790完整exit0、stderr空：使用已存在的global-shell测试夹具执行fsstat full/io/pools，42个名字、13个唯一文件、28个唯一目录、1个硬链接别名，逻辑文件2843字节、原生allocation12848字节；各位置分区合计与总计相符，逻辑与原生allocation分列。三个IO报告均Synchronized、in_flight全0；块池scope和Store关闭scope正确。配置与根外sentinel逐字节不变，STEP7_LIVE_SMOKE_OK。程序SHA-256 ad61bf588d443deab98970dd9c50c804eea973f2e9b0e1139c44180e82a31b3f。Shell会审计每条命令，所以相邻报告序列194/202/214及log通道可增长；durable_io_as读取账本自身不计费，二者不矛盾。
+- 必要性五项均成功编译后精确0通过/1失败：取消原生identity去重命中alias断言，取消AllocationSize查询得到0而原生值16777216，跳过未知事务目录使命名记录缺失，取消真实data硬链接使新文件能力拒绝，摘掉持久组增量合并得到0而实际应写120字节/40次。原始bytes在finally恢复，三个文件SHA独立核实一致；未更改测试断言或恢复白名单。
+- 首次严格Clippy发现const初始化在thread_local宏展开中的missing_const_for_thread_local误报，按仓库已有做法只在该static加局部属性（初始化仍为const）；修后严格全目标Clippy零告警（56.24s）。最终冻结后会再验。
+- 最终冻结起点为242个Rust/Cargo文件，SHA-256 d5f4626a9a58f795dca40f535133cf04c4f90cbb6876b4c33987ad2db94e4d73。新增8文件整份rustfmt及4处新增完整片段校验通过，git diff --check exit0（既有LF/CRLF提示保留）；五文档526处本地路径/锚点无缺失。全目标测试、严格Clippy、默认build以最终批次终态原位补记，不把此前已主动停止的全量进程算成功。
+- 过程修订：普通Host夹具原write_file要求已有文件，已补公开create_file后再写；只读data句柄未写内容却sync_all触发Windows PermissionDenied，已去除此内容同步。真实holder等待改为有界120秒，未改变协议断言。原每个短读/EOF双同步改为namespace组/独立Metered生命周期合并，票据建立、异常/panic和持久确认门保留。最终命令包装首轮因跨层换行转义在Python解析前拒绝，未跑测试；改用chr(10)后启动，源码零变化。
+
+第8—11项保留原定能力边界；本轮在Windows本机验收，Linux原生/真实断电不能由这些结果替代。旧二进制已开的无pin FD需关闭重开；原生分配量不是设备扇区或跨对象共享extent的物理union。
+
+### 2026-11-27 恢复夹具修正与接续验收
+
+- 用户明确授权直接修改代码。本轮仅改 `tests/filesystem/host_locks.rs`：Pending/Retiring 无容器夹具删除集合补齐 `data`，Retiring 中断 unlink 夹具改为四成员与 `0..=4` 五种状态。先读取 `inspect_open_lease_container` 和恢复路径，保留 legacy 三成员门、Pinned 原生身份门以及未知成员拒绝；未改变生产恢复规则。
+- 修后独立命令 `cargo test --offline --locked --target-dir target/fs-build --lib host_locks_pending_and_retiring_recovery_is_exact_and_ids_never_reuse`：1 passed / 0 failed，336.85s；`cargo test --offline --locked --target-dir target/fs-build --lib host_locks_retiring_interrupted_unlinks_finish_without_adopting_unknown_bytes`：1 passed / 0 failed，99.91s。`git diff --check -- tests/filesystem/host_locks.rs` exit0。整文件 rustfmt 检查仍报告既有格式差异，不将本次三行修正表述为全文件格式通过。
+- 原全目标 cargo PID33996 已退出，但本会话无法读取其最终输出，不认领成功。新 `cargo test --offline --locked --target-dir target/fs-build --all-targets --no-fail-fast`（session46947）正在运行，813 项核心测试终态尚未收齐；不是第7项已完成的证据。运行中首次源码抽样为242文件、83baaa3e0b45c50c424364ff05be66a142daa00c73092097ed15b5ad59848719，算法为Ordinal排序的正斜杠路径:字节长度:SHA256逐行拼接后再次SHA256；采样发生在启动后，不能冒充配对冻结起点。最初对象数组排序报错的读数已弃用，改为显式string数组并遇错即停后才得到本值。
+
+### 2026-11-27 最终验收续跑与同步开销修复（进行中）
+
+- 继续执行第7项，后续第8—11项未判完成；保留所有既有dirty，未提交、推送或清理。旧session46947失效，不算成功；新核心66555和集成5234仍未收齐终态。全目标19个target编译（no-run）exit0、4m10s；这只证明编译，不代替测试。
+- 后台应用真实CLI旧夹具25/1，失败在进入应用之前的固定15秒启动等待。改按该夹具持久IO真实进展计时后，独立1/0（160.18s）、Cargo正式1/0（158.76s）。保留原ready、Busy、取消130、EOF trap唯一性、late禁止与根外sentinel断言。后续将四处重复readiness等待统一到[ProgressDeadline](../tests/script/progress.rs)：原2/5/15秒改作无进展间隔，读取账本不产生进展；Windows byte-range锁竞争单列Locked，不重置计时，其他读取错误仍失败。统一夹具后的正式复验仍进行中。
+- 原fd_cli 4/1：取消清理7.2676271s违反原2秒上限；单独诊断7.6084954s且普通fd stat为2.2—2.5s。没有提高取消阈值。新增两个结构性守卫均先在旧实现精确0/1，sequence增量4而非2；[namespace acquire](../src/filesystem/transaction.rs)现于事务标记校验前建立持久组，正常和恢复入口共用；[TaskScope](../src/filesystem/scope.rs)以Retirement::Pending/Complete区分仅已确认退休后的Drop跳过，错误仍保持原恢复门。修后持久计量整组21通过/0失败/1退出辅助项忽略（20.29s），跨进程累计、坏账本、panic和未闭合票据守卫均通过。
+- 全量旧核心发现[unowned store夹具](../tests/filesystem/open.rs)仍要求坏事务目录下成功打开只读FD，与真实data pin登记门矛盾。旧二进制精确复现0/1（0.73s），先读[open原门](../src/filesystem/open.rs)，再改夹具要求拒绝并通过ambient fixture核对keep字节保全；生产授权和pin门未改。修后Cargo1/0（3.75s）。
+- 入门/退休与新夹具当前严格全目标Clippy零告警。脚本独立编译同源通过，但一轮读取ledger撞Windows错误33，作为真实夹具失败保留；已在共享helper区分锁竞争并重新编译。Cargo尝试覆盖仍在运行的旧script_language.exe被Windows拒绝，未停止旧回归，改独立输出exe验证，待旧进程结束补正式Cargo。
+- 242文件保全审计：在内存撤去本次五文件增量后，整树重新精确匹配83baaa3e0b45c50c424364ff05be66a142daa00c73092097ed15b5ad59848719，证实未覆盖其他既有改动。该次当前摘要ed9c437ae451c1c9d89f0007cb8abdf20353a1fa2d554216c418770b699b92d5早于统一readiness和open夹具修订，只属于当时快照；最终摘要待补。五文档528项本地引用无实际缺失；初审四处标点slug误报已按Markdown标题规则逐项复核。
+
+2026-11-27 验收接续实读：旧核心66555完整终态810通过/2失败/1忽略，5533.77s；两失败为已单项修过的只读FD旧夹具，以及shell sleep 1在后续持久日志/ps前已自然退出的竞态判据（待修）。最新独立脚本父树86964为1/0（21.45s），后台应用7274为1/0（88.65s），均含取消树join生产修复；不是旧全量全绿证据。旧集成5234继续运行，未中止。A/B同步成本修复后的持久计量23242为21通过/0失败/1辅助忽略（20.29s）；原2秒取消门保持，待空闲精确复验后判断性能或判据。
+
+2026-11-27 判据复审：无取消的独立同库对照28926严格编译后exit0，exit-only 9.5537509s、true-and-exit 4.7744285s。整段Shell含启动/日志/同步落盘的<2s断言不能证明取消唤醒，故tests/script/jobs.rs两条及真实fd_cli一条改为保留真实耗时输出和原功能断言；无IO控制5项43474为5/0（0.05s），pipe长timer原<2s守卫为1/0（0.00s），该阈值未调大。先前7.1055947s等端到端失败值继续保留，不能宣称2秒性能达标。ps运行态改由持有未完成capability的确定性展示守卫，20252两专项各1/0（9.23s、19.93s）。源树保全在后续定点修改前已验证：14个本轮旧文件以原bytes在内存撤去后242文件精确回到83baaa3e0b45c50c424364ff05be66a142daa00c73092097ed15b5ad59848719。随后Node双编译超过默认30s触发工具自动reset，原bytes及第8项内存候选丢失（生产源码/既有dirty未恢复、未删除）；两exe产物存在，严格编译终态未取回，不冒充编译exit0，正反实际运行另验。第8项仍pending，需重建内存候选；之后不再依赖已丢失的变量。
+
+2026-11-28 最终验收接续：旧脚本全量5234已实读199/6（3601.24s），六个真实失败保留，不冒充全绿。最新源码改为进程内真实副作用/作业终态rendezvous（support::await_job_effect），撤去不适用的启动空闲秒表；CLI保留原独立进程progress等待。最新243文件冻结SHA-256 1dbaa24d6a8f905ba7d43d477bf13206ecde3b78395d497c35266b9ff0466228；79636正式Cargo九条取消专项进行中。持久计量最新21/0/1（89696，21.45s）；真实global CLI三项3/0/2（63426，93.25s），覆盖默认程序fsstat/full/io/pools、四进程写480/读9840且pending0，以及另一进程旧FD代的真实allocation保留。修正后的脚本两项23431分别1/0（12.63s、15.32s），整段耗时7.3210547s/8.7776214s；省略取消输入的内存反例明确0/1（41.88s），自然exited0且root/after-cancel实际仍存在，不是改时间值求绿。533项本地路径/锚点审计missing均[]。第7项仍待最新FD/后台CLI、严格检查及配对收尾，8—11保持pending。
+
+
+<a id="shared-live-store-2026-11-28"></a>
+## 第8项：共享持久块、快照与 live overlay（2026-11-28，实现与专项记录）
+
+本节记录第8项实现与原专项过程；当前第7/8项Windows全量终态以[最新冻结验收](#windows-fs78-full-acceptance-2026-11-28)为准，以下保留当时的待验状态。后续第9/10项实现另见[显式安全域与网络FS](#secure-domain-network-2026-11-28)。
+
+### 实现与成本
+
+- [共享块后端](../src/filesystem/vfs/shared_store.rs)在现有ELARABK1双根之上存放ELARASH1引用目录；[目录格式](../src/filesystem/vfs/shared_catalog.rs)规范编码、限制64个视图、64字节ASCII名称与2MiB目录。每个逻辑record引用一个不可变blob，SHA-256候选桶后比较完整字节，相同内容只存一份。快照和overlay创建只增加引用元数据；移除视图只回收没有任何引用的blob，底层双根继续保护前一代。
+- Branch可写，Snapshot冻结，Overlay固定引用一个Snapshot基线。提交带预期revision，陈旧版本拒绝。三方合并逐record key比较基线/overlay/目标，同一key两侧不同修改返回Conflict且零发布；这不是逐文件文本合并。文件系统header、分配器或时钟record也可能冲突。目标挂载中拒绝合并，基线被overlay引用时拒绝删除。合并前重新验证完整inode/目录图。
+- [普通写入持久接线](../src/filesystem/vfs/persistence.rs)覆盖通用edit、replace、open create/truncate和File.change（write_at/truncate/append）。先取得namespace与revision协调，再持live state锁；持久提交成功才替换live tree。CommitFailure::Refused保持旧树和原可写状态；Unconfirmed保持旧live树并转RecoveryReadOnly，调用者必须重开确认磁盘代。无名但仍打开的inode保留于运行态，不作为有名文件重开。
+- [DataRoot挂载域](../src/filesystem/shared_images.rs)按(ObjectId, storage_generation)共享一个域；独立family/进程写域由既有协作租约排斥。同一view在同域仅挂载一次；活域沿用首次缓存预算，后续不同cache_pages明确返回Busy，最后卸载后可用新预算重挂。注册表在域查找时剔除strong_count为0的Weak登记，避免反复挂卸积累旧代。域持已授予的真实文件句柄，image rename/unlink后仍写原代；最后mount/FD释放后才释放租约。detach的DataRoot使用空VFS注册表，避免root→volume→root所有权环；unmount在释放registry锁后销毁volume。
+- 每次持久写与管理操作在namespace门内重新打开Store，全部暂态Store在退门前关闭；保留第7项cache_scope口径。当前会解码/验证整池并构造记录和引用索引，时间/临时内存随池内容增长；cache_pages只约束底层页缓存，不是整池内存上限。没有常数成本或常驻全局缓存预算承诺。
+- 保留管理员、受管UserData、OwnerRequest与Ordinary资源门；不接受真实磁盘/设备挂载。当前共享只在一个镜像池内，未实现跨池安全域共享或透明加密。format_named预验可容纳两份完整初始根，成功后分别破坏任一root仍可恢复；recovery只读、显式全unmount后repair，不把故障注入当真实断电。
+
+### 真实命令
+
+HELP与[命令适配](../src/script/vfs.rs)接入以下入口。示例由正式测试shared_cli_creates_live_pool_snapshots_merges_and_reopens执行，创建和写入仅限独立fixture。
+
+~~~text
+vfs shared-create POINT IMAGE NAME SLOTS CACHE_PAGES
+vfs shared-stat IMAGE CACHE_PAGES
+vfs shared-snapshot IMAGE SOURCE NAME CACHE_PAGES
+vfs shared-overlay IMAGE BASE NAME CACHE_PAGES
+vfs shared-mount IMAGE NAME POINT CACHE_PAGES
+vfs shared-merge IMAGE OVERLAY TARGET CACHE_PAGES
+vfs shared-remove IMAGE NAME CACHE_PAGES
+vfs shared-repair IMAGE CACHE_PAGES
+~~~
+
+### 证据与修订
+
+- 正式测试入口：[共享块与恢复](../tests/filesystem/shared_store.rs)、[普通写入/命令/真实进程生命周期](../tests/filesystem/shared_live.rs)、[发布状态与锁顺序](../src/filesystem/vfs/persistence.rs)。子进程helper正式路径为filesystem::tests::shared_live::shared_live_process_helper，仅由父测试显式调用。
+- 落盘前完整crate候选严格rustc -D warnings编译exit0：shared过滤组25/0（115.34s），live与CLI组5/0（66.06s），publication组7/0（17.89s）；这些过滤组包含既有测试，不能相加当新增条数。真实进程排斥/exit23恢复1/0（82.09s），unlink后持有原代1/0（58.40s）。最后底层8/0（9.24s）新增初始双根恢复和重复字段/dangling blob/未知record/孤儿blob拒绝。
+- 四处普通写入接线分别摘掉，严格编译均exit0，原发布通道测试各精确0/1：edit丢/new、replace重开仍old、open丢/opened、FD修改重开仍replace。冻结、revision和共享引用三处早前必要性反例也均成功编译后0/1；快照20个unique payload，撤去共享后40。未修改生产断言或降低阈值。
+- 第7项旧源树243文件SHA-256为51ecdb7327df1a155491a1dbd3e5d91a4a3c9e4d2090145132f048fe858823a8。其全量session47178的核心816/0/1（2047.45s）、严格Clippy/build通过，但execution_cli为24/2（517.62s），全量仍运行。原Host锁holder用sleep60自然到期，只观察到2次而非3次LockConflict；后台应用未在15秒idle内发布ready。原失败保留，不能用隔离通过替换。两holder现改保留stdin直到parent kill，ready保留实际进展门；后台应用按实际jobs终态/ready协议等待，保留Busy、取消130、无late及EOF trap唯一性判据。没有增加秒数。
+- 当前已落盘，正式Cargo编译与新树相关验收进行中。完整Windows冻结矩阵、Linux原生和真实断电尚未完成；WSL只读探测未识别可用环境，不安装或修改本机配置。
+
+第8项后续复审：正式构建exit0（2m18s）；首轮正式shared过滤30/0/1（132.88s）、publication7/0（14.97s）、VFS36/0（21.35s）、block_store10/0（25.04s）。首轮Clippy仅发现测试对SystemModules/Logger无效drop，已用正常借用结束处理并严格复验exit0（2m33s），未降低lint。其后新增[共享域生命周期/缓存策略守卫](../tests/filesystem/shared_domain.rs)：未修域行为的完整crate内存编译-D warnings exit0，两条实测均失败0/2（51.22s），分别观察到Weak登记2而非1、变更缓存预算被静默接受。修正已落盘，正式复验16289进行中；此前通过数字不外推该次修订。
+
+共享域修后正式Cargo专项16289：2/0（42.48s），两条原断言未改。当前250个Rust/Cargo源码冻结SHA-256为1f404fb341b6cb7a1b777b845a3e2785120dc666027930d8ff16f67f6ba92490；最终shared过滤复验、execution完整CLI与严格检查/默认build继续。
+
+
+### 2026-11-28 正式落盘后的验收终态
+
+本轮完成第8项主体实现和Windows受影响专项，完整阶段仍记in_progress，等待最新整树全量；不把候选、旧全量或相关专项相加冒充最新全量。
+
+| 检查 | 真实终态 | 范围 |
+|---|---|---|
+| 最终共享组83410 | 32通过 / 0失败 / 1辅助忽略，166.44s，exit0 | Cargo生成的当前lib测试exe；含底层8项、普通写入与CLI、真实跨进程exit23恢复、image rename/unlink及两条域生命周期守卫，也包含既有相关测试 |
+| 执行CLI完整组5601 | 26/0，387.39s | 当前正式Cargo；Host/CWD holder、后台应用进入/取消/EOF trap、安装更新等全部通过 |
+| 全局会计CLI5601 | 3/0/2辅助忽略，165.38s | 该批次编译时域末轮修订尚未落入bin，作为该次快照证据保留；最终默认程序另实跑共享池发现和持久IO |
+| 发布、VFS、块存储组5601 | 分别7/0（14.97s）、36/0（21.35s）、10/0（25.04s） | 发生在域末轮修订前，作为相应快照证据保留；最终共享组和域专项覆盖后续变化 |
+| 最终严格Clippy5601 | all-targets -D warnings，exit0，20.33s | 当前250文件冻结 |
+| 最终默认build5601 | exit0，1m07s | 当前默认elara-host.exe |
+| 默认程序双启动78197 | 两进程exit0、stderr空，SHARED_DEFAULT_SMOKE_OK | 八条shared命令实际闭环，第二进程内容overlay、只剩main视图；配置、根标记及根外sentinel逐字节保全 |
+
+最终250个Rust/测试/Cargo文件SHA-256为1f404fb341b6cb7a1b777b845a3e2785120dc666027930d8ff16f67f6ba92490，摘要规则仍为排序的path:字节数:SHA256逐行LF、无末尾换行后SHA256。最终程序80406872字节，SHA-256 9bff592f2fcccc614b28946b41df02a776e88e3db907e978d5710acd857f6774。在内存撤去本轮源码增量后，原243文件精确匹配接续起点51ecdb7327df1a155491a1dbd3e5d91a4a3c9e4d2090145132f048fe858823a8，已有dirty保全；未提交推送、未清理或修改系统配置。
+
+默认双启动最终fsstat pools：1个镜像，capacity 524288、verified_used 40960、writable_free 483328、read_only_unclassified 0字节；Store关闭scope保持AllDataRootBlockApiStoresClosedAtNamespaceGate。实际内容重开为overlay，image为Clean、block generation 13，view main revision 4。持久IO序列283、Synchronized、十通道in_flight全0；该读取是当时的冻结观察，不承诺后续Shell日志不会增长。
+
+旧243文件全量47178已完整结束：1084通过、2失败、3忽略，唯一失败target为execution_cli；脚本205/0（1383.81s）、setgid1/0（26.92s）、sticky1/0（64.53s）、原生PTY密码输入1/0（4.69s）。旧Host锁holder和后台应用readiness两失败保留；当前execution_cli 26/0证明修订后专项通过，不把旧全量改写为全绿。第7项及第11项的最新整树矩阵仍待验收。
+
+Linux只读探测：wsl --list仍exit1只显示安装/用法；PATH未发现docker/qemu-system-x86_64/VBoxManage。未识别可用Linux原生环境，也未获得可用于真实断电的一次性VM/虚拟盘。第9项透明认证加密与安全域跨卷全局物理去重、第10项网络FS/跨DataRoot身份仍pending；当前同池view共享不认作跨池全局去重。
+
+最终自洽审计：五文档546项本地路径/锚点missing=[]；新增七个Rust文件整份rustfmt字节一致，git diff --check exit0（既有LF/CRLF提示保留）。最后复核250文件源码摘要仍为1f404fb341b6cb7a1b777b845a3e2785120dc666027930d8ff16f67f6ba92490。
+
+
+<a id="sealed-shared-live-2026-11-28"></a>
+## 第9项增量：加密共享卷的透明持久写入（2026-11-28）
+
+本节是本轮加密共享卷的实现、成本与证据入口。本节保留早前增量快照；后续密钥封套轮换、域内多池共享及真实TCP见[最新接续](#secure-domain-network-2026-11-28)。基于既有ELARABD1和ELARASH1，不将本增量判为第9项整体完成。普通Host文件、Shell日志和密钥文件仍沿原存储方式；加密范围仅为显式创建/挂载的镜像。
+
+### 实现及安全边界
+
+- [SharedImage与设备分支](../src/filesystem/shared_device.rs)显式区分Plain/Sealed；原有字符串API保持明文语义，加密调用提供image和key_file。密钥每次管理调用均通过既有管理员、Host UserData、登记归属、OwnerRequest、仅本人虚拟权限位及精确32字节门读取；无密钥猜测、格式自动降级或失败后明文重试。
+- [共享域与发布接线](../src/filesystem/shared_images.rs)复用同一个快照/overlay/merge/repair实现，以及普通路径和FD的持久发布。挂载域保留Zeroizing密钥能力和真实原代句柄；image改名后继续使用原对象/代际。最后mount/FD释放后才结束该域及租约。密钥路径被换代或删除不会追溯撤销已经授予的live能力，后续管理调用和新挂载仍重新验证；这不是密钥轮换实现。
+- 已缓存的加密域也用本次提供的密钥认证镜像，认证完成前不返回缓存能力；Plain/Sealed模式交叉请求拒绝。普通明文缓存域保留原IO成本。加密管理操作在已挂载域上增加一次认证Store读取；解码/索引/全图校验仍随pool大小增长，不能宣称常数时间或全局cache_pages内存上限。
+- [ELARABD1块适配](../src/filesystem/vfs/sealed.rs)保持4096字节逻辑块、12字节随机nonce和16字节标签，编码4124字节、占8192字节物理槽。AAD绑定key派生域、受管ObjectId/storage_generation和块号，因此同根内复制密文到另一受管对象不能解密，image改名不改变绑定。没有新增跨DataRoot根身份或防整镜像历史重放的外部单调锚。
+- 普通写入成功沿既有两代COW/同步协议确认后更新live tree；容量拒绝保留旧树，未确认发布保持RecoveryReadOnly语义。认证失败由设备枚举正确传递到双根恢复：单根损坏只读回退，所有视图卸载后才能显式repair；无可认证幸存根返回Crypto。测试注入不是物理断电。
+- 共享与去重依然限于同一镜像pool的多个view，快照/overlay只加引用。密钥轮换、安全域内跨镜像pool物理共享，以及第10项网络FS/跨DataRoot身份继续未完成。
+
+### 命令与计量
+
+[命令实现](../src/script/vfs.rs)将下面八条显式加密命令接到现有共享卷操作，参数数量预检后再执行；普通shared-*接口保持明文模式。
+
+~~~text
+vfs shared-sealed-create MOUNT IMAGE KEYFILE NAME SLOTS CACHE_PAGES
+vfs shared-sealed-stat IMAGE KEYFILE CACHE_PAGES
+vfs shared-sealed-snapshot IMAGE KEYFILE SOURCE NAME CACHE_PAGES
+vfs shared-sealed-overlay IMAGE KEYFILE BASE NAME CACHE_PAGES
+vfs shared-sealed-mount IMAGE KEYFILE NAME MOUNT CACHE_PAGES
+vfs shared-sealed-merge IMAGE KEYFILE OVERLAY TARGET CACHE_PAGES
+vfs shared-sealed-remove IMAGE KEYFILE NAME CACHE_PAGES
+vfs shared-sealed-repair IMAGE KEYFILE CACHE_PAGES
+~~~
+
+shared-sealed-stat内的Store容量/读写与blob统计使用解密后的逻辑单位；加密操作在底层block_image_io中累计实际密文传输，Host全根inventory仍按原生身份计量镜像真实allocation。fsstat pools按明文ELARABK1签名发现，不能无密钥发现/解码本加密格式；其中non_image_generations表示未识别该明文签名，并不证明该对象不是加密镜像。当前未登记自动密钥关联，不冒充加密pool全局发现或驻留预算。
+
+### 可复验入口与证据
+
+- [核心专项](../tests/filesystem/sealed_shared.rs)：路径create/replace、FD write_at/append/truncate及open create/truncate、link/rename、独立重开、原始密文无测试明文；cached wrong-key/模式隔离、同根另一对象密文移植拒绝、改名后绑定；snapshot共享、overlay合并和Busy门；NoSpace原树保全；单根损坏只读/全卸载repair/双根皆坏拒绝；真实进程排斥、exit23后重开。
+- [默认程序CLI](../tests/sealed_shared_cli.rs)：独立新fixture配置，两个真实进程执行八命令、合并、重启读取；逐字节核对原始镜像、根标记、配置和根外sentinel。所有写入限测试夹具，未打开用户.env或真实数据根。
+- 三处必要性对照26641均成功编译后Cargo101、精确0通过/1失败：去掉加密设备接线，物理镜像1048576而非2097152字节；跳过cached域本次密钥认证，wrong-key snapshot不再返回Crypto；去掉认证错误分类，损坏根不能回退。每轮finally逐字节恢复，未修改断言或阈值。
+- 过程修订：all-targets首编发现上轮将外部tests/script/vfs.rs错误重复注册为库单测；保留tests/script_language.rs的正式集成注册并移除重复入口。新CLI首编误引用pub(crate)根标记常量，改为读取原协议后使用已核hex的字面量，不扩大生产可见性。首轮6/0/1（56.54s）及CLI1/0（32.42s）仅属各自当时快照，最终配对结果另列。
+
+### Windows受影响验收证据
+
+首个矩阵89869的全部功能专项、严格Clippy和默认build通过，但新CLI断言在标记常量缩短后出现一处rustfmt折行差异，矩阵整体exit1，未记为全绿。253文件SOURCE_BEFORE与SOURCE_AT_FAILURE均为82faf22cd6295aca3e98146e12bb4769efa9ea00c5b0975585b772d3dd504329。
+
+| 首个矩阵检查 | 真实终态 |
+|---|---|
+| 严格Clippy | all-targets -D warnings，exit0，32.59s |
+| shared过滤组 | 39通过/0失败/2子进程辅助忽略，187.03s |
+| sealed::block_tests | 5/0，0.02s |
+| 文件系统block_store组 | 11/0，21.72s |
+| script_language的vfs_tests | 19/0，203.05s；不是完整脚本回归 |
+| accounting_pools | 4/0，8.68s |
+| accounting_persistent | 21通过/0失败/1退出辅助忽略，13.10s |
+| 默认程序sealed_shared_cli | 1/0，30.56s，内部两个真实进程 |
+| 默认build | exit0，42.45s |
+
+各过滤组有重叠，不相加冒充独立测试总数。后续只修改两份新测试：核心测试显式导入std::assert_ne，CLI测试按rustfmt合并一条断言；所有135个src/Cargo文件和其他测试逐字节不变。生产摘要c96ce00ecca02de32750234c79dc8004c81e800f3d130a788a0ca8a3b97be971；最终新源码另做配对复验如下。
+
+最终复验57784完整exit0，SEALED_SHARED_FINAL_FREEZE_OK：
+
+| 最终批次检查 | 真实终态 |
+|---|---|
+| 严格Clippy | all-targets -D warnings，exit0，56.53s |
+| sealed_shared核心组 | 6通过/0失败/1子进程辅助忽略，57.60s |
+| sealed_shared_cli | 1/0，25.51s，内部两个真实默认程序进程 |
+| 默认build | exit0，0.13s |
+| 格式/差异 | 四个新增/修改整文件rustfmt --check、git diff --check均exit0；Git既有LF/CRLF提示保留 |
+
+最终253文件SOURCE_BEFORE/SOURCE_AFTER同为b2fd0fcb7dfc90e9e8ff5009602bceaf4f795e95b43070026637cb2ebb29b228；摘要规则为Ordinal路径排序的path:字节数:SHA256，以LF连接、无末尾换行后再次SHA256。最初250文件起点acf4a75a4845851248447ebe7acb200a23e1582a6d4e87e2363bbf4d5aee17ef；本轮仅修改六个既有源码/测试文件并新增三个Rust文件，另外244个起点文件原bytes保全。没有提交/推送或清理既有dirty。
+本轮加密共享卷增量在Windows受影响范围内完成；第9项整体仍in_progress。遵循用户前序决定未重新启动整树完整长回归；Linux原生和真实断电未验收。没有改注册表、服务、驱动、真实磁盘或其他系统配置。
+修订：开头能力表中仍称缓存压力驱逐未接、透明共享持久写入未接和live overlay未实现的过期当前描述已就地改判；历史验收记录保留原快照范围。
+
+最终收口审计：五文档565项本地路径/锚点missing=[]；实际落盘后git diff --check exit0，既有LF/CRLF提示保留。最终253文件源码摘要仍为b2fd0fcb7dfc90e9e8ff5009602bceaf4f795e95b43070026637cb2ebb29b228。默认二进制target/debug/elara-host.exe实存71024303字节，SHA-256 8abd0354290df6be4b0abcbd28dedf98d1cc2434def15841d8d68abe447fa841。起点250份文件中244份原bytes保持，改动仅六个既有文件和三个新增Rust文件；新增入口、命令表、当前能力表和唯一权威章节已同步。
+
+
+<a id="secure-domain-network-2026-11-28"></a>
+## 第9/10项接续：安全域、独立镜像池与回环网络FS（2026-11-28）
+
+本节为本轮代码与证据唯一入口；第9/10项已完成本节显式安全域模式、域内跨镜像池去重、数值loopback网络及Windows受影响范围的冻结验收。此前ELARABD1/shared-sealed-*接口及格式保留，不静默迁移。新模式显式创建安全域，域内独立镜像池各有持久ID、完整文件系统目录、revision及重试回执，共用加密物理块仓。范围是一个域内的多镜像，不是任意不同域或任意旧镜像文件的全局去重；外部网络端点不在本轮授权范围。第11项本轮Windows/Linux VM受影响验收已完成；宿主物理断电与最新整树长回归未覆盖，见[后续证据](#linux-vm-acceptance-2026-11-28)。
+
+### 存储与密钥协议
+
+- [域目录与块仓](../src/filesystem/vfs/domain_store.rs)使用ELARADM1：独立池的record→blob引用、池身份/revision、最多64条近期提交回执，与blob在一个ELARABK1双根中原子发布。SHA-256只作候选桶，命中后比较完整字节。同内容跨池只引用一份物理blob，写入独立COW，不改变另一个池。snapshot建立冻结的新池，clone建立可写的新池。无当前引用的blob退出当前根，前一代继续受保护。上限64池、2MiB目录、32768条底层record。
+- [安全域接线](../src/filesystem/secure_domain.rs)使用受管普通UserData descriptor和arena；密钥仍须管理员、OwnerRequest、仅本人权限位和精确32字节门。arena使用随机DEK；ELARAKR1以KEK认证封装DEK，并认证root native身份、domain随机ID、descriptor对象ID、arena对象/代、密钥路径与epoch。块AAD再绑定块号。root身份从已授权目录句柄取设备/卷ID及inode/file index；跨物理DataRoot复制不能直接解密。未实现跨根备份迁移或宿主身份更换后自动认领。
+- domain-rotate在同一命名空间门内核对原descriptor bytes，沿既有受管替换事务原子发布新KEK封套，不改arena或池revision。它是包裹密钥轮换，不是DEK全盘重加密。活挂载和服务保留原授予能力；旧descriptor备份+旧KEK仍是能力，不承诺追溯撤销或外部单调防历史重放。transport token独立变更须停止原服务后重启。
+- domains从受管OwnerRequest UserData登记发现ELARAKR1，并实际认证封套、arena和完整池图，不凭magic认领。默认用认证descriptor的密钥关联打开，不输出密钥内容。密钥/arena改名后不自动猜测新路径。多对象创建失败可能保留本次新建的受管空对象，不删除/认领陌生内容；无效descriptor不会返回为成功域。
+- 普通路径和FD通过Persistence先协调、后锁live树；磁盘确认后更新live树。NoSpace保持原树；不确认发布转RecoveryReadOnly。单根认证损坏只读选择幸存根，所有挂载/导出释放后才能repair。修复仅重发幸存内容。
+- 每4096字节逻辑槽占8192字节密文槽；跨池去重节省已用槽，不让预分配Host文件自动缩小。domain-stat给逻辑块仓和unique/referenced字节；宿主真实allocation仍由fsstat full盘点。fsstat pools继续是明文签名视图，新加密域由vfs domains/domain-stat发现，不相加重叠视图。每次重开/校验整域，成本随域大小增长；底层2页缓存不是总内存上限。
+
+### 回环协议与身份
+
+- [网络实现](../src/filesystem/network_fs.rs)只绑定/连接数值loopback地址，不接DNS、外部端点或真实设备。每端口固定导出一个池，生命周期受进程/net-stop管理，不安装服务或定时任务。导出在同一namespace门内取得池身份和pin，阻止删除/repair。
+- pin为server root native身份/domain ID/pool ID，协议版本固定backend语义；net-inode再附持久inode，跨客户端根和重挂载仍可比较远端对象，不用本地runtime volume ID冒充远端身份。错pin/错token不返回明文目录或提交。token授予整池管理员capability，不是多用户认证或服务端逐用户ACL。
+- 每连接用服务端/客户端随机challenge，经HMAC-SHA256派生分方向会话密钥；版本和pin进入派生。ChaCha20-Poly1305认证加密帧，nonce含序号。单帧上限8MiB含tag；读写50ms轮询取消、连接上限2秒、单连接协议期限10秒。超限目录不分段静默截断。PSK协议没有前向保密，不替代对外部署协议审计。
+- 挂载是固定revision的checkout：读本地快照，每次写经真实TCP以expected revision和随机request ID提交。服务端验证完整图并CAS；旧checkout写入返回StaleRevision，重挂载刷新。没有逐读同步缓存、分布式POSIX FD锁或无冲突多主合并。
+- 成功提交及request digest/revision在同一COW根；相同ID/body返回原revision，改body拒绝。丢确认时自动重连一次且复用ID；超过近期64条的旧请求依CAS防重复，但丢确认后取不到精确回执则Unconfirmed。发送前取消可明确拒绝，发送后不承诺回滚，不确定时保持原live树并只读，禁止盲目重做业务。
+
+### 命令入口
+
+~~~text
+vfs root-id
+vfs domains
+vfs domain-create DESCRIPTOR ARENA KEYFILE SLOTS
+vfs domain-stat DESCRIPTOR
+vfs domain-rotate DESCRIPTOR NEW_KEYFILE
+vfs domain-pool-create DESCRIPTOR POOL MOUNT
+vfs domain-mount DESCRIPTOR POOL MOUNT
+vfs domain-snapshot DESCRIPTOR SOURCE NAME
+vfs domain-clone DESCRIPTOR SOURCE NAME
+vfs domain-remove DESCRIPTOR POOL
+vfs domain-repair DESCRIPTOR
+vfs net-serve DESCRIPTOR POOL TOKENFILE PORT
+vfs net-stop PORT
+vfs net-mount ADDRESS IDENTITY TOKENFILE MOUNT
+vfs net-cancel MOUNT
+vfs net-inode PATH
+~~~
+
+PORT=0返回真实address/identity，客户端使用该字面pin。密钥不经终端传递；正式CLI测试完成密钥能力转交及两个独立根的闭环。
+
+### 本轮验收与第11项边界
+
+- [域专项](../tests/filesystem/secure_domain.rs)：最终5/0、50.59s，覆盖共享payload、独立COW/FD、独立重开、旧密钥拒绝/封套轮换/认证发现、跨根拒绝、持久回执、幸存根只读和闲置repair。首轮4/0、30.36s保留为旧快照。
+- [真实TCP专项](../tests/filesystem/network_fs.rs)：最终4/0、22.16s，覆盖错token/pin、陈旧CAS、丢首个确认自动重连且revision只增一次、线上无测试明文、跨根普通路径/FD、取消唤醒及net-inode重挂载稳定性。首轮4/0、20.70s为旧快照。
+- [正式默认程序CLI](../tests/domain_network_cli.rs)：最终1/0、49.34s；五个独立默认程序进程、两个根，域创建/双池/snapshot/clone/remove/rotate/发现/repair、真实服务端和客户端挂载写入/取消/停止、服务端重启核对两个池；arena无测试明文，配置及根外sentinel保全。首轮1/0、122.90s保留为过程证据。
+- [故障模型](../tests/filesystem/domain_faults.rs)：最终2/0、0.70s；6个写入/同步边界乘撕裂/确认丢失两种模式，共12种，重开仅完整旧/新内容，数据和回执不可分离；另验NoSpace拒绝时池与回执均不发布。首轮1/0、0.87s为旧快照。模型不是真实物理断电。
+- 历史失败保留：首次Linux交叉check缺x86_64-linux-gnu-gcc而exit1。后续已用项目target内便携Zig/QEMU解除工具链环境阻塞，Linux check、严格Clippy与ELF构建通过；实际Linux VM与突然掉电验收以[第11项当前证据](#linux-vm-acceptance-2026-11-28)为准。没有启用WSL/Hyper-V或更改宿主配置，完整Windows长矩阵依前序决定未重启。
+
+修订：本节就地取代当前能力表中第9/10项一概未实现的描述；历史证据保持原快照范围。以下保留当时Windows冻结结果；后续Linux VM与突然掉电见第11项章节，仍不能外推为宿主物理断电或最新Windows整树全量通过。
+
+
+### 最终冻结与必要性证据
+
+最终批次67621完整exit0，标志DOMAIN_NETWORK_FINAL_FREEZE_OK；全程未修改Rust/Cargo源码。
+
+| 检查 | 最终结果 | 实际测试/工具耗时 |
+|---|---|---|
+| 严格全目标Clippy | cargo clippy --offline --locked --all-targets -- -D warnings，exit0 | 20.11s |
+| secure_domain库专项 | 5通过/0失败 | 50.59s |
+| network_fs库专项 | 4通过/0失败 | 22.16s |
+| domain_faults库专项 | 2通过/0失败，6边界/12故障情况及NoSpace | 0.70s |
+| 原sealed_shared库专项 | 6通过/0失败/1辅助入口忽略 | 72.40s |
+| ownership库专项 | 14通过/0失败 | 33.88s |
+| 新domain_network_cli | 1通过/0失败，默认程序五进程/双根/真实TCP | 49.34s |
+| 原sealed_shared_cli | 1通过/0失败，独立重启及密文保全 | 30.06s |
+| 默认cargo build --offline --locked | exit0 | 包装计时123.06s |
+| 七个新增Rust文件rustfmt --check | exit0 | 1.23s |
+| git diff --check | exit0，仅该命令使用-c core.safecrlf=false屏蔽既有CRLF提示 | 0.56s |
+
+五组核心共31通过/0失败/1辅助忽略，两组CLI各1通过/0失败；按不同测试入口计，不与过程批次重复累加，也不称整树全量。
+
+源码指纹覆盖src/tests全部Rust及Cargo.toml/Cargo.lock，共260文件。相对POSIX路径排序后，以path:字节数:小写SHA256逐行连接（LF、无末尾换行）再求SHA256；冻结前后均为4ab19b100753b3fb3d52e930a5a01fe8af904cd793ecd5c9b71f69acc4d35a91。默认二进制target/debug/elara-host.exe为87533877字节，SHA256 b3a5efb1e7373e8cf2b6ea34d88130daa4287af8e5f2a02af120a71047bbe219。
+
+必要性批次96234完整exit0，标志DOMAIN_NETWORK_NEGATIVES_OK：四处均先编译成功，再精确运行相应单测得到0通过/1失败/exit101；未改测试门或阈值，finally逐字节恢复生产源码。
+
+- 摘掉全字节blob interning：独立池测试unique blobs从15变30，守卫失败。
+- 摘掉持久request回执查询：丢确认重连得到Unconfirmed，无法取得原成功revision，守卫失败。
+- 摘掉root绑定显式门：跨根移植失去规定的Crypto拒绝，守卫失败。
+- 摘掉IO轮询取消门：停滞握手取消等待2秒超时，守卫失败。
+
+既有dirty保全：在内存逆掉本轮六个旧源码增量、排除七个新增Rust文件后，253文件摘要精确恢复前轮b2fd0fcb7dfc90e9e8ff5009602bceaf4f795e95b43070026637cb2ebb29b228；其中247份旧文件原bytes不变。本轮不提交、推送、清理、安装环境或修改系统配置。KEK轮换不是DEK全盘重加密；网络挂载仍为固定revision checkout，外部网络端点与跨安全域去重的范围不改变；第11项实际Linux VM与突然掉电状态以[后续验收](#linux-vm-acceptance-2026-11-28)为准。
+
+<a id="linux-vm-acceptance-2026-11-28"></a>
+## 第11项：Linux VM运行与突然掉电验收（2026-11-28，本轮范围通过）
+
+本节是第11项接续的当前证据入口。正式运行49876完整exit0，输出LINUX_VM_ACCEPTANCE_OK；本轮Windows/Linux VM受影响范围收口。Linux目标ELF由Windows交叉构建，不能写成Linux宿主本机编译；实际Linux内核运行、VM突然掉电、宿主物理断电分别判定。用户已明确放弃的最新整树长回归未重启。
+
+### 可重现入口与隔离
+
+- [验收入口](../tools/linux_acceptance.py)：prepare准备固定摘要的便携Zig 0.14.1、QEMU 20260811及Ubuntu 24.04镜像；check做Linux目标全目标严格Clippy；build生成默认程序、lib测试及两份CLI ELF；run --powercuts做Linux运行和六边界VM突然掉电；verify --powercuts串行执行以上阶段。
+- 所有工具、依赖、缓存、构建清单和VM磁盘仅写target/。VM为独立6GiB QCOW2覆盖层，Ubuntu基础镜像只读引用；TCG、2个虚拟CPU、1536MiB内存，无宿主目录共享，restrict=on阻止外网，只有127.0.0.1随机端口SSH转发。临时测试密钥不取用用户密钥。
+- [默认忽略的屏障测试](../tests/filesystem/domain_powercut.rs)委托真实File读写、sync_all及resize，只在已完成write/sync后输出屏障并阻塞，由宿主结束本次QEMU进程。它不向IO注入伪造错误，不替代原[12种内存故障模型](../tests/filesystem/domain_faults.rs)。
+- 断电矩阵前先做正常提交对照并断言实际恰好六个write/sync边界。每个边界独立建池，确认writer仍活着后结束VM，重启同一覆盖层并要求boot_id改变。只接受完整旧/新内容、数据与回执一致、重试不重复；最终sync完成后必须保留新版。这证明范围是guest突然失电，不是宿主磁盘缓存丢失、物理扇区撕裂或宿主物理断电。
+
+### 当前实测与保全
+
+| 检查 | 本轮最终结果 |
+|---|---|
+| Linux全目标cargo check | exit0，215.16s |
+| Linux全目标严格Clippy，CARGO_INCREMENTAL=0 | exit0，67.31s，无增量缓存拒绝访问告警 |
+| Linux默认程序与三份测试ELF构建 | exit0；lib no-run 235.16s，两份CLI no-run 88.91s，总阶段328.14s |
+| Windows全目标严格Clippy | exit0，43.88s |
+| 新增辅助测试rustfmt、入口py_compile | exit0 |
+| Linux secure_domain | 5/0，190.79s |
+| Linux network_fs | 4/0，61.64s；取消原门未调大 |
+| Linux domain_faults | 2/0，13.88s；6边界/12种内存模型，单独分列 |
+| Linux sealed_shared | 6/0/1辅助忽略，186.00s |
+| Linux ownership | 14/0，64.30s |
+| Linux domain_network_cli | 1/0，135.14s；真实默认程序五进程双根TCP |
+| Linux sealed_shared_cli | 1/0，71.37s；全部命令及独立重启 |
+| 无断电提交对照 | prepare/write/verify均1/0；实际6边界，revision3及回执一致 |
+| 六边界VM突然掉电 | 6/6；前5边界完整revision2，第6最终sync后完整revision3；7个boot_id互不重复，原子回执/幂等重试全部通过 |
+| 宿主物理断电、最新整树长回归 | 未执行 |
+
+构建清单target/platform-tools/linux-build.json已JSON往返验证。261文件源码SHA256为f203399faeb06b5caa21e481cf980cc088e9017e47ea200ee4703870b9248a2b；在内存排除新辅助测试并仅撤去mod注册后，260文件精确回到前轮4ab19b100753b3fb3d52e930a5a01fe8af904cd793ecd5c9b71f69acc4d35a91。生产Rust与Cargo文件未作本轮修改，Windows默认elara-host.exe的大小87533877及SHA256 b3a5efb1e7373e8cf2b6ea34d88130daa4287af8e5f2a02af120a71047bbe219不变。无提交、推送、清理或宿主配置修改。
+
+启动修订保留：首次预检600s未取得SSH就绪，exit1并仅结束自身QEMU。第二次正式启动已取得NoCloud、网络及SSH公钥认证证据，但12s命令探针超时使包装退出；failed回执和基础镜像未变证据已保存。已将慢SSH会话超时作为600s启动预算内的可重试状态，并提供只允许boots=0失败夹具的--resume，不复用任何已确认执行过项目测试的夹具；项目业务超时与断言未放宽。后续从该未执行测试的覆盖层续启，已完成五核心组31/0/1、新旧两CLI各1/0及无断电六边界对照；随后VM断电矩阵6/6通过，完整包装exit0；上述两次启动失败作为历史保留，不再作为当前阻塞。
+
+### 六边界突然掉电最终证据
+
+每次都在真实IO完成且writer仍阻塞时结束本次QEMU；6次QEMU exit均为1、SSH均为255，没有收到未返回提交的成功确认。随后重新启动同一覆盖层，先等cloud-init done，再验证新boot_id、内容/回执原子性、同一请求重试只到revision3及改body拒绝。辅助入口重复执行不与31条核心测试累加成独立用例数。
+
+| 边界 | 已完成的真实IO点 | 重开结果 | 回执与重试 |
+|---|---|---|---|
+| 1 | 第1次write | revision2 / Clean | 原子，重试revision3，不重复提交 |
+| 2 | 第2次write | revision2 / Clean | 原子，重试revision3，不重复提交 |
+| 3 | 第3次write | revision2 / Clean | 原子，重试revision3，不重复提交 |
+| 4 | 首次sync：数据/manifest | revision2 / Clean | 原子，重试revision3，不重复提交 |
+| 5 | 新根write | revision2 / Clean | 原子，重试revision3，不重复提交 |
+| 6 | 最终sync | revision3 / Clean | 原子，重试revision3，不重复提交 |
+
+最终sync边界使用EXPECT_NEW=1，必须恢复revision3；其他边界仅允许完整旧/新结果。上述实际观察不能外推为所有宿主文件系统、物理断电、物理扇区撕裂或宿主磁盘缓存丢失均已验证。
+
+### 回执、来源与最终保全
+
+主回执为target/test-data/linux-vm-71ce74d5ded14940afae716422622f64/receipt.json，status=passed；SHA256 5de0e5ca1e4694843ac85337c310f2acd6ea06a467dfd4722e69b52f91d25fc9，已实际写入/回读并通过JSON往返验证。7个不同boot_id和6条边界/PID/退出码/前后boot_id均存于回执；runner SHA256为1a9daf43369ff075ba13503163f31caf24ef4adffba4ddf64ae7ed3f405d6050。
+
+构建清单target/platform-tools/linux-build.json与固定来源/摘要清单target/platform-tools/linux-toolchain.json均存在并已往返核验。四份Linux ELF在运行前后大小/SHA256均匹配构建清单：
+
+| ELF | 字节数 | SHA256 |
+|---|---:|---|
+| elara-host | 76680672 | 716dfcfaea3f53367cc6478a3582aa1db6c4937043a49fff5641abf61121d00b |
+| elara_os | 103830696 | 6f5dde991d6915ab915bab45328406de1bc2b05acc47381787e3a62f52b562c2 |
+| domain_network_cli | 70645664 | 1f320318496c0de15c6133a48af0d0309ebf8724d5f169862fd98c531eafaa7f |
+| sealed_shared_cli | 6886344 | 90a1c9dc2d655de2e46a9e04ef3f1c59c5ba4fade0362e9c7707bf7ea0f4d6bf |
+
+收尾独立核验：六条屏障种类与boot_id链一一匹配；QCOW2离线check exit0、check-errors=0；Ubuntu基础镜像SHA256不变；261文件源码仍与构建清单一致；内存逆向重建的原260文件摘要精确恢复前轮冻结；Windows默认程序大小/SHA256不变。新增辅助测试格式与Python编译检查通过，无本轮生产Rust/Cargo改动。
+
+本轮分别取得prepare、check、build和run --powercuts --resume的真实终态；没有额外重跑整条verify或用户已放弃的整树长回归。重复验收用默认run创建新的独立夹具；--resume只接受boots=0且未运行项目测试的失败夹具，本轮passed夹具会被拒绝重用。
+
+修订记录：缺Linux C编译器的历史失败已由便携适配器及真实交叉构建解除；慢SSH会话超时改为600s启动预算内有界重试，业务/取消超时和测试断言未调大。第9/10原Windows证据仍保持原范围，第11新证据另列；宿主物理断电和最新整树长回归没有被勾为通过。无提交、推送、清理、定时任务或宿主系统配置修改。

@@ -5,6 +5,9 @@ use super::{DataRoot, FsError, ObjectKind, WalkEntry, WalkOptions};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PhysicalUsage {
     UnavailableOnHostBackend,
+    /// Native allocation of all unique objects within the granted root.
+    /// Sampled metadata, not a union of device sectors or shared extents.
+    NativeAllocated { bytes: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

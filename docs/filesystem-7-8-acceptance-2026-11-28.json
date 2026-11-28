@@ -1,0 +1,4213 @@
+{
+  "schema": "elara-fs78-acceptance-v1",
+  "started_utc": "2026-11-28T14:32:46.663575+00:00",
+  "finished_utc": "2026-11-28T15:42:12.945145+00:00",
+  "platform": "Windows",
+  "source_algorithm": "Ordinal POSIX paths; path:byte_length:lowercase_sha256 joined LF without terminal newline; SHA256",
+  "before": {
+    "files": [
+      {
+        "path": "Cargo.lock",
+        "bytes": 20296,
+        "sha256": "2ddde8d5c75be6ba16e1464dc57689f7eba365d4dd4bcf22888760ca62b84e4b"
+      },
+      {
+        "path": "Cargo.toml",
+        "bytes": 470,
+        "sha256": "50e9e64a752e0db482a7f084c07c1e2ac015b6d6085c76b36f50ff3b882a0c21"
+      },
+      {
+        "path": "src/command_line.rs",
+        "bytes": 5294,
+        "sha256": "4a4d63004fc375dda2964c147fc603add1f8201a96be85f7cdb521aa53ce9c30"
+      },
+      {
+        "path": "src/config.rs",
+        "bytes": 8127,
+        "sha256": "2befdc4ddace02813735df40be054d4498288911e7226da25ddc65e5f3f342b2"
+      },
+      {
+        "path": "src/filesystem.rs",
+        "bytes": 5457,
+        "sha256": "dc389b3b6b3b580adf0d64c6be57f50510bbd348f30e1d09f0645d323ed5850e"
+      },
+      {
+        "path": "src/filesystem/access.rs",
+        "bytes": 66271,
+        "sha256": "c96e813e3327068327dfd92bc1baf78be2625565a6a1f2edc9c4f82db0d825fc"
+      },
+      {
+        "path": "src/filesystem/access_model.rs",
+        "bytes": 15629,
+        "sha256": "e6c82138db2518ce1dc1a5acc652c7136477c74bbfb1b3352eb2800444dbafaa"
+      },
+      {
+        "path": "src/filesystem/access_replace.rs",
+        "bytes": 4378,
+        "sha256": "9d7f187f275e15d5c107824429e517a819c596b2dd4088c5318d63081e7c8714"
+      },
+      {
+        "path": "src/filesystem/accounting.rs",
+        "bytes": 20902,
+        "sha256": "a2c49027fb4291049bb936b19e6147c41cce23c1abc3c4b43e823acbb20694cd"
+      },
+      {
+        "path": "src/filesystem/accounting_blocks.rs",
+        "bytes": 4990,
+        "sha256": "c286aae761577348f101415c70dc8b690ad2101298802b76cbdf5767cd478543"
+      },
+      {
+        "path": "src/filesystem/accounting_grant.rs",
+        "bytes": 1856,
+        "sha256": "2c1c9cb1f348ecc3adfca881262160edc3cfdbeb6a14141f04f543f5cda3d85f"
+      },
+      {
+        "path": "src/filesystem/accounting_inventory.rs",
+        "bytes": 8743,
+        "sha256": "a99ba499c75b2340357f162c0c546a3328d4705e7588734bb7b8ca766e655326"
+      },
+      {
+        "path": "src/filesystem/accounting_lease_space.rs",
+        "bytes": 4149,
+        "sha256": "80d8c72e9b4efa319403f10b52b4d9757779ae0e1451a6322204063fe7eaf5d5"
+      },
+      {
+        "path": "src/filesystem/accounting_log_space.rs",
+        "bytes": 4656,
+        "sha256": "866903e7d91603600854181ac93ae70b5c704c46239cd6d5e364b74c361428a8"
+      },
+      {
+        "path": "src/filesystem/accounting_namespace.rs",
+        "bytes": 3750,
+        "sha256": "38bdc8286c6172df30d6c77eed72cae03e777c5baff53117e68691a5423ea7ad"
+      },
+      {
+        "path": "src/filesystem/accounting_persistent.rs",
+        "bytes": 17252,
+        "sha256": "25d7ef56c526b6e64d7c49d9a07f1c913eba036ebe9685ceaf0aacd951a682f7"
+      },
+      {
+        "path": "src/filesystem/accounting_pools.rs",
+        "bytes": 4122,
+        "sha256": "edea5733f8f135d32b2725bb7580ae271ba20015a91ea1a9a9e73aca1fc06538"
+      },
+      {
+        "path": "src/filesystem/accounting_space.rs",
+        "bytes": 4602,
+        "sha256": "a13a0cf4cb10288bc851d4d2d38de2e1a87929b824589498204d0ea8966d79b4"
+      },
+      {
+        "path": "src/filesystem/accounting_task_space.rs",
+        "bytes": 2758,
+        "sha256": "92bc22ed83a45d79201ed79fd817c836b5dec16a2a51df120456dd9beb729ac6"
+      },
+      {
+        "path": "src/filesystem/accounting_transaction_space.rs",
+        "bytes": 2839,
+        "sha256": "2b89bd9b7805b619bd2db466a60b0fc3a6307cd99358a5f031b17a864433ffa2"
+      },
+      {
+        "path": "src/filesystem/accounting_version_space.rs",
+        "bytes": 4596,
+        "sha256": "2043f94be88aa447ec5c65696e041338596b92354e53f491c2ddd8cfcf9955d4"
+      },
+      {
+        "path": "src/filesystem/application.rs",
+        "bytes": 6857,
+        "sha256": "f0801e4e83b9ff3cc6b98cf4cce18bf312169767190e0b7c810147c63d0fd091"
+      },
+      {
+        "path": "src/filesystem/application_dependencies.rs",
+        "bytes": 4759,
+        "sha256": "41e2210baee19e68667139f4b64054e4f62d81764dc139c2643fe02ba580f0b3"
+      },
+      {
+        "path": "src/filesystem/application_dependencies/format.rs",
+        "bytes": 17438,
+        "sha256": "76099bd40d950caae6fce478ebe4ff1450804ad382a6ff138e3871fbbba1f691"
+      },
+      {
+        "path": "src/filesystem/application_quota.rs",
+        "bytes": 4677,
+        "sha256": "02df03bfe027849cc0b87edea7c736152c85948a91a844640a9a6a4ebd498fe1"
+      },
+      {
+        "path": "src/filesystem/application_update.rs",
+        "bytes": 74112,
+        "sha256": "4c18d7e280af4f40f388cbacfd7a699bc6e933a75cc6c02799fd9f41dd62c07b"
+      },
+      {
+        "path": "src/filesystem/application_update/archives.rs",
+        "bytes": 6476,
+        "sha256": "91f43964a84e27ee04ba8000902ed20397053df49f765325272952881014d393"
+      },
+      {
+        "path": "src/filesystem/application_update/commit.rs",
+        "bytes": 3371,
+        "sha256": "96683c6a76b4c2852f1f54194208f09ebe77b63895f86334a4f3d33d9bd577d2"
+      },
+      {
+        "path": "src/filesystem/application_update/tree.rs",
+        "bytes": 38141,
+        "sha256": "61f36660f8883c21fd00ce09db790dacc2b0a2ee3974f722e7692c07541fae9b"
+      },
+      {
+        "path": "src/filesystem/backend.rs",
+        "bytes": 16960,
+        "sha256": "8ccac1afe355d4c25f5d125f9bde7604d3bc99b7cfe98c8245b8f5225b6e5722"
+      },
+      {
+        "path": "src/filesystem/binding.rs",
+        "bytes": 4774,
+        "sha256": "b91bd7bc42d7b3646623cda14bd68e689894c3ffa914b4af7d5d0ee54e3dc98e"
+      },
+      {
+        "path": "src/filesystem/block_images.rs",
+        "bytes": 13866,
+        "sha256": "a80dd833b1691ae225945bf13b1eed01f42ecd4afdcdf746abc9cbf814b3d24d"
+      },
+      {
+        "path": "src/filesystem/cache_pressure.rs",
+        "bytes": 19529,
+        "sha256": "b2c0e76294057734e3ba68cb3c9c79e9318992e52b0a3e197ce251ae6918fc52"
+      },
+      {
+        "path": "src/filesystem/dependency_install_tests.rs",
+        "bytes": 5884,
+        "sha256": "f5c08302d856e2aa89b3729ee2bafb6fddc7528a51849edda7cdb318862e21a0"
+      },
+      {
+        "path": "src/filesystem/dependency_update_tests.rs",
+        "bytes": 16377,
+        "sha256": "3f29341717616bbcc6a6175525f838ccde1f4342d2be9c6a4846e02e7b389a26"
+      },
+      {
+        "path": "src/filesystem/diagnostics.rs",
+        "bytes": 2910,
+        "sha256": "e2a9c42fde3e61847a6c57321d237851646dcf1631f116e765de67f6d32a73e5"
+      },
+      {
+        "path": "src/filesystem/directory.rs",
+        "bytes": 9554,
+        "sha256": "be0ce76aa05dfafd062a2c55e6db488de3842d307ad329abf4020c99ed93fe47"
+      },
+      {
+        "path": "src/filesystem/directory_model.rs",
+        "bytes": 3660,
+        "sha256": "b23b846df47939fe0fecb7d481e3bdeb18192d66f98bcc4b025dba3b6a09c8a6"
+      },
+      {
+        "path": "src/filesystem/execution.rs",
+        "bytes": 8145,
+        "sha256": "a30d5b7191e4066d66c89f52fdb83ffafa41376424ca7d1bbed8c6f104939149"
+      },
+      {
+        "path": "src/filesystem/handles.rs",
+        "bytes": 8726,
+        "sha256": "b9b1ea7cdd5f1a95a17e8b9290295f2fbfc651a2e394dad5c3eafbec8c3c29a6"
+      },
+      {
+        "path": "src/filesystem/host_boundary.rs",
+        "bytes": 3003,
+        "sha256": "1e644fb0f3d9f00965806c1db483f2749915795c7f5912e92a66f08832a6e2eb"
+      },
+      {
+        "path": "src/filesystem/host_cwd.rs",
+        "bytes": 4085,
+        "sha256": "344965773f99da33b6dfb2aaf668aa5ed5ce0663c7ba056ea1edf5141529bec5"
+      },
+      {
+        "path": "src/filesystem/host_directory.rs",
+        "bytes": 3486,
+        "sha256": "1cf774563dc0aa1f00de405190f0e1a92d23c25949370158099cbc44fb5cd73c"
+      },
+      {
+        "path": "src/filesystem/host_locks.rs",
+        "bytes": 30193,
+        "sha256": "298ed205c1345de7e2fae0881d9e6819d0127d06232a2ca4ac155e88c1c73fcf"
+      },
+      {
+        "path": "src/filesystem/host_space.rs",
+        "bytes": 2373,
+        "sha256": "7b8eebcc90837869239b9599442a40149a8e94e8df678e5c5d158775bfa919bd"
+      },
+      {
+        "path": "src/filesystem/host_symlinks.rs",
+        "bytes": 2829,
+        "sha256": "d9309c94d084f63e4220d1c7d8ff384e33229b6dd221df0cd4894fc99c0e1b73"
+      },
+      {
+        "path": "src/filesystem/inode_table.rs",
+        "bytes": 2287,
+        "sha256": "30bf14fb42b7ea337ef4849dffd328e097c51a342753c6c20418401c444e7a4f"
+      },
+      {
+        "path": "src/filesystem/install.rs",
+        "bytes": 11647,
+        "sha256": "6469c9f3b2e2fcd0d30cc0daa47f8aab8a20f1460562908c1743fc936360bb9c"
+      },
+      {
+        "path": "src/filesystem/install/bundle.rs",
+        "bytes": 22560,
+        "sha256": "c363ff925a87a91d96f033366cfb4c3490d178b6aa0139b0dc8a3f652999ed10"
+      },
+      {
+        "path": "src/filesystem/install/capture.rs",
+        "bytes": 6139,
+        "sha256": "2502d52e042d9a6e31f0c77f13cf6eaaa7b50d49cb6c9a16ba2979846fc2c207"
+      },
+      {
+        "path": "src/filesystem/install/package_digest.rs",
+        "bytes": 3587,
+        "sha256": "3b2fc8a353aa6e5ddd565d8789a5f7364bea473ed4810184af9457d1f497556a"
+      },
+      {
+        "path": "src/filesystem/install/protocol.rs",
+        "bytes": 5041,
+        "sha256": "2a3ade319d167997bf91f48c1285bf0115e593963a8b464261af4e533b1d3476"
+      },
+      {
+        "path": "src/filesystem/log_store.rs",
+        "bytes": 35339,
+        "sha256": "83e4944c77ce8208d70e3871236f98fdb56a378bd2d5dcb9f0add84421973290"
+      },
+      {
+        "path": "src/filesystem/maintenance.rs",
+        "bytes": 6891,
+        "sha256": "f3904e9141552fc28551acdc8e33a4676ae9d0583b7301e8ded5d6c63b4aac4a"
+      },
+      {
+        "path": "src/filesystem/metadata.rs",
+        "bytes": 7396,
+        "sha256": "668a405a36236e2a13f3c333a513bff2d91bb08ff6b36d745b76ee677c781189"
+      },
+      {
+        "path": "src/filesystem/modes.rs",
+        "bytes": 1840,
+        "sha256": "58d582d293edc67b2f1259704c11f8e4ba43cd7a344ac39528ef88f414db389f"
+      },
+      {
+        "path": "src/filesystem/namespace.rs",
+        "bytes": 4164,
+        "sha256": "83dfd6e0076510e071b27cdbc141db00fc6b7ffa26c9b21781ead89ad46f8c9b"
+      },
+      {
+        "path": "src/filesystem/namespace_access.rs",
+        "bytes": 4521,
+        "sha256": "4ea8a10d18171ffcf81892959ec68ff9022e0a8b283942dbc016dd57b9ca0d0f"
+      },
+      {
+        "path": "src/filesystem/namespace_catalog.rs",
+        "bytes": 18027,
+        "sha256": "7c6c1caa77f11cf4e7295bbdcd0355f6f41bc3bcb927876ace2924449a41574d"
+      },
+      {
+        "path": "src/filesystem/namespace_resolution.rs",
+        "bytes": 7594,
+        "sha256": "720e750983e508a39cec9581bdef844d7e77ea58c0d019b109061eee26ffa5f4"
+      },
+      {
+        "path": "src/filesystem/network_fs.rs",
+        "bytes": 24351,
+        "sha256": "fe6b97fe3d83285a4bbdd57306506603e504d300fc5f0899214c4ef5e8048731"
+      },
+      {
+        "path": "src/filesystem/objects.rs",
+        "bytes": 23248,
+        "sha256": "557377b7f63c6a49d3a8850bc520cb98825b73b670e4f4bee2830fdb6a934fa1"
+      },
+      {
+        "path": "src/filesystem/open.rs",
+        "bytes": 4772,
+        "sha256": "0c45e26d1ddfa27ce006c85717d2e18292632428f73ec20271abedc1b783455b"
+      },
+      {
+        "path": "src/filesystem/owned_access.rs",
+        "bytes": 20944,
+        "sha256": "a3d9a41a8bb69111ef0a93cd8302672e15ac2ff33a2d68327765b5689b8c4c08"
+      },
+      {
+        "path": "src/filesystem/ownership.rs",
+        "bytes": 58963,
+        "sha256": "2abf7b4212ab1b7d1a34debdaa74f1a70c97002527b6fab3f0606d29e6cbc5a1"
+      },
+      {
+        "path": "src/filesystem/ownership_model.rs",
+        "bytes": 21928,
+        "sha256": "245f53430d704cfed1333fe120979a1d626e93e2d0032bf014fd6f324c881d19"
+      },
+      {
+        "path": "src/filesystem/ownership_replace.rs",
+        "bytes": 8630,
+        "sha256": "69c6df25afef8fd9e256bcb50bd8c9d5e7be09bb570a7c47d65b9df76a20e316"
+      },
+      {
+        "path": "src/filesystem/policy.rs",
+        "bytes": 2743,
+        "sha256": "d9e874d3f31537c4fc13d17798911f4e00527e77efdd5debf7cb2e492e946c2d"
+      },
+      {
+        "path": "src/filesystem/privilege.rs",
+        "bytes": 1689,
+        "sha256": "8b90a72bc2a3d7eb80a8db43a634d1f98eb1e317e77efcc277a1f61829ce0bdd"
+      },
+      {
+        "path": "src/filesystem/recovery.rs",
+        "bytes": 2422,
+        "sha256": "4aa28c37d39c238dc44c9158612289011691d7b56809e45d28d49646444ad8a9"
+      },
+      {
+        "path": "src/filesystem/resource_model.rs",
+        "bytes": 8143,
+        "sha256": "a087249caffb398d3498b5977044251e04997c1356e04ca275b8d056e4c5a59f"
+      },
+      {
+        "path": "src/filesystem/resources.rs",
+        "bytes": 20660,
+        "sha256": "c65adc2b5b78fb19159d3aa171e04fad7c15d2a7ddfcd3f1a6e64427d406e030"
+      },
+      {
+        "path": "src/filesystem/runtime_executions.rs",
+        "bytes": 2232,
+        "sha256": "c0c63b78f7ccd069bde231713876c481c3a78cc972dac5a86b7fe72dfba34ca8"
+      },
+      {
+        "path": "src/filesystem/runtime_jobs.rs",
+        "bytes": 3207,
+        "sha256": "ceabb2bdc56fbbd4f3a6352591b3d43791b4f6d12ab040e49b42aae4206c623e"
+      },
+      {
+        "path": "src/filesystem/scope.rs",
+        "bytes": 12241,
+        "sha256": "7aef46bdefebcf761c29e0f14bd16860d87d089c7f37b5e232294054ea359807"
+      },
+      {
+        "path": "src/filesystem/sealed_images.rs",
+        "bytes": 4900,
+        "sha256": "ca719dc7652add2a1deb5708b66524f825793c353d6fa6afcc740ad7baeab756"
+      },
+      {
+        "path": "src/filesystem/secure_domain.rs",
+        "bytes": 23646,
+        "sha256": "653cbc3964c60108395539eb6f700cbd0bdf9a9ec71a204cd410e02e72ef7f2a"
+      },
+      {
+        "path": "src/filesystem/secure_domain/portable.rs",
+        "bytes": 6790,
+        "sha256": "51251da67e85e1060211fe69228445985d96453b7269f7713e98db06d2c9d06f"
+      },
+      {
+        "path": "src/filesystem/shared_device.rs",
+        "bytes": 3724,
+        "sha256": "258062b02b23c584965fca27574a828c0cefe5cc4debb701c0dcd19936b66787"
+      },
+      {
+        "path": "src/filesystem/shared_images.rs",
+        "bytes": 15291,
+        "sha256": "6dc14da2ad8b9e4e0acf617ff9260a0ebaedf329cc2244937eac66cbc940f82e"
+      },
+      {
+        "path": "src/filesystem/system_providers.rs",
+        "bytes": 3210,
+        "sha256": "7e7ecfda348d532cd4f4f7918d010a6da3e75862d6cb83167176228fe1c07f58"
+      },
+      {
+        "path": "src/filesystem/task_status.rs",
+        "bytes": 3766,
+        "sha256": "2a2a4745d1b7ff3a04fda8f2d712d5b74944f31ca428af86fb932d73efa1a7d9"
+      },
+      {
+        "path": "src/filesystem/transaction.rs",
+        "bytes": 22837,
+        "sha256": "e168c4b3fc6db15f016d432e6696be4a83ad86192b3eaf9bc3866adf0b6a36f7"
+      },
+      {
+        "path": "src/filesystem/traversal.rs",
+        "bytes": 6457,
+        "sha256": "0842f7dabe3752eb169dc931e8576e35cf08b6bb39ce59efd8e07b4995888712"
+      },
+      {
+        "path": "src/filesystem/types.rs",
+        "bytes": 16375,
+        "sha256": "1d5d1913da801a2837f2739a57c7a8cc5ac95619f7d0778f2f7a601ffa56b1e5"
+      },
+      {
+        "path": "src/filesystem/vfs/accounting.rs",
+        "bytes": 1423,
+        "sha256": "4782682fc9d3e2d59634ea96e64cbf53281d73fd0ba106bd91844060e78bf099"
+      },
+      {
+        "path": "src/filesystem/vfs/archive.rs",
+        "bytes": 2153,
+        "sha256": "8cc11a6a68a1130468f7f81efdfb6990542db910da8475c0e90240a1a6d62a70"
+      },
+      {
+        "path": "src/filesystem/vfs/block_store.rs",
+        "bytes": 20266,
+        "sha256": "188dde446e7bfdb2956aa254bee824d9b0dac7d5958c09c824028a9681733075"
+      },
+      {
+        "path": "src/filesystem/vfs/block_volume.rs",
+        "bytes": 5250,
+        "sha256": "9ec89d922f4bb4104fb26342b413122ebb3f510da2b9bb946a0d7181afbf76cc"
+      },
+      {
+        "path": "src/filesystem/vfs/data.rs",
+        "bytes": 10233,
+        "sha256": "ad172ef731b57040df9a236408aa3cd5065832145f28ee88ba268a7a0adb1d3e"
+      },
+      {
+        "path": "src/filesystem/vfs/dedup.rs",
+        "bytes": 2265,
+        "sha256": "e151e8c2b5e6b62ba56afc6c342587cc6665be692d4e50c407ac951bc3a2abc3"
+      },
+      {
+        "path": "src/filesystem/vfs/domain_store.rs",
+        "bytes": 14767,
+        "sha256": "2c37aef43d45535abdd65d606bb8c264e41ca354980a8328030a62a5c3d9db41"
+      },
+      {
+        "path": "src/filesystem/vfs/image.rs",
+        "bytes": 8439,
+        "sha256": "efdc36e4c594274dde5a27e12c36796076101f192e916c591ebb7fe1ef3b4caa"
+      },
+      {
+        "path": "src/filesystem/vfs/mod.rs",
+        "bytes": 1066,
+        "sha256": "a3698df54ad88290adb476f69ce69e302224fb592bb6a7e726ad537de3f4b857"
+      },
+      {
+        "path": "src/filesystem/vfs/model.rs",
+        "bytes": 15834,
+        "sha256": "8cb7a4153a5651b96fd235159e6b15e05f1868b9c789bd689b55e78e3f467601"
+      },
+      {
+        "path": "src/filesystem/vfs/overlay.rs",
+        "bytes": 5544,
+        "sha256": "df81e98a49515064397a124ee29ace02fe10efe13018007b4197e0c871fb5943"
+      },
+      {
+        "path": "src/filesystem/vfs/persistence.rs",
+        "bytes": 8605,
+        "sha256": "ae64505da965219040cce12953d879b3ce3b3e2f7bff74628eadb40a585251d9"
+      },
+      {
+        "path": "src/filesystem/vfs/pseudo.rs",
+        "bytes": 4195,
+        "sha256": "9e45f1df1d98ec86782d7d074b9c41cc4190421c05ae2801e96807a1af26c0c3"
+      },
+      {
+        "path": "src/filesystem/vfs/registry.rs",
+        "bytes": 10674,
+        "sha256": "f77942613d86260e50819b64f0829f3622982bf5d78167529ca745062f1fa79e"
+      },
+      {
+        "path": "src/filesystem/vfs/resolution.rs",
+        "bytes": 4571,
+        "sha256": "038c670ad14e3afbe9dbe70dcdb4fb54c831d073fe17a258b4c9df4e5a8bc9b1"
+      },
+      {
+        "path": "src/filesystem/vfs/sealed.rs",
+        "bytes": 20738,
+        "sha256": "6fdae7f6bac558f4bd90d1ce0ed4e02507a52c9f7a4f8e4007e2f051f90d6bd3"
+      },
+      {
+        "path": "src/filesystem/vfs/shared_catalog.rs",
+        "bytes": 6147,
+        "sha256": "3fab51a137b2624b9de2f57c316cb80ba49aa805374bd60560008b0c7fc79650"
+      },
+      {
+        "path": "src/filesystem/vfs/shared_store.rs",
+        "bytes": 13707,
+        "sha256": "3caac52f8daf77cf8886dbb3a8b3b3d971ffe47599330dd992fad14d6dbbcf2a"
+      },
+      {
+        "path": "src/filesystem/vfs/volume.rs",
+        "bytes": 47260,
+        "sha256": "7d531287c8bf6489b89662fdb663ad208a587875b9802113cc085ffc0ba387fe"
+      },
+      {
+        "path": "src/filesystem/vfs/working_set.rs",
+        "bytes": 3541,
+        "sha256": "9455525f10da4af5a378b8c2462eb426c2b96622964fd2f8cd68398b763d6fdb"
+      },
+      {
+        "path": "src/filesystem/vfs_bridge.rs",
+        "bytes": 16039,
+        "sha256": "ce3566ba1c3343b1cbd8c8034bd50cc65448ef2bb78ef4f24ba33e525d6a3e51"
+      },
+      {
+        "path": "src/initialization.rs",
+        "bytes": 12212,
+        "sha256": "98c40c6827d196f2525eb341de6f9fd2cf76f4da643758dd7aaf66a2963e2d45"
+      },
+      {
+        "path": "src/lib.rs",
+        "bytes": 362,
+        "sha256": "845247ea502c6f729bfe8f4d2431a9b4697314e0f4c9a3178a6fa3fdeffeb75d"
+      },
+      {
+        "path": "src/logging.rs",
+        "bytes": 4740,
+        "sha256": "01ced810708ad471fa1dfef9d24ab8465270324abba8ae273919b3f87b9c485d"
+      },
+      {
+        "path": "src/main.rs",
+        "bytes": 1391,
+        "sha256": "ef9565be8c36a6e1a791c98c3c90bcdd7e8bf481cc19de452cdb26867471229b"
+      },
+      {
+        "path": "src/permissions.rs",
+        "bytes": 6098,
+        "sha256": "76cd620f8d5c4f56d3273553f2fd2be698640cdc11417d5a60926e879e54e374"
+      },
+      {
+        "path": "src/script/access.rs",
+        "bytes": 9979,
+        "sha256": "b255a1c3531d10b64cb663fd22c0a4b348c2b1f02813032018e414a08f5f9b85"
+      },
+      {
+        "path": "src/script/application.rs",
+        "bytes": 2763,
+        "sha256": "b20ba0cbc0f6fe9b5a3bba403159c6803fcd95596978f99041723fcb79cd1aee"
+      },
+      {
+        "path": "src/script/arithmetic.rs",
+        "bytes": 6223,
+        "sha256": "38686251da94850645001388d8b699ad1e5e3ab1df29428f787c9c0bbe336e29"
+      },
+      {
+        "path": "src/script/control.rs",
+        "bytes": 8409,
+        "sha256": "d0f29c8822f0d36ac78ef40fc3f3de1b5dd991f1fdd0ce1f4c9275c3e0867e8c"
+      },
+      {
+        "path": "src/script/count.rs",
+        "bytes": 1604,
+        "sha256": "b2d297b083142d2b445624556646dd84ac84c563c1151cdc66e8a219f7fc4af0"
+      },
+      {
+        "path": "src/script/expansion.rs",
+        "bytes": 9015,
+        "sha256": "fd5fe66650e89764dfeafa562c9110caa930e382517acfdeddcfb2cec79f7ecd"
+      },
+      {
+        "path": "src/script/fd.rs",
+        "bytes": 16807,
+        "sha256": "8ebe9538dc5eb8a837ef81851db0b0e67893d63951df816eea68f0cf2e6db123"
+      },
+      {
+        "path": "src/script/fs_commands.rs",
+        "bytes": 22759,
+        "sha256": "794ed1f839d520ba6416cb409ea5fc281b50039f688e7be3c53ee6c2c0269ae6"
+      },
+      {
+        "path": "src/script/globbing.rs",
+        "bytes": 4755,
+        "sha256": "e0075409c42383a6e7a1d705df23711f148dfa0c5103362a9e7fc555157772b2"
+      },
+      {
+        "path": "src/script/interactive.rs",
+        "bytes": 6229,
+        "sha256": "389f89cd9ca179f667e098b5d96a1621cbe0a4446d84e6a9b60d8ff0b0a03598"
+      },
+      {
+        "path": "src/script/jobs.rs",
+        "bytes": 21498,
+        "sha256": "9bfaac1ad37fa9376f5a7ceb43da7ea911dd8bb1c1b62c951c9a2dbd362b663a"
+      },
+      {
+        "path": "src/script/lexer.rs",
+        "bytes": 12098,
+        "sha256": "59cf7bcc2094694f2023f8d67684661c6f1241d97a39713b9e4a86f098c5eb4c"
+      },
+      {
+        "path": "src/script/mod.rs",
+        "bytes": 5758,
+        "sha256": "27d29bdde4ddc0e807a68cf2f40440015c4e9671809750e0bec4e16ab8b1c9ef"
+      },
+      {
+        "path": "src/script/modules.rs",
+        "bytes": 13108,
+        "sha256": "f07c4c08445d7c2418e052b15f828b8686c62bcf01661ce00ecfff0932ee9967"
+      },
+      {
+        "path": "src/script/owned.rs",
+        "bytes": 6201,
+        "sha256": "cce0245993fbb4ca469fa3cb725490a21af38750829ca7043074a72637db12a2"
+      },
+      {
+        "path": "src/script/parser.rs",
+        "bytes": 12342,
+        "sha256": "a987dd2ce303b2ee256b4ef095f94e86b2ff34069bfcf8a063c1171c5c36d3ff"
+      },
+      {
+        "path": "src/script/pattern.rs",
+        "bytes": 4697,
+        "sha256": "b6ea4cde06011cb037582c60f16590945f82d1d15433670ef4ad991a50aefeab"
+      },
+      {
+        "path": "src/script/pipe.rs",
+        "bytes": 6615,
+        "sha256": "f358596d993f4aa4f9e43a9458e675d1336ca421d2a773fc0e34f2d3edf4f8cc"
+      },
+      {
+        "path": "src/script/resources.rs",
+        "bytes": 10195,
+        "sha256": "ec8f0a1279aca6805b92897871c1429d2c6674ba46e7253e9cd573c92efedee9"
+      },
+      {
+        "path": "src/script/runtime.rs",
+        "bytes": 92324,
+        "sha256": "7815fdd8d3c428cdce8574938c391d00cf93c2852e318431e07f9192b9e2d3dc"
+      },
+      {
+        "path": "src/script/shared.rs",
+        "bytes": 8913,
+        "sha256": "3be94692865d851c07d3b2d3f31319fc1c187206199c310168066757fac3b571"
+      },
+      {
+        "path": "src/script/streaming.rs",
+        "bytes": 20303,
+        "sha256": "000e7360871937e036352bed2e8acf002f9a626dce756dca22fb60b1801e54b7"
+      },
+      {
+        "path": "src/script/vfs.rs",
+        "bytes": 26864,
+        "sha256": "4bd122dcc3f599b47c8841083b9db672e5e0a03e6c9069c4221aca6fec4c7746"
+      },
+      {
+        "path": "src/sha256.rs",
+        "bytes": 4300,
+        "sha256": "6553903053119b26a46b39d46cf0dfc559f3504ae1a537602b4b3e1eac551444"
+      },
+      {
+        "path": "src/shell.rs",
+        "bytes": 49900,
+        "sha256": "d79ef6d5834a06c6924deb159c56454657907bec68b8cbaa7147e41068a706f3"
+      },
+      {
+        "path": "src/tasks.rs",
+        "bytes": 19621,
+        "sha256": "c37e017cd3b829106dfd0d07d7331d271438464c6d4e176781b9e3990583366c"
+      },
+      {
+        "path": "src/terminal.rs",
+        "bytes": 4762,
+        "sha256": "0521d0f5560d649a8cc4613af131dc5594a1bc6f49003a8def6ccfe7bb027e8a"
+      },
+      {
+        "path": "src/test_support.rs",
+        "bytes": 1148,
+        "sha256": "a48c9e2b70c1cac8370b30333eb859d2f58bd96fb80b8b161fa6da82bd37c5f9"
+      },
+      {
+        "path": "src/users.rs",
+        "bytes": 17044,
+        "sha256": "c7097a54eb8259f1db3bc531064b8241d9cb16a500bedbc5d9bf1e374602f7bb"
+      },
+      {
+        "path": "src/virtual_path.rs",
+        "bytes": 7397,
+        "sha256": "e9292547f4eb18f40e4acd3a839bb5a34be0026ec2af94e14e628a3d5351271d"
+      },
+      {
+        "path": "tests/accounting_cli.rs",
+        "bytes": 54090,
+        "sha256": "c708d9d8736c2f6fa91b93b92cd4753b7dd71964b9c06c6b60414dce0541ccca"
+      },
+      {
+        "path": "tests/accounting_global_cli.rs",
+        "bytes": 7817,
+        "sha256": "a6050fa93b4a6b2c9d332371fe3f568ad8e7e92e1d8bea2137128ab48825ac00"
+      },
+      {
+        "path": "tests/cache_pressure_cli.rs",
+        "bytes": 7486,
+        "sha256": "9538d5e88ad561ed021c8331c366241a381edd04d9e713b6d7b28dc2ce3b40ba"
+      },
+      {
+        "path": "tests/default_acl_cli.rs",
+        "bytes": 5211,
+        "sha256": "3b6e84460926830bed7aca446246cc10274a95d20998c4025b8584fd474de7fd"
+      },
+      {
+        "path": "tests/dependency_cli.rs",
+        "bytes": 6744,
+        "sha256": "c19f15a247e019258d69afef1144611810591574c98632b99078728275b63a16"
+      },
+      {
+        "path": "tests/domain_network_cli.rs",
+        "bytes": 8012,
+        "sha256": "fc274abb872e82cf66a517444ca8b10532d18b4f3277c2872f50ddd16e9cf6bb"
+      },
+      {
+        "path": "tests/execution_cli.rs",
+        "bytes": 72065,
+        "sha256": "b28d9cf082798aaa4c7bc99f7ff3326fb0a46c9b30559e94556090d898a07356"
+      },
+      {
+        "path": "tests/fd_cli.rs",
+        "bytes": 19357,
+        "sha256": "628fdd0dd31d704a184e33b5c9b7a6e1201f1cbd8e77dd84d5731390bca2750d"
+      },
+      {
+        "path": "tests/filesystem/access.rs",
+        "bytes": 30815,
+        "sha256": "8bb3afdee14f67e9fddf8c2241265de6905e9e1d47248a312ea429660d031af7"
+      },
+      {
+        "path": "tests/filesystem/accounting.rs",
+        "bytes": 20347,
+        "sha256": "fabf1123699edcfcdbf4ebd6545cd05f64ae60b71d75dfb6e12cae7ca6c5201f"
+      },
+      {
+        "path": "tests/filesystem/accounting_blocks.rs",
+        "bytes": 9197,
+        "sha256": "0305b37024b18f5273219f1c2134832477bfba11bbbcd829a21553626b485b03"
+      },
+      {
+        "path": "tests/filesystem/accounting_bootstrap.rs",
+        "bytes": 5770,
+        "sha256": "9d33a376704a800dd7ca1a53741dadce36a941a3dc41bfc79bc91928d882f8a7"
+      },
+      {
+        "path": "tests/filesystem/accounting_catalog.rs",
+        "bytes": 13886,
+        "sha256": "ae8c99b314ab772a5de67a5dd80e47be756ffe8d2f33bd2fd978a2732bacb305"
+      },
+      {
+        "path": "tests/filesystem/accounting_counters.rs",
+        "bytes": 3428,
+        "sha256": "bc4722d7d1c19e3b9b93aaca2364d528a64c3012d60f9df6aa451bc7d5740ae7"
+      },
+      {
+        "path": "tests/filesystem/accounting_directory_markers.rs",
+        "bytes": 6763,
+        "sha256": "6431cfb8a12e1e8a0eebb829b8ae0e1e240e9c70985c2df589a399093af53699"
+      },
+      {
+        "path": "tests/filesystem/accounting_install_intents.rs",
+        "bytes": 1866,
+        "sha256": "7e37be09e5374fd43d79d24c3fa2b0950aeb63dff3c6bdc7b99c99bacda430c0"
+      },
+      {
+        "path": "tests/filesystem/accounting_intents.rs",
+        "bytes": 10962,
+        "sha256": "accacd8cc23a8f11b154b93748cecbe731a61dbbe62732c96372f5c51835cd90"
+      },
+      {
+        "path": "tests/filesystem/accounting_inventory.rs",
+        "bytes": 8447,
+        "sha256": "caf4f0fb5d07cd0b8cfa1362ce4dc0956a26803fc2a71b2f962eedc270262863"
+      },
+      {
+        "path": "tests/filesystem/accounting_keys.rs",
+        "bytes": 4058,
+        "sha256": "24c5a8187dbc998f212274afb4574a6e6e880e8404a5ffa49d1006bc0f9b451e"
+      },
+      {
+        "path": "tests/filesystem/accounting_lease_space.rs",
+        "bytes": 19155,
+        "sha256": "21102d0a95c3b1ae259ce2beb7ec42461f84caf99c05b2fb2a84efb82bc6d110"
+      },
+      {
+        "path": "tests/filesystem/accounting_leases.rs",
+        "bytes": 13973,
+        "sha256": "6b776c9c882af11506db9dd1912e4f799f0438b90d86fc4ddc7482d3f1730be2"
+      },
+      {
+        "path": "tests/filesystem/accounting_log_metadata.rs",
+        "bytes": 9558,
+        "sha256": "2cd60aba8123ace8fe4c0e7e9dd98f4c7a9fcb1c3e5747b65e8b43e398b34f50"
+      },
+      {
+        "path": "tests/filesystem/accounting_log_space.rs",
+        "bytes": 13869,
+        "sha256": "d5c990c22c9da2e8e2c49e5e026670a84cb37642f5248a785cd550e8a29130f1"
+      },
+      {
+        "path": "tests/filesystem/accounting_logs.rs",
+        "bytes": 9723,
+        "sha256": "a113173ec4a2ce086f2ee1971cda45c01d4c9e0afdfe2508172729b4a6011569"
+      },
+      {
+        "path": "tests/filesystem/accounting_markers.rs",
+        "bytes": 10825,
+        "sha256": "082481a8fd7be02d33ff9834f80cd97f6c6f0bd8e894735f07548c1c7b92499f"
+      },
+      {
+        "path": "tests/filesystem/accounting_namespace.rs",
+        "bytes": 10303,
+        "sha256": "7d83f919954d186f2b6b39b4bfa1e50cdb2e2299a48f544b2552da965d1501b4"
+      },
+      {
+        "path": "tests/filesystem/accounting_persistent.rs",
+        "bytes": 15577,
+        "sha256": "878e03a80d76b7216287dfa941b9e7d41644f4f7eb2bd9d44c15382cef1fd956"
+      },
+      {
+        "path": "tests/filesystem/accounting_pools.rs",
+        "bytes": 3601,
+        "sha256": "4070cfc62a2f7d0d9080b1c4117275a6ba0c08045f4f01a4854a589ebf959dd1"
+      },
+      {
+        "path": "tests/filesystem/accounting_retention.rs",
+        "bytes": 4028,
+        "sha256": "94655ea157c34fb100fe8583a4824ef902880c913df7daa8d9a412c68a4b8364"
+      },
+      {
+        "path": "tests/filesystem/accounting_root_grants.rs",
+        "bytes": 6932,
+        "sha256": "58cc55ad913bbde6eeb51a6906f4052ca577ce76d230c40801321b5689f28e2d"
+      },
+      {
+        "path": "tests/filesystem/accounting_space.rs",
+        "bytes": 6514,
+        "sha256": "5143fba61477f0bc2d6dfb5a90c5c5f95b035c4d0d3aa68f564230e7f53ec435"
+      },
+      {
+        "path": "tests/filesystem/accounting_task_space.rs",
+        "bytes": 14411,
+        "sha256": "ce36a08e821c476902b54b4e4e2b2a1177f8e06e779293ffcf7f7c40ac677610"
+      },
+      {
+        "path": "tests/filesystem/accounting_transaction_space.rs",
+        "bytes": 9985,
+        "sha256": "6f231ac3d55d5920cd377dfe187aa2fa3960c99f05e1516a7641195ead5581e3"
+      },
+      {
+        "path": "tests/filesystem/accounting_transactions.rs",
+        "bytes": 4265,
+        "sha256": "29dad5ee3804860b5f3a5d346892a10e38190e6f529ad1fee33399e36b3aefb8"
+      },
+      {
+        "path": "tests/filesystem/accounting_update_intents.rs",
+        "bytes": 3173,
+        "sha256": "ed48fb5aa6663c0ef9bad5640b404ffa246bd4cff74ed5c31083e07a9678a4da"
+      },
+      {
+        "path": "tests/filesystem/accounting_update_markers.rs",
+        "bytes": 8294,
+        "sha256": "05f4dcd21c4f6f6d2f66efcfee6dbe3b0f1d7566db6c0df83d392385d79c5230"
+      },
+      {
+        "path": "tests/filesystem/accounting_version_space.rs",
+        "bytes": 15273,
+        "sha256": "63705c383b049ea834b7efe7d5111d7e017c956a610db3e14904909f19284d64"
+      },
+      {
+        "path": "tests/filesystem/accounting_versions.rs",
+        "bytes": 16039,
+        "sha256": "8a95943c14ffaef471a3d41d8c6facc2bd85c0a7f2b72d55fd7fa4997957048f"
+      },
+      {
+        "path": "tests/filesystem/application_quota.rs",
+        "bytes": 20602,
+        "sha256": "6429b7739b048a2a740bdec0d4226a837b6e44f69c01f90d82c46d1f1b608dfe"
+      },
+      {
+        "path": "tests/filesystem/application_update.rs",
+        "bytes": 43785,
+        "sha256": "81e9e7f4c1e37f67f319c750ba53df872b3f0196bfd419f2900b7000d133707f"
+      },
+      {
+        "path": "tests/filesystem/application_update_format.rs",
+        "bytes": 12898,
+        "sha256": "5bc46b93d727b007be60758f4b8c5ebb36bcc709971872efdcc0a813e7ed6b14"
+      },
+      {
+        "path": "tests/filesystem/binding.rs",
+        "bytes": 8390,
+        "sha256": "e99d887226731c2232672693eeae6d4c1b9348988b6781aa4bf54f6bd492a50d"
+      },
+      {
+        "path": "tests/filesystem/block_store.rs",
+        "bytes": 17277,
+        "sha256": "f954d1ab78ac07039d1dec22e59672e53dbbba0f2e44ff7c320c96b41d51ff41"
+      },
+      {
+        "path": "tests/filesystem/boundary.rs",
+        "bytes": 1832,
+        "sha256": "39c0e22b3ee01837c3afb11d5724941603553bcda7c70a3b6c1153e92fd7c80c"
+      },
+      {
+        "path": "tests/filesystem/cache_pressure.rs",
+        "bytes": 31016,
+        "sha256": "e60ba89dc65bed640bf75dff6c0f368ba56c4e24c9fbdd269420ca2c675c4906"
+      },
+      {
+        "path": "tests/filesystem/default_acl.rs",
+        "bytes": 23488,
+        "sha256": "a64969da8e50c1210dae71d85df983899304f719f28e70fcba80dea2aebe6123"
+      },
+      {
+        "path": "tests/filesystem/diagnostics.rs",
+        "bytes": 1879,
+        "sha256": "a0728e1c2fd42457ca3da5e77608431798cb301cfa9d138ae3f5ca8d7808925d"
+      },
+      {
+        "path": "tests/filesystem/directory.rs",
+        "bytes": 5712,
+        "sha256": "5b274b5ee3e14b49a7cb4d611a40dc60cde12948a869d86d6a25063de0e78c73"
+      },
+      {
+        "path": "tests/filesystem/directory_model.rs",
+        "bytes": 2790,
+        "sha256": "1cccabdfb50117ec368d19672f0094509a028a946091e7ebbca00b0e776c8381"
+      },
+      {
+        "path": "tests/filesystem/domain_faults.rs",
+        "bytes": 6676,
+        "sha256": "84582b0f4c6a826411a993fe68fc9b4317f5a53520762e35feb2521434af38aa"
+      },
+      {
+        "path": "tests/filesystem/domain_powercut.rs",
+        "bytes": 5739,
+        "sha256": "8dddb9ca177cf773e5c1a78f168edd15b5ff5071d3e13e795fe37b4426842b76"
+      },
+      {
+        "path": "tests/filesystem/execution.rs",
+        "bytes": 8251,
+        "sha256": "e5866eabc4723a92f2c5762d0133cdff99281ea55160468909bae84c8f0b11b7"
+      },
+      {
+        "path": "tests/filesystem/handles.rs",
+        "bytes": 6522,
+        "sha256": "8952f90c87765136f9ffe194e53230a0b9d3bae8e0172117d0dffcf849782880"
+      },
+      {
+        "path": "tests/filesystem/host_boundary.rs",
+        "bytes": 5721,
+        "sha256": "7118dcc78778d52eb81db7f3b1dcda0528db7c696c41c937aaabca4a35b35d91"
+      },
+      {
+        "path": "tests/filesystem/host_links.rs",
+        "bytes": 12657,
+        "sha256": "4a8c60b12ccd32fd3500afa70a00782a0b48fc50e53fb29988737e34eca89d7e"
+      },
+      {
+        "path": "tests/filesystem/host_locks.rs",
+        "bytes": 26949,
+        "sha256": "af68a0833884b40c2d8c5bab213cacf6bb395a994fbf8af12fbc33bc2059dc88"
+      },
+      {
+        "path": "tests/filesystem/host_rename.rs",
+        "bytes": 15189,
+        "sha256": "e6123e6763526a50b6624bace92d2797c0e5c3c5cd7488ea8e20dd1725d22e19"
+      },
+      {
+        "path": "tests/filesystem/host_symlinks.rs",
+        "bytes": 21848,
+        "sha256": "d0212ac1bee4c51057d0f07f4741f045b45212c348b48b611481946efb87ece8"
+      },
+      {
+        "path": "tests/filesystem/install.rs",
+        "bytes": 14919,
+        "sha256": "9cac9bab7a5605c5fe567e979d47674f36a4049233d00a6b80048baef6ed8257"
+      },
+      {
+        "path": "tests/filesystem/io.rs",
+        "bytes": 6077,
+        "sha256": "5b7792a8e8a1a6093e152923126bc1b3e264bcccbe2c677641f1f67b36c6b99d"
+      },
+      {
+        "path": "tests/filesystem/log_store.rs",
+        "bytes": 14829,
+        "sha256": "bddd7422baee7a651b95a9b595dcde0778f4f0f8c43f6f41d7439b249b7c5738"
+      },
+      {
+        "path": "tests/filesystem/metadata.rs",
+        "bytes": 7201,
+        "sha256": "47e0768007b0fea95c00acf5a8e1d53491e44fb2803e6956e79502b1eec6f371"
+      },
+      {
+        "path": "tests/filesystem/mod.rs",
+        "bytes": 1019,
+        "sha256": "b88d4c7646620b06c7086fb644266204b0b63dc068b2dfdbf21dee512bee8ed2"
+      },
+      {
+        "path": "tests/filesystem/modes.rs",
+        "bytes": 1526,
+        "sha256": "a3c9bc9104fbf87d374a52f4916748c7a41301c6fd8012744d2cf94687f28dc4"
+      },
+      {
+        "path": "tests/filesystem/namespace.rs",
+        "bytes": 8023,
+        "sha256": "1ce8e431ec56cf12374f005ab8aa3533f35b9a6c986d08510c62bf015cffaeb8"
+      },
+      {
+        "path": "tests/filesystem/namespace_catalog.rs",
+        "bytes": 23337,
+        "sha256": "0f5ac8fb0679a9b372d97aaa803b91df75a6920b422d5787d01d0047362619fe"
+      },
+      {
+        "path": "tests/filesystem/network_fs.rs",
+        "bytes": 10777,
+        "sha256": "186ca826e5756bac36819c38672b04116064c4f50b1e1886b6bafd34b9085c25"
+      },
+      {
+        "path": "tests/filesystem/objects.rs",
+        "bytes": 7859,
+        "sha256": "ce728f43b5556e46adbe87b2141f312944d4d48331552f9a21c28c1157699dcd"
+      },
+      {
+        "path": "tests/filesystem/open.rs",
+        "bytes": 7123,
+        "sha256": "237dc945c04059a010ce2620a559842b63250cc99c9bbed57acbe234425967e4"
+      },
+      {
+        "path": "tests/filesystem/owned_open.rs",
+        "bytes": 15504,
+        "sha256": "0c5dbade5005019f49b04db41118069f4021052896da796dad936d5ee28c4555"
+      },
+      {
+        "path": "tests/filesystem/ownership.rs",
+        "bytes": 15921,
+        "sha256": "2ac58a0a0641dd89ed167f0f20abda3fcec3905f187c8c9922efca9a1fe2630b"
+      },
+      {
+        "path": "tests/filesystem/ownership_model.rs",
+        "bytes": 6400,
+        "sha256": "64e3ebfc48a8bcb8e99443d07dfe747352ab559068a5a6c52f51934c7444fdea"
+      },
+      {
+        "path": "tests/filesystem/ownership_replace_model.rs",
+        "bytes": 2193,
+        "sha256": "6ba1511d2954b9bcdcf3eb7bf517bed37a21e02cc786499792e73f26a7c593c4"
+      },
+      {
+        "path": "tests/filesystem/policy.rs",
+        "bytes": 2440,
+        "sha256": "6c962073fc122ef0efe23f60c47f2a2f780ff471e55ed414c00f1d6a0e5dc275"
+      },
+      {
+        "path": "tests/filesystem/privilege.rs",
+        "bytes": 9003,
+        "sha256": "1399b6703d81b871e8d83bd4a0182bfe9ae3da8c9118f11510332127572be751"
+      },
+      {
+        "path": "tests/filesystem/recovery.rs",
+        "bytes": 3206,
+        "sha256": "91aea605754e2ef10387c5f4e01bdaa1130a17a1fedc143758fd7f8ca5ec6f35"
+      },
+      {
+        "path": "tests/filesystem/resources.rs",
+        "bytes": 52882,
+        "sha256": "8e54b133ab73f157487bf941e1a5fa7bdb0ae2c282bd34a4d47f637072533678"
+      },
+      {
+        "path": "tests/filesystem/sealed_shared.rs",
+        "bytes": 12741,
+        "sha256": "d86e6c289e8fa9038e7c9567fae63ae6c5cdf5cc30db720c0276e677d742e0f9"
+      },
+      {
+        "path": "tests/filesystem/secure_domain.rs",
+        "bytes": 12495,
+        "sha256": "9d077787bf0564bee8ed2063ab5bc6865478e420e833ac09ed27a2f16a9648f6"
+      },
+      {
+        "path": "tests/filesystem/shared_domain.rs",
+        "bytes": 2161,
+        "sha256": "4cabb78ab24d2dc76cb2898d67a26ba3d061aa7986566ec9dcb564e8b82f7966"
+      },
+      {
+        "path": "tests/filesystem/shared_live.rs",
+        "bytes": 12165,
+        "sha256": "4dd141735587d4c1c4368ce8a1c7454005106349fee9483b11193b399240fe9f"
+      },
+      {
+        "path": "tests/filesystem/shared_store.rs",
+        "bytes": 13524,
+        "sha256": "f11220d5befffb981f1cbe1aad9d9b1daade97dc855eaa6454e45f0bb87c9e98"
+      },
+      {
+        "path": "tests/filesystem/special_permissions.rs",
+        "bytes": 16380,
+        "sha256": "79d241f1e7cb7f14d7e0c82ab38d0c1055e285aa661173c4e4d3610e1883f851"
+      },
+      {
+        "path": "tests/filesystem/sticky.rs",
+        "bytes": 19240,
+        "sha256": "a639943f6760248e93487133eec09e648ba45c445165d74a37bb213385be71bb"
+      },
+      {
+        "path": "tests/filesystem/system_providers.rs",
+        "bytes": 22555,
+        "sha256": "206ae6e595ab116926bf78906bafb739dc82d9a6c7470cd3e531bfb95bf51725"
+      },
+      {
+        "path": "tests/filesystem/transaction.rs",
+        "bytes": 10212,
+        "sha256": "5bdd776b0df2f16d342a8624d286e16064c098ce7664f83fc1f08a97bcdae6e9"
+      },
+      {
+        "path": "tests/filesystem/traversal.rs",
+        "bytes": 3525,
+        "sha256": "1ace9d190d3db1836405f28845e7c0c6b3aca51c6f33c1d5f76a4c14fe6821b5"
+      },
+      {
+        "path": "tests/filesystem/vfs.rs",
+        "bytes": 47098,
+        "sha256": "663e5e04e521437a6afc16623e12f70eb613a8059a77349a3a5139efa0f54b47"
+      },
+      {
+        "path": "tests/filesystem_cli.rs",
+        "bytes": 2793,
+        "sha256": "42f64c97101f83ab39b1602a5fded73547b70cee590ce67c53f5197e31532ac4"
+      },
+      {
+        "path": "tests/host_boundary_cli.rs",
+        "bytes": 5537,
+        "sha256": "4486d46b7edc679f7b35e3cddea0bf1e5b3829a753f2910871b6e43de7c8c4f3"
+      },
+      {
+        "path": "tests/logging_cli.rs",
+        "bytes": 4321,
+        "sha256": "2780ce7c542e1ebbeac55c03ed77a4f417208b0eb5966ddd5699da0a43de14dc"
+      },
+      {
+        "path": "tests/ownership_cli.rs",
+        "bytes": 3588,
+        "sha256": "062d6c1c01b45b0c9a6ddfdf28dfa2654d940b98fdab4f6f81f67f94de1ce47b"
+      },
+      {
+        "path": "tests/quota_cli.rs",
+        "bytes": 4836,
+        "sha256": "5c495be6d22bd586295b30483a802011d3545ac5c70cb647aa751ad9af0f90e7"
+      },
+      {
+        "path": "tests/script/access.rs",
+        "bytes": 936,
+        "sha256": "9e81b3d9b9f7ad21895105ed6ce33fa83e77ecb4fe820c9dcaf71de9120e0bdc"
+      },
+      {
+        "path": "tests/script/application.rs",
+        "bytes": 7744,
+        "sha256": "7c49bf0d46be5ad4ed5cdbc788010230047c57c76231ea6fde3b9fff2b8eaac1"
+      },
+      {
+        "path": "tests/script/case.rs",
+        "bytes": 2657,
+        "sha256": "33e08799a1bc5b5acf3d7c1218489b39b7502fdd030e6c095446c56c573db6c1"
+      },
+      {
+        "path": "tests/script/control.rs",
+        "bytes": 3106,
+        "sha256": "fc560fb596d16b619922f1383b180a32696ac35fca2341c4b5a51a0c280cd69e"
+      },
+      {
+        "path": "tests/script/declarations.rs",
+        "bytes": 9193,
+        "sha256": "5fd7100e14c8ab7f293de61e119627db25300f145c61c0b7adf8f19a9d751afd"
+      },
+      {
+        "path": "tests/script/execution.rs",
+        "bytes": 8418,
+        "sha256": "73be8eb842b7a36bb45c0ed29b8dc84eb5530f2986e4dc81553e99758acca52e"
+      },
+      {
+        "path": "tests/script/expansions.rs",
+        "bytes": 5834,
+        "sha256": "14d5871df1d62780e9c753bce70cc3d2561c135e2eebf5d0fe0343e43b56cbe1"
+      },
+      {
+        "path": "tests/script/fd.rs",
+        "bytes": 13254,
+        "sha256": "b4d7212e51588ee2e64002bcaef46d4e764d42ea2821a553cf01251e4f5e8854"
+      },
+      {
+        "path": "tests/script/fs_commands.rs",
+        "bytes": 30891,
+        "sha256": "95ca10f254528e15d1bee17d2a90e23b67770f05b2625115167fc0accca2ef8f"
+      },
+      {
+        "path": "tests/script/globbing.rs",
+        "bytes": 6137,
+        "sha256": "0bfec12c70334c538d79f169fa5af219e2a18b88ccb140cce44cf6723689eb37"
+      },
+      {
+        "path": "tests/script/interactive.rs",
+        "bytes": 5560,
+        "sha256": "f948258ed4e1160be969913edaa8eb6c3b6103f35e18329fd0e1a02294272080"
+      },
+      {
+        "path": "tests/script/jobs.rs",
+        "bytes": 21811,
+        "sha256": "a825fb04bcccb8d3d637ae7491ae78b73d5f917fef7629e8d82394e4e5b0b052"
+      },
+      {
+        "path": "tests/script/lexer.rs",
+        "bytes": 1890,
+        "sha256": "c2afbf65ba1e8ccbe9c78e3ad41725c29109b6e785d5768c3c01277632b3d198"
+      },
+      {
+        "path": "tests/script/nested.rs",
+        "bytes": 5655,
+        "sha256": "9cba7621b6de04fa765f68dd4c3ce9055c8a58a8e9de95602149a938fb3f8893"
+      },
+      {
+        "path": "tests/script/parser.rs",
+        "bytes": 1276,
+        "sha256": "1a77a45a10436a211e464fa42f9a31adff5acc4361ec0d1706777f079cf7bf18"
+      },
+      {
+        "path": "tests/script/pipe.rs",
+        "bytes": 7055,
+        "sha256": "c5fbd0cf1cbc1bd529af8a15b9be49dc7f8c481d76d41e33c6f9b9b8936345a5"
+      },
+      {
+        "path": "tests/script/privilege.rs",
+        "bytes": 8743,
+        "sha256": "30f39a465f6e622a07ad8202b0c97b8f71d9ed8e589a56422481b66262305bc4"
+      },
+      {
+        "path": "tests/script/progress.rs",
+        "bytes": 1721,
+        "sha256": "085d1683a8014b927ec6b2177ff9019c60e230a65fd36a242928108ee1c06cda"
+      },
+      {
+        "path": "tests/script/resources.rs",
+        "bytes": 7026,
+        "sha256": "df394d5c26fc2910067692aadbf55a561190897d77be450fb25f2748910242ed"
+      },
+      {
+        "path": "tests/script/runtime.rs",
+        "bytes": 12263,
+        "sha256": "498ac478cacd6926685acd066dbee9359ad26975d18c1e09a695d7d796d0d317"
+      },
+      {
+        "path": "tests/script/shell.rs",
+        "bytes": 1954,
+        "sha256": "8bf86ab9c70c00b39b3819d2b3d07b9b76e6e0ca9924d68b50f35b1ed7113331"
+      },
+      {
+        "path": "tests/script/streaming.rs",
+        "bytes": 6704,
+        "sha256": "24b8a77ab30bf53c319aa5668366501ada25e9cf924d98b3df638cab9d235b7e"
+      },
+      {
+        "path": "tests/script/support.rs",
+        "bytes": 3329,
+        "sha256": "438718af4463e086df9e8d8ca4366932bd20374d30d5d0d2bb022fe0c0932723"
+      },
+      {
+        "path": "tests/script/vfs.rs",
+        "bytes": 21767,
+        "sha256": "44a596fd71a643c9198bee01d14d6e2e37bd24c57ca1994af0aa6c7a30065821"
+      },
+      {
+        "path": "tests/script_cli.rs",
+        "bytes": 5857,
+        "sha256": "49177c275510550b3ee743ad7584b575cbb8e640a31774cd5ea7bf53ee687f99"
+      },
+      {
+        "path": "tests/script_language.rs",
+        "bytes": 1140,
+        "sha256": "9703bc124b134bde3695b5afd3e8687c3ab7083b8d7fd71f172f044068b694a3"
+      },
+      {
+        "path": "tests/sealed_shared_cli.rs",
+        "bytes": 3869,
+        "sha256": "41bc388dba07770e107f0d4061df4dff5ab45524a10d856db2b46cf20ea5b4a1"
+      },
+      {
+        "path": "tests/setgid_cli.rs",
+        "bytes": 3489,
+        "sha256": "adecf2b3a8c9c5de22615421a33265918fe0f0562536af29df33cb04e442e388"
+      },
+      {
+        "path": "tests/sticky_cli.rs",
+        "bytes": 4888,
+        "sha256": "9a451a6ad57514779e16545c21151dbaba7bf8cde9b578b756a2b7a6190390d0"
+      },
+      {
+        "path": "tests/task_lifecycle_cli.rs",
+        "bytes": 2444,
+        "sha256": "9c04ef4f704daf9e569797fe9933ae0c92473d0fb8181ee66b2ad3ad9e8bfc2e"
+      },
+      {
+        "path": "tests/terminal_pty.rs",
+        "bytes": 6310,
+        "sha256": "eadc41e1a2a7263f61aebb2469d73777d1432567bc070adbc632006c5f630ad0"
+      }
+    ],
+    "sha256": "cb4d0730195f5c3a2425d0bf767f25a34288eac96d85ecc5629c1ac10a0bbeca"
+  },
+  "after": {
+    "files": [
+      {
+        "path": "Cargo.lock",
+        "bytes": 20296,
+        "sha256": "2ddde8d5c75be6ba16e1464dc57689f7eba365d4dd4bcf22888760ca62b84e4b"
+      },
+      {
+        "path": "Cargo.toml",
+        "bytes": 470,
+        "sha256": "50e9e64a752e0db482a7f084c07c1e2ac015b6d6085c76b36f50ff3b882a0c21"
+      },
+      {
+        "path": "src/command_line.rs",
+        "bytes": 5294,
+        "sha256": "4a4d63004fc375dda2964c147fc603add1f8201a96be85f7cdb521aa53ce9c30"
+      },
+      {
+        "path": "src/config.rs",
+        "bytes": 8127,
+        "sha256": "2befdc4ddace02813735df40be054d4498288911e7226da25ddc65e5f3f342b2"
+      },
+      {
+        "path": "src/filesystem.rs",
+        "bytes": 5457,
+        "sha256": "dc389b3b6b3b580adf0d64c6be57f50510bbd348f30e1d09f0645d323ed5850e"
+      },
+      {
+        "path": "src/filesystem/access.rs",
+        "bytes": 66271,
+        "sha256": "c96e813e3327068327dfd92bc1baf78be2625565a6a1f2edc9c4f82db0d825fc"
+      },
+      {
+        "path": "src/filesystem/access_model.rs",
+        "bytes": 15629,
+        "sha256": "e6c82138db2518ce1dc1a5acc652c7136477c74bbfb1b3352eb2800444dbafaa"
+      },
+      {
+        "path": "src/filesystem/access_replace.rs",
+        "bytes": 4378,
+        "sha256": "9d7f187f275e15d5c107824429e517a819c596b2dd4088c5318d63081e7c8714"
+      },
+      {
+        "path": "src/filesystem/accounting.rs",
+        "bytes": 20902,
+        "sha256": "a2c49027fb4291049bb936b19e6147c41cce23c1abc3c4b43e823acbb20694cd"
+      },
+      {
+        "path": "src/filesystem/accounting_blocks.rs",
+        "bytes": 4990,
+        "sha256": "c286aae761577348f101415c70dc8b690ad2101298802b76cbdf5767cd478543"
+      },
+      {
+        "path": "src/filesystem/accounting_grant.rs",
+        "bytes": 1856,
+        "sha256": "2c1c9cb1f348ecc3adfca881262160edc3cfdbeb6a14141f04f543f5cda3d85f"
+      },
+      {
+        "path": "src/filesystem/accounting_inventory.rs",
+        "bytes": 8743,
+        "sha256": "a99ba499c75b2340357f162c0c546a3328d4705e7588734bb7b8ca766e655326"
+      },
+      {
+        "path": "src/filesystem/accounting_lease_space.rs",
+        "bytes": 4149,
+        "sha256": "80d8c72e9b4efa319403f10b52b4d9757779ae0e1451a6322204063fe7eaf5d5"
+      },
+      {
+        "path": "src/filesystem/accounting_log_space.rs",
+        "bytes": 4656,
+        "sha256": "866903e7d91603600854181ac93ae70b5c704c46239cd6d5e364b74c361428a8"
+      },
+      {
+        "path": "src/filesystem/accounting_namespace.rs",
+        "bytes": 3750,
+        "sha256": "38bdc8286c6172df30d6c77eed72cae03e777c5baff53117e68691a5423ea7ad"
+      },
+      {
+        "path": "src/filesystem/accounting_persistent.rs",
+        "bytes": 17252,
+        "sha256": "25d7ef56c526b6e64d7c49d9a07f1c913eba036ebe9685ceaf0aacd951a682f7"
+      },
+      {
+        "path": "src/filesystem/accounting_pools.rs",
+        "bytes": 4122,
+        "sha256": "edea5733f8f135d32b2725bb7580ae271ba20015a91ea1a9a9e73aca1fc06538"
+      },
+      {
+        "path": "src/filesystem/accounting_space.rs",
+        "bytes": 4602,
+        "sha256": "a13a0cf4cb10288bc851d4d2d38de2e1a87929b824589498204d0ea8966d79b4"
+      },
+      {
+        "path": "src/filesystem/accounting_task_space.rs",
+        "bytes": 2758,
+        "sha256": "92bc22ed83a45d79201ed79fd817c836b5dec16a2a51df120456dd9beb729ac6"
+      },
+      {
+        "path": "src/filesystem/accounting_transaction_space.rs",
+        "bytes": 2839,
+        "sha256": "2b89bd9b7805b619bd2db466a60b0fc3a6307cd99358a5f031b17a864433ffa2"
+      },
+      {
+        "path": "src/filesystem/accounting_version_space.rs",
+        "bytes": 4596,
+        "sha256": "2043f94be88aa447ec5c65696e041338596b92354e53f491c2ddd8cfcf9955d4"
+      },
+      {
+        "path": "src/filesystem/application.rs",
+        "bytes": 6857,
+        "sha256": "f0801e4e83b9ff3cc6b98cf4cce18bf312169767190e0b7c810147c63d0fd091"
+      },
+      {
+        "path": "src/filesystem/application_dependencies.rs",
+        "bytes": 4759,
+        "sha256": "41e2210baee19e68667139f4b64054e4f62d81764dc139c2643fe02ba580f0b3"
+      },
+      {
+        "path": "src/filesystem/application_dependencies/format.rs",
+        "bytes": 17438,
+        "sha256": "76099bd40d950caae6fce478ebe4ff1450804ad382a6ff138e3871fbbba1f691"
+      },
+      {
+        "path": "src/filesystem/application_quota.rs",
+        "bytes": 4677,
+        "sha256": "02df03bfe027849cc0b87edea7c736152c85948a91a844640a9a6a4ebd498fe1"
+      },
+      {
+        "path": "src/filesystem/application_update.rs",
+        "bytes": 74112,
+        "sha256": "4c18d7e280af4f40f388cbacfd7a699bc6e933a75cc6c02799fd9f41dd62c07b"
+      },
+      {
+        "path": "src/filesystem/application_update/archives.rs",
+        "bytes": 6476,
+        "sha256": "91f43964a84e27ee04ba8000902ed20397053df49f765325272952881014d393"
+      },
+      {
+        "path": "src/filesystem/application_update/commit.rs",
+        "bytes": 3371,
+        "sha256": "96683c6a76b4c2852f1f54194208f09ebe77b63895f86334a4f3d33d9bd577d2"
+      },
+      {
+        "path": "src/filesystem/application_update/tree.rs",
+        "bytes": 38141,
+        "sha256": "61f36660f8883c21fd00ce09db790dacc2b0a2ee3974f722e7692c07541fae9b"
+      },
+      {
+        "path": "src/filesystem/backend.rs",
+        "bytes": 16960,
+        "sha256": "8ccac1afe355d4c25f5d125f9bde7604d3bc99b7cfe98c8245b8f5225b6e5722"
+      },
+      {
+        "path": "src/filesystem/binding.rs",
+        "bytes": 4774,
+        "sha256": "b91bd7bc42d7b3646623cda14bd68e689894c3ffa914b4af7d5d0ee54e3dc98e"
+      },
+      {
+        "path": "src/filesystem/block_images.rs",
+        "bytes": 13866,
+        "sha256": "a80dd833b1691ae225945bf13b1eed01f42ecd4afdcdf746abc9cbf814b3d24d"
+      },
+      {
+        "path": "src/filesystem/cache_pressure.rs",
+        "bytes": 19529,
+        "sha256": "b2c0e76294057734e3ba68cb3c9c79e9318992e52b0a3e197ce251ae6918fc52"
+      },
+      {
+        "path": "src/filesystem/dependency_install_tests.rs",
+        "bytes": 5884,
+        "sha256": "f5c08302d856e2aa89b3729ee2bafb6fddc7528a51849edda7cdb318862e21a0"
+      },
+      {
+        "path": "src/filesystem/dependency_update_tests.rs",
+        "bytes": 16377,
+        "sha256": "3f29341717616bbcc6a6175525f838ccde1f4342d2be9c6a4846e02e7b389a26"
+      },
+      {
+        "path": "src/filesystem/diagnostics.rs",
+        "bytes": 2910,
+        "sha256": "e2a9c42fde3e61847a6c57321d237851646dcf1631f116e765de67f6d32a73e5"
+      },
+      {
+        "path": "src/filesystem/directory.rs",
+        "bytes": 9554,
+        "sha256": "be0ce76aa05dfafd062a2c55e6db488de3842d307ad329abf4020c99ed93fe47"
+      },
+      {
+        "path": "src/filesystem/directory_model.rs",
+        "bytes": 3660,
+        "sha256": "b23b846df47939fe0fecb7d481e3bdeb18192d66f98bcc4b025dba3b6a09c8a6"
+      },
+      {
+        "path": "src/filesystem/execution.rs",
+        "bytes": 8145,
+        "sha256": "a30d5b7191e4066d66c89f52fdb83ffafa41376424ca7d1bbed8c6f104939149"
+      },
+      {
+        "path": "src/filesystem/handles.rs",
+        "bytes": 8726,
+        "sha256": "b9b1ea7cdd5f1a95a17e8b9290295f2fbfc651a2e394dad5c3eafbec8c3c29a6"
+      },
+      {
+        "path": "src/filesystem/host_boundary.rs",
+        "bytes": 3003,
+        "sha256": "1e644fb0f3d9f00965806c1db483f2749915795c7f5912e92a66f08832a6e2eb"
+      },
+      {
+        "path": "src/filesystem/host_cwd.rs",
+        "bytes": 4085,
+        "sha256": "344965773f99da33b6dfb2aaf668aa5ed5ce0663c7ba056ea1edf5141529bec5"
+      },
+      {
+        "path": "src/filesystem/host_directory.rs",
+        "bytes": 3486,
+        "sha256": "1cf774563dc0aa1f00de405190f0e1a92d23c25949370158099cbc44fb5cd73c"
+      },
+      {
+        "path": "src/filesystem/host_locks.rs",
+        "bytes": 30193,
+        "sha256": "298ed205c1345de7e2fae0881d9e6819d0127d06232a2ca4ac155e88c1c73fcf"
+      },
+      {
+        "path": "src/filesystem/host_space.rs",
+        "bytes": 2373,
+        "sha256": "7b8eebcc90837869239b9599442a40149a8e94e8df678e5c5d158775bfa919bd"
+      },
+      {
+        "path": "src/filesystem/host_symlinks.rs",
+        "bytes": 2829,
+        "sha256": "d9309c94d084f63e4220d1c7d8ff384e33229b6dd221df0cd4894fc99c0e1b73"
+      },
+      {
+        "path": "src/filesystem/inode_table.rs",
+        "bytes": 2287,
+        "sha256": "30bf14fb42b7ea337ef4849dffd328e097c51a342753c6c20418401c444e7a4f"
+      },
+      {
+        "path": "src/filesystem/install.rs",
+        "bytes": 11647,
+        "sha256": "6469c9f3b2e2fcd0d30cc0daa47f8aab8a20f1460562908c1743fc936360bb9c"
+      },
+      {
+        "path": "src/filesystem/install/bundle.rs",
+        "bytes": 22560,
+        "sha256": "c363ff925a87a91d96f033366cfb4c3490d178b6aa0139b0dc8a3f652999ed10"
+      },
+      {
+        "path": "src/filesystem/install/capture.rs",
+        "bytes": 6139,
+        "sha256": "2502d52e042d9a6e31f0c77f13cf6eaaa7b50d49cb6c9a16ba2979846fc2c207"
+      },
+      {
+        "path": "src/filesystem/install/package_digest.rs",
+        "bytes": 3587,
+        "sha256": "3b2fc8a353aa6e5ddd565d8789a5f7364bea473ed4810184af9457d1f497556a"
+      },
+      {
+        "path": "src/filesystem/install/protocol.rs",
+        "bytes": 5041,
+        "sha256": "2a3ade319d167997bf91f48c1285bf0115e593963a8b464261af4e533b1d3476"
+      },
+      {
+        "path": "src/filesystem/log_store.rs",
+        "bytes": 35339,
+        "sha256": "83e4944c77ce8208d70e3871236f98fdb56a378bd2d5dcb9f0add84421973290"
+      },
+      {
+        "path": "src/filesystem/maintenance.rs",
+        "bytes": 6891,
+        "sha256": "f3904e9141552fc28551acdc8e33a4676ae9d0583b7301e8ded5d6c63b4aac4a"
+      },
+      {
+        "path": "src/filesystem/metadata.rs",
+        "bytes": 7396,
+        "sha256": "668a405a36236e2a13f3c333a513bff2d91bb08ff6b36d745b76ee677c781189"
+      },
+      {
+        "path": "src/filesystem/modes.rs",
+        "bytes": 1840,
+        "sha256": "58d582d293edc67b2f1259704c11f8e4ba43cd7a344ac39528ef88f414db389f"
+      },
+      {
+        "path": "src/filesystem/namespace.rs",
+        "bytes": 4164,
+        "sha256": "83dfd6e0076510e071b27cdbc141db00fc6b7ffa26c9b21781ead89ad46f8c9b"
+      },
+      {
+        "path": "src/filesystem/namespace_access.rs",
+        "bytes": 4521,
+        "sha256": "4ea8a10d18171ffcf81892959ec68ff9022e0a8b283942dbc016dd57b9ca0d0f"
+      },
+      {
+        "path": "src/filesystem/namespace_catalog.rs",
+        "bytes": 18027,
+        "sha256": "7c6c1caa77f11cf4e7295bbdcd0355f6f41bc3bcb927876ace2924449a41574d"
+      },
+      {
+        "path": "src/filesystem/namespace_resolution.rs",
+        "bytes": 7594,
+        "sha256": "720e750983e508a39cec9581bdef844d7e77ea58c0d019b109061eee26ffa5f4"
+      },
+      {
+        "path": "src/filesystem/network_fs.rs",
+        "bytes": 24351,
+        "sha256": "fe6b97fe3d83285a4bbdd57306506603e504d300fc5f0899214c4ef5e8048731"
+      },
+      {
+        "path": "src/filesystem/objects.rs",
+        "bytes": 23248,
+        "sha256": "557377b7f63c6a49d3a8850bc520cb98825b73b670e4f4bee2830fdb6a934fa1"
+      },
+      {
+        "path": "src/filesystem/open.rs",
+        "bytes": 4772,
+        "sha256": "0c45e26d1ddfa27ce006c85717d2e18292632428f73ec20271abedc1b783455b"
+      },
+      {
+        "path": "src/filesystem/owned_access.rs",
+        "bytes": 20944,
+        "sha256": "a3d9a41a8bb69111ef0a93cd8302672e15ac2ff33a2d68327765b5689b8c4c08"
+      },
+      {
+        "path": "src/filesystem/ownership.rs",
+        "bytes": 58963,
+        "sha256": "2abf7b4212ab1b7d1a34debdaa74f1a70c97002527b6fab3f0606d29e6cbc5a1"
+      },
+      {
+        "path": "src/filesystem/ownership_model.rs",
+        "bytes": 21928,
+        "sha256": "245f53430d704cfed1333fe120979a1d626e93e2d0032bf014fd6f324c881d19"
+      },
+      {
+        "path": "src/filesystem/ownership_replace.rs",
+        "bytes": 8630,
+        "sha256": "69c6df25afef8fd9e256bcb50bd8c9d5e7be09bb570a7c47d65b9df76a20e316"
+      },
+      {
+        "path": "src/filesystem/policy.rs",
+        "bytes": 2743,
+        "sha256": "d9e874d3f31537c4fc13d17798911f4e00527e77efdd5debf7cb2e492e946c2d"
+      },
+      {
+        "path": "src/filesystem/privilege.rs",
+        "bytes": 1689,
+        "sha256": "8b90a72bc2a3d7eb80a8db43a634d1f98eb1e317e77efcc277a1f61829ce0bdd"
+      },
+      {
+        "path": "src/filesystem/recovery.rs",
+        "bytes": 2422,
+        "sha256": "4aa28c37d39c238dc44c9158612289011691d7b56809e45d28d49646444ad8a9"
+      },
+      {
+        "path": "src/filesystem/resource_model.rs",
+        "bytes": 8143,
+        "sha256": "a087249caffb398d3498b5977044251e04997c1356e04ca275b8d056e4c5a59f"
+      },
+      {
+        "path": "src/filesystem/resources.rs",
+        "bytes": 20660,
+        "sha256": "c65adc2b5b78fb19159d3aa171e04fad7c15d2a7ddfcd3f1a6e64427d406e030"
+      },
+      {
+        "path": "src/filesystem/runtime_executions.rs",
+        "bytes": 2232,
+        "sha256": "c0c63b78f7ccd069bde231713876c481c3a78cc972dac5a86b7fe72dfba34ca8"
+      },
+      {
+        "path": "src/filesystem/runtime_jobs.rs",
+        "bytes": 3207,
+        "sha256": "ceabb2bdc56fbbd4f3a6352591b3d43791b4f6d12ab040e49b42aae4206c623e"
+      },
+      {
+        "path": "src/filesystem/scope.rs",
+        "bytes": 12241,
+        "sha256": "7aef46bdefebcf761c29e0f14bd16860d87d089c7f37b5e232294054ea359807"
+      },
+      {
+        "path": "src/filesystem/sealed_images.rs",
+        "bytes": 4900,
+        "sha256": "ca719dc7652add2a1deb5708b66524f825793c353d6fa6afcc740ad7baeab756"
+      },
+      {
+        "path": "src/filesystem/secure_domain.rs",
+        "bytes": 23646,
+        "sha256": "653cbc3964c60108395539eb6f700cbd0bdf9a9ec71a204cd410e02e72ef7f2a"
+      },
+      {
+        "path": "src/filesystem/secure_domain/portable.rs",
+        "bytes": 6790,
+        "sha256": "51251da67e85e1060211fe69228445985d96453b7269f7713e98db06d2c9d06f"
+      },
+      {
+        "path": "src/filesystem/shared_device.rs",
+        "bytes": 3724,
+        "sha256": "258062b02b23c584965fca27574a828c0cefe5cc4debb701c0dcd19936b66787"
+      },
+      {
+        "path": "src/filesystem/shared_images.rs",
+        "bytes": 15291,
+        "sha256": "6dc14da2ad8b9e4e0acf617ff9260a0ebaedf329cc2244937eac66cbc940f82e"
+      },
+      {
+        "path": "src/filesystem/system_providers.rs",
+        "bytes": 3210,
+        "sha256": "7e7ecfda348d532cd4f4f7918d010a6da3e75862d6cb83167176228fe1c07f58"
+      },
+      {
+        "path": "src/filesystem/task_status.rs",
+        "bytes": 3766,
+        "sha256": "2a2a4745d1b7ff3a04fda8f2d712d5b74944f31ca428af86fb932d73efa1a7d9"
+      },
+      {
+        "path": "src/filesystem/transaction.rs",
+        "bytes": 22837,
+        "sha256": "e168c4b3fc6db15f016d432e6696be4a83ad86192b3eaf9bc3866adf0b6a36f7"
+      },
+      {
+        "path": "src/filesystem/traversal.rs",
+        "bytes": 6457,
+        "sha256": "0842f7dabe3752eb169dc931e8576e35cf08b6bb39ce59efd8e07b4995888712"
+      },
+      {
+        "path": "src/filesystem/types.rs",
+        "bytes": 16375,
+        "sha256": "1d5d1913da801a2837f2739a57c7a8cc5ac95619f7d0778f2f7a601ffa56b1e5"
+      },
+      {
+        "path": "src/filesystem/vfs/accounting.rs",
+        "bytes": 1423,
+        "sha256": "4782682fc9d3e2d59634ea96e64cbf53281d73fd0ba106bd91844060e78bf099"
+      },
+      {
+        "path": "src/filesystem/vfs/archive.rs",
+        "bytes": 2153,
+        "sha256": "8cc11a6a68a1130468f7f81efdfb6990542db910da8475c0e90240a1a6d62a70"
+      },
+      {
+        "path": "src/filesystem/vfs/block_store.rs",
+        "bytes": 20266,
+        "sha256": "188dde446e7bfdb2956aa254bee824d9b0dac7d5958c09c824028a9681733075"
+      },
+      {
+        "path": "src/filesystem/vfs/block_volume.rs",
+        "bytes": 5250,
+        "sha256": "9ec89d922f4bb4104fb26342b413122ebb3f510da2b9bb946a0d7181afbf76cc"
+      },
+      {
+        "path": "src/filesystem/vfs/data.rs",
+        "bytes": 10233,
+        "sha256": "ad172ef731b57040df9a236408aa3cd5065832145f28ee88ba268a7a0adb1d3e"
+      },
+      {
+        "path": "src/filesystem/vfs/dedup.rs",
+        "bytes": 2265,
+        "sha256": "e151e8c2b5e6b62ba56afc6c342587cc6665be692d4e50c407ac951bc3a2abc3"
+      },
+      {
+        "path": "src/filesystem/vfs/domain_store.rs",
+        "bytes": 14767,
+        "sha256": "2c37aef43d45535abdd65d606bb8c264e41ca354980a8328030a62a5c3d9db41"
+      },
+      {
+        "path": "src/filesystem/vfs/image.rs",
+        "bytes": 8439,
+        "sha256": "efdc36e4c594274dde5a27e12c36796076101f192e916c591ebb7fe1ef3b4caa"
+      },
+      {
+        "path": "src/filesystem/vfs/mod.rs",
+        "bytes": 1066,
+        "sha256": "a3698df54ad88290adb476f69ce69e302224fb592bb6a7e726ad537de3f4b857"
+      },
+      {
+        "path": "src/filesystem/vfs/model.rs",
+        "bytes": 15834,
+        "sha256": "8cb7a4153a5651b96fd235159e6b15e05f1868b9c789bd689b55e78e3f467601"
+      },
+      {
+        "path": "src/filesystem/vfs/overlay.rs",
+        "bytes": 5544,
+        "sha256": "df81e98a49515064397a124ee29ace02fe10efe13018007b4197e0c871fb5943"
+      },
+      {
+        "path": "src/filesystem/vfs/persistence.rs",
+        "bytes": 8605,
+        "sha256": "ae64505da965219040cce12953d879b3ce3b3e2f7bff74628eadb40a585251d9"
+      },
+      {
+        "path": "src/filesystem/vfs/pseudo.rs",
+        "bytes": 4195,
+        "sha256": "9e45f1df1d98ec86782d7d074b9c41cc4190421c05ae2801e96807a1af26c0c3"
+      },
+      {
+        "path": "src/filesystem/vfs/registry.rs",
+        "bytes": 10674,
+        "sha256": "f77942613d86260e50819b64f0829f3622982bf5d78167529ca745062f1fa79e"
+      },
+      {
+        "path": "src/filesystem/vfs/resolution.rs",
+        "bytes": 4571,
+        "sha256": "038c670ad14e3afbe9dbe70dcdb4fb54c831d073fe17a258b4c9df4e5a8bc9b1"
+      },
+      {
+        "path": "src/filesystem/vfs/sealed.rs",
+        "bytes": 20738,
+        "sha256": "6fdae7f6bac558f4bd90d1ce0ed4e02507a52c9f7a4f8e4007e2f051f90d6bd3"
+      },
+      {
+        "path": "src/filesystem/vfs/shared_catalog.rs",
+        "bytes": 6147,
+        "sha256": "3fab51a137b2624b9de2f57c316cb80ba49aa805374bd60560008b0c7fc79650"
+      },
+      {
+        "path": "src/filesystem/vfs/shared_store.rs",
+        "bytes": 13707,
+        "sha256": "3caac52f8daf77cf8886dbb3a8b3b3d971ffe47599330dd992fad14d6dbbcf2a"
+      },
+      {
+        "path": "src/filesystem/vfs/volume.rs",
+        "bytes": 47260,
+        "sha256": "7d531287c8bf6489b89662fdb663ad208a587875b9802113cc085ffc0ba387fe"
+      },
+      {
+        "path": "src/filesystem/vfs/working_set.rs",
+        "bytes": 3541,
+        "sha256": "9455525f10da4af5a378b8c2462eb426c2b96622964fd2f8cd68398b763d6fdb"
+      },
+      {
+        "path": "src/filesystem/vfs_bridge.rs",
+        "bytes": 16039,
+        "sha256": "ce3566ba1c3343b1cbd8c8034bd50cc65448ef2bb78ef4f24ba33e525d6a3e51"
+      },
+      {
+        "path": "src/initialization.rs",
+        "bytes": 12212,
+        "sha256": "98c40c6827d196f2525eb341de6f9fd2cf76f4da643758dd7aaf66a2963e2d45"
+      },
+      {
+        "path": "src/lib.rs",
+        "bytes": 362,
+        "sha256": "845247ea502c6f729bfe8f4d2431a9b4697314e0f4c9a3178a6fa3fdeffeb75d"
+      },
+      {
+        "path": "src/logging.rs",
+        "bytes": 4740,
+        "sha256": "01ced810708ad471fa1dfef9d24ab8465270324abba8ae273919b3f87b9c485d"
+      },
+      {
+        "path": "src/main.rs",
+        "bytes": 1391,
+        "sha256": "ef9565be8c36a6e1a791c98c3c90bcdd7e8bf481cc19de452cdb26867471229b"
+      },
+      {
+        "path": "src/permissions.rs",
+        "bytes": 6098,
+        "sha256": "76cd620f8d5c4f56d3273553f2fd2be698640cdc11417d5a60926e879e54e374"
+      },
+      {
+        "path": "src/script/access.rs",
+        "bytes": 9979,
+        "sha256": "b255a1c3531d10b64cb663fd22c0a4b348c2b1f02813032018e414a08f5f9b85"
+      },
+      {
+        "path": "src/script/application.rs",
+        "bytes": 2763,
+        "sha256": "b20ba0cbc0f6fe9b5a3bba403159c6803fcd95596978f99041723fcb79cd1aee"
+      },
+      {
+        "path": "src/script/arithmetic.rs",
+        "bytes": 6223,
+        "sha256": "38686251da94850645001388d8b699ad1e5e3ab1df29428f787c9c0bbe336e29"
+      },
+      {
+        "path": "src/script/control.rs",
+        "bytes": 8409,
+        "sha256": "d0f29c8822f0d36ac78ef40fc3f3de1b5dd991f1fdd0ce1f4c9275c3e0867e8c"
+      },
+      {
+        "path": "src/script/count.rs",
+        "bytes": 1604,
+        "sha256": "b2d297b083142d2b445624556646dd84ac84c563c1151cdc66e8a219f7fc4af0"
+      },
+      {
+        "path": "src/script/expansion.rs",
+        "bytes": 9015,
+        "sha256": "fd5fe66650e89764dfeafa562c9110caa930e382517acfdeddcfb2cec79f7ecd"
+      },
+      {
+        "path": "src/script/fd.rs",
+        "bytes": 16807,
+        "sha256": "8ebe9538dc5eb8a837ef81851db0b0e67893d63951df816eea68f0cf2e6db123"
+      },
+      {
+        "path": "src/script/fs_commands.rs",
+        "bytes": 22759,
+        "sha256": "794ed1f839d520ba6416cb409ea5fc281b50039f688e7be3c53ee6c2c0269ae6"
+      },
+      {
+        "path": "src/script/globbing.rs",
+        "bytes": 4755,
+        "sha256": "e0075409c42383a6e7a1d705df23711f148dfa0c5103362a9e7fc555157772b2"
+      },
+      {
+        "path": "src/script/interactive.rs",
+        "bytes": 6229,
+        "sha256": "389f89cd9ca179f667e098b5d96a1621cbe0a4446d84e6a9b60d8ff0b0a03598"
+      },
+      {
+        "path": "src/script/jobs.rs",
+        "bytes": 21498,
+        "sha256": "9bfaac1ad37fa9376f5a7ceb43da7ea911dd8bb1c1b62c951c9a2dbd362b663a"
+      },
+      {
+        "path": "src/script/lexer.rs",
+        "bytes": 12098,
+        "sha256": "59cf7bcc2094694f2023f8d67684661c6f1241d97a39713b9e4a86f098c5eb4c"
+      },
+      {
+        "path": "src/script/mod.rs",
+        "bytes": 5758,
+        "sha256": "27d29bdde4ddc0e807a68cf2f40440015c4e9671809750e0bec4e16ab8b1c9ef"
+      },
+      {
+        "path": "src/script/modules.rs",
+        "bytes": 13108,
+        "sha256": "f07c4c08445d7c2418e052b15f828b8686c62bcf01661ce00ecfff0932ee9967"
+      },
+      {
+        "path": "src/script/owned.rs",
+        "bytes": 6201,
+        "sha256": "cce0245993fbb4ca469fa3cb725490a21af38750829ca7043074a72637db12a2"
+      },
+      {
+        "path": "src/script/parser.rs",
+        "bytes": 12342,
+        "sha256": "a987dd2ce303b2ee256b4ef095f94e86b2ff34069bfcf8a063c1171c5c36d3ff"
+      },
+      {
+        "path": "src/script/pattern.rs",
+        "bytes": 4697,
+        "sha256": "b6ea4cde06011cb037582c60f16590945f82d1d15433670ef4ad991a50aefeab"
+      },
+      {
+        "path": "src/script/pipe.rs",
+        "bytes": 6615,
+        "sha256": "f358596d993f4aa4f9e43a9458e675d1336ca421d2a773fc0e34f2d3edf4f8cc"
+      },
+      {
+        "path": "src/script/resources.rs",
+        "bytes": 10195,
+        "sha256": "ec8f0a1279aca6805b92897871c1429d2c6674ba46e7253e9cd573c92efedee9"
+      },
+      {
+        "path": "src/script/runtime.rs",
+        "bytes": 92324,
+        "sha256": "7815fdd8d3c428cdce8574938c391d00cf93c2852e318431e07f9192b9e2d3dc"
+      },
+      {
+        "path": "src/script/shared.rs",
+        "bytes": 8913,
+        "sha256": "3be94692865d851c07d3b2d3f31319fc1c187206199c310168066757fac3b571"
+      },
+      {
+        "path": "src/script/streaming.rs",
+        "bytes": 20303,
+        "sha256": "000e7360871937e036352bed2e8acf002f9a626dce756dca22fb60b1801e54b7"
+      },
+      {
+        "path": "src/script/vfs.rs",
+        "bytes": 26864,
+        "sha256": "4bd122dcc3f599b47c8841083b9db672e5e0a03e6c9069c4221aca6fec4c7746"
+      },
+      {
+        "path": "src/sha256.rs",
+        "bytes": 4300,
+        "sha256": "6553903053119b26a46b39d46cf0dfc559f3504ae1a537602b4b3e1eac551444"
+      },
+      {
+        "path": "src/shell.rs",
+        "bytes": 49900,
+        "sha256": "d79ef6d5834a06c6924deb159c56454657907bec68b8cbaa7147e41068a706f3"
+      },
+      {
+        "path": "src/tasks.rs",
+        "bytes": 19621,
+        "sha256": "c37e017cd3b829106dfd0d07d7331d271438464c6d4e176781b9e3990583366c"
+      },
+      {
+        "path": "src/terminal.rs",
+        "bytes": 4762,
+        "sha256": "0521d0f5560d649a8cc4613af131dc5594a1bc6f49003a8def6ccfe7bb027e8a"
+      },
+      {
+        "path": "src/test_support.rs",
+        "bytes": 1148,
+        "sha256": "a48c9e2b70c1cac8370b30333eb859d2f58bd96fb80b8b161fa6da82bd37c5f9"
+      },
+      {
+        "path": "src/users.rs",
+        "bytes": 17044,
+        "sha256": "c7097a54eb8259f1db3bc531064b8241d9cb16a500bedbc5d9bf1e374602f7bb"
+      },
+      {
+        "path": "src/virtual_path.rs",
+        "bytes": 7397,
+        "sha256": "e9292547f4eb18f40e4acd3a839bb5a34be0026ec2af94e14e628a3d5351271d"
+      },
+      {
+        "path": "tests/accounting_cli.rs",
+        "bytes": 54090,
+        "sha256": "c708d9d8736c2f6fa91b93b92cd4753b7dd71964b9c06c6b60414dce0541ccca"
+      },
+      {
+        "path": "tests/accounting_global_cli.rs",
+        "bytes": 7817,
+        "sha256": "a6050fa93b4a6b2c9d332371fe3f568ad8e7e92e1d8bea2137128ab48825ac00"
+      },
+      {
+        "path": "tests/cache_pressure_cli.rs",
+        "bytes": 7486,
+        "sha256": "9538d5e88ad561ed021c8331c366241a381edd04d9e713b6d7b28dc2ce3b40ba"
+      },
+      {
+        "path": "tests/default_acl_cli.rs",
+        "bytes": 5211,
+        "sha256": "3b6e84460926830bed7aca446246cc10274a95d20998c4025b8584fd474de7fd"
+      },
+      {
+        "path": "tests/dependency_cli.rs",
+        "bytes": 6744,
+        "sha256": "c19f15a247e019258d69afef1144611810591574c98632b99078728275b63a16"
+      },
+      {
+        "path": "tests/domain_network_cli.rs",
+        "bytes": 8012,
+        "sha256": "fc274abb872e82cf66a517444ca8b10532d18b4f3277c2872f50ddd16e9cf6bb"
+      },
+      {
+        "path": "tests/execution_cli.rs",
+        "bytes": 72065,
+        "sha256": "b28d9cf082798aaa4c7bc99f7ff3326fb0a46c9b30559e94556090d898a07356"
+      },
+      {
+        "path": "tests/fd_cli.rs",
+        "bytes": 19357,
+        "sha256": "628fdd0dd31d704a184e33b5c9b7a6e1201f1cbd8e77dd84d5731390bca2750d"
+      },
+      {
+        "path": "tests/filesystem/access.rs",
+        "bytes": 30815,
+        "sha256": "8bb3afdee14f67e9fddf8c2241265de6905e9e1d47248a312ea429660d031af7"
+      },
+      {
+        "path": "tests/filesystem/accounting.rs",
+        "bytes": 20347,
+        "sha256": "fabf1123699edcfcdbf4ebd6545cd05f64ae60b71d75dfb6e12cae7ca6c5201f"
+      },
+      {
+        "path": "tests/filesystem/accounting_blocks.rs",
+        "bytes": 9197,
+        "sha256": "0305b37024b18f5273219f1c2134832477bfba11bbbcd829a21553626b485b03"
+      },
+      {
+        "path": "tests/filesystem/accounting_bootstrap.rs",
+        "bytes": 5770,
+        "sha256": "9d33a376704a800dd7ca1a53741dadce36a941a3dc41bfc79bc91928d882f8a7"
+      },
+      {
+        "path": "tests/filesystem/accounting_catalog.rs",
+        "bytes": 13886,
+        "sha256": "ae8c99b314ab772a5de67a5dd80e47be756ffe8d2f33bd2fd978a2732bacb305"
+      },
+      {
+        "path": "tests/filesystem/accounting_counters.rs",
+        "bytes": 3428,
+        "sha256": "bc4722d7d1c19e3b9b93aaca2364d528a64c3012d60f9df6aa451bc7d5740ae7"
+      },
+      {
+        "path": "tests/filesystem/accounting_directory_markers.rs",
+        "bytes": 6763,
+        "sha256": "6431cfb8a12e1e8a0eebb829b8ae0e1e240e9c70985c2df589a399093af53699"
+      },
+      {
+        "path": "tests/filesystem/accounting_install_intents.rs",
+        "bytes": 1866,
+        "sha256": "7e37be09e5374fd43d79d24c3fa2b0950aeb63dff3c6bdc7b99c99bacda430c0"
+      },
+      {
+        "path": "tests/filesystem/accounting_intents.rs",
+        "bytes": 10962,
+        "sha256": "accacd8cc23a8f11b154b93748cecbe731a61dbbe62732c96372f5c51835cd90"
+      },
+      {
+        "path": "tests/filesystem/accounting_inventory.rs",
+        "bytes": 8447,
+        "sha256": "caf4f0fb5d07cd0b8cfa1362ce4dc0956a26803fc2a71b2f962eedc270262863"
+      },
+      {
+        "path": "tests/filesystem/accounting_keys.rs",
+        "bytes": 4058,
+        "sha256": "24c5a8187dbc998f212274afb4574a6e6e880e8404a5ffa49d1006bc0f9b451e"
+      },
+      {
+        "path": "tests/filesystem/accounting_lease_space.rs",
+        "bytes": 19155,
+        "sha256": "21102d0a95c3b1ae259ce2beb7ec42461f84caf99c05b2fb2a84efb82bc6d110"
+      },
+      {
+        "path": "tests/filesystem/accounting_leases.rs",
+        "bytes": 13973,
+        "sha256": "6b776c9c882af11506db9dd1912e4f799f0438b90d86fc4ddc7482d3f1730be2"
+      },
+      {
+        "path": "tests/filesystem/accounting_log_metadata.rs",
+        "bytes": 9558,
+        "sha256": "2cd60aba8123ace8fe4c0e7e9dd98f4c7a9fcb1c3e5747b65e8b43e398b34f50"
+      },
+      {
+        "path": "tests/filesystem/accounting_log_space.rs",
+        "bytes": 13869,
+        "sha256": "d5c990c22c9da2e8e2c49e5e026670a84cb37642f5248a785cd550e8a29130f1"
+      },
+      {
+        "path": "tests/filesystem/accounting_logs.rs",
+        "bytes": 9723,
+        "sha256": "a113173ec4a2ce086f2ee1971cda45c01d4c9e0afdfe2508172729b4a6011569"
+      },
+      {
+        "path": "tests/filesystem/accounting_markers.rs",
+        "bytes": 10825,
+        "sha256": "082481a8fd7be02d33ff9834f80cd97f6c6f0bd8e894735f07548c1c7b92499f"
+      },
+      {
+        "path": "tests/filesystem/accounting_namespace.rs",
+        "bytes": 10303,
+        "sha256": "7d83f919954d186f2b6b39b4bfa1e50cdb2e2299a48f544b2552da965d1501b4"
+      },
+      {
+        "path": "tests/filesystem/accounting_persistent.rs",
+        "bytes": 15577,
+        "sha256": "878e03a80d76b7216287dfa941b9e7d41644f4f7eb2bd9d44c15382cef1fd956"
+      },
+      {
+        "path": "tests/filesystem/accounting_pools.rs",
+        "bytes": 3601,
+        "sha256": "4070cfc62a2f7d0d9080b1c4117275a6ba0c08045f4f01a4854a589ebf959dd1"
+      },
+      {
+        "path": "tests/filesystem/accounting_retention.rs",
+        "bytes": 4028,
+        "sha256": "94655ea157c34fb100fe8583a4824ef902880c913df7daa8d9a412c68a4b8364"
+      },
+      {
+        "path": "tests/filesystem/accounting_root_grants.rs",
+        "bytes": 6932,
+        "sha256": "58cc55ad913bbde6eeb51a6906f4052ca577ce76d230c40801321b5689f28e2d"
+      },
+      {
+        "path": "tests/filesystem/accounting_space.rs",
+        "bytes": 6514,
+        "sha256": "5143fba61477f0bc2d6dfb5a90c5c5f95b035c4d0d3aa68f564230e7f53ec435"
+      },
+      {
+        "path": "tests/filesystem/accounting_task_space.rs",
+        "bytes": 14411,
+        "sha256": "ce36a08e821c476902b54b4e4e2b2a1177f8e06e779293ffcf7f7c40ac677610"
+      },
+      {
+        "path": "tests/filesystem/accounting_transaction_space.rs",
+        "bytes": 9985,
+        "sha256": "6f231ac3d55d5920cd377dfe187aa2fa3960c99f05e1516a7641195ead5581e3"
+      },
+      {
+        "path": "tests/filesystem/accounting_transactions.rs",
+        "bytes": 4265,
+        "sha256": "29dad5ee3804860b5f3a5d346892a10e38190e6f529ad1fee33399e36b3aefb8"
+      },
+      {
+        "path": "tests/filesystem/accounting_update_intents.rs",
+        "bytes": 3173,
+        "sha256": "ed48fb5aa6663c0ef9bad5640b404ffa246bd4cff74ed5c31083e07a9678a4da"
+      },
+      {
+        "path": "tests/filesystem/accounting_update_markers.rs",
+        "bytes": 8294,
+        "sha256": "05f4dcd21c4f6f6d2f66efcfee6dbe3b0f1d7566db6c0df83d392385d79c5230"
+      },
+      {
+        "path": "tests/filesystem/accounting_version_space.rs",
+        "bytes": 15273,
+        "sha256": "63705c383b049ea834b7efe7d5111d7e017c956a610db3e14904909f19284d64"
+      },
+      {
+        "path": "tests/filesystem/accounting_versions.rs",
+        "bytes": 16039,
+        "sha256": "8a95943c14ffaef471a3d41d8c6facc2bd85c0a7f2b72d55fd7fa4997957048f"
+      },
+      {
+        "path": "tests/filesystem/application_quota.rs",
+        "bytes": 20602,
+        "sha256": "6429b7739b048a2a740bdec0d4226a837b6e44f69c01f90d82c46d1f1b608dfe"
+      },
+      {
+        "path": "tests/filesystem/application_update.rs",
+        "bytes": 43785,
+        "sha256": "81e9e7f4c1e37f67f319c750ba53df872b3f0196bfd419f2900b7000d133707f"
+      },
+      {
+        "path": "tests/filesystem/application_update_format.rs",
+        "bytes": 12898,
+        "sha256": "5bc46b93d727b007be60758f4b8c5ebb36bcc709971872efdcc0a813e7ed6b14"
+      },
+      {
+        "path": "tests/filesystem/binding.rs",
+        "bytes": 8390,
+        "sha256": "e99d887226731c2232672693eeae6d4c1b9348988b6781aa4bf54f6bd492a50d"
+      },
+      {
+        "path": "tests/filesystem/block_store.rs",
+        "bytes": 17277,
+        "sha256": "f954d1ab78ac07039d1dec22e59672e53dbbba0f2e44ff7c320c96b41d51ff41"
+      },
+      {
+        "path": "tests/filesystem/boundary.rs",
+        "bytes": 1832,
+        "sha256": "39c0e22b3ee01837c3afb11d5724941603553bcda7c70a3b6c1153e92fd7c80c"
+      },
+      {
+        "path": "tests/filesystem/cache_pressure.rs",
+        "bytes": 31016,
+        "sha256": "e60ba89dc65bed640bf75dff6c0f368ba56c4e24c9fbdd269420ca2c675c4906"
+      },
+      {
+        "path": "tests/filesystem/default_acl.rs",
+        "bytes": 23488,
+        "sha256": "a64969da8e50c1210dae71d85df983899304f719f28e70fcba80dea2aebe6123"
+      },
+      {
+        "path": "tests/filesystem/diagnostics.rs",
+        "bytes": 1879,
+        "sha256": "a0728e1c2fd42457ca3da5e77608431798cb301cfa9d138ae3f5ca8d7808925d"
+      },
+      {
+        "path": "tests/filesystem/directory.rs",
+        "bytes": 5712,
+        "sha256": "5b274b5ee3e14b49a7cb4d611a40dc60cde12948a869d86d6a25063de0e78c73"
+      },
+      {
+        "path": "tests/filesystem/directory_model.rs",
+        "bytes": 2790,
+        "sha256": "1cccabdfb50117ec368d19672f0094509a028a946091e7ebbca00b0e776c8381"
+      },
+      {
+        "path": "tests/filesystem/domain_faults.rs",
+        "bytes": 6676,
+        "sha256": "84582b0f4c6a826411a993fe68fc9b4317f5a53520762e35feb2521434af38aa"
+      },
+      {
+        "path": "tests/filesystem/domain_powercut.rs",
+        "bytes": 5739,
+        "sha256": "8dddb9ca177cf773e5c1a78f168edd15b5ff5071d3e13e795fe37b4426842b76"
+      },
+      {
+        "path": "tests/filesystem/execution.rs",
+        "bytes": 8251,
+        "sha256": "e5866eabc4723a92f2c5762d0133cdff99281ea55160468909bae84c8f0b11b7"
+      },
+      {
+        "path": "tests/filesystem/handles.rs",
+        "bytes": 6522,
+        "sha256": "8952f90c87765136f9ffe194e53230a0b9d3bae8e0172117d0dffcf849782880"
+      },
+      {
+        "path": "tests/filesystem/host_boundary.rs",
+        "bytes": 5721,
+        "sha256": "7118dcc78778d52eb81db7f3b1dcda0528db7c696c41c937aaabca4a35b35d91"
+      },
+      {
+        "path": "tests/filesystem/host_links.rs",
+        "bytes": 12657,
+        "sha256": "4a8c60b12ccd32fd3500afa70a00782a0b48fc50e53fb29988737e34eca89d7e"
+      },
+      {
+        "path": "tests/filesystem/host_locks.rs",
+        "bytes": 26949,
+        "sha256": "af68a0833884b40c2d8c5bab213cacf6bb395a994fbf8af12fbc33bc2059dc88"
+      },
+      {
+        "path": "tests/filesystem/host_rename.rs",
+        "bytes": 15189,
+        "sha256": "e6123e6763526a50b6624bace92d2797c0e5c3c5cd7488ea8e20dd1725d22e19"
+      },
+      {
+        "path": "tests/filesystem/host_symlinks.rs",
+        "bytes": 21848,
+        "sha256": "d0212ac1bee4c51057d0f07f4741f045b45212c348b48b611481946efb87ece8"
+      },
+      {
+        "path": "tests/filesystem/install.rs",
+        "bytes": 14919,
+        "sha256": "9cac9bab7a5605c5fe567e979d47674f36a4049233d00a6b80048baef6ed8257"
+      },
+      {
+        "path": "tests/filesystem/io.rs",
+        "bytes": 6077,
+        "sha256": "5b7792a8e8a1a6093e152923126bc1b3e264bcccbe2c677641f1f67b36c6b99d"
+      },
+      {
+        "path": "tests/filesystem/log_store.rs",
+        "bytes": 14829,
+        "sha256": "bddd7422baee7a651b95a9b595dcde0778f4f0f8c43f6f41d7439b249b7c5738"
+      },
+      {
+        "path": "tests/filesystem/metadata.rs",
+        "bytes": 7201,
+        "sha256": "47e0768007b0fea95c00acf5a8e1d53491e44fb2803e6956e79502b1eec6f371"
+      },
+      {
+        "path": "tests/filesystem/mod.rs",
+        "bytes": 1019,
+        "sha256": "b88d4c7646620b06c7086fb644266204b0b63dc068b2dfdbf21dee512bee8ed2"
+      },
+      {
+        "path": "tests/filesystem/modes.rs",
+        "bytes": 1526,
+        "sha256": "a3c9bc9104fbf87d374a52f4916748c7a41301c6fd8012744d2cf94687f28dc4"
+      },
+      {
+        "path": "tests/filesystem/namespace.rs",
+        "bytes": 8023,
+        "sha256": "1ce8e431ec56cf12374f005ab8aa3533f35b9a6c986d08510c62bf015cffaeb8"
+      },
+      {
+        "path": "tests/filesystem/namespace_catalog.rs",
+        "bytes": 23337,
+        "sha256": "0f5ac8fb0679a9b372d97aaa803b91df75a6920b422d5787d01d0047362619fe"
+      },
+      {
+        "path": "tests/filesystem/network_fs.rs",
+        "bytes": 10777,
+        "sha256": "186ca826e5756bac36819c38672b04116064c4f50b1e1886b6bafd34b9085c25"
+      },
+      {
+        "path": "tests/filesystem/objects.rs",
+        "bytes": 7859,
+        "sha256": "ce728f43b5556e46adbe87b2141f312944d4d48331552f9a21c28c1157699dcd"
+      },
+      {
+        "path": "tests/filesystem/open.rs",
+        "bytes": 7123,
+        "sha256": "237dc945c04059a010ce2620a559842b63250cc99c9bbed57acbe234425967e4"
+      },
+      {
+        "path": "tests/filesystem/owned_open.rs",
+        "bytes": 15504,
+        "sha256": "0c5dbade5005019f49b04db41118069f4021052896da796dad936d5ee28c4555"
+      },
+      {
+        "path": "tests/filesystem/ownership.rs",
+        "bytes": 15921,
+        "sha256": "2ac58a0a0641dd89ed167f0f20abda3fcec3905f187c8c9922efca9a1fe2630b"
+      },
+      {
+        "path": "tests/filesystem/ownership_model.rs",
+        "bytes": 6400,
+        "sha256": "64e3ebfc48a8bcb8e99443d07dfe747352ab559068a5a6c52f51934c7444fdea"
+      },
+      {
+        "path": "tests/filesystem/ownership_replace_model.rs",
+        "bytes": 2193,
+        "sha256": "6ba1511d2954b9bcdcf3eb7bf517bed37a21e02cc786499792e73f26a7c593c4"
+      },
+      {
+        "path": "tests/filesystem/policy.rs",
+        "bytes": 2440,
+        "sha256": "6c962073fc122ef0efe23f60c47f2a2f780ff471e55ed414c00f1d6a0e5dc275"
+      },
+      {
+        "path": "tests/filesystem/privilege.rs",
+        "bytes": 9003,
+        "sha256": "1399b6703d81b871e8d83bd4a0182bfe9ae3da8c9118f11510332127572be751"
+      },
+      {
+        "path": "tests/filesystem/recovery.rs",
+        "bytes": 3206,
+        "sha256": "91aea605754e2ef10387c5f4e01bdaa1130a17a1fedc143758fd7f8ca5ec6f35"
+      },
+      {
+        "path": "tests/filesystem/resources.rs",
+        "bytes": 52882,
+        "sha256": "8e54b133ab73f157487bf941e1a5fa7bdb0ae2c282bd34a4d47f637072533678"
+      },
+      {
+        "path": "tests/filesystem/sealed_shared.rs",
+        "bytes": 12741,
+        "sha256": "d86e6c289e8fa9038e7c9567fae63ae6c5cdf5cc30db720c0276e677d742e0f9"
+      },
+      {
+        "path": "tests/filesystem/secure_domain.rs",
+        "bytes": 12495,
+        "sha256": "9d077787bf0564bee8ed2063ab5bc6865478e420e833ac09ed27a2f16a9648f6"
+      },
+      {
+        "path": "tests/filesystem/shared_domain.rs",
+        "bytes": 2161,
+        "sha256": "4cabb78ab24d2dc76cb2898d67a26ba3d061aa7986566ec9dcb564e8b82f7966"
+      },
+      {
+        "path": "tests/filesystem/shared_live.rs",
+        "bytes": 12165,
+        "sha256": "4dd141735587d4c1c4368ce8a1c7454005106349fee9483b11193b399240fe9f"
+      },
+      {
+        "path": "tests/filesystem/shared_store.rs",
+        "bytes": 13524,
+        "sha256": "f11220d5befffb981f1cbe1aad9d9b1daade97dc855eaa6454e45f0bb87c9e98"
+      },
+      {
+        "path": "tests/filesystem/special_permissions.rs",
+        "bytes": 16380,
+        "sha256": "79d241f1e7cb7f14d7e0c82ab38d0c1055e285aa661173c4e4d3610e1883f851"
+      },
+      {
+        "path": "tests/filesystem/sticky.rs",
+        "bytes": 19240,
+        "sha256": "a639943f6760248e93487133eec09e648ba45c445165d74a37bb213385be71bb"
+      },
+      {
+        "path": "tests/filesystem/system_providers.rs",
+        "bytes": 22555,
+        "sha256": "206ae6e595ab116926bf78906bafb739dc82d9a6c7470cd3e531bfb95bf51725"
+      },
+      {
+        "path": "tests/filesystem/transaction.rs",
+        "bytes": 10212,
+        "sha256": "5bdd776b0df2f16d342a8624d286e16064c098ce7664f83fc1f08a97bcdae6e9"
+      },
+      {
+        "path": "tests/filesystem/traversal.rs",
+        "bytes": 3525,
+        "sha256": "1ace9d190d3db1836405f28845e7c0c6b3aca51c6f33c1d5f76a4c14fe6821b5"
+      },
+      {
+        "path": "tests/filesystem/vfs.rs",
+        "bytes": 47098,
+        "sha256": "663e5e04e521437a6afc16623e12f70eb613a8059a77349a3a5139efa0f54b47"
+      },
+      {
+        "path": "tests/filesystem_cli.rs",
+        "bytes": 2793,
+        "sha256": "42f64c97101f83ab39b1602a5fded73547b70cee590ce67c53f5197e31532ac4"
+      },
+      {
+        "path": "tests/host_boundary_cli.rs",
+        "bytes": 5537,
+        "sha256": "4486d46b7edc679f7b35e3cddea0bf1e5b3829a753f2910871b6e43de7c8c4f3"
+      },
+      {
+        "path": "tests/logging_cli.rs",
+        "bytes": 4321,
+        "sha256": "2780ce7c542e1ebbeac55c03ed77a4f417208b0eb5966ddd5699da0a43de14dc"
+      },
+      {
+        "path": "tests/ownership_cli.rs",
+        "bytes": 3588,
+        "sha256": "062d6c1c01b45b0c9a6ddfdf28dfa2654d940b98fdab4f6f81f67f94de1ce47b"
+      },
+      {
+        "path": "tests/quota_cli.rs",
+        "bytes": 4836,
+        "sha256": "5c495be6d22bd586295b30483a802011d3545ac5c70cb647aa751ad9af0f90e7"
+      },
+      {
+        "path": "tests/script/access.rs",
+        "bytes": 936,
+        "sha256": "9e81b3d9b9f7ad21895105ed6ce33fa83e77ecb4fe820c9dcaf71de9120e0bdc"
+      },
+      {
+        "path": "tests/script/application.rs",
+        "bytes": 7744,
+        "sha256": "7c49bf0d46be5ad4ed5cdbc788010230047c57c76231ea6fde3b9fff2b8eaac1"
+      },
+      {
+        "path": "tests/script/case.rs",
+        "bytes": 2657,
+        "sha256": "33e08799a1bc5b5acf3d7c1218489b39b7502fdd030e6c095446c56c573db6c1"
+      },
+      {
+        "path": "tests/script/control.rs",
+        "bytes": 3106,
+        "sha256": "fc560fb596d16b619922f1383b180a32696ac35fca2341c4b5a51a0c280cd69e"
+      },
+      {
+        "path": "tests/script/declarations.rs",
+        "bytes": 9193,
+        "sha256": "5fd7100e14c8ab7f293de61e119627db25300f145c61c0b7adf8f19a9d751afd"
+      },
+      {
+        "path": "tests/script/execution.rs",
+        "bytes": 8418,
+        "sha256": "73be8eb842b7a36bb45c0ed29b8dc84eb5530f2986e4dc81553e99758acca52e"
+      },
+      {
+        "path": "tests/script/expansions.rs",
+        "bytes": 5834,
+        "sha256": "14d5871df1d62780e9c753bce70cc3d2561c135e2eebf5d0fe0343e43b56cbe1"
+      },
+      {
+        "path": "tests/script/fd.rs",
+        "bytes": 13254,
+        "sha256": "b4d7212e51588ee2e64002bcaef46d4e764d42ea2821a553cf01251e4f5e8854"
+      },
+      {
+        "path": "tests/script/fs_commands.rs",
+        "bytes": 30891,
+        "sha256": "95ca10f254528e15d1bee17d2a90e23b67770f05b2625115167fc0accca2ef8f"
+      },
+      {
+        "path": "tests/script/globbing.rs",
+        "bytes": 6137,
+        "sha256": "0bfec12c70334c538d79f169fa5af219e2a18b88ccb140cce44cf6723689eb37"
+      },
+      {
+        "path": "tests/script/interactive.rs",
+        "bytes": 5560,
+        "sha256": "f948258ed4e1160be969913edaa8eb6c3b6103f35e18329fd0e1a02294272080"
+      },
+      {
+        "path": "tests/script/jobs.rs",
+        "bytes": 21811,
+        "sha256": "a825fb04bcccb8d3d637ae7491ae78b73d5f917fef7629e8d82394e4e5b0b052"
+      },
+      {
+        "path": "tests/script/lexer.rs",
+        "bytes": 1890,
+        "sha256": "c2afbf65ba1e8ccbe9c78e3ad41725c29109b6e785d5768c3c01277632b3d198"
+      },
+      {
+        "path": "tests/script/nested.rs",
+        "bytes": 5655,
+        "sha256": "9cba7621b6de04fa765f68dd4c3ce9055c8a58a8e9de95602149a938fb3f8893"
+      },
+      {
+        "path": "tests/script/parser.rs",
+        "bytes": 1276,
+        "sha256": "1a77a45a10436a211e464fa42f9a31adff5acc4361ec0d1706777f079cf7bf18"
+      },
+      {
+        "path": "tests/script/pipe.rs",
+        "bytes": 7055,
+        "sha256": "c5fbd0cf1cbc1bd529af8a15b9be49dc7f8c481d76d41e33c6f9b9b8936345a5"
+      },
+      {
+        "path": "tests/script/privilege.rs",
+        "bytes": 8743,
+        "sha256": "30f39a465f6e622a07ad8202b0c97b8f71d9ed8e589a56422481b66262305bc4"
+      },
+      {
+        "path": "tests/script/progress.rs",
+        "bytes": 1721,
+        "sha256": "085d1683a8014b927ec6b2177ff9019c60e230a65fd36a242928108ee1c06cda"
+      },
+      {
+        "path": "tests/script/resources.rs",
+        "bytes": 7026,
+        "sha256": "df394d5c26fc2910067692aadbf55a561190897d77be450fb25f2748910242ed"
+      },
+      {
+        "path": "tests/script/runtime.rs",
+        "bytes": 12263,
+        "sha256": "498ac478cacd6926685acd066dbee9359ad26975d18c1e09a695d7d796d0d317"
+      },
+      {
+        "path": "tests/script/shell.rs",
+        "bytes": 1954,
+        "sha256": "8bf86ab9c70c00b39b3819d2b3d07b9b76e6e0ca9924d68b50f35b1ed7113331"
+      },
+      {
+        "path": "tests/script/streaming.rs",
+        "bytes": 6704,
+        "sha256": "24b8a77ab30bf53c319aa5668366501ada25e9cf924d98b3df638cab9d235b7e"
+      },
+      {
+        "path": "tests/script/support.rs",
+        "bytes": 3329,
+        "sha256": "438718af4463e086df9e8d8ca4366932bd20374d30d5d0d2bb022fe0c0932723"
+      },
+      {
+        "path": "tests/script/vfs.rs",
+        "bytes": 21767,
+        "sha256": "44a596fd71a643c9198bee01d14d6e2e37bd24c57ca1994af0aa6c7a30065821"
+      },
+      {
+        "path": "tests/script_cli.rs",
+        "bytes": 5857,
+        "sha256": "49177c275510550b3ee743ad7584b575cbb8e640a31774cd5ea7bf53ee687f99"
+      },
+      {
+        "path": "tests/script_language.rs",
+        "bytes": 1140,
+        "sha256": "9703bc124b134bde3695b5afd3e8687c3ab7083b8d7fd71f172f044068b694a3"
+      },
+      {
+        "path": "tests/sealed_shared_cli.rs",
+        "bytes": 3869,
+        "sha256": "41bc388dba07770e107f0d4061df4dff5ab45524a10d856db2b46cf20ea5b4a1"
+      },
+      {
+        "path": "tests/setgid_cli.rs",
+        "bytes": 3489,
+        "sha256": "adecf2b3a8c9c5de22615421a33265918fe0f0562536af29df33cb04e442e388"
+      },
+      {
+        "path": "tests/sticky_cli.rs",
+        "bytes": 4888,
+        "sha256": "9a451a6ad57514779e16545c21151dbaba7bf8cde9b578b756a2b7a6190390d0"
+      },
+      {
+        "path": "tests/task_lifecycle_cli.rs",
+        "bytes": 2444,
+        "sha256": "9c04ef4f704daf9e569797fe9933ae0c92473d0fb8181ee66b2ad3ad9e8bfc2e"
+      },
+      {
+        "path": "tests/terminal_pty.rs",
+        "bytes": 6310,
+        "sha256": "eadc41e1a2a7263f61aebb2469d73777d1432567bc070adbc632006c5f630ad0"
+      }
+    ],
+    "sha256": "cb4d0730195f5c3a2425d0bf767f25a34288eac96d85ecc5629c1ac10a0bbeca"
+  },
+  "changed_source_paths": [],
+  "config_unchanged": true,
+  "phases": [
+    {
+      "phase": "clippy",
+      "command": [
+        "D:/develop/rust/.cargo/bin/cargo.exe",
+        "clippy",
+        "--offline",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "seconds": 1.547
+    },
+    {
+      "phase": "build",
+      "command": [
+        "D:/develop/rust/.cargo/bin/cargo.exe",
+        "build",
+        "--offline",
+        "--locked"
+      ],
+      "exit_code": 0,
+      "seconds": 0.469
+    },
+    {
+      "phase": "all-targets",
+      "command": [
+        "D:/develop/rust/.cargo/bin/cargo.exe",
+        "test",
+        "--offline",
+        "--locked",
+        "--all-targets",
+        "--no-fail-fast"
+      ],
+      "exit_code": 0,
+      "seconds": 4163.609
+    }
+  ],
+  "binary": {
+    "path": "target/debug/elara-host.exe",
+    "bytes": 75973965,
+    "sha256": "f7845e086e8fb1165ae586074da29590b17ac069fbe422553f953c2afcddaaae",
+    "header": "MZ"
+  },
+  "scope": "current Windows all-targets; no Linux/VM/physical powercut claim",
+  "default_binary_two_process_smoke": {
+    "fixture": "D:/develop/workspace/rust_workspace/elara_os/target/test-data/fs78-default-463dec8415db4df186a432dc9dfc9a4f",
+    "binary_sha256": "f7845e086e8fb1165ae586074da29590b17ac069fbe422553f953c2afcddaaae",
+    "processes": [
+      {
+        "index": 1,
+        "pid": 12964,
+        "exit_code": 0,
+        "seconds": 14.516,
+        "commands": [
+          "vfs mount /mnt/seed 65536 64",
+          "printf FS78_BEFORE > /mnt/seed/file",
+          "vfs shared-create /mnt/seed /root/pool main 128 1",
+          "vfs unmount /mnt/seed",
+          "vfs shared-mount /root/pool main /mnt/live 1",
+          "printf FS78_AFTER > /mnt/live/file",
+          "vfs shared-snapshot /root/pool main base 1",
+          "vfs shared-overlay /root/pool base work 1",
+          "vfs shared-mount /root/pool work /mnt/work 1",
+          "printf FS78_OVERLAY > /mnt/work/file",
+          "vfs unmount /mnt/live",
+          "vfs shared-merge /root/pool work main 1",
+          "vfs shared-mount /root/pool main /mnt/live 1",
+          "cat /mnt/live/file",
+          "vfs shared-stat /root/pool 1",
+          "vfs unmount /mnt/live",
+          "vfs unmount /mnt/work",
+          "vfs shared-remove /root/pool work 1",
+          "vfs shared-remove /root/pool base 1",
+          "vfs shared-repair /root/pool 1",
+          "fsstat",
+          "fsstat full",
+          "fsstat io",
+          "fsstat pools"
+        ]
+      },
+      {
+        "index": 2,
+        "pid": 34560,
+        "exit_code": 0,
+        "seconds": 5.984,
+        "commands": [
+          "vfs shared-mount /root/pool main /mnt/reopened 1",
+          "cat /mnt/reopened/file",
+          "vfs shared-stat /root/pool 1",
+          "vfs unmount /mnt/reopened",
+          "fsstat",
+          "fsstat full",
+          "fsstat io",
+          "fsstat pools"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "stdout": "Initialization: CreatedNewRoot (24 directories)\nElaraOS host prototype v0.1.3\nHosted mode: not a standalone kernel.\nData root: \\\\?\\D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\test-data\\fs78-default-463dec8415db4df186a432dc9dfc9a4f\\data\nroot has no password yet. Without one, regular users can never switch back to root.\nEnter a new password twice, or press Enter once to skip. After startup you can also use 'passwd root'.\nNew password for root: Skipped; root still has no password.\nType 'help' for commands.\nStats { reserved_working_bytes: 33559992, storage: Stats { hits: 0, misses: 6, bytes_read: 24576, bytes_written: 45056, writebacks: 11, cached_pages: 1, dirty_pages: 0, allocated_slots: 10, free_slots: 118, largest_free_run: 118, generation: 3 }, views: 1, unique_blobs: 4, unique_bytes: 439, referenced_bytes: 439 }\nClean\nViewInfo { id: 2, name: \"base\", revision: 1, kind: Snapshot }\nViewInfo { id: 3, name: \"work\", revision: 1, kind: Overlay { base: 2 } }\nClean\nViewInfo { id: 1, name: \"main\", revision: 4, kind: Branch }\nClean\nFS78_OVERLAY(Clean, Stats { reserved_working_bytes: 33567872, storage: Stats { hits: 0, misses: 31, bytes_read: 126976, bytes_written: 0, writebacks: 0, cached_pages: 1, dirty_pages: 0, allocated_slots: 14, free_slots: 114, largest_free_run: 110, generation: 10 }, views: 3, unique_blobs: 7, unique_bytes: 698, referenced_bytes: 1318 }, [ViewInfo { id: 1, name: \"main\", revision: 4, kind: Branch }, ViewInfo { id: 2, name: \"base\", revision: 1, kind: Snapshot }, ViewInfo { id: 3, name: \"work\", revision: 3, kind: Overlay { base: 2 } }])\ngeneration=13\nhost_inventory_scope: AllRootNamesIncludingUnknownAndPrivate\nhost_inventory_total: InventoryTotals { names: 51, unique_files: 20, unique_directories: 29, aliases: 2, logical_file_bytes: 528435, allocated_bytes: 545320 }\nhost_physical_allocation: 545320\nhost_physical_scope: NativeAllocationPerUniqueObject\nhost_inventory_area: RootControl InventoryTotals { names: 2, unique_files: 1, unique_directories: 1, aliases: 0, logical_file_bytes: 19, allocated_bytes: 4120 }\nhost_inventory_area: IoLedger InventoryTotals { names: 2, unique_files: 2, unique_directories: 0, aliases: 0, logical_file_bytes: 1400, allocated_bytes: 4096 }\nhost_inventory_area: TransactionStore InventoryTotals { names: 4, unique_files: 3, unique_directories: 1, aliases: 0, logical_file_bytes: 56, allocated_bytes: 64 }\nhost_inventory_area: ObjectStore InventoryTotals { names: 8, unique_files: 6, unique_directories: 1, aliases: 1, logical_file_bytes: 325, allocated_bytes: 4448 }\nhost_inventory_area: LogStore InventoryTotals { names: 7, unique_files: 5, unique_directories: 2, aliases: 0, logical_file_bytes: 2334, allocated_bytes: 8288 }\nhost_inventory_area: OrdinaryHost InventoryTotals { names: 28, unique_files: 3, unique_directories: 24, aliases: 1, logical_file_bytes: 524301, allocated_bytes: 524304 }\ndurable_io_scope: RootTransfersSinceLedgerInstallation\ndurable_io_sequence: 250\ndurable_io_state: Synchronized\ndurable_io_in_flight: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\ndurable_io_host_payload: PayloadIo { read_calls: 3, write_calls: 1, bytes_read: 13, bytes_written: 13, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_block_image: PayloadIo { read_calls: 528, write_calls: 50, bytes_read: 2162688, bytes_written: 204800, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_body: PayloadIo { read_calls: 117, write_calls: 22, bytes_read: 6729, bytes_written: 645, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_journal: PayloadIo { read_calls: 616, write_calls: 24, bytes_read: 71979, bytes_written: 1608, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_metadata: PayloadIo { read_calls: 110, write_calls: 2, bytes_read: 1188, bytes_written: 44, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_transaction: PayloadIo { read_calls: 613, write_calls: 40, bytes_read: 9830, bytes_written: 4482, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_catalog: PayloadIo { read_calls: 1682, write_calls: 1, bytes_read: 32058, bytes_written: 25, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_application_version: PayloadIo { read_calls: 0, write_calls: 0, bytes_read: 0, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_lease: PayloadIo { read_calls: 209, write_calls: 1, bytes_read: 6610, bytes_written: 24, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_root_grant: PayloadIo { read_calls: 2, write_calls: 1, bytes_read: 19, bytes_written: 19, read_errors: 0, write_errors: 0, accuracy: Exact }\nhost_payload_space_scope: CurrentCatalogAndFamilyRetainedGenerations\nhost_catalog_payload: PayloadSpace { generations: 1, logical_bytes: 524288 }\nhost_family_retained_payload: PayloadSpace { generations: 0, logical_bytes: 0 }\nhost_managed_payload_total: PayloadSpace { generations: 1, logical_bytes: 524288 }\nnamespace_control_space_scope: CurrentNamespaceControlRecords\nnamespace_catalog_space: ProtocolSpace { records: 3, logical_bytes: 232 }\nnamespace_file_marker_space: ProtocolSpace { records: 1, logical_bytes: 27 }\nnamespace_directory_marker_space: ProtocolSpace { records: 0, logical_bytes: 0 }\nnamespace_control_total: ProtocolSpace { records: 4, logical_bytes: 259 }\ntransaction_control_space: NotSelected\nopen_lease_control_space: NotSelected\ntask_lease_space: NotSelected\napplication_version_space: NotSelected\nlog_space: NotSelected\nroot_grant_io_scope: PreparedRootMarkerTransfersAndValidation\nroot_grant_io: PayloadIo { read_calls: 2, write_calls: 1, bytes_read: 19, bytes_written: 19, read_errors: 0, write_errors: 0, accuracy: Exact }\nhost_io_scope: ProcessFamilyPayloadSinceOpen\nhost_payload_io: PayloadIo { read_calls: 3, write_calls: 1, bytes_read: 13, bytes_written: 13, read_errors: 0, write_errors: 0, accuracy: Exact }\nblock_image_io: PayloadIo { read_calls: 528, write_calls: 50, bytes_read: 2162688, bytes_written: 204800, read_errors: 0, write_errors: 0, accuracy: Exact }\nhost_physical_usage: NativeAllocated { bytes: 545320 }\nmount_scope: CurrentMountsSampled\nmounted_observed_unique_data_bytes: 0\nmounted_referenced_data_bytes: 0\nlog_body_io_scope: ProcessFamilyLogApiBodySinceOpen\nlog_body_io: PayloadIo { read_calls: 117, write_calls: 22, bytes_read: 6729, bytes_written: 645, read_errors: 0, write_errors: 0, accuracy: Exact }\nlog_journal_io_scope: ProcessFamilyLogJournalSinceOpen\nlog_journal_io: PayloadIo { read_calls: 616, write_calls: 24, bytes_read: 71979, bytes_written: 1608, read_errors: 0, write_errors: 0, accuracy: Exact }\ntransaction_io_scope: ProcessFamilySharedTransactionSinceOpen\ntransaction_io: PayloadIo { read_calls: 613, write_calls: 40, bytes_read: 9830, bytes_written: 4482, read_errors: 0, write_errors: 0, accuracy: Exact }\nlog_metadata_io_scope: ProcessFamilyLogMetadataSinceOpen\nlog_metadata_io: PayloadIo { read_calls: 110, write_calls: 2, bytes_read: 1188, bytes_written: 44, read_errors: 0, write_errors: 0, accuracy: Exact }\ncatalog_io_scope: ProcessFamilyNamespaceCatalogSinceOpen\ncatalog_io: PayloadIo { read_calls: 1682, write_calls: 1, bytes_read: 32058, bytes_written: 25, read_errors: 0, write_errors: 0, accuracy: Exact }\napplication_version_io_scope: ProcessFamilyApplicationVersionSinceOpen\napplication_version_io: PayloadIo { read_calls: 0, write_calls: 0, bytes_read: 0, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\nlease_io_scope: ProcessFamilyLeaseProtocolSinceOpen\nlease_io: PayloadIo { read_calls: 209, write_calls: 1, bytes_read: 6610, bytes_written: 24, read_errors: 0, write_errors: 0, accuracy: Exact }\nblock_stores: NotAggregated\nmounted_volume: path=\"/dev\" kind=System(Dev) id=3 native_stats=Stats { access: VirtualProvider, bytes: 0, inodes: 4, open_files: 0, bytes_read: 0, bytes_written: 0, directory_entries: 3, allocated_data_bytes: 0, shared_data_pages: 0, cow_copied_bytes: 0, reads: 0, writes: 0 }\nmounted_volume: path=\"/proc\" kind=System(Proc) id=1 native_stats=Stats { access: VirtualProvider, bytes: 0, inodes: 7, open_files: 0, bytes_read: 0, bytes_written: 0, directory_entries: 6, allocated_data_bytes: 0, shared_data_pages: 0, cow_copied_bytes: 0, reads: 0, writes: 0 }\nmounted_volume: path=\"/sys\" kind=System(Sys) id=2 native_stats=Stats { access: VirtualProvider, bytes: 0, inodes: 3, open_files: 0, bytes_read: 0, bytes_written: 0, directory_entries: 2, allocated_data_bytes: 0, shared_data_pages: 0, cow_copied_bytes: 0, reads: 0, writes: 0 }\nhost_inventory_scope: AllRootNamesIncludingUnknownAndPrivate\nhost_inventory_total: InventoryTotals { names: 51, unique_files: 20, unique_directories: 29, aliases: 2, logical_file_bytes: 528536, allocated_bytes: 545320 }\nhost_physical_allocation: 545320\nhost_physical_scope: NativeAllocationPerUniqueObject\nhost_inventory_area: RootControl InventoryTotals { names: 2, unique_files: 1, unique_directories: 1, aliases: 0, logical_file_bytes: 19, allocated_bytes: 4120 }\nhost_inventory_area: IoLedger InventoryTotals { names: 2, unique_files: 2, unique_directories: 0, aliases: 0, logical_file_bytes: 1400, allocated_bytes: 4096 }\nhost_inventory_area: TransactionStore InventoryTotals { names: 4, unique_files: 3, unique_directories: 1, aliases: 0, logical_file_bytes: 56, allocated_bytes: 64 }\nhost_inventory_area: ObjectStore InventoryTotals { names: 8, unique_files: 6, unique_directories: 1, aliases: 1, logical_file_bytes: 325, allocated_bytes: 4448 }\nhost_inventory_area: LogStore InventoryTotals { names: 7, unique_files: 5, unique_directories: 2, aliases: 0, logical_file_bytes: 2435, allocated_bytes: 8288 }\nhost_inventory_area: OrdinaryHost InventoryTotals { names: 28, unique_files: 3, unique_directories: 24, aliases: 1, logical_file_bytes: 524301, allocated_bytes: 524304 }\ndurable_io_scope: RootTransfersSinceLedgerInstallation\ndurable_io_sequence: 256\ndurable_io_state: Synchronized\ndurable_io_in_flight: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\ndurable_io_host_payload: PayloadIo { read_calls: 3, write_calls: 1, bytes_read: 13, bytes_written: 13, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_block_image: PayloadIo { read_calls: 528, write_calls: 50, bytes_read: 2162688, bytes_written: 204800, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_body: PayloadIo { read_calls: 124, write_calls: 23, bytes_read: 7374, bytes_written: 677, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_journal: PayloadIo { read_calls: 648, write_calls: 25, bytes_read: 78411, bytes_written: 1677, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_metadata: PayloadIo { read_calls: 115, write_calls: 2, bytes_read: 1242, bytes_written: 44, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_transaction: PayloadIo { read_calls: 619, write_calls: 40, bytes_read: 9911, bytes_written: 4482, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_catalog: PayloadIo { read_calls: 1697, write_calls: 1, bytes_read: 32321, bytes_written: 25, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_application_version: PayloadIo { read_calls: 0, write_calls: 0, bytes_read: 0, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_lease: PayloadIo { read_calls: 209, write_calls: 1, bytes_read: 6610, bytes_written: 24, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_root_grant: PayloadIo { read_calls: 2, write_calls: 1, bytes_read: 19, bytes_written: 19, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_scope: RootTransfersSinceLedgerInstallation\ndurable_io_sequence: 260\ndurable_io_state: Synchronized\ndurable_io_in_flight: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\ndurable_io_host_payload: PayloadIo { read_calls: 3, write_calls: 1, bytes_read: 13, bytes_written: 13, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_block_image: PayloadIo { read_calls: 528, write_calls: 50, bytes_read: 2162688, bytes_written: 204800, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_body: PayloadIo { read_calls: 131, write_calls: 24, bytes_read: 8051, bytes_written: 709, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_journal: PayloadIo { read_calls: 680, write_calls: 26, bytes_read: 85119, bytes_written: 1746, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_metadata: PayloadIo { read_calls: 120, write_calls: 2, bytes_read: 1296, bytes_written: 44, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_transaction: PayloadIo { read_calls: 623, write_calls: 40, bytes_read: 9965, bytes_written: 4482, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_catalog: PayloadIo { read_calls: 1712, write_calls: 1, bytes_read: 32584, bytes_written: 25, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_application_version: PayloadIo { read_calls: 0, write_calls: 0, bytes_read: 0, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_lease: PayloadIo { read_calls: 209, write_calls: 1, bytes_read: 6610, bytes_written: 24, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_root_grant: PayloadIo { read_calls: 2, write_calls: 1, bytes_read: 19, bytes_written: 19, read_errors: 0, write_errors: 0, accuracy: Exact }\nblock_pool_scope: AllCurrentManagedUserDataImageSignatures\nblock_pool_cache_scope: AllDataRootBlockApiStoresClosedAtNamespaceGate\nblock_pool_total: BlockImageSpace { images: 1, capacity_bytes: 524288, verified_used_bytes: 40960, writable_free_bytes: 483328, read_only_unclassified_bytes: 0 }\nblock_pool_probed_generations: 1\nblock_pool_non_images: 0\nblock_pool_image: BlockImageAccounting { path: \"/root/pool\", object: ObjectId(1), storage_generation: 1, recovery: Clean, block_generation: 13, space: BlockImageSpace { images: 1, capacity_bytes: 524288, verified_used_bytes: 40960, writable_free_bytes: 483328, read_only_unclassified_bytes: 0 } }\ndurable_io_scope: RootTransfersSinceLedgerInstallation\ndurable_io_sequence: 266\ndurable_io_state: Synchronized\ndurable_io_in_flight: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\ndurable_io_host_payload: PayloadIo { read_calls: 3, write_calls: 1, bytes_read: 13, bytes_written: 13, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_block_image: PayloadIo { read_calls: 545, write_calls: 50, bytes_read: 2228232, bytes_written: 204800, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_body: PayloadIo { read_calls: 138, write_calls: 25, bytes_read: 8760, bytes_written: 741, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_journal: PayloadIo { read_calls: 712, write_calls: 27, bytes_read: 92103, bytes_written: 1815, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_metadata: PayloadIo { read_calls: 125, write_calls: 2, bytes_read: 1350, bytes_written: 44, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_transaction: PayloadIo { read_calls: 629, write_calls: 40, bytes_read: 10046, bytes_written: 4482, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_catalog: PayloadIo { read_calls: 1795, write_calls: 1, bytes_read: 34209, bytes_written: 25, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_application_version: PayloadIo { read_calls: 0, write_calls: 0, bytes_read: 0, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_lease: PayloadIo { read_calls: 212, write_calls: 1, bytes_read: 6652, bytes_written: 24, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_root_grant: PayloadIo { read_calls: 2, write_calls: 1, bytes_read: 19, bytes_written: 19, read_errors: 0, write_errors: 0, accuracy: Exact }\nBye.\n",
+        "stderr": ""
+      },
+      {
+        "stdout": "Initialization: AlreadyReady\nElaraOS host prototype v0.1.3\nHosted mode: not a standalone kernel.\nData root: \\\\?\\D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\test-data\\fs78-default-463dec8415db4df186a432dc9dfc9a4f\\data\nroot has no password yet. Without one, regular users can never switch back to root.\nEnter a new password twice, or press Enter once to skip. After startup you can also use 'passwd root'.\nNew password for root: Skipped; root still has no password.\nType 'help' for commands.\nClean\nFS78_OVERLAY(Clean, Stats { reserved_working_bytes: 33562328, storage: Stats { hits: 0, misses: 22, bytes_read: 90112, bytes_written: 0, writebacks: 0, cached_pages: 1, dirty_pages: 0, allocated_slots: 10, free_slots: 118, largest_free_run: 114, generation: 13 }, views: 1, unique_blobs: 4, unique_bytes: 440, referenced_bytes: 440 }, [ViewInfo { id: 1, name: \"main\", revision: 4, kind: Branch }])\nhost_inventory_scope: AllRootNamesIncludingUnknownAndPrivate\nhost_inventory_total: InventoryTotals { names: 50, unique_files: 19, unique_directories: 29, aliases: 2, logical_file_bytes: 529394, allocated_bytes: 545288 }\nhost_physical_allocation: 545288\nhost_physical_scope: NativeAllocationPerUniqueObject\nhost_inventory_area: RootControl InventoryTotals { names: 2, unique_files: 1, unique_directories: 1, aliases: 0, logical_file_bytes: 19, allocated_bytes: 4120 }\nhost_inventory_area: IoLedger InventoryTotals { names: 2, unique_files: 2, unique_directories: 0, aliases: 0, logical_file_bytes: 1400, allocated_bytes: 4096 }\nhost_inventory_area: TransactionStore InventoryTotals { names: 4, unique_files: 3, unique_directories: 1, aliases: 0, logical_file_bytes: 56, allocated_bytes: 64 }\nhost_inventory_area: ObjectStore InventoryTotals { names: 7, unique_files: 5, unique_directories: 1, aliases: 1, logical_file_bytes: 296, allocated_bytes: 4416 }\nhost_inventory_area: LogStore InventoryTotals { names: 7, unique_files: 5, unique_directories: 2, aliases: 0, logical_file_bytes: 3322, allocated_bytes: 8288 }\nhost_inventory_area: OrdinaryHost InventoryTotals { names: 28, unique_files: 3, unique_directories: 24, aliases: 1, logical_file_bytes: 524301, allocated_bytes: 524304 }\ndurable_io_scope: RootTransfersSinceLedgerInstallation\ndurable_io_sequence: 355\ndurable_io_state: Synchronized\ndurable_io_in_flight: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\ndurable_io_host_payload: PayloadIo { read_calls: 6, write_calls: 1, bytes_read: 26, bytes_written: 13, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_block_image: PayloadIo { read_calls: 611, write_calls: 50, bytes_read: 2498568, bytes_written: 204800, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_body: PayloadIo { read_calls: 194, write_calls: 32, bytes_read: 15308, bytes_written: 943, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_journal: PayloadIo { read_calls: 972, write_calls: 34, bytes_read: 154371, bytes_written: 2298, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_metadata: PayloadIo { read_calls: 165, write_calls: 3, bytes_read: 1782, bytes_written: 69, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_transaction: PayloadIo { read_calls: 799, write_calls: 49, bytes_read: 12760, bytes_written: 5789, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_catalog: PayloadIo { read_calls: 2361, write_calls: 1, bytes_read: 44814, bytes_written: 25, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_application_version: PayloadIo { read_calls: 0, write_calls: 0, bytes_read: 0, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_lease: PayloadIo { read_calls: 267, write_calls: 1, bytes_read: 8077, bytes_written: 24, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_root_grant: PayloadIo { read_calls: 6, write_calls: 1, bytes_read: 57, bytes_written: 19, read_errors: 0, write_errors: 0, accuracy: Exact }\nhost_payload_space_scope: CurrentCatalogAndFamilyRetainedGenerations\nhost_catalog_payload: PayloadSpace { generations: 1, logical_bytes: 524288 }\nhost_family_retained_payload: PayloadSpace { generations: 0, logical_bytes: 0 }\nhost_managed_payload_total: PayloadSpace { generations: 1, logical_bytes: 524288 }\nnamespace_control_space_scope: CurrentNamespaceControlRecords\nnamespace_catalog_space: ProtocolSpace { records: 3, logical_bytes: 227 }\nnamespace_file_marker_space: ProtocolSpace { records: 1, logical_bytes: 27 }\nnamespace_directory_marker_space: ProtocolSpace { records: 0, logical_bytes: 0 }\nnamespace_control_total: ProtocolSpace { records: 4, logical_bytes: 254 }\ntransaction_control_space: NotSelected\nopen_lease_control_space: NotSelected\ntask_lease_space: NotSelected\napplication_version_space: NotSelected\nlog_space: NotSelected\nroot_grant_io_scope: PreparedRootMarkerTransfersAndValidation\nroot_grant_io: PayloadIo { read_calls: 4, write_calls: 0, bytes_read: 38, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\nhost_io_scope: ProcessFamilyPayloadSinceOpen\nhost_payload_io: PayloadIo { read_calls: 3, write_calls: 0, bytes_read: 13, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\nblock_image_io: PayloadIo { read_calls: 66, write_calls: 0, bytes_read: 270336, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\nhost_physical_usage: NativeAllocated { bytes: 545288 }\nmount_scope: CurrentMountsSampled\nmounted_observed_unique_data_bytes: 0\nmounted_referenced_data_bytes: 0\nlog_body_io_scope: ProcessFamilyLogApiBodySinceOpen\nlog_body_io: PayloadIo { read_calls: 49, write_calls: 6, bytes_read: 5807, bytes_written: 172, read_errors: 0, write_errors: 0, accuracy: Exact }\nlog_journal_io_scope: ProcessFamilyLogJournalSinceOpen\nlog_journal_io: PayloadIo { read_calls: 228, write_calls: 6, bytes_read: 55008, bytes_written: 414, read_errors: 0, write_errors: 0, accuracy: Exact }\ntransaction_io_scope: ProcessFamilySharedTransactionSinceOpen\ntransaction_io: PayloadIo { read_calls: 146, write_calls: 7, bytes_read: 2305, bytes_written: 907, read_errors: 0, write_errors: 0, accuracy: Exact }\nlog_metadata_io_scope: ProcessFamilyLogMetadataSinceOpen\nlog_metadata_io: PayloadIo { read_calls: 35, write_calls: 1, bytes_read: 378, bytes_written: 25, read_errors: 0, write_errors: 0, accuracy: Exact }\ncatalog_io_scope: ProcessFamilyNamespaceCatalogSinceOpen\ncatalog_io: PayloadIo { read_calls: 496, write_calls: 0, bytes_read: 9239, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\napplication_version_io_scope: ProcessFamilyApplicationVersionSinceOpen\napplication_version_io: PayloadIo { read_calls: 0, write_calls: 0, bytes_read: 0, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\nlease_io_scope: ProcessFamilyLeaseProtocolSinceOpen\nlease_io: PayloadIo { read_calls: 55, write_calls: 0, bytes_read: 1425, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\nblock_stores: NotAggregated\nmounted_volume: path=\"/dev\" kind=System(Dev) id=3 native_stats=Stats { access: VirtualProvider, bytes: 0, inodes: 4, open_files: 0, bytes_read: 0, bytes_written: 0, directory_entries: 3, allocated_data_bytes: 0, shared_data_pages: 0, cow_copied_bytes: 0, reads: 0, writes: 0 }\nmounted_volume: path=\"/proc\" kind=System(Proc) id=1 native_stats=Stats { access: VirtualProvider, bytes: 0, inodes: 7, open_files: 0, bytes_read: 0, bytes_written: 0, directory_entries: 6, allocated_data_bytes: 0, shared_data_pages: 0, cow_copied_bytes: 0, reads: 0, writes: 0 }\nmounted_volume: path=\"/sys\" kind=System(Sys) id=2 native_stats=Stats { access: VirtualProvider, bytes: 0, inodes: 3, open_files: 0, bytes_read: 0, bytes_written: 0, directory_entries: 2, allocated_data_bytes: 0, shared_data_pages: 0, cow_copied_bytes: 0, reads: 0, writes: 0 }\nhost_inventory_scope: AllRootNamesIncludingUnknownAndPrivate\nhost_inventory_total: InventoryTotals { names: 50, unique_files: 19, unique_directories: 29, aliases: 2, logical_file_bytes: 529495, allocated_bytes: 545288 }\nhost_physical_allocation: 545288\nhost_physical_scope: NativeAllocationPerUniqueObject\nhost_inventory_area: RootControl InventoryTotals { names: 2, unique_files: 1, unique_directories: 1, aliases: 0, logical_file_bytes: 19, allocated_bytes: 4120 }\nhost_inventory_area: IoLedger InventoryTotals { names: 2, unique_files: 2, unique_directories: 0, aliases: 0, logical_file_bytes: 1400, allocated_bytes: 4096 }\nhost_inventory_area: TransactionStore InventoryTotals { names: 4, unique_files: 3, unique_directories: 1, aliases: 0, logical_file_bytes: 56, allocated_bytes: 64 }\nhost_inventory_area: ObjectStore InventoryTotals { names: 7, unique_files: 5, unique_directories: 1, aliases: 1, logical_file_bytes: 296, allocated_bytes: 4416 }\nhost_inventory_area: LogStore InventoryTotals { names: 7, unique_files: 5, unique_directories: 2, aliases: 0, logical_file_bytes: 3423, allocated_bytes: 8288 }\nhost_inventory_area: OrdinaryHost InventoryTotals { names: 28, unique_files: 3, unique_directories: 24, aliases: 1, logical_file_bytes: 524301, allocated_bytes: 524304 }\ndurable_io_scope: RootTransfersSinceLedgerInstallation\ndurable_io_sequence: 361\ndurable_io_state: Synchronized\ndurable_io_in_flight: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\ndurable_io_host_payload: PayloadIo { read_calls: 6, write_calls: 1, bytes_read: 26, bytes_written: 13, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_block_image: PayloadIo { read_calls: 611, write_calls: 50, bytes_read: 2498568, bytes_written: 204800, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_body: PayloadIo { read_calls: 201, write_calls: 33, bytes_read: 16251, bytes_written: 975, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_journal: PayloadIo { read_calls: 1008, write_calls: 35, bytes_read: 163563, bytes_written: 2367, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_metadata: PayloadIo { read_calls: 170, write_calls: 3, bytes_read: 1836, bytes_written: 69, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_transaction: PayloadIo { read_calls: 805, write_calls: 49, bytes_read: 12841, bytes_written: 5789, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_catalog: PayloadIo { read_calls: 2376, write_calls: 1, bytes_read: 45072, bytes_written: 25, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_application_version: PayloadIo { read_calls: 0, write_calls: 0, bytes_read: 0, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_lease: PayloadIo { read_calls: 267, write_calls: 1, bytes_read: 8077, bytes_written: 24, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_root_grant: PayloadIo { read_calls: 6, write_calls: 1, bytes_read: 57, bytes_written: 19, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_scope: RootTransfersSinceLedgerInstallation\ndurable_io_sequence: 365\ndurable_io_state: Synchronized\ndurable_io_in_flight: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\ndurable_io_host_payload: PayloadIo { read_calls: 6, write_calls: 1, bytes_read: 26, bytes_written: 13, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_block_image: PayloadIo { read_calls: 611, write_calls: 50, bytes_read: 2498568, bytes_written: 204800, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_body: PayloadIo { read_calls: 208, write_calls: 34, bytes_read: 17226, bytes_written: 1007, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_journal: PayloadIo { read_calls: 1044, write_calls: 36, bytes_read: 173031, bytes_written: 2437, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_metadata: PayloadIo { read_calls: 175, write_calls: 3, bytes_read: 1890, bytes_written: 69, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_transaction: PayloadIo { read_calls: 809, write_calls: 49, bytes_read: 12895, bytes_written: 5789, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_catalog: PayloadIo { read_calls: 2391, write_calls: 1, bytes_read: 45330, bytes_written: 25, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_application_version: PayloadIo { read_calls: 0, write_calls: 0, bytes_read: 0, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_lease: PayloadIo { read_calls: 267, write_calls: 1, bytes_read: 8077, bytes_written: 24, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_root_grant: PayloadIo { read_calls: 6, write_calls: 1, bytes_read: 57, bytes_written: 19, read_errors: 0, write_errors: 0, accuracy: Exact }\nblock_pool_scope: AllCurrentManagedUserDataImageSignatures\nblock_pool_cache_scope: AllDataRootBlockApiStoresClosedAtNamespaceGate\nblock_pool_total: BlockImageSpace { images: 1, capacity_bytes: 524288, verified_used_bytes: 40960, writable_free_bytes: 483328, read_only_unclassified_bytes: 0 }\nblock_pool_probed_generations: 1\nblock_pool_non_images: 0\nblock_pool_image: BlockImageAccounting { path: \"/root/pool\", object: ObjectId(1), storage_generation: 1, recovery: Clean, block_generation: 13, space: BlockImageSpace { images: 1, capacity_bytes: 524288, verified_used_bytes: 40960, writable_free_bytes: 483328, read_only_unclassified_bytes: 0 } }\ndurable_io_scope: RootTransfersSinceLedgerInstallation\ndurable_io_sequence: 371\ndurable_io_state: Synchronized\ndurable_io_in_flight: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\ndurable_io_host_payload: PayloadIo { read_calls: 6, write_calls: 1, bytes_read: 26, bytes_written: 13, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_block_image: PayloadIo { read_calls: 628, write_calls: 50, bytes_read: 2564112, bytes_written: 204800, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_body: PayloadIo { read_calls: 215, write_calls: 35, bytes_read: 18233, bytes_written: 1039, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_journal: PayloadIo { read_calls: 1080, write_calls: 37, bytes_read: 182779, bytes_written: 2507, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_log_metadata: PayloadIo { read_calls: 180, write_calls: 3, bytes_read: 1944, bytes_written: 69, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_transaction: PayloadIo { read_calls: 815, write_calls: 49, bytes_read: 12976, bytes_written: 5789, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_catalog: PayloadIo { read_calls: 2474, write_calls: 1, bytes_read: 46920, bytes_written: 25, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_application_version: PayloadIo { read_calls: 0, write_calls: 0, bytes_read: 0, bytes_written: 0, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_lease: PayloadIo { read_calls: 270, write_calls: 1, bytes_read: 8119, bytes_written: 24, read_errors: 0, write_errors: 0, accuracy: Exact }\ndurable_io_root_grant: PayloadIo { read_calls: 6, write_calls: 1, bytes_read: 57, bytes_written: 19, read_errors: 0, write_errors: 0, accuracy: Exact }\nBye.\n",
+        "stderr": ""
+      }
+    ],
+    "image_unchanged_after_read_restart": true,
+    "root_marker_unchanged": true,
+    "fixture_config_unchanged": true,
+    "outer_sentinel_unchanged": true,
+    "real_env_unchanged": true
+  },
+  "cargo_target_summaries": [
+    {
+      "status": "ok",
+      "passed": 875,
+      "failed": 0,
+      "ignored": 4,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 2036.84,
+      "target": "unittests src\\lib.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 0,
+      "target": "unittests src\\main.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 15,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 104.91,
+      "target": "tests\\accounting_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 2,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 46.12,
+      "target": "tests\\accounting_global_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 50.21,
+      "target": "tests\\cache_pressure_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 28.66,
+      "target": "tests\\default_acl_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 51,
+      "target": "tests\\dependency_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 75.13,
+      "target": "tests\\domain_network_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 26,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 259.79,
+      "target": "tests\\execution_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 149.73,
+      "target": "tests\\fd_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 14.15,
+      "target": "tests\\filesystem_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 19.72,
+      "target": "tests\\host_boundary_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 29.66,
+      "target": "tests\\logging_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 33.1,
+      "target": "tests\\ownership_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 26.9,
+      "target": "tests\\quota_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 106.54,
+      "target": "tests\\script_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 208,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 953.32,
+      "target": "tests\\script_language.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 28.79,
+      "target": "tests\\sealed_shared_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 23.17,
+      "target": "tests\\setgid_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 39.43,
+      "target": "tests\\sticky_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 5.85,
+      "target": "tests\\task_lifecycle_cli.rs"
+    },
+    {
+      "status": "ok",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 2.88,
+      "target": "tests\\terminal_pty.rs"
+    }
+  ],
+  "summary_provenance": "Final Cargo main-target summaries with zero filtered-out tests; helper subruns excluded. Initial approximately 100 per-case lib lines were not retained; the lib final summary was read. The recovered FD-to-quota target summaries were transcribed from the original PTY result.",
+  "original_session_id": 64619,
+  "smoke_session_id": 34539,
+  "recovered_log_section_note": "Recovered at FD final summary; six target summaries transcribed exactly from PTY output; per-case output for recovered section is in chat tool result.",
+  "test_totals": {
+    "passed": 1152,
+    "failed": 0,
+    "ignored": 6
+  },
+  "ignored_entries": [
+    {
+      "source": "tests/accounting_global_cli.rs",
+      "test": "accounting_global_worker",
+      "reason": "subprocess helper, run only by its parent test with a fixture"
+    },
+    {
+      "source": "tests/accounting_global_cli.rs",
+      "test": "accounting_global_holder",
+      "reason": "subprocess holder controlled by parent"
+    },
+    {
+      "source": "tests/filesystem/accounting_persistent.rs",
+      "test": "accounting_persistent_crash_worker",
+      "reason": "process exit helper controlled by parent"
+    },
+    {
+      "source": "tests/filesystem/domain_powercut.rs",
+      "test": "domain_vm_powercut_helper",
+      "reason": "host-controlled Linux VM power-cut helper"
+    },
+    {
+      "source": "tests/filesystem/sealed_shared.rs",
+      "test": "sealed_shared_process_helper",
+      "reason": "subprocess helper controlled by sealed shared tests"
+    },
+    {
+      "source": "tests/filesystem/shared_live.rs",
+      "test": "shared_live_process_helper",
+      "reason": "subprocess helper controlled by shared image tests"
+    }
+  ],
+  "status": "passed",
+  "verified_utc": "2026-11-28T15:43:25.112107+00:00",
+  "final_source_and_env_recheck": true,
+  "excluded_claims": [
+    "Current-source Linux/VM validation",
+    "Physical host power loss",
+    "Physical disk-full test",
+    "Non-loopback multi-machine network validation",
+    "Complete independent OS kernel"
+  ],
+  "final_document_audit": {
+    "documents": [
+      {
+        "path": "README.md",
+        "sha256": "68cfd5fb8cc9cab765d1c292e27194e3400f63f8c8aeccb4bcda80391ccf5f22"
+      },
+      {
+        "path": "docs/filesystem.md",
+        "sha256": "08723c7cca0f1ff669f53a8b33ead9835166ef74d146757c5ff2479b9a99edab"
+      },
+      {
+        "path": "docs/design-principles.md",
+        "sha256": "9a1facc9e683e231abe2009bb75c42d967088cfdaeab308c12803e1ae11645e1"
+      },
+      {
+        "path": "docs/ubuntu-style-commands.md",
+        "sha256": "6c0e07e4579d162b284b2f11480d8edfbd87c509917357820ba6ea2304d56bf4"
+      },
+      {
+        "path": "docs/operating-system-modules.md",
+        "sha256": "ef2b268fc800ee9ec00fb719930d47355f62ac76fc82dc4e0484d3aabd07bd0a"
+      },
+      {
+        "path": "docs/task-lifecycle.md",
+        "sha256": "3ef16b1d78c3216385c8de628813bfdcd3f9aae612d85aceb6d2de2a04e555f2"
+      },
+      {
+        "path": "docs/task_plan.md",
+        "sha256": "957708daba550ceebb3acbbfe1498b0f7d4eb0870b2a4154bdbf7d6f5bf4fa84"
+      }
+    ],
+    "local_references": 656,
+    "missing": [],
+    "formal_plan_order": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "items_7_8": "complete within current Windows frozen source",
+    "git_diff_check_exit_code": 0,
+    "source_env_binary_independent_recheck": true,
+    "verified_utc": "2026-11-28T15:45:53.973842+00:00"
+  },
+  "publication_git_source": {
+    "branch": "milestone/joint-namespace-catalog",
+    "base_head": "f39bc0c0c361e3074e0601bfa1a8363173338f0c",
+    "policy": "Git clean-filtered blobs; working-tree raw acceptance bytes unchanged; normal repository line-ending conversion",
+    "files": [
+      {
+        "path": "Cargo.lock",
+        "git_blob": "4d01407de829edeb9a228c716f5cc961c52bdff9"
+      },
+      {
+        "path": "Cargo.toml",
+        "git_blob": "7ec41db0c31e9ad92ecb1f5640c1fdb08b53a336"
+      },
+      {
+        "path": "src/command_line.rs",
+        "git_blob": "c3e0b2f04ceddc7f08d7dc8c7a5176465fefa6ed"
+      },
+      {
+        "path": "src/config.rs",
+        "git_blob": "ad5dac2a5781fb3e91e7eb4ffc7cb06d16f91685"
+      },
+      {
+        "path": "src/filesystem.rs",
+        "git_blob": "101c1e70e46634040cb654fbff3048a2d2d77d40"
+      },
+      {
+        "path": "src/filesystem/access.rs",
+        "git_blob": "3b1054e9bec57b680354fcfddbf80763d7e1afa9"
+      },
+      {
+        "path": "src/filesystem/access_model.rs",
+        "git_blob": "3f8f92deac9b84a523aa09ab80a49498ab272f86"
+      },
+      {
+        "path": "src/filesystem/access_replace.rs",
+        "git_blob": "6428a241283caf263d904a3dbe1b5b4238e83ca9"
+      },
+      {
+        "path": "src/filesystem/accounting.rs",
+        "git_blob": "93722ffeeb54feb067d8d0c5e273a912828b25da"
+      },
+      {
+        "path": "src/filesystem/accounting_blocks.rs",
+        "git_blob": "58de3d686779b458416c5b97a8010fb218e849be"
+      },
+      {
+        "path": "src/filesystem/accounting_grant.rs",
+        "git_blob": "a81de1fb01c6032153ab1c125914fd46fb980ac8"
+      },
+      {
+        "path": "src/filesystem/accounting_inventory.rs",
+        "git_blob": "13483fb73efbc6fed6bd295b82ac799905395b92"
+      },
+      {
+        "path": "src/filesystem/accounting_lease_space.rs",
+        "git_blob": "35ec237da51eada06b198e30821a0941156f2514"
+      },
+      {
+        "path": "src/filesystem/accounting_log_space.rs",
+        "git_blob": "5e3a5ae89400464227a2a53863a8ad0d2fc4f495"
+      },
+      {
+        "path": "src/filesystem/accounting_namespace.rs",
+        "git_blob": "8f3f1962762be42f0528545c0ad3c567560a8513"
+      },
+      {
+        "path": "src/filesystem/accounting_persistent.rs",
+        "git_blob": "801701bb2b9cf47900dfa30cd79e1183f8777588"
+      },
+      {
+        "path": "src/filesystem/accounting_pools.rs",
+        "git_blob": "736d960f2ddd7b495840b00a2f73ffe9a5194b35"
+      },
+      {
+        "path": "src/filesystem/accounting_space.rs",
+        "git_blob": "e6402856955edfd5fd3c4632674d522a22abd8e0"
+      },
+      {
+        "path": "src/filesystem/accounting_task_space.rs",
+        "git_blob": "a748133f5d4134a9e61dc05a1197d276f790d707"
+      },
+      {
+        "path": "src/filesystem/accounting_transaction_space.rs",
+        "git_blob": "106a1145945457dae9931d878ea2e9c0a778267b"
+      },
+      {
+        "path": "src/filesystem/accounting_version_space.rs",
+        "git_blob": "e61a034f18e25a2d11b601f318466dce21550648"
+      },
+      {
+        "path": "src/filesystem/application.rs",
+        "git_blob": "4886271f567885d5cb793a083f7c44a252e95cb2"
+      },
+      {
+        "path": "src/filesystem/application_dependencies.rs",
+        "git_blob": "392e972d457b8216a0e1d5517e046402a7b8e474"
+      },
+      {
+        "path": "src/filesystem/application_dependencies/format.rs",
+        "git_blob": "98fe771ddfcbfebd9a9c41ec7d155429709f079c"
+      },
+      {
+        "path": "src/filesystem/application_quota.rs",
+        "git_blob": "b7ff98cb9ed8ec194fa08351ae5c9232b6b94e89"
+      },
+      {
+        "path": "src/filesystem/application_update.rs",
+        "git_blob": "2856f1ff0b2973feb282262b640bd61626c95a51"
+      },
+      {
+        "path": "src/filesystem/application_update/archives.rs",
+        "git_blob": "e969995292615c98fd413427570b8f3bb1df7ba8"
+      },
+      {
+        "path": "src/filesystem/application_update/commit.rs",
+        "git_blob": "3e1f4dde52d55c6d3892ff7f5f3893014ab37309"
+      },
+      {
+        "path": "src/filesystem/application_update/tree.rs",
+        "git_blob": "12f61ee0277eae3f74d901f944c20da09aeb7ec7"
+      },
+      {
+        "path": "src/filesystem/backend.rs",
+        "git_blob": "0c9ea6c8d238d7d618d954e481a862190eb6957d"
+      },
+      {
+        "path": "src/filesystem/binding.rs",
+        "git_blob": "51cb5fc6280b5e8e5845cd28e4d9a9db826445ec"
+      },
+      {
+        "path": "src/filesystem/block_images.rs",
+        "git_blob": "fd10c80e0bea27725d49231a217dec0fd058a7b0"
+      },
+      {
+        "path": "src/filesystem/cache_pressure.rs",
+        "git_blob": "26ab13b1194393f440f3fdb88fbc7e42feea163b"
+      },
+      {
+        "path": "src/filesystem/dependency_install_tests.rs",
+        "git_blob": "2ad9cfc7672c412b8d33ef53090c3e23ab567b16"
+      },
+      {
+        "path": "src/filesystem/dependency_update_tests.rs",
+        "git_blob": "46a0c30d297fc9f07823ed2d898945e3d5f5a2d5"
+      },
+      {
+        "path": "src/filesystem/diagnostics.rs",
+        "git_blob": "42ba88ca925cd538e7d2a5ccc67bed59eae6d2a8"
+      },
+      {
+        "path": "src/filesystem/directory.rs",
+        "git_blob": "6ed565865d9479f284c4c0812c1d6d5d79a0a19e"
+      },
+      {
+        "path": "src/filesystem/directory_model.rs",
+        "git_blob": "e8035a4bac15fa3e44ef554350ec49a0ec4fd41a"
+      },
+      {
+        "path": "src/filesystem/execution.rs",
+        "git_blob": "e9560e6c10d3344d9ac370e50b2840072452005f"
+      },
+      {
+        "path": "src/filesystem/handles.rs",
+        "git_blob": "44ffd23a3de0ba5550e0360a61454daf24f804ee"
+      },
+      {
+        "path": "src/filesystem/host_boundary.rs",
+        "git_blob": "9ef73d31425b0716674bf8ac6606a079cf5739c4"
+      },
+      {
+        "path": "src/filesystem/host_cwd.rs",
+        "git_blob": "0127e24aa9378e0e9d4f6414f7ca36734013bcbd"
+      },
+      {
+        "path": "src/filesystem/host_directory.rs",
+        "git_blob": "0fa12c9e91e86cae802097608357500f6d5b0356"
+      },
+      {
+        "path": "src/filesystem/host_locks.rs",
+        "git_blob": "9cb8bcb20908e7d0a8daded1eb8ae728cb488911"
+      },
+      {
+        "path": "src/filesystem/host_space.rs",
+        "git_blob": "39ebfa9d421684445345df2fbd02897a69f053f8"
+      },
+      {
+        "path": "src/filesystem/host_symlinks.rs",
+        "git_blob": "2ed3db6d9d6b1a99ac74e9feb7195ca8f11b23a9"
+      },
+      {
+        "path": "src/filesystem/inode_table.rs",
+        "git_blob": "cadfc9e37989307920b21b8ecb9e4065b686adcd"
+      },
+      {
+        "path": "src/filesystem/install.rs",
+        "git_blob": "8f4c536d25b102c5b6e2772d46dd81456014d52a"
+      },
+      {
+        "path": "src/filesystem/install/bundle.rs",
+        "git_blob": "099d3fa1f9698026d1832d5730d1849a58393ee3"
+      },
+      {
+        "path": "src/filesystem/install/capture.rs",
+        "git_blob": "d3a91d57fa6d328a9e25a87ab679d3758f9f110b"
+      },
+      {
+        "path": "src/filesystem/install/package_digest.rs",
+        "git_blob": "5165db4835c4d1e39d5e338515ad045f0365fb43"
+      },
+      {
+        "path": "src/filesystem/install/protocol.rs",
+        "git_blob": "63b8f805859b7f237b68009fd270f12bef79405f"
+      },
+      {
+        "path": "src/filesystem/log_store.rs",
+        "git_blob": "4935ae4bd4c35b4cac86e72806376bcc1d5a051d"
+      },
+      {
+        "path": "src/filesystem/maintenance.rs",
+        "git_blob": "c0ecb66d067943262a984146f88606c5bd6dbe24"
+      },
+      {
+        "path": "src/filesystem/metadata.rs",
+        "git_blob": "cd00508aabba0b5c050671efa79e4dc543c967d4"
+      },
+      {
+        "path": "src/filesystem/modes.rs",
+        "git_blob": "9a7d124323e6e6490d0980e9668a2c6334c92bef"
+      },
+      {
+        "path": "src/filesystem/namespace.rs",
+        "git_blob": "4e0002580d9e3b687db1f00e7fda423180bd8ece"
+      },
+      {
+        "path": "src/filesystem/namespace_access.rs",
+        "git_blob": "bd8dafb73a12011100f3491b2966f4fd963da8a2"
+      },
+      {
+        "path": "src/filesystem/namespace_catalog.rs",
+        "git_blob": "65582918ebf2dfc2b39b30aec87fafcba647d348"
+      },
+      {
+        "path": "src/filesystem/namespace_resolution.rs",
+        "git_blob": "d4ece5248792fffe5423fddc88c1815045732537"
+      },
+      {
+        "path": "src/filesystem/network_fs.rs",
+        "git_blob": "7603fc271a0505025e36d98ff52e2e07d6959edd"
+      },
+      {
+        "path": "src/filesystem/objects.rs",
+        "git_blob": "e478b05962c6a537ee9e65f93dd1fc3bce493f7f"
+      },
+      {
+        "path": "src/filesystem/open.rs",
+        "git_blob": "8149f007341517d98285c69b6fda164078dca87e"
+      },
+      {
+        "path": "src/filesystem/owned_access.rs",
+        "git_blob": "cf7e1758b25c0d62a652a934798dd655ac23d264"
+      },
+      {
+        "path": "src/filesystem/ownership.rs",
+        "git_blob": "d97cca5c21bd0a82193fed11ac1c19e03a138cc5"
+      },
+      {
+        "path": "src/filesystem/ownership_model.rs",
+        "git_blob": "67b8ad2018b032a34f7cc75c4e5c5697f820f63e"
+      },
+      {
+        "path": "src/filesystem/ownership_replace.rs",
+        "git_blob": "0286c19e6701f8e183568e0a0311c7297d73645e"
+      },
+      {
+        "path": "src/filesystem/policy.rs",
+        "git_blob": "72c9e2d6c5a8cfaf96b3cf1ad0f81c174ef78186"
+      },
+      {
+        "path": "src/filesystem/privilege.rs",
+        "git_blob": "8b3b4f2e34f2438178986e8237e0405253b5f621"
+      },
+      {
+        "path": "src/filesystem/recovery.rs",
+        "git_blob": "982962faf7630005753c310d6abb098fec536ae4"
+      },
+      {
+        "path": "src/filesystem/resource_model.rs",
+        "git_blob": "bf6f5f393b1747140181c31b61cbbe3cdf8bbc21"
+      },
+      {
+        "path": "src/filesystem/resources.rs",
+        "git_blob": "1901da6f52e895ef84539edd209bd180ef32ef3b"
+      },
+      {
+        "path": "src/filesystem/runtime_executions.rs",
+        "git_blob": "b959619e2633befe6cdc60c9534790523e634dd4"
+      },
+      {
+        "path": "src/filesystem/runtime_jobs.rs",
+        "git_blob": "25467ec24735098c61de7c636aff6bef38ab3427"
+      },
+      {
+        "path": "src/filesystem/scope.rs",
+        "git_blob": "be572d68084a2a3cb098b6095f6e89fe7684819f"
+      },
+      {
+        "path": "src/filesystem/sealed_images.rs",
+        "git_blob": "a9410372c5d3e37bafa764dbedcb919ba8a35250"
+      },
+      {
+        "path": "src/filesystem/secure_domain.rs",
+        "git_blob": "a94abd6ebb6f3e9a4dd3cf6357e54c2a2eb2585e"
+      },
+      {
+        "path": "src/filesystem/secure_domain/portable.rs",
+        "git_blob": "409a4ab01cc1e9e8a9a03fe10123dafd9b0652a3"
+      },
+      {
+        "path": "src/filesystem/shared_device.rs",
+        "git_blob": "65979da0d33ecc7ae6db813cb04c60fd5674b249"
+      },
+      {
+        "path": "src/filesystem/shared_images.rs",
+        "git_blob": "63e6f964f67d999f1dd36e5df3d3eb2c475d0d8c"
+      },
+      {
+        "path": "src/filesystem/system_providers.rs",
+        "git_blob": "fe452f683b65d980540e937ac93968b94f6b3581"
+      },
+      {
+        "path": "src/filesystem/task_status.rs",
+        "git_blob": "dbd126c2c7cf700e5eadd038e868a473d8273eb5"
+      },
+      {
+        "path": "src/filesystem/transaction.rs",
+        "git_blob": "862961e3e64a95c1b6e2f0bb47e7ccf67d1a2d0c"
+      },
+      {
+        "path": "src/filesystem/traversal.rs",
+        "git_blob": "9df062397c90ce4880b07fe8c6ec03ac491a8455"
+      },
+      {
+        "path": "src/filesystem/types.rs",
+        "git_blob": "8492699a5ae34a0b2b15c6246acf02b07b9af5bd"
+      },
+      {
+        "path": "src/filesystem/vfs/accounting.rs",
+        "git_blob": "b1ff9f5f369192322d466ccaf626fbea1fb9567a"
+      },
+      {
+        "path": "src/filesystem/vfs/archive.rs",
+        "git_blob": "6d7b431323f549e3864c7c7df344e6458c17f47c"
+      },
+      {
+        "path": "src/filesystem/vfs/block_store.rs",
+        "git_blob": "ac0a5e8f639b40c77434e6dc78d70c35fd3d8504"
+      },
+      {
+        "path": "src/filesystem/vfs/block_volume.rs",
+        "git_blob": "4aa1ccab644815c3198e1d8de87c94aa719769cb"
+      },
+      {
+        "path": "src/filesystem/vfs/data.rs",
+        "git_blob": "0980622edc049484551a931194c610c57cb84e57"
+      },
+      {
+        "path": "src/filesystem/vfs/dedup.rs",
+        "git_blob": "1e9840d9b6946f9a8bd3eae9e745f286e26cb8dc"
+      },
+      {
+        "path": "src/filesystem/vfs/domain_store.rs",
+        "git_blob": "69d1a749ef62d436d204606d11ce17fd6d883635"
+      },
+      {
+        "path": "src/filesystem/vfs/image.rs",
+        "git_blob": "47befc39d5437fb510bc6755401740289ede8c48"
+      },
+      {
+        "path": "src/filesystem/vfs/mod.rs",
+        "git_blob": "83d4897ede282bb58d6364010b6f127c549ceae5"
+      },
+      {
+        "path": "src/filesystem/vfs/model.rs",
+        "git_blob": "c22a6a48c1eef345583ead1580b97fb6bd928871"
+      },
+      {
+        "path": "src/filesystem/vfs/overlay.rs",
+        "git_blob": "695e6a67e8759d2c331503b435f7213b9009da81"
+      },
+      {
+        "path": "src/filesystem/vfs/persistence.rs",
+        "git_blob": "8fcb597c8709d9ea18d52e0d878f3b3936ef2842"
+      },
+      {
+        "path": "src/filesystem/vfs/pseudo.rs",
+        "git_blob": "d5b30cf311eddbc09b78e4503582f433578d6ff7"
+      },
+      {
+        "path": "src/filesystem/vfs/registry.rs",
+        "git_blob": "922ae4a71a3764744c93014392ada688e6122879"
+      },
+      {
+        "path": "src/filesystem/vfs/resolution.rs",
+        "git_blob": "7c670dd14e28e0e992f93bfb0a123f4229fe6cda"
+      },
+      {
+        "path": "src/filesystem/vfs/sealed.rs",
+        "git_blob": "33503e9445a65686f7b3486e69d86230cf801cfc"
+      },
+      {
+        "path": "src/filesystem/vfs/shared_catalog.rs",
+        "git_blob": "fbef3671cf0707e3c5a05f19fe2209e3689e2530"
+      },
+      {
+        "path": "src/filesystem/vfs/shared_store.rs",
+        "git_blob": "78ecd9e0c32572e9f953db3d84125d02d386cde8"
+      },
+      {
+        "path": "src/filesystem/vfs/volume.rs",
+        "git_blob": "4219a69a0808dd91754319846df63a67ad4d3fc8"
+      },
+      {
+        "path": "src/filesystem/vfs/working_set.rs",
+        "git_blob": "1b0f40530ebe5ed22854f298d7c76fe2345dd7ec"
+      },
+      {
+        "path": "src/filesystem/vfs_bridge.rs",
+        "git_blob": "676d281a6ddec3ef40dfd869ddf0137381026a28"
+      },
+      {
+        "path": "src/initialization.rs",
+        "git_blob": "0df2eb80b435d2b540ef564c15a1dbe1b39b1d00"
+      },
+      {
+        "path": "src/lib.rs",
+        "git_blob": "cec6d5cda3856cbeea8877b60b164df00174637d"
+      },
+      {
+        "path": "src/logging.rs",
+        "git_blob": "13d0d1eb8d82abd55fd8abfcb9efaaedb76bcb63"
+      },
+      {
+        "path": "src/main.rs",
+        "git_blob": "944357b4a6e41ecf635af72cc9313b62ea483a20"
+      },
+      {
+        "path": "src/permissions.rs",
+        "git_blob": "0eb1e528626c4a74c95269ab3e060cc6ad36d67f"
+      },
+      {
+        "path": "src/script/access.rs",
+        "git_blob": "56d8d2d124cb9c529d4ebc67d4c5acc91d6796ae"
+      },
+      {
+        "path": "src/script/application.rs",
+        "git_blob": "2e312df03915e94cef05a4f197ee4b3e5edb4c1f"
+      },
+      {
+        "path": "src/script/arithmetic.rs",
+        "git_blob": "0f838f464de549d2b37394a37936b6d09b3ad266"
+      },
+      {
+        "path": "src/script/control.rs",
+        "git_blob": "fa991dc6869bc8fe8165400fa09265f924f4d3e8"
+      },
+      {
+        "path": "src/script/count.rs",
+        "git_blob": "0fdb74b66687037588e9469bd2ffd00461211e04"
+      },
+      {
+        "path": "src/script/expansion.rs",
+        "git_blob": "0f6dadc7b33ab0e8c45cd16bde2633523480d908"
+      },
+      {
+        "path": "src/script/fd.rs",
+        "git_blob": "32d66154189fb0f24f2ca5d9b4e2ee42f93a9246"
+      },
+      {
+        "path": "src/script/fs_commands.rs",
+        "git_blob": "f6aed0bc3b85ea9718df3b9dbc432facce9efcd0"
+      },
+      {
+        "path": "src/script/globbing.rs",
+        "git_blob": "a111fa72d4f225303e49204e916b359ad93ac74a"
+      },
+      {
+        "path": "src/script/interactive.rs",
+        "git_blob": "b3221fda4e9e409e91535e618fbd44166a69ece6"
+      },
+      {
+        "path": "src/script/jobs.rs",
+        "git_blob": "ad9fe4a602f5d17439acb9bb4e63ac49fd109efc"
+      },
+      {
+        "path": "src/script/lexer.rs",
+        "git_blob": "6fd8261a3117a81f7c37ebede66f6d7f1c492649"
+      },
+      {
+        "path": "src/script/mod.rs",
+        "git_blob": "bfe8c4e40a31901943164f83bf595db697c61b39"
+      },
+      {
+        "path": "src/script/modules.rs",
+        "git_blob": "929729cf40696430ee65ea0ea81398b5b4191137"
+      },
+      {
+        "path": "src/script/owned.rs",
+        "git_blob": "eaa573094507825d8339cd60beb7784d37ce39d2"
+      },
+      {
+        "path": "src/script/parser.rs",
+        "git_blob": "0a83e347e1a2d94b52830f4fbe28e202d49e5595"
+      },
+      {
+        "path": "src/script/pattern.rs",
+        "git_blob": "723b476e85313bef2f1df60dc3b688b6b3f4dd4b"
+      },
+      {
+        "path": "src/script/pipe.rs",
+        "git_blob": "a1fd3002b834b7f8d96196301900e3c632bd48df"
+      },
+      {
+        "path": "src/script/resources.rs",
+        "git_blob": "33c812b6457ac72c8d9b9825f725dd7fc9cb98cd"
+      },
+      {
+        "path": "src/script/runtime.rs",
+        "git_blob": "4b9f58b6153b3030ba7d18b88690a82cf9e5e89f"
+      },
+      {
+        "path": "src/script/shared.rs",
+        "git_blob": "d7d9a8d57ff43790354cc2b6f01f4cd7d6313fee"
+      },
+      {
+        "path": "src/script/streaming.rs",
+        "git_blob": "cc71569260b039ca91cff6e69524704acfb7c968"
+      },
+      {
+        "path": "src/script/vfs.rs",
+        "git_blob": "ceae41839cc7b13b6df42dd41baa35bf2381398a"
+      },
+      {
+        "path": "src/sha256.rs",
+        "git_blob": "50a21f030288890049fea7950300339764f561a2"
+      },
+      {
+        "path": "src/shell.rs",
+        "git_blob": "c6a9c058d416e567e92a993d41ca23c86e90cfcb"
+      },
+      {
+        "path": "src/tasks.rs",
+        "git_blob": "3fd6e5934e610ce5250511cb187e32e7760c51c4"
+      },
+      {
+        "path": "src/terminal.rs",
+        "git_blob": "2e5aa1c505eb24e3b7df027b9ad554fabaccdca2"
+      },
+      {
+        "path": "src/test_support.rs",
+        "git_blob": "43b1b78134ff109c355f52a39877f401bd8324c8"
+      },
+      {
+        "path": "src/users.rs",
+        "git_blob": "5f029cf8371c853f4bb36f39acbc6c35abccfa24"
+      },
+      {
+        "path": "src/virtual_path.rs",
+        "git_blob": "7cb1edf16d7299bda4e0aa6cb1938f1f0226fa8a"
+      },
+      {
+        "path": "tests/accounting_cli.rs",
+        "git_blob": "3c3aac4ce44cb03303cba0586c63c90e3dca1850"
+      },
+      {
+        "path": "tests/accounting_global_cli.rs",
+        "git_blob": "e5b99c59915ba216801f178546f8db0bb90a8a65"
+      },
+      {
+        "path": "tests/cache_pressure_cli.rs",
+        "git_blob": "f576a00e84f4c3c94b39ad0dad7c1a348b2d0e23"
+      },
+      {
+        "path": "tests/default_acl_cli.rs",
+        "git_blob": "5d7f97ff8a66b245af7eafd6dcfea01615684658"
+      },
+      {
+        "path": "tests/dependency_cli.rs",
+        "git_blob": "4e77767a87db8982c002cd49ecca6f17d749932f"
+      },
+      {
+        "path": "tests/domain_network_cli.rs",
+        "git_blob": "6c09905906f13d67a373e69f38c04f15e756194d"
+      },
+      {
+        "path": "tests/execution_cli.rs",
+        "git_blob": "fcde747ad81798b95307f37d3e3ca447ad1d0bb1"
+      },
+      {
+        "path": "tests/fd_cli.rs",
+        "git_blob": "474b4f9a1d3fd1e78cfd61b9900e69eb1688e1a1"
+      },
+      {
+        "path": "tests/filesystem/access.rs",
+        "git_blob": "3a9c8d96340bd2986fd02be99a4fae15d7aa96a9"
+      },
+      {
+        "path": "tests/filesystem/accounting.rs",
+        "git_blob": "463751143bcbc09e96b367ccb4904d17318b04de"
+      },
+      {
+        "path": "tests/filesystem/accounting_blocks.rs",
+        "git_blob": "38604276601def35fedf558232ca95a3e21882e1"
+      },
+      {
+        "path": "tests/filesystem/accounting_bootstrap.rs",
+        "git_blob": "8f58740fd1485e3960bc9480a27a5d36ffdf637d"
+      },
+      {
+        "path": "tests/filesystem/accounting_catalog.rs",
+        "git_blob": "3ddb4a6c114033001ce122ae1ad48d59ed127c3d"
+      },
+      {
+        "path": "tests/filesystem/accounting_counters.rs",
+        "git_blob": "7b95f5b64b29bcc3fdfb6243e796061ae53797c6"
+      },
+      {
+        "path": "tests/filesystem/accounting_directory_markers.rs",
+        "git_blob": "ae098ed335d43774ec33d55b29ab202a5a169f6a"
+      },
+      {
+        "path": "tests/filesystem/accounting_install_intents.rs",
+        "git_blob": "c2c4e7ed95f5ad9f37495931f2c07d05c060e3e1"
+      },
+      {
+        "path": "tests/filesystem/accounting_intents.rs",
+        "git_blob": "bc5ea0c417b9abbe84f6c633d1e2c17958066ad6"
+      },
+      {
+        "path": "tests/filesystem/accounting_inventory.rs",
+        "git_blob": "8be857433ea185bd7906989f400e702e2d7ac820"
+      },
+      {
+        "path": "tests/filesystem/accounting_keys.rs",
+        "git_blob": "effc0e268c52af6ebf48d295906e8c95259a81a0"
+      },
+      {
+        "path": "tests/filesystem/accounting_lease_space.rs",
+        "git_blob": "8b1cfce68a56d373155399b02eb2cf9cad8d7a9f"
+      },
+      {
+        "path": "tests/filesystem/accounting_leases.rs",
+        "git_blob": "33324bcc7df83322719c204e0b665d8b989754eb"
+      },
+      {
+        "path": "tests/filesystem/accounting_log_metadata.rs",
+        "git_blob": "aedef2acf0767d9eac9bd66c9e82d83264635747"
+      },
+      {
+        "path": "tests/filesystem/accounting_log_space.rs",
+        "git_blob": "eaac946f1c409a437d6c8cf0cd0ecb3631bede28"
+      },
+      {
+        "path": "tests/filesystem/accounting_logs.rs",
+        "git_blob": "76f048a88865c7d49291430216008fede42a0973"
+      },
+      {
+        "path": "tests/filesystem/accounting_markers.rs",
+        "git_blob": "9c712bd5bce15c919d9270d8a8b897018d6ca820"
+      },
+      {
+        "path": "tests/filesystem/accounting_namespace.rs",
+        "git_blob": "b10e70eac45d8bf4208ca002e5443ce21f0acf86"
+      },
+      {
+        "path": "tests/filesystem/accounting_persistent.rs",
+        "git_blob": "7efe9a595a9b85d9e3771b3faac76f23e1003b27"
+      },
+      {
+        "path": "tests/filesystem/accounting_pools.rs",
+        "git_blob": "713f79f61d2944a7dae9d41775754d4d67df3aa6"
+      },
+      {
+        "path": "tests/filesystem/accounting_retention.rs",
+        "git_blob": "b352ce1302516308a048938cf0f7ca3304dcab66"
+      },
+      {
+        "path": "tests/filesystem/accounting_root_grants.rs",
+        "git_blob": "787d0023db1df6e8cdc5054a1572e29e94194fbc"
+      },
+      {
+        "path": "tests/filesystem/accounting_space.rs",
+        "git_blob": "ee07ec27c802ae467e00eae03d8b59426ae62618"
+      },
+      {
+        "path": "tests/filesystem/accounting_task_space.rs",
+        "git_blob": "2d3b8a6567e582481f56862a8a23556546588046"
+      },
+      {
+        "path": "tests/filesystem/accounting_transaction_space.rs",
+        "git_blob": "9cd24693396edea08773eaa19bea88c8f37701d2"
+      },
+      {
+        "path": "tests/filesystem/accounting_transactions.rs",
+        "git_blob": "0bcacac9186743e3b6515dd37ab0c0d07e7cd06a"
+      },
+      {
+        "path": "tests/filesystem/accounting_update_intents.rs",
+        "git_blob": "864994357937fb30b9b3d4036ec69475fb4520df"
+      },
+      {
+        "path": "tests/filesystem/accounting_update_markers.rs",
+        "git_blob": "878fdde632c21235df52f72b3e316df8dcd338c2"
+      },
+      {
+        "path": "tests/filesystem/accounting_version_space.rs",
+        "git_blob": "31081789f38627d40cf941f23c849695ed88bc4c"
+      },
+      {
+        "path": "tests/filesystem/accounting_versions.rs",
+        "git_blob": "85df4e00dad650541efb2d89615143a4add63cd8"
+      },
+      {
+        "path": "tests/filesystem/application_quota.rs",
+        "git_blob": "91bf4d3773e365333fc72dd76a5e35f44475dc09"
+      },
+      {
+        "path": "tests/filesystem/application_update.rs",
+        "git_blob": "9c8d2102a9c418ae89fb16b19fb31d56cd677d62"
+      },
+      {
+        "path": "tests/filesystem/application_update_format.rs",
+        "git_blob": "6f8bf92c892bad46cb4cf35d3138de1c4c79dffd"
+      },
+      {
+        "path": "tests/filesystem/binding.rs",
+        "git_blob": "f22041e9f0cc834916aa1a14c31fcc422f33c2ee"
+      },
+      {
+        "path": "tests/filesystem/block_store.rs",
+        "git_blob": "d6702e5a83d5b43410e2a08a790e9a13e7375926"
+      },
+      {
+        "path": "tests/filesystem/boundary.rs",
+        "git_blob": "a38d9e9ad3fdc77da32367deb3ed550c30227249"
+      },
+      {
+        "path": "tests/filesystem/cache_pressure.rs",
+        "git_blob": "da63995db6406ecac9314b41753142f1a5459944"
+      },
+      {
+        "path": "tests/filesystem/default_acl.rs",
+        "git_blob": "dace916de32101ca492bfc90318c2001ea890729"
+      },
+      {
+        "path": "tests/filesystem/diagnostics.rs",
+        "git_blob": "d394f03d97527e5b095d882238fb2ff83af76655"
+      },
+      {
+        "path": "tests/filesystem/directory.rs",
+        "git_blob": "6fca0ea8f4868b1406e75b7dd3917a0a0f19e89c"
+      },
+      {
+        "path": "tests/filesystem/directory_model.rs",
+        "git_blob": "40d7a694696159ea19b73e2e40188faa8f27707e"
+      },
+      {
+        "path": "tests/filesystem/domain_faults.rs",
+        "git_blob": "b3fb2372b03a73097d26b2593f49e565724e320a"
+      },
+      {
+        "path": "tests/filesystem/domain_powercut.rs",
+        "git_blob": "bba7bf5451c9e9ea2093b3e0f37a4548e3fec5d5"
+      },
+      {
+        "path": "tests/filesystem/execution.rs",
+        "git_blob": "cdabb54d4a37d32389333497af204707b415307e"
+      },
+      {
+        "path": "tests/filesystem/handles.rs",
+        "git_blob": "4cd8aba8d4a427e6a49b772190f1c04549af184f"
+      },
+      {
+        "path": "tests/filesystem/host_boundary.rs",
+        "git_blob": "e5608847d4633000a68e45ee78c6110edec4dddd"
+      },
+      {
+        "path": "tests/filesystem/host_links.rs",
+        "git_blob": "653e4bf6c2784c037465c28866717db6d9921eaa"
+      },
+      {
+        "path": "tests/filesystem/host_locks.rs",
+        "git_blob": "76bf044c3b81cbffcaf5a85eb2da2ff9ccaeff94"
+      },
+      {
+        "path": "tests/filesystem/host_rename.rs",
+        "git_blob": "2562e92a11f361dac8d761a7fa1a6f746930e7f7"
+      },
+      {
+        "path": "tests/filesystem/host_symlinks.rs",
+        "git_blob": "05e5ea93bfb754edd3d0b18963c5a8debde1fca0"
+      },
+      {
+        "path": "tests/filesystem/install.rs",
+        "git_blob": "49b44313c0a88fb016e81e9166f9c6623cb769c9"
+      },
+      {
+        "path": "tests/filesystem/io.rs",
+        "git_blob": "c89653504fe6abd66808e924d870e56b7d3c1eb6"
+      },
+      {
+        "path": "tests/filesystem/log_store.rs",
+        "git_blob": "36d1d32d676c6282b2b29fdb969aa72cc52cd592"
+      },
+      {
+        "path": "tests/filesystem/metadata.rs",
+        "git_blob": "4ba8be21644547ec2b6f1c683f545b2b2bcdb5ec"
+      },
+      {
+        "path": "tests/filesystem/mod.rs",
+        "git_blob": "216d0db1402b4ce48023c89a84458501df39e95e"
+      },
+      {
+        "path": "tests/filesystem/modes.rs",
+        "git_blob": "e941f8aa46825c5ccf80ab9c9399f0be0dc613e8"
+      },
+      {
+        "path": "tests/filesystem/namespace.rs",
+        "git_blob": "96f9b8732249946b25eea00ed6730bb39475f038"
+      },
+      {
+        "path": "tests/filesystem/namespace_catalog.rs",
+        "git_blob": "52c8a082aeae9b5829ab5e193b6f8aca8991a783"
+      },
+      {
+        "path": "tests/filesystem/network_fs.rs",
+        "git_blob": "56d44a6f9b34cc1605d2e4a39673cd0176be0821"
+      },
+      {
+        "path": "tests/filesystem/objects.rs",
+        "git_blob": "bb2028fa6004ff7ccdb0c7161855aee1083a91d3"
+      },
+      {
+        "path": "tests/filesystem/open.rs",
+        "git_blob": "d5123609082cf8a784f2f56ff7082726adb7d10c"
+      },
+      {
+        "path": "tests/filesystem/owned_open.rs",
+        "git_blob": "59edbb2029bc53dde00cf8f2784e12d2415921fa"
+      },
+      {
+        "path": "tests/filesystem/ownership.rs",
+        "git_blob": "03681716385117c4fb2c932814c16c5d027bed8d"
+      },
+      {
+        "path": "tests/filesystem/ownership_model.rs",
+        "git_blob": "012bd441781e622f01cd3dc8af92f5e4837e68ed"
+      },
+      {
+        "path": "tests/filesystem/ownership_replace_model.rs",
+        "git_blob": "7e23bce6c3be93fa8a49ae585d2c7df3f5066f3c"
+      },
+      {
+        "path": "tests/filesystem/policy.rs",
+        "git_blob": "9e67fabbda2e2abedd7c955165915646ebc04066"
+      },
+      {
+        "path": "tests/filesystem/privilege.rs",
+        "git_blob": "a740a4e75855a5909faa07fa9448ecb6b91840df"
+      },
+      {
+        "path": "tests/filesystem/recovery.rs",
+        "git_blob": "e0f2049ffe953762e6686dbde285a3cf83c33d62"
+      },
+      {
+        "path": "tests/filesystem/resources.rs",
+        "git_blob": "6ae97dafa0b70b9d04b0c4980f33500c5ff02eaa"
+      },
+      {
+        "path": "tests/filesystem/sealed_shared.rs",
+        "git_blob": "530344449da09dcdd28327a3001bc58891480b2d"
+      },
+      {
+        "path": "tests/filesystem/secure_domain.rs",
+        "git_blob": "96973c295a2e27265024fa4f7f0dfa7b57f28065"
+      },
+      {
+        "path": "tests/filesystem/shared_domain.rs",
+        "git_blob": "2410cbe75cfd507094fc06bc17705af261f07f08"
+      },
+      {
+        "path": "tests/filesystem/shared_live.rs",
+        "git_blob": "a27f52649e3b2cd378e68904308d3ba49bb01fe6"
+      },
+      {
+        "path": "tests/filesystem/shared_store.rs",
+        "git_blob": "2587df0d22d4e1d5a8c8081070e14fe2a7a0c276"
+      },
+      {
+        "path": "tests/filesystem/special_permissions.rs",
+        "git_blob": "aaecb77bf64684c4b25b4e0ff4bf9d7ddbec74be"
+      },
+      {
+        "path": "tests/filesystem/sticky.rs",
+        "git_blob": "b5e0d3430a0a0a194ee1388ab843ea35b0ccd524"
+      },
+      {
+        "path": "tests/filesystem/system_providers.rs",
+        "git_blob": "ed7601fc828171a2e2157fb5b12e09e0923f495b"
+      },
+      {
+        "path": "tests/filesystem/transaction.rs",
+        "git_blob": "91c845709d31bfe5da68012e69275883751e6e91"
+      },
+      {
+        "path": "tests/filesystem/traversal.rs",
+        "git_blob": "bb981d36b3176dbbdd6f0fc31b03762c97c133d8"
+      },
+      {
+        "path": "tests/filesystem/vfs.rs",
+        "git_blob": "c70e3c1b25ae157fc31d7af2aaca22bc62218829"
+      },
+      {
+        "path": "tests/filesystem_cli.rs",
+        "git_blob": "f77ec48159aa098f2111c5cbe79ba2bee0ff7f8e"
+      },
+      {
+        "path": "tests/host_boundary_cli.rs",
+        "git_blob": "8eb67b231ef2e3bcd637a93c3ba435e72f8eb2d9"
+      },
+      {
+        "path": "tests/logging_cli.rs",
+        "git_blob": "9da16cf66727eca4a8ab420177db87d2b1294f71"
+      },
+      {
+        "path": "tests/ownership_cli.rs",
+        "git_blob": "77278a8050bf7c15ed28fe668a115e8dd0f17cfe"
+      },
+      {
+        "path": "tests/quota_cli.rs",
+        "git_blob": "f069a549da81d3083efa25bb094a9ecdb730e9fb"
+      },
+      {
+        "path": "tests/script/access.rs",
+        "git_blob": "e75c55eb959982b60d5c598a70d352d31509515a"
+      },
+      {
+        "path": "tests/script/application.rs",
+        "git_blob": "6bf8ae1f6e465aab24448e5010bdabaa550ce4f3"
+      },
+      {
+        "path": "tests/script/case.rs",
+        "git_blob": "e0ac13e1635a3a3358cfa5a283932ca538888e3f"
+      },
+      {
+        "path": "tests/script/control.rs",
+        "git_blob": "720d008e36684ac42ee38619143700a31c5c52f1"
+      },
+      {
+        "path": "tests/script/declarations.rs",
+        "git_blob": "0a3e0b01dba167d78cecba48234311619810b56b"
+      },
+      {
+        "path": "tests/script/execution.rs",
+        "git_blob": "ca5c26790e8e8430a411c00da73fc04eea671ccf"
+      },
+      {
+        "path": "tests/script/expansions.rs",
+        "git_blob": "2ae0d1ff70e55b7395da884ccab32f7cf6876785"
+      },
+      {
+        "path": "tests/script/fd.rs",
+        "git_blob": "c2b71b6c50c5e3c9f96439e5884d1db20dcdd6fb"
+      },
+      {
+        "path": "tests/script/fs_commands.rs",
+        "git_blob": "d55d746a8441422e495e2f6dfc88043186413b66"
+      },
+      {
+        "path": "tests/script/globbing.rs",
+        "git_blob": "4947cb588953d3c0421e45dfc14d3ec1d39565ad"
+      },
+      {
+        "path": "tests/script/interactive.rs",
+        "git_blob": "01b52d81cb356845f7ff53c349f6051de0354400"
+      },
+      {
+        "path": "tests/script/jobs.rs",
+        "git_blob": "77bc76767179c58364f0a3f90fe805343ab044ae"
+      },
+      {
+        "path": "tests/script/lexer.rs",
+        "git_blob": "2206bd933e13977de0d32ba055a2602e41120069"
+      },
+      {
+        "path": "tests/script/nested.rs",
+        "git_blob": "54ddc40e08ba0b8debc90ee26ed6f110b0421f38"
+      },
+      {
+        "path": "tests/script/parser.rs",
+        "git_blob": "e2a87e00a81ad8c0bd270ad3d0c6e78ca2ecc3de"
+      },
+      {
+        "path": "tests/script/pipe.rs",
+        "git_blob": "d03d94bf637a22bf600da7d7ed1309fc6f533a67"
+      },
+      {
+        "path": "tests/script/privilege.rs",
+        "git_blob": "bd995a9270efe18df0df0319c8123f67762c36b1"
+      },
+      {
+        "path": "tests/script/progress.rs",
+        "git_blob": "a31a678ba13a7e14a6c7b9c7540fe270357f999d"
+      },
+      {
+        "path": "tests/script/resources.rs",
+        "git_blob": "963026bbad7ebc324d6026f53ac2b44d0d8c0590"
+      },
+      {
+        "path": "tests/script/runtime.rs",
+        "git_blob": "3b8ccbd34e40074421abc07231604fa4b6c60d01"
+      },
+      {
+        "path": "tests/script/shell.rs",
+        "git_blob": "65df2b2e09411b2a944dfb0eb3b556303e714dd4"
+      },
+      {
+        "path": "tests/script/streaming.rs",
+        "git_blob": "6c09f104d938fd589eda6637c179f527b41f7c3f"
+      },
+      {
+        "path": "tests/script/support.rs",
+        "git_blob": "e3e247d3766cd128235bc34c94f7bc38d8e6ed34"
+      },
+      {
+        "path": "tests/script/vfs.rs",
+        "git_blob": "ef9854993b32d2bb2729fd061bf7aa9fa78e0405"
+      },
+      {
+        "path": "tests/script_cli.rs",
+        "git_blob": "2dd571646f4218d0464b25c3968be10d883654f9"
+      },
+      {
+        "path": "tests/script_language.rs",
+        "git_blob": "abbe6f4da31720c98699516a7ec1cc4caff86b6b"
+      },
+      {
+        "path": "tests/sealed_shared_cli.rs",
+        "git_blob": "bcaf2d9ff732eec9ff9f3b69e340463b5fe77a73"
+      },
+      {
+        "path": "tests/setgid_cli.rs",
+        "git_blob": "7f087848200b73f44ef3539ff27734158263e936"
+      },
+      {
+        "path": "tests/sticky_cli.rs",
+        "git_blob": "8ed687a968000eed0956967fe7179f5fc8a07c41"
+      },
+      {
+        "path": "tests/task_lifecycle_cli.rs",
+        "git_blob": "ab7a829ce2ac6a6a0c7c58bb51a162e4a6aa3ba4"
+      },
+      {
+        "path": "tests/terminal_pty.rs",
+        "git_blob": "32539aef57d46b1cadc751f006524f10bb77e505"
+      }
+    ]
+  },
+  "publication_document_audit": {
+    "verified_utc": "2026-11-28T15:51:46.209490+00:00",
+    "documents": [
+      {
+        "path": "README.md",
+        "sha256": "6e3ea3fd9f6df2707994afd2aa7572729ff4a39a8086a6fe9729cf3b7ba1bb1f"
+      },
+      {
+        "path": "docs/filesystem.md",
+        "sha256": "185c0a62d16b9e291488951d13f0e352718cc08d0b40cab77c616425810ec190"
+      },
+      {
+        "path": "docs/design-principles.md",
+        "sha256": "9a1facc9e683e231abe2009bb75c42d967088cfdaeab308c12803e1ae11645e1"
+      },
+      {
+        "path": "docs/ubuntu-style-commands.md",
+        "sha256": "6c0e07e4579d162b284b2f11480d8edfbd87c509917357820ba6ea2304d56bf4"
+      },
+      {
+        "path": "docs/operating-system-modules.md",
+        "sha256": "ef2b268fc800ee9ec00fb719930d47355f62ac76fc82dc4e0484d3aabd07bd0a"
+      },
+      {
+        "path": "docs/task-lifecycle.md",
+        "sha256": "64e690b6755ad3106d7e0de8abcbb1bc301e4e1ef4a7e8d351ace3f6b8dbb610"
+      }
+    ],
+    "local_references": 633,
+    "missing": [],
+    "local_only_sources": [
+      "docs/task_plan.md"
+    ],
+    "formal_status_entry": "docs/filesystem.md#filesystem-v1-delivery-2026-11-28",
+    "source_matches_acceptance": true
+  }
+}

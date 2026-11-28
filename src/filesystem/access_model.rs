@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{format, matches};
 pub(super) const MAX_ACCESS_BYTES: usize = 400 * 1024;
+const MAGIC_PRESSURE: &[u8] = b"ELARA_ACCESS_CATALOG_V10\n";
+const MAGIC_STORAGE_PRESSURE: &[u8] = b"ELARA_ACCESS_CATALOG_V11\n";
+const MAGIC_AGGREGATE: &[u8] = b"ELARA_ACCESS_CATALOG_V9
+";
 const MAGIC_GENERATIONS: &[u8] = b"ELARA_ACCESS_CATALOG_V8
 ";
 const MAGIC_ASSOCIATIONS: &[u8] = b"ELARA_ACCESS_CATALOG_V7
@@ -279,7 +283,10 @@ impl AccessCatalog {
     pub fn actor_credentials(&self, actor: &crate::users::Account) -> Credentials {
         match &actor.identity {
             crate::users::Identity::Login => self.credentials(actor.uid),
-            crate::users::Identity::Executed(id) | crate::users::Identity::Application { credentials: id, .. } => {
+            crate::users::Identity::Executed(id)
+            | crate::users::Identity::Application {
+                credentials: id, ..
+            } => {
                 let mut groups = id.supplementary.clone();
                 groups.insert(id.effective_gid);
                 Credentials {
@@ -375,7 +382,17 @@ impl AccessCatalog {
     }
     pub fn encode(&self) -> Result<Vec<u8>, FsError> {
         self.validate()?;
-        let magic = if self.resources.values().any(|r| r.generation != 0) {
+        let magic = if self.resources.values().any(|r| r.cache_policy.host_reserve() != 0) {
+            MAGIC_STORAGE_PRESSURE
+        } else if self.resources.values().any(|r| !r.cache_policy.is_manual()) {
+            MAGIC_PRESSURE
+        } else if self
+            .resources
+            .values()
+            .any(|r| !r.application_quota.is_per_resource())
+        {
+            MAGIC_AGGREGATE
+        } else if self.resources.values().any(|r| r.generation != 0) {
             MAGIC_GENERATIONS
         } else if self
             .resources
@@ -420,6 +437,9 @@ impl AccessCatalog {
             .or_else(|| bytes.strip_prefix(MAGIC_RESOURCES))
             .or_else(|| bytes.strip_prefix(MAGIC_ASSOCIATIONS))
             .or_else(|| bytes.strip_prefix(MAGIC_GENERATIONS))
+            .or_else(|| bytes.strip_prefix(MAGIC_AGGREGATE))
+            .or_else(|| bytes.strip_prefix(MAGIC_PRESSURE))
+            .or_else(|| bytes.strip_prefix(MAGIC_STORAGE_PRESSURE))
             .ok_or(FsError::InvalidOwnershipRecord)?;
         let value: Self =
             serde_json::from_slice(body).map_err(|_| FsError::InvalidOwnershipRecord)?;

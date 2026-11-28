@@ -97,7 +97,6 @@ fn execution_only_permission_runs_without_disclosing_source_or_changing_actor() 
 fn execution_in_job_observes_shared_pause_cancel_and_no_later_effects() {
     use elara_os::script::{jobs::{JobTable, Spawn, Waited, PauseOutcome}, modules::{ModuleCommands, Request, Dispatch}, shared::{Resources, SharedModules}, runtime::Budget, parser};
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
     let (root, user) = fixture();
     let resources = Resources::new(user.uid, Arc::new(elara_os::logging::Logger::open(&root).unwrap()), 16).unwrap();
     let cwd = VirtualPath::root();
@@ -117,10 +116,10 @@ fn execution_in_job_observes_shared_pause_cancel_and_no_later_effects() {
             program: parser::parse("exec /root/cancel-image; touch /root/caller-tail").unwrap(),
             label: "exec".into(), budget: Arc::new(Budget::new()),
         }, &modules).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(2);
         let ready = root.root().join("root/ready");
-        while fs::read(&ready).unwrap() != b"ready" && Instant::now() < deadline { std::thread::yield_now(); }
-        let entered = fs::read(&ready).unwrap() == b"ready";
+        let entered = crate::support::await_job_effect(&jobs, user.uid, id, || {
+            fs::read(&ready).unwrap() == b"ready"
+        });
         if !entered { jobs.cancel(user.uid, id).unwrap(); }
         assert!(entered, "image must execute through the real inherited FD before cancellation");
         assert_eq!(jobs.pause(user.uid, id).unwrap(), PauseOutcome::Stopped);

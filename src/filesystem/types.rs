@@ -7,6 +7,7 @@ use std::{fmt, write};
 #[derive(Debug)]
 pub enum FsError {
     Vfs(super::vfs::Error),
+    SharedStore(Box<super::vfs::shared_store::Error>),
     Io(io::Error),
     InvalidRoot,
     InvalidPath,
@@ -72,11 +73,27 @@ pub enum FsError {
     },
     ServiceOwnedPath,
     InvalidOwnershipRecord,
+    ApplicationUpdateRequiresJointCatalog,
     DirectoryModeOnFile,
     OwnershipCapacity,
     AccessCommitPending(Box<FsError>),
+    ApplicationDependency(Box<super::ApplicationBundleError>),
+    InstallRolledBack(Box<FsError>),
+    InstallRecoveryPending(Box<FsError>),
+    ApplicationUpdateRolledBack(Box<FsError>),
+    ApplicationUpdateCommitted {
+        active: u64,
+        error: Box<FsError>,
+    },
+    ApplicationUpdateRecoveryPending(Box<FsError>),
     TaskScopeMismatch,
     ResourceQuota,
+    HostSpacePressure { available: u64, required: u64 },
+    DomainImportIncomplete { descriptor: String, arena: String, error: Box<FsError> },
+    CachePressureBlocked {
+        progress: super::CachePressureProgress,
+        error: Box<FsError>,
+    },
     ResourceInactive,
     ResourceDetached,
     OwnershipIdentityExhausted,
@@ -100,7 +117,9 @@ pub enum FsError {
 impl fmt::Display for FsError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ApplicationDependency(error) => write!(formatter, "Application dependency preparation failed: {error}"),
             Self::Vfs(error) => write!(formatter, "{error}"),
+            Self::SharedStore(error) => write!(formatter, "{error}"),
             Self::Io(error) => write!(formatter, "Filesystem error: {error}"),
             Self::InvalidRoot => write!(formatter, "An absolute non-drive-root data directory without traversal is required."),
             Self::InvalidPath => write!(formatter, "Only virtual Unix paths are allowed; traversal, device names and host path syntax are refused."),
@@ -154,9 +173,18 @@ impl fmt::Display for FsError {
             Self::LogAppendUnconfirmed { progress, error } => write!(formatter, "Log payload progress {progress:?}, record commit unconfirmed: {error:?}; recover before retrying."),
             Self::ServiceOwnedPath => write!(formatter, "This managed path can only be written by its system service."),
             Self::DirectoryModeOnFile => write!(formatter, "Sticky permission requires a managed directory; regular files support virtual setuid/setgid."),
+            Self::ApplicationUpdateRequiresJointCatalog => write!(formatter, "Application update requires explicit vfs catalog-upgrade first."),
             Self::InvalidOwnershipRecord => write!(formatter, "Ownership protocol is invalid; contents were preserved."),
             Self::AccessCommitPending(error) => write!(formatter, "Access/namespace transaction pending: {error}; recover before retrying."),
+            Self::InstallRolledBack(error) => write!(formatter, "Application installation rolled back: {error}"),
+            Self::InstallRecoveryPending(error) => write!(formatter, "Application installation recovery pending; do not retry before recovery: {error}"),
+            Self::ApplicationUpdateRolledBack(error) => write!(formatter, "Application update rolled back: {error}"),
+            Self::ApplicationUpdateCommitted { active, error } => write!(formatter, "Application version {active} is committed; follow-up failed: {error}; do not retry the update."),
+            Self::ApplicationUpdateRecoveryPending(error) => write!(formatter, "Application update recovery pending; do not retry before recovery: {error}"),
             Self::ResourceQuota => write!(formatter, "Application/cache logical byte or object quota exceeded."),
+            Self::HostSpacePressure { available, required } => write!(formatter, "Host free-space reserve not satisfied: available {available}, required {required} bytes."),
+            Self::DomainImportIncomplete { descriptor, arena, error } => write!(formatter, "Domain import incomplete at {descriptor} / {arena}; new output objects may remain: {error}"),
+            Self::CachePressureBlocked { progress, error } => write!(formatter, "Cache pressure maintenance stopped after {progress:?}; requested write was not started: {error}"),
             Self::ResourceInactive => write!(formatter, "Application/cache resource is being removed or evicted; writes refused."),
             Self::ResourceDetached => write!(formatter, "Resource file generation is detached; writes refused."),
             Self::TaskScopeMismatch => write!(formatter, "Task scope belongs to another root or account."),
@@ -197,7 +225,15 @@ impl std::error::Error for FsError {
             | Self::AtomicPublishUnavailable(error)
             | Self::AtomicRenameUnavailable(error)
             | Self::WritePositionUnconfirmed { error, .. } => Some(error),
-            Self::OwnershipCommitPending { error, .. } => Some(error.as_ref()),
+            Self::OwnershipCommitPending { error, .. }
+            | Self::DomainImportIncomplete { error, .. }
+            | Self::CachePressureBlocked { error, .. }
+            | Self::InstallRolledBack(error)
+            | Self::InstallRecoveryPending(error)
+            | Self::ApplicationUpdateRolledBack(error)
+            | Self::ApplicationUpdateCommitted { error, .. }
+            | Self::ApplicationUpdateRecoveryPending(error) => Some(error.as_ref()),
+            Self::ApplicationDependency(error) => Some(error.as_ref()),
             _ => None,
         }
     }
@@ -251,6 +287,7 @@ pub struct CommitReceipt {
 pub(crate) enum TransactionFault {
     None,
     PartialStage,
+    PartialProtocolStage,
     RenameUnsupported,
 }
 

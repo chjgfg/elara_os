@@ -40,6 +40,26 @@ pub enum ResourceState {
     Removing,
     Evicting,
 }
+/// Only an explicit administrator grant makes cached payloads disposable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CachePolicy {
+    #[default]
+    Manual,
+    Pressure,
+    /// Also permit eviction when host free space falls below this reserve.
+    StoragePressure { reserve_bytes: u64 },
+}
+impl CachePolicy {
+    pub fn is_manual(&self) -> bool {
+        *self == Self::Manual
+    }
+    pub fn host_reserve(&self) -> u64 {
+        match *self {
+            Self::StoragePressure { reserve_bytes } => reserve_bytes,
+            Self::Manual | Self::Pressure => 0,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResourceAssociation {
     #[default]
@@ -55,6 +75,18 @@ pub(super) enum CreationResource {
     Ordinary,
     Registered(DeleteCondition),
 }
+/// Aggregate budgets are explicit policy; legacy catalogs retain local limits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ApplicationQuota {
+    #[default]
+    PerResource,
+    Aggregate(ResourceLimits),
+}
+impl ApplicationQuota {
+    pub fn is_per_resource(&self) -> bool {
+        *self == Self::PerResource
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceRecord {
@@ -69,16 +101,27 @@ pub struct ResourceRecord {
     pub state: ResourceState,
     #[serde(default, skip_serializing_if = "ResourceAssociation::is_independent")]
     pub association: ResourceAssociation,
+    #[serde(default, skip_serializing_if = "ApplicationQuota::is_per_resource")]
+    pub application_quota: ApplicationQuota,
+    #[serde(default, skip_serializing_if = "CachePolicy::is_manual")]
+    pub cache_policy: CachePolicy,
 }
-fn generation_is_zero(value: &u64) -> bool { *value == 0 }
+fn generation_is_zero(value: &u64) -> bool {
+    *value == 0
+}
 
 /// All policy/state changes go through the same namespace transaction boundary.
 /// File IO does not change grants; restoring old policy still advances its epoch.
-pub(super) fn advance_generations(old: &AccessCatalog, new: &mut AccessCatalog) -> Result<(), FsError> {
+pub(super) fn advance_generations(
+    old: &AccessCatalog,
+    new: &mut AccessCatalog,
+) -> Result<(), FsError> {
     for (id, record) in &mut new.resources {
         if let Some(previous) = old.resources.get(id) {
             if record != previous {
-                record.generation = previous.generation.checked_add(1)
+                record.generation = previous
+                    .generation
+                    .checked_add(1)
                     .ok_or(FsError::OwnershipIdentityExhausted)?;
             }
         }
@@ -115,6 +158,18 @@ pub(super) fn validate(catalog: &AccessCatalog) -> Result<(), FsError> {
     }
     for (id, record) in &catalog.resources {
         record.limits.validate()?;
+        if matches!(record.cache_policy, CachePolicy::StoragePressure { reserve_bytes: 0 }) {
+            return Err(FsError::InvalidOwnershipRecord);
+        }
+        if record.kind != ResourceKind::Cache && !record.cache_policy.is_manual() {
+            return Err(FsError::InvalidOwnershipRecord);
+        }
+        if let ApplicationQuota::Aggregate(limits) = record.application_quota {
+            limits.validate()?;
+            if record.kind != ResourceKind::Application {
+                return Err(FsError::InvalidOwnershipRecord);
+            }
+        }
         if *id != record.id
             || id.0 == 0
             || id.0 >= catalog.next_dir

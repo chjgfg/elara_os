@@ -3,6 +3,8 @@
 mod archive;
 pub use archive::VolumeAccess;
 mod model;
+mod accounting;
+pub use accounting::{MountAccounting, MountSampleScope, VolumeAccounting};
 mod registry;
 mod resolution;
 pub(crate) use resolution::Node as ResolutionNode;
@@ -29,3 +31,10 @@ mod overlay;
 
 mod dedup;
 pub use dedup::DedupStats;
+
+pub mod shared_store;
+pub mod domain_store;
+mod working_set;
+pub use working_set::{pool_memory_usage, PoolMemoryBudget, PoolMemoryUsage};
+mod shared_catalog;
+pub(crate) mod persistence;

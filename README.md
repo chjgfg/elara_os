@@ -1,6 +1,46 @@
 # ElaraOS · 星澜
 
+本轮当前Windows整树验收已完成：1152通过、0失败、6忽略，全目标严格Clippy、默认构建、265文件前后冻结及默认程序额外双启动通过。文件系统第7/8项在该范围收口；完整OS内核模块仍未实现。证据见[最新验收](docs/filesystem.md#windows-fs78-full-acceptance-2026-11-28)。
+
+2026-11-28接续已推进到任务模块：普通任务ID的TERM/INT、真实worker join、终态wait和会话退休见[任务生命周期](docs/task-lifecycle.md)。文件系统本轮新增宿主水位/StorageFull单次恢复、Store工作集预留、显式数值TCP端点、跨根认证归档；命令、成本和Windows实测见[当前增量账本](docs/filesystem.md#filesystem-pressure-portable-2026-11-28)。当前新源码不继承下方历史Linux/VM回执的通过结论。
+
+历史快照（先于本轮新增源码）：第9/10/11项Windows/Linux VM受影响范围验收完成：显式安全域、多池物理去重、KEK封套轮换、认证发现及数值loopback加密网络FS已实跑。Windows与Linux五核心组均31/0/1（1辅助忽略），新旧两CLI在两平台各1/0；严格全目标Clippy通过。六边界VM突然掉电6/6，7个boot_id互不重复，原子回执与幂等重试通过。宿主物理断电未验证，最新整树长回归依前序决定未重启。完整范围与证据见[第11项权威账本](docs/filesystem.md#linux-vm-acceptance-2026-11-28)。
+
+第8项共享持久块、快照与live overlay已完成当前Windows冻结验收：最新整树1152/0/6、严格Clippy/build、默认程序双启动合并重开通过。实现成本与O(pool)边界保留；旧1084/2/3作为历史保留。当前结果统一见[最新权威账本](docs/filesystem.md#windows-fs78-full-acceptance-2026-11-28)，原实现见[共享卷记录](docs/filesystem.md#shared-live-store-2026-11-28)。
+
+第7项统一空间与IO总账已完成当前Windows冻结验收：全根占用、原生allocation去重、跨进程持久十通道IO、旧FD真实data pin及受管镜像发现均通过；fsstat/full/io/pools双启动核对通过，265文件前后冻结。证据见[最新权威账本](docs/filesystem.md#windows-fs78-full-acceptance-2026-11-28)。
+
+以下保留各历史增量的原快照证据，历史“未完成”描述不作为当前能力判定。
+
+任务租约空间与统一查询已完成Windows受影响范围验收：fsstat tasks / fsstat registered 65536 4。任务活锁长度与已验证内容分列；仍不代表全私有协议或物理空间。314项相关回归、严格Clippy、默认构建及默认双进程烟测通过；活锁1条24字节的内容保持未验证。证据与剩余范围见[权威账本](docs/filesystem.md#accounting-task-and-registered-space-2026-11-27)。
+
+第7项接续（2026-11-27）：fsstat leases / accounting_with_open_lease_controls_as已完成Windows受影响范围验收，只计已登记catalog和已验证owner，payload/witness用Unvalidated明确排除。308项相关回归、十处接线十一命令必要性、严格Clippy/默认build及默认双进程实跑通过；跨进程活租约夹具报告2条160字节。第7项整体仍in_progress，见[租约控制空间权威账本](docs/filesystem.md#accounting-open-lease-control-space-2026-11-27)。
+
+第7项接续（2026-11-27）：root_grant_io根标记计量增量已完成Windows受影响范围验收，区分直接open和bootstrap入口，成功授权后冻结；263项相关回归、严格Clippy/默认build、九处接线十命令必要性与默认双进程实跑通过。新根读19/写19字节、已有根读38/写0字节。第7项整体仍in_progress，详见[根授权IO权威账本](docs/filesystem.md#accounting-root-grant-io-2026-11-27)。
+
+第7项接续（2026-11-27）：显式fsstat transactions / accounting_with_transaction_controls_as的固定事务库控制空间增量已完成Windows受影响范围验收：233项相关回归、严格Clippy、默认build及双进程重开通过，3条56字节；七处接线八命令必要性对照已完成。第7项整体仍in_progress，后续项保持原序。详见[事务控制空间权威账本](docs/filesystem.md#accounting-transaction-control-space-2026-11-27)。
+
+第7项当前增量（2026-11-27）：显式fsstat versions / accounting_with_application_versions_as的应用版本登记记录空间增量complete（Windows受影响范围），按access登记及ledger索引计ledger、archive owner/manifest/payload；17项核心、脚本及三进程CLI首验通过，十处接线十一命令必要性及原bytes恢复完成。225文件配对冻结66644五组去重219/0/0，严格全目标Clippy零告警、默认build、四整文件/五片段格式检查通过，前后摘要一致；默认程序独立双进程重开均报告7条/751字节，payload为2条/11字节。默认不增加版本空间采样，退役树只标被排除登记数，坏记录整份拒绝。第7项整体仍in_progress，详见[本轮权威口径](docs/filesystem.md#accounting-application-version-space-2026-11-27)。
+
+第7项历史日志增量（2026-11-27）：显式策略的当前manifest日志空间增量complete（Windows受影响范围）：API及fsstat log已接，14项新核心、脚本逐字段和新CLI内部三进程通过；九处接线十命令必要性对照完成，三个生产文件原bytes恢复。223文件配对冻结15606五组203/0/0、严格全目标Clippy零告警、默认build及五整文件/五片段格式检查均通过，前后摘要一致；第7项整体仍in_progress。详见[日志空间权威口径](docs/filesystem.md#accounting-log-space-2026-11-27)。
+
+第7项前轮增量（2026-11-27）：当前Host命名空间控制记录空间已接入fsstat：V1/V2活跃目录表及当前文件/目录身份marker，按协议记录数和逻辑字节分列；13项专项、三进程CLI和五处接线六命令必要性对照通过。221文件配对验收六组213/0/0，严格全目标Clippy零告警、默认build和格式检查通过，前后源码摘要一致；第7项整体仍in_progress。详见[空间口径与验收证据](docs/filesystem.md#accounting-namespace-control-space-2026-11-27)。
+
+第7项历史lease增量：lease_io与image key计量增量已通过20项核心专项、三进程CLI及九处接线十路必要性对照；219文件配对冻结53885八组219/0/0、严格Clippy零告警、默认build及格式检查通过，前后摘要一致；详见[租约与密钥计量证据](docs/filesystem.md#accounting-lease-protocol-2026-11-26)。
+
+第7项历史version增量：新增application_version_io，单列ledger与archive owner/manifest/payload直接读取；shared stage写入仍只计transaction_io，pending及namespace marker保持各自通道。16项核心专项、三进程CLI及四处接线必要性对照均已完成；217文件正式冻结71453严格Clippy零告警、七组相关回归178/0/0、默认build及格式检查通过，前后摘要一致，见[version计量证据与边界](docs/filesystem.md#accounting-application-versions-2026-11-26)。
+
+第7项前轮增量：对象/目录owner marker的直接读取已并入catalog_io，owned stage marker读写归transaction_io，覆盖更新树校验及中断清退；hard link不虚构复制。23项核心专项及真实三进程CLI已通过，16路仅摘计量反例均精确转红并恢复；216文件配对冻结39964已完成：严格Clippy零告警、11组相关回归230/0/0、默认build及九文件格式检查通过，前后摘要一致。第7项整体仍进行中；archive/ledger由后续version通道增量扩展，230项不作为新能力证据，见[marker证据与边界](docs/filesystem.md#accounting-namespace-markers-2026-11-26)。此前[intent的206项冻结](docs/filesystem.md#accounting-operation-intents-2026-11-26)仅对应213文件旧快照。
+
 > Rust 操作系统项目 · 完整操作系统模块说明
+
+此前catalog增量：fsstat新增Host命名空间catalog直接IO通道，覆盖V1 files/access、V2 joint、迁移读取/比较及ownership store.owner直接传输，stage仍归transaction_io。9路必要性摘线均精确转红并恢复；Windows受影响冻结严格Clippy、183项相关回归、默认build及210文件配对摘要通过。第7项整体仍进行中，见[catalog证据与边界](docs/filesystem.md#accounting-namespace-catalog-2026-11-26)。
+
+**进行中（2026-11-20）**：[应用安装事务](docs/filesystem.md#application-install-2026-11-18)已通过本机冻结验收；[应用更新/回滚](docs/filesystem.md#application-update-2026-11-19)已通过修后 Windows 本机冻结批次 `bbyykru8v`：严格 Clippy、默认构建、legacy 格式7/0、卸载与更新/回滚CLI专项通过，全目标串行回归 705/0，182 个 Rust/测试/Cargo 文件前后 SHA-256 一致。该结果不代表 Linux 原生或真实断电；自包含依赖管理及其余能力继续按文件系统账本顺序实施。
+
+**接续（2026-11-26）**：后台应用完整脚本回归193/0已收口；自动缓存配额压力驱逐已接入写入源头，`cache policy PATH pressure`由管理员显式启用，旧缓存默认manual。该增量已通过Windows串行全目标测试（exit 0）、默认构建及197文件配对指纹冻结；[第7项统一空间/IO总账](docs/filesystem.md#accounting-2026-11-26)已接入Host载荷、块镜像Device、日志body/journal/metadata、共享事务、命名空间catalog、application version及lease九个明确scope事件IO通道和挂载页去重采样，并新增按载荷代去重的受管Host逻辑空间及同family旧FD保留空间；后续[Host命名空间控制记录空间](docs/filesystem.md#accounting-namespace-control-space-2026-11-27)已接入活跃目录表与当前身份marker，其他协议全空间仍未补齐；现已支持[显式镜像集合](docs/filesystem.md#accounting-block-images-2026-11-26)命令`fsstat blocks IMAGE...`，分列已验证槽、Clean空闲和恢复只读余量。显式镜像集合的213项为对应历史快照；此前[日志API载荷通道](docs/filesystem.md#accounting-log-body-2026-11-26)增量已通过严格Clippy、12组相关回归133/0/0、默认构建及207文件配对指纹，CLI三项内部11进程与独立默认程序两进程验证通过，非all-targets全量。文件系统整体未完成，物理空间、普通/私有协议全空间与全IO、其他family/进程旧代、跨进程持久IO和块池全局空间/驻留统计仍未实现；能力与证据以[单一账本](docs/filesystem.md#accounting-2026-11-26)为准。此前聚合配额754/0/0为对应历史源码的Windows本机冻结。
+
+- 共享事务传输现新增独立的进程family计数；具体覆盖owner标记、恢复校验和私有协议字节暂存，且查询自身会增加门控读取，本机专项验收通过：严格全目标Clippy exit0、默认build exit0、93项去重相关回归通过，边界见[事务IO口径](docs/filesystem.md#accounting-shared-transactions-2026-11-26)。
 
 ## 文档信息与入口索引
 
@@ -89,7 +129,7 @@ Cargo 在项目 `target` 目录构建；程序启动后读取 `.env`，再初始
 - [tests/script/expansions.rs](tests/script/expansions.rs)、[tests/script/declarations.rs](tests/script/declarations.rs)、[tests/script/globbing.rs](tests/script/globbing.rs)、[tests/script/case.rs](tests/script/case.rs)：逐功能常用语法、数据预算与实际状态守卫。
 - [tests/script/nested.rs](tests/script/nested.rs)：嵌套sh/source上下文、参数、输入和调用预算的功能守卫。
 - [src/test_support.rs](src/test_support.rs)：测试夹具，仅在测试构建中编译，数据放在项目 `target/test-data`。
-- [.env](.env)：机器相关运行配置，目前只有虚拟根位置。
+- [.env.example](.env.example)：机器相关运行配置示例；复制为本机`.env`后设置虚拟根位置，实际配置不随仓库发布。
 
 ### 已撤回的设计
 
@@ -401,3 +441,5 @@ Rust 可以用于内核、驱动和用户态组件。裸机内核通常使用 `#
 | 2026-11-07 | 收尾修正：命令计数统一为 22；密码输入去除 PowerShell/stty，使用固定版本 Rust 安全库，隐藏失败不读可见输入；一次 Enter 跳过、EOF/不匹配取消和权限预检明确化；新增 shadow 读取及 Windows 大小写别名保护。73 单元测试 + 1 原生 Windows ConPTY 测试通过，验证密码不回显和输入模式恢复；Linux及其他终端兼容性未外推。 |
 | 2026-11-07 | 新增初始化后命令账本并与模块总览互链；核对期间源码接入 cd 与虚拟当前目录，就地修正为八命令。当前源码经 rustc 编译、Windows 4 会话 / 54 行输入验收通过，保留旧权限阻塞历史与当前 Cargo 配置失败，不修改源码或配置，不声称 Linux 原生或单元测试全套通过。 |
 | 2026-11-07 | 新增设计原则文档（无垃圾与流畅）并接入 README 与命令账本的选模块流程；核对源码后记录 P1 系统目录可写、P3 暂存文件与目标同目录两处与原则不符，列出按优先级排序的六项改造。本轮只写文档，未改源码。 |
+
+第7项主体入口fsstat、fsstat full/io/pools已通过当前Windows整树与双启动验收；范围和证据统一见[最新权威记录](docs/filesystem.md#windows-fs78-full-acceptance-2026-11-28)。历史增量中的未完成描述只保留对应快照意义。

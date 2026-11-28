@@ -37,6 +37,29 @@ pub enum Route {
     },
 }
 impl Registry {
+    pub fn accounting(&self) -> Result<super::MountAccounting, Error> {
+        let mounts = self.mounts.lock().map_err(|_| Error::Busy)?;
+        let mut pages = super::accounting::SampledPages::new();
+        let mut volumes = Vec::new();
+        let mut referenced_data_bytes = 0u64;
+        for (path, entry) in mounts.iter() {
+            let stats = entry.volume.accounting_sample(&mut pages)?;
+            referenced_data_bytes = referenced_data_bytes
+                .checked_add(stats.allocated_data_bytes)
+                .ok_or(Error::Overflow)?;
+            volumes.push(super::VolumeAccounting {
+                mount: MountInfo { path: path.clone(), kind: entry.kind },
+                volume_id: entry.volume.id(),
+                stats,
+            });
+        }
+        Ok(super::MountAccounting {
+            scope: super::MountSampleScope::CurrentMountsSampled,
+            volumes,
+            observed_unique_data_bytes: super::accounting::sampled_bytes(&pages)?,
+            referenced_data_bytes,
+        })
+    }
     pub(crate) fn install_system(&self, point: &str, kind: PseudoKind) -> Result<(), Error> {
         let volume = Volume::pseudo(kind)?;
         let mut mounts = self.mounts.lock().map_err(|_| Error::Busy)?;
@@ -142,7 +165,9 @@ impl Registry {
         {
             return Err(Error::Busy);
         }
-        mounts.remove(&point);
+        let removed = mounts.remove(&point);
+        drop(mounts);
+        drop(removed);
         Ok(())
     }
     pub fn route(&self, path: &str) -> Result<Route, Error> {

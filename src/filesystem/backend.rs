@@ -12,6 +12,21 @@ use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 pub struct DataRoot {
+    pub(super) network_services: std::sync::Arc<std::sync::Mutex<super::network_fs::Registry>>,
+    pub(super) secure_domains: std::sync::Arc<super::secure_domain::Registry>,
+    pub(super) shared_pools: std::sync::Arc<super::shared_images::PoolRegistry>,
+    pub(super) durable_io: std::sync::Arc<super::accounting_persistent::DurableIo>,
+    pub(super) root_grant_io: super::RootGrantAccounting,
+    pub(super) host_payloads: std::sync::Arc<super::accounting_space::HostPayloads>,
+    pub(super) host_io: std::sync::Arc<super::accounting::HostIo>,
+    pub(super) block_io: std::sync::Arc<super::accounting::HostIo>,
+    pub(super) log_body_io: std::sync::Arc<super::accounting::HostIo>,
+    pub(super) log_journal_io: std::sync::Arc<super::accounting::HostIo>,
+    pub(super) log_metadata_io: std::sync::Arc<super::accounting::HostIo>,
+    pub(super) transaction_io: std::sync::Arc<super::accounting::HostIo>,
+    pub(super) catalog_io: std::sync::Arc<super::accounting::HostIo>,
+    pub(super) application_version_io: std::sync::Arc<super::accounting::HostIo>,
+    pub(super) lease_io: std::sync::Arc<super::accounting::HostIo>,
     pub(super) runtime_executions: super::runtime_executions::SharedExecutions,
     pub(super) runtime_jobs: super::runtime_jobs::SharedJobObservations,
     pub(super) vfs: std::sync::Arc<super::vfs::Registry>,
@@ -38,11 +53,16 @@ impl DataRoot {
         }
         let root = root.canonicalize()?;
         let dir = Dir::open_ambient_dir(&root, ambient_authority())?;
-        Self::from_granted_directory(root, dir)
+        let grant = super::RootGrantMeter::new(super::RootGrantIoScope::DirectOpenRootMarkerValidation);
+        Self::from_granted_directory(root, dir, &grant)
     }
 
     /// Bootstrap transfers its pinned directory here; no ambient re-open.
-    pub(crate) fn from_granted_directory(root: PathBuf, dir: Dir) -> Result<Self, FsError> {
+    pub(crate) fn from_granted_directory(
+        root: PathBuf,
+        dir: Dir,
+        grant: &super::RootGrantMeter,
+    ) -> Result<Self, FsError> {
         super::validate_root_location(&root)?;
         let marker = Path::new(ROOTFS_DEFAULTS.marker_filename);
         match dir.symlink_metadata(marker) {
@@ -54,14 +74,31 @@ impl DataRoot {
             }
             Err(error) => return Err(error.into()),
         }
-        let mut bytes = Vec::new();
-        dir.open(marker)?
-            .take((ROOTFS_DEFAULTS.marker_contents.len() + 1) as u64)
-            .read_to_end(&mut bytes)?;
+        let bytes = grant.read_marker(dir.open(marker)?)?;
         if bytes.as_slice() != ROOTFS_DEFAULTS.marker_contents {
             return Err(FsError::UnmarkedRoot);
         }
+        let durable_io = super::accounting_persistent::DurableIo::open(&dir)?;
+        durable_io.record_grant(grant.snapshot().io)?;
+        let channel = |id| {
+            std::sync::Arc::new(super::accounting::HostIo::persistent(durable_io.clone(), id))
+        };
         let data = Self {
+            network_services: Default::default(),
+            secure_domains: Default::default(),
+            shared_pools: Default::default(),
+            durable_io: durable_io.clone(),
+            root_grant_io: grant.snapshot(),
+            host_payloads: Default::default(),
+            host_io: channel(0),
+            block_io: channel(1),
+            log_body_io: channel(2),
+            log_journal_io: channel(3),
+            log_metadata_io: channel(4),
+            transaction_io: channel(5),
+            catalog_io: channel(6),
+            application_version_io: channel(7),
+            lease_io: channel(8),
             runtime_jobs: Default::default(),
             runtime_executions: Default::default(),
             family: std::sync::Arc::new(()),
@@ -89,6 +126,21 @@ impl DataRoot {
     /// synchronization domain. Never re-authorize an ambient host path.
     pub(super) fn clone_file_domain(&self) -> Result<Self, FsError> {
         Ok(Self {
+            network_services: self.network_services.clone(),
+            secure_domains: self.secure_domains.clone(),
+            shared_pools: self.shared_pools.clone(),
+            durable_io: self.durable_io.clone(),
+            root_grant_io: self.root_grant_io,
+            host_payloads: self.host_payloads.clone(),
+            host_io: self.host_io.clone(),
+            block_io: self.block_io.clone(),
+            log_body_io: self.log_body_io.clone(),
+            log_journal_io: self.log_journal_io.clone(),
+            log_metadata_io: self.log_metadata_io.clone(),
+            transaction_io: self.transaction_io.clone(),
+            catalog_io: self.catalog_io.clone(),
+            application_version_io: self.application_version_io.clone(),
+            lease_io: self.lease_io.clone(),
             runtime_jobs: self.runtime_jobs.clone(),
             runtime_executions: self.runtime_executions.clone(),
             vfs: self.vfs.clone(),
@@ -237,7 +289,10 @@ impl DataRoot {
             return Err(FsError::TooLarge(limit));
         }
         let mut bytes = Vec::new();
-        file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+        self.host_io
+            .meter(file)
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > limit {
             return Err(FsError::TooLarge(limit));
         }
@@ -322,8 +377,8 @@ impl DataRoot {
         if !metadata.is_file() {
             return Err(FsError::NotFile);
         }
-        self.dir
-            .open_with(path, OpenOptions::new().append(true))?
+        self.host_io
+            .meter(self.dir.open_with(path, OpenOptions::new().append(true))?)
             .write_all(contents)?;
         Ok(())
     }
@@ -337,6 +392,8 @@ pub(super) fn visible_name(name: &std::ffi::OsStr) -> bool {
         && !name.eq_ignore_ascii_case(ROOTFS_DEFAULTS.transaction_directory)
         && !name.eq_ignore_ascii_case(crate::config::PRIVATE_LOG_DIRECTORY)
         && !name.eq_ignore_ascii_case(crate::config::PRIVATE_OWNER_DIRECTORY)
+        && !name.eq_ignore_ascii_case(crate::config::PRIVATE_IO_LEDGER)
+        && !name.eq_ignore_ascii_case(crate::config::PRIVATE_IO_LOCK)
         && !name.eq_ignore_ascii_case(super::access::DIRECTORY_MARKER)
 }
 

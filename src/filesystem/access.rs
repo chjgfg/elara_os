@@ -5,7 +5,7 @@ use super::access_model::{
     directory_magic, AccessCatalog, CreationAccess, CreationGroup, CreationMode, MAX_ACCESS_BYTES,
 };
 use super::backend::{linked, virtual_relative};
-use super::ownership::{read_bounded, store_path};
+use super::ownership::store_path;
 use super::ownership_model::{key, Catalog};
 use super::transaction::NamespaceGuard;
 use super::{
@@ -20,6 +20,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::{format, matches};
+#[cfg(test)]
+#[path = "../../tests/filesystem/accounting_directory_markers.rs"]
+mod accounting_marker_tests;
 #[path = "access_replace.rs"]
 mod replacement;
 pub(super) const DIRECTORY_MARKER: &str = ".elara-dir-owner";
@@ -195,10 +198,14 @@ impl Intent {
                     return Err(bad());
                 }
                 if old.generation != 0 || record.generation != 0 {
-                    let expected = if old == record { old.generation } else {
+                    let expected = if old == record {
+                        old.generation
+                    } else {
                         old.generation.checked_add(1).ok_or_else(bad)?
                     };
-                    if record.generation != expected { return Err(bad()); }
+                    if record.generation != expected {
+                        return Err(bad());
+                    }
                 }
                 if old.state == super::ResourceState::Removing && record.state != old.state {
                     return Err(bad());
@@ -330,14 +337,14 @@ impl DataRoot {
         if observed.format == super::namespace_catalog::CatalogFormat::Joint {
             return Ok(self.joint_catalogs(&observed.dir)?.1);
         }
-        Self::read_legacy_access_catalog(&observed.dir)
+        self.read_legacy_access_catalog(&observed.dir)
     }
-    pub(super) fn read_legacy_access_catalog(store: &Dir) -> Result<AccessCatalog, FsError> {
+    pub(super) fn read_legacy_access_catalog(&self, store: &Dir) -> Result<AccessCatalog, FsError> {
         match store.symlink_metadata("access.catalog") {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(AccessCatalog::default()),
             Err(e) => Err(e.into()),
             Ok(meta) if linked(&meta) || !meta.is_file() => Err(FsError::InvalidOwnershipRecord),
-            Ok(_) => AccessCatalog::decode(&read_bounded(
+            Ok(_) => AccessCatalog::decode(&self.read_catalog_bytes(
                 store,
                 Path::new("access.catalog"),
                 MAX_ACCESS_BYTES,
@@ -394,7 +401,7 @@ impl DataRoot {
             Ok(_) => {}
         }
         self.inspect_relative(&public)?;
-        let bytes = read_bounded(&self.dir, &public, 128)?;
+        let bytes = self.read_namespace_marker(&public)?;
         let info = catalog
             .directories
             .values()
@@ -440,7 +447,7 @@ impl DataRoot {
         }
         self.verify_directory_unlocked(info)
     }
-    fn verify_directory_unlocked(&self, info: &DirectoryInfo) -> Result<(), FsError> {
+    pub(super) fn verify_directory_unlocked(&self, info: &DirectoryInfo) -> Result<(), FsError> {
         let relative = virtual_relative(&info.path)?;
         self.inspect_relative(&relative)?;
         if !self.dir.metadata(&relative)?.is_dir() {
@@ -449,8 +456,8 @@ impl DataRoot {
         let public = relative.join(DIRECTORY_MARKER);
         self.inspect_relative(&public)?;
         self.inspect_relative(&directory_owner(info.id))?;
-        if read_bounded(&self.dir, &public, 128)? != directory_magic(info.id)
-            || read_bounded(&self.dir, &directory_owner(info.id), 128)? != directory_magic(info.id)
+        if self.read_namespace_marker(&public)? != directory_magic(info.id)
+            || self.read_namespace_marker(&directory_owner(info.id))? != directory_magic(info.id)
         {
             return Err(FsError::OwnershipBindingUnconfirmed);
         }
@@ -577,7 +584,10 @@ impl DataRoot {
         self.validate_directory_unchecked(path)
     }
     pub fn list_as(&self, user: &Account, path: &str) -> Result<Vec<super::Entry>, FsError> {
-        let mounted = !std::matches!(self.mounted(user, path, Access::Read)?, super::vfs::Route::Host);
+        let mounted = !std::matches!(
+            self.mounted(user, path, Access::Read)?,
+            super::vfs::Route::Host
+        );
         let mut cursor = self.open_directory_as(user, path)?;
         let mut entries = Vec::new();
         while cursor.position() < cursor.len() {
@@ -657,7 +667,19 @@ impl DataRoot {
         }
         super::ownership::user_path(user, path, Access::Write)?;
         let guard = self.namespace_guard()?;
-        let resolved_path = self.resolve_host_locked(user, path, Access::Write, false, &guard)?;
+        self.create_directory_registered_locked(user, path, options, registration, &guard)
+    }
+    pub(super) fn create_directory_registered_locked(
+        &self,
+        user: &Account,
+        path: &str,
+        options: super::CreationOptions<'_>,
+        registration: Option<(super::ResourceKind, super::ResourceLimits, Option<&str>)>,
+        guard: &NamespaceGuard<'_>,
+    ) -> Result<CommitReceipt, FsError> {
+        super::ownership::user_path(user, path, Access::Write)?;
+        guard.require_root(self)?;
+        let resolved_path = self.resolve_host_locked(user, path, Access::Write, false, guard)?;
         let path = resolved_path.as_str();
         self.resolve_new(path)?;
         self.parent_mutation_locked(user, path)?;
@@ -686,6 +708,7 @@ impl DataRoot {
             }
             CreationAccess::Explicit(mode) | CreationAccess::Umask(mode) => (mode, Acl::default()),
         };
+        let mut capacity_parent = None;
         let condition = if let Some((kind, limits, application)) = registration {
             if !user.is_admin() || !super::resource_model::matches_path(kind, &path) {
                 return Err(FsError::OwnershipDenied);
@@ -708,6 +731,7 @@ impl DataRoot {
                     if app.state != super::ResourceState::Active {
                         return Err(FsError::ResourceInactive);
                     }
+                    capacity_parent = Some(app.id);
                     super::ResourceAssociation::Application(app.id)
                 }
                 None => super::ResourceAssociation::Independent,
@@ -721,13 +745,13 @@ impl DataRoot {
                 limits,
                 state: super::ResourceState::Active,
                 association,
+                application_quota: super::ApplicationQuota::PerResource,
+                cache_policy: super::CachePolicy::Manual,
             };
             new.resources.insert(resource.id, resource);
             super::DeleteCondition::ResourceDelete(super::ResourceId(id))
         } else {
-            let condition = options.condition(self, user, &path)?;
-            self.check_resource_directory_locked(condition)?;
-            condition
+            options.condition(self, user, &path)?
         };
         let info = DirectoryInfo {
             id,
@@ -745,12 +769,45 @@ impl DataRoot {
             old,
             new,
             files: None,
-            change: Change::Create { path, id },
+            change: Change::Create {
+                path: path.clone(),
+                id,
+            },
         };
         // Check capacity/canonical roundtrip BEFORE writing any object bytes.
         self.access_intent_bytes(&intent)?;
-        self.ensure_owner_store(&guard)?;
-        self.commit_access_intent(intent, &guard)
+        let pressure = if let Some(parent) = capacity_parent {
+            self.ensure_resource_capacity_locked(
+                super::cache_pressure::CapacityRequest {
+                    resource: parent,
+                    before: super::ResourceUsage::default(),
+                    application_before: super::ResourceUsage::default(),
+                    after: super::ResourceUsage {
+                        bytes: 0,
+                        objects: 1,
+                    },
+                    local: false,
+                    protected_path: &path,
+                    protected_file: None,
+                },
+                guard,
+            )?
+        } else if registration.is_none() {
+            self.check_resource_directory_locked(condition, &path, guard)?
+        } else {
+            super::cache_pressure::PressureOutcome::Unchanged
+        };
+        if pressure.changed() {
+            return self.create_directory_registered_locked(
+                user,
+                &path,
+                options,
+                registration,
+                guard,
+            );
+        }
+        self.ensure_owner_store(guard)?;
+        self.commit_access_intent(intent, guard)
     }
     pub fn remove_directory_as(
         &self,
@@ -1017,8 +1074,17 @@ impl DataRoot {
         // Check candidate names, not just the explicitly named source: moving
         // an ancestor and replacing a destination must both respect cwd leases.
         // Policy-only edits leave identity/name unchanged and remain allowed.
-        let changed_directories = intent.old.directories.values()
-            .filter(|info| intent.new.directories.get(&info.path).is_none_or(|next| next.id != info.id))
+        let changed_directories = intent
+            .old
+            .directories
+            .values()
+            .filter(|info| {
+                intent
+                    .new
+                    .directories
+                    .get(&info.path)
+                    .is_none_or(|next| next.id != info.id)
+            })
             .map(|info| info.id)
             .collect();
         self.check_host_cwd_unpinned_locked(&changed_directories, guard)?;
@@ -1045,7 +1111,7 @@ impl DataRoot {
             }
             Ok(_) => {}
         }
-        let bytes = read_bounded(
+        let bytes = self.read_operation_intent(
             store,
             Path::new("access.pending"),
             crate::config::ROOTFS_DEFAULTS.max_transaction_bytes,
@@ -1108,7 +1174,7 @@ impl DataRoot {
                         }
                         Err(e) => return Err(e.into()),
                         Ok(_) => {
-                            if read_bounded(&self.dir, &private, 128)? != directory_magic(*id) {
+                            if self.read_namespace_marker(&private)? != directory_magic(*id) {
                                 return Err(FsError::OwnershipRecoveryBlocked);
                             }
                         }

@@ -65,14 +65,22 @@ impl fmt::Debug for TaskScope {
         write!(f, "TaskScope({})", self.id().value())
     }
 }
+enum Retirement {
+    Pending,
+    Complete,
+}
 struct Lease {
     root: DataRoot,
     user: Account,
     id: TaskScopeId,
     lock: Option<File>,
+    retirement: Retirement,
 }
 impl Drop for Lease {
     fn drop(&mut self) {
+        if matches!(self.retirement, Retirement::Complete) {
+            return;
+        }
         // Drop never panics. Any failure leaves a registered lease for explicit
         // recovery; report paths use finish() while the caller can observe it.
         if let Ok(guard) = self.root.namespace_guard() {
@@ -126,6 +134,7 @@ impl TaskScope {
         if report.deferred == 0 {
             lease.lock.take();
             lease.root.retire_task_locked(lease.id, &guard)?;
+            lease.retirement = Retirement::Complete;
         }
         // Release namespace lock before Lease::drop (which also takes that lock).
         drop(guard);
@@ -156,7 +165,9 @@ impl DataRoot {
                 OpenOptions::new().read(true).write(true).create_new(true),
             )?
             .into_std();
-        lock.write_all(&lock_magic(id, user.uid))?;
+        self.lease_io
+            .meter(&mut lock)
+            .write_all(&lock_magic(id, user.uid))?;
         lock.sync_all()?;
         lock.lock().map_err(FsError::TransactionLockUnavailable)?;
         Ok(TaskScope(Arc::new(Lease {
@@ -164,6 +175,7 @@ impl DataRoot {
             user: user.clone(),
             id,
             lock: Some(lock),
+            retirement: Retirement::Pending,
         })))
     }
     pub fn recover_tasks(&self) -> Result<TaskRecovery, FsError> {
@@ -231,7 +243,12 @@ impl DataRoot {
                 Ok(()) => {}
             }
             let mut bytes = Vec::new();
-            if (&mut lock).take(129).read_to_end(&mut bytes).is_err()
+            if self
+                .lease_io
+                .meter(&mut lock)
+                .take(129)
+                .read_to_end(&mut bytes)
+                .is_err()
                 || bytes != lock_magic(id, uid)
             {
                 report.deferred += 1;

@@ -39,6 +39,8 @@ impl fmt::Display for TaskState {
 #[derive(Debug, PartialEq, Eq)]
 pub enum TaskError {
     UnknownTask(TaskId),
+    NotCancellable(TaskId),
+    WorkerUnavailable(std::io::ErrorKind),
     InvalidDuration(String),
     TableFull,
 }
@@ -47,6 +49,8 @@ impl fmt::Display for TaskError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownTask(id) => write!(output, "No task with id {id}."),
+            Self::NotCancellable(id) => write!(output, "Task {id} is not a cancellable background timer."),
+            Self::WorkerUnavailable(kind) => write!(output, "Cannot start task worker: {kind:?}."),
             Self::InvalidDuration(text) => write!(
                 output,
                 "'{text}' is not a duration; use whole seconds from 0 to 3600."
@@ -120,13 +124,42 @@ impl Drop for ForegroundTask {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TaskClass { Background, Foreground }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminateSignal { Term, Interrupt }
+impl TerminateSignal {
+    fn status(self) -> ExitStatus {
+        ExitStatus::Failure(match self { Self::Term => 143, Self::Interrupt => 130 })
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminationOutcome {
+    AlreadyExited(ExitStatus),
+    Joined(ExitStatus),
+}
+
 struct Task {
     class: TaskClass,
     id: TaskId,
     command: String,
     source: Arc<ObservedTask>,
     completion: Option<Receiver<ExitStatus>>,
-    cancel: Option<mpsc::Sender<()>>,
+    cancel: Option<mpsc::Sender<ExitStatus>>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+impl Task {
+    fn join_worker(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            if worker.join().is_err() { self.source.set(TaskState::Exited(ExitStatus::Failure(1))); }
+        }
+    }
+}
+impl Drop for Task {
+    fn drop(&mut self) {
+        // Disconnect first: every owned timer wakes before its join. Workers
+        // never need the table, descriptor, or namespace locks to finish.
+        self.cancel.take();
+        self.join_worker();
+    }
 }
 
 pub struct TaskSnapshot {
@@ -182,18 +215,25 @@ impl TaskTable {
         let source = Arc::downgrade(&task.source);
         let mut task = task;
         let sender = task.sender.take().ok_or(TaskError::TableFull)?;
-        // Only the table owns the observation: dropping a session cannot leave
-        // its private rows visible while the detached legacy timer winds down.
+        // Only the table owns the observation and the worker join capability.
         let (cancel, cancelled) = mpsc::channel();
         self.tasks.last_mut().ok_or(TaskError::TableFull)?.cancel = Some(cancel);
-        thread::spawn(move || {
-            if cancelled.recv_timeout(duration) == Err(mpsc::RecvTimeoutError::Timeout) {
-                if let Some(source) = source.upgrade() {
-                    source.set(TaskState::Exited(ExitStatus::Success));
-                }
-                let _ = sender.send(ExitStatus::Success);
-            }
+        let worker = thread::Builder::new().name(format!("elara-timer-{id}")).spawn(move || {
+            let status = match cancelled.recv_timeout(duration) {
+                Ok(status) => status,
+                Err(mpsc::RecvTimeoutError::Timeout) => ExitStatus::Success,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            };
+            if let Some(source) = source.upgrade() { source.set(TaskState::Exited(status)); }
+            let _ = sender.send(status);
         });
+        match worker {
+            Ok(worker) => self.tasks.last_mut().ok_or(TaskError::TableFull)?.worker = Some(worker),
+            Err(error) => {
+                self.tasks.pop();
+                return Err(TaskError::WorkerUnavailable(error.kind()));
+            }
+        }
         Ok(id)
     }
     pub(crate) fn begin_observed(
@@ -237,6 +277,7 @@ impl TaskTable {
             source: source.clone(),
             completion: Some(receiver),
             cancel: None,
+            worker: None,
         });
         Ok(ForegroundTask {
             id,
@@ -256,13 +297,14 @@ impl TaskTable {
             source: Arc::new(ObservedTask::new(TaskState::Exited(status))),
             completion: None,
             cancel: None,
+            worker: None,
         });
         self.trim_exited();
         Ok(id)
     }
 
     /// Retire session records without reusing IDs. Dropping cancellation senders
-    /// wakes timers immediately; workers own no file capabilities or strong sources.
+    /// wakes and joins timers; workers own no file capabilities or strong sources.
     pub(crate) fn retire_session(&mut self) {
         self.tasks.clear();
     }
@@ -279,6 +321,7 @@ impl TaskTable {
                     Err(TryRecvError::Empty) => continue,
                 }
                 task.completion = None;
+                task.join_worker();
             }
         }
     }
@@ -294,6 +337,7 @@ impl TaskTable {
             let status = receiver.recv().unwrap_or(ExitStatus::Failure(1));
             task.source.set(TaskState::Exited(status));
         }
+        task.join_worker();
         match task.source.get() {
             TaskState::Exited(status) => Ok(status),
             TaskState::Running => Ok(ExitStatus::Failure(1)),
@@ -310,6 +354,19 @@ impl TaskTable {
                 state: task.source.get(),
             })
             .collect()
+    }
+
+    /// Terminate only this table's background timer, then join its worker. A
+    /// natural timeout racing cancellation keeps its actual terminal status.
+    pub fn terminate(&mut self, id: TaskId, signal: TerminateSignal) -> Result<TerminationOutcome, TaskError> {
+        self.refresh();
+        let task = self.tasks.iter_mut().find(|task| task.id == id).ok_or(TaskError::UnknownTask(id))?;
+        if let TaskState::Exited(_) = task.source.get() {
+            return self.wait(id).map(TerminationOutcome::AlreadyExited);
+        }
+        let cancel = task.cancel.as_ref().ok_or(TaskError::NotCancellable(id))?;
+        let _ = cancel.send(signal.status());
+        self.wait(id).map(TerminationOutcome::Joined)
     }
 
     fn trim_exited(&mut self) {
@@ -332,7 +389,7 @@ impl TaskTable {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_seconds, ExitStatus, TaskError, TaskState, TaskTable};
+    use super::{parse_seconds, ExitStatus, TaskError, TaskState, TaskTable, TerminateSignal, TerminationOutcome};
     use std::time::Duration;
     use std::{assert, assert_eq};
 
@@ -429,5 +486,34 @@ mod tests {
         assert!(parse_seconds("1.5").is_err());
         assert!(parse_seconds("3601").is_err());
         assert!(parse_seconds("abc").is_err());
+    }
+    #[test]
+    fn timer_termination_joins_worker_and_preserves_status_for_wait_and_repeat() {
+        for (signal,code) in [(TerminateSignal::Term,143),(TerminateSignal::Interrupt,130)] {
+            let mut table=TaskTable::new(1);
+            let id=table.spawn_sleep(Duration::from_secs(3600)).unwrap();
+            assert_eq!(table.terminate(id,signal).unwrap(),TerminationOutcome::Joined(ExitStatus::Failure(code)));
+            assert!(table.tasks[0].worker.is_none(),"termination returned without joining its worker");
+            assert_eq!(table.wait(id).unwrap(),ExitStatus::Failure(code));
+            assert_eq!(table.terminate(id,signal).unwrap(),TerminationOutcome::AlreadyExited(ExitStatus::Failure(code)));
+            assert_eq!(table.snapshot()[0].state,TaskState::Exited(ExitStatus::Failure(code)));
+            let next=table.spawn_sleep(Duration::ZERO).unwrap();
+            assert!(next>id);
+            assert_eq!(table.wait(next).unwrap(),ExitStatus::Success);
+        }
+    }
+    #[test]
+    fn timer_termination_never_rewrites_completed_or_foreground_status() {
+        let mut table=TaskTable::new(2);
+        let id=table.spawn_sleep(Duration::ZERO).unwrap();
+        assert_eq!(table.wait(id).unwrap(),ExitStatus::Success);
+        assert!(table.tasks[0].worker.is_none());
+        assert_eq!(table.terminate(id,TerminateSignal::Term).unwrap(),TerminationOutcome::AlreadyExited(ExitStatus::Success));
+        let foreground=table.begin("foreground",None,super::TaskClass::Foreground).unwrap();
+        assert_eq!(table.terminate(foreground.id,TerminateSignal::Term),Err(TaskError::NotCancellable(foreground.id)));
+        let foreground_id=foreground.id;
+        foreground.finish(ExitStatus::Failure(7));
+        assert_eq!(table.wait(foreground_id).unwrap(),ExitStatus::Failure(7));
+        assert_eq!(table.terminate(999,TerminateSignal::Interrupt),Err(TaskError::UnknownTask(999)));
     }
 }
