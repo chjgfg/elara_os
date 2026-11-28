@@ -12,7 +12,12 @@ struct Flags {
     workers: usize,
     stopped: usize,
 }
+enum CancellationParent {
+    Independent,
+    Linked(Arc<State>),
+}
 struct State {
+    parent: CancellationParent,
     flags: Mutex<Flags>,
     wake: Condvar,
 }
@@ -63,10 +68,40 @@ impl Control {
     pub fn new() -> Self {
         Self {
             state: Arc::new(State {
+                parent: CancellationParent::Independent,
                 flags: Mutex::new(Flags::default()),
                 wake: Condvar::new(),
             }),
         }
+    }
+    pub(crate) fn child(parent: &Self) -> Self {
+        Self {
+            state: Arc::new(State {
+                parent: CancellationParent::Linked(parent.state.clone()),
+                flags: Mutex::new(Flags::default()),
+                wake: Condvar::new(),
+            }),
+        }
+    }
+    pub(crate) fn is_descendant_of(&self, ancestor: &Self) -> bool {
+        let mut parent = &self.state.parent;
+        while let CancellationParent::Linked(state) = parent {
+            if Arc::ptr_eq(state, &ancestor.state) {
+                return true;
+            }
+            parent = &state.parent;
+        }
+        false
+    }
+    fn ancestor_cancelled(&self) -> io::Result<bool> {
+        let mut parent = &self.state.parent;
+        while let CancellationParent::Linked(state) = parent {
+            if state.flags.lock().map_err(|_| poisoned())?.cancelled {
+                return Ok(true);
+            }
+            parent = &state.parent;
+        }
+        Ok(false)
     }
     pub fn worker(&self) -> io::Result<Worker> {
         let mut flags = self.state.flags.lock().map_err(|_| poisoned())?;
@@ -105,7 +140,7 @@ impl Control {
         let flags = self.state.flags.lock().map_err(|_| poisoned())?;
         Ok(ControlSnapshot {
             pause_requested: flags.paused,
-            cancel_requested: flags.cancelled,
+            cancel_requested: flags.cancelled || self.ancestor_cancelled()?,
             cancellation_observed: flags.cancel_observed,
             workers: flags.workers,
             stopped_workers: flags.stopped,
@@ -117,6 +152,7 @@ impl Control {
         let mut flags = self.state.flags.lock().map_err(|_| poisoned())?;
         while flags.paused
             && !flags.cancelled
+            && !self.ancestor_cancelled()?
             && flags.workers != 0
             && flags.stopped < flags.workers
         {
@@ -131,7 +167,11 @@ impl Control {
                 .map_err(|_| poisoned())?
                 .0;
         }
-        Ok(flags.paused && flags.workers != 0 && flags.stopped == flags.workers)
+        Ok(flags.paused
+            && !flags.cancelled
+            && !self.ancestor_cancelled()?
+            && flags.workers != 0
+            && flags.stopped == flags.workers)
     }
 }
 impl Worker {
@@ -148,6 +188,10 @@ impl Worker {
         let state = &self.slot.control.state;
         let mut flags = state.flags.lock().map_err(|_| poisoned())?;
         loop {
+            if self.slot.control.ancestor_cancelled()? {
+                flags.cancelled = true;
+                flags.paused = false;
+            }
             if flags.cancelled
                 || self
                     .interrupt
@@ -220,3 +264,7 @@ impl Drop for Slot {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/script/control.rs"]
+mod tests;

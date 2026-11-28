@@ -3,6 +3,9 @@ use super::*;
 use crate::{permissions::Access, users::Account};
 use std::{io::Read, matches};
 use zeroize::Zeroizing;
+#[cfg(test)]
+#[path = "../../tests/filesystem/accounting_keys.rs"]
+mod accounting_key_tests;
 impl DataRoot {
     fn sealed_path(&self, actor: &Account, path: &str) -> Result<String, FsError> {
         if !actor.is_admin() {
@@ -16,7 +19,11 @@ impl DataRoot {
         }
         Ok(path)
     }
-    fn image_key_as(&self, actor: &Account, path: &str) -> Result<Zeroizing<Vec<u8>>, FsError> {
+    pub(super) fn image_key_as(
+        &self,
+        actor: &Account,
+        path: &str,
+    ) -> Result<Zeroizing<Vec<u8>>, FsError> {
         let path = self.sealed_path(actor, path)?;
         let guard = self.namespace_guard()?;
         let path = self.resolve_host_locked(actor, &path, Access::Read, true, &guard)?;
@@ -40,8 +47,8 @@ impl DataRoot {
         self.verify_public_binding(&info, &guard)?;
         self.check_host_io_locked(&info, None, false, &guard)?;
         let mut bytes = Zeroizing::new(Vec::with_capacity(33));
-        self.dir
-            .open(super::ownership::payload(&info))?
+        self.host_io
+            .meter(self.dir.open(super::ownership::payload(&info))?)
             .take(33)
             .read_to_end(&mut bytes)?;
         if bytes.len() != 32 {

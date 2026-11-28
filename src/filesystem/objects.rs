@@ -14,7 +14,7 @@ pub enum FilePosition {
 }
 
 struct FileObject {
-    file: File,
+    file: Arc<File>,
     mode: FileMode,
     opened_path: String,
     position: FilePosition,
@@ -29,6 +29,7 @@ struct FileObject {
 #[derive(Clone)]
 struct HostFile {
     inner: Arc<Mutex<FileObject>>,
+    io: Arc<super::accounting::HostIo>,
     domain: IoDomain,
     application: Option<Arc<crate::users::Account>>,
 }
@@ -49,6 +50,14 @@ struct FileObjectGuard<'a> {
     _domain: GuardDomain<'a>,
 }
 impl FileObjectGuard<'_> {
+    fn storage_io<T>(&self, demand: u64, operation: impl FnMut() -> std::io::Result<T>) -> Result<T, FsError> {
+        if let (GuardDomain::Managed { root, guard }, OwnershipState::Managed(info)) = (&self._domain, &self.object.ownership) {
+            root.retry_storage_io_locked(info, demand, guard, operation)
+        } else {
+            let mut operation = operation;
+            Ok(operation()?)
+        }
+    }
     fn check_io(&self, write: bool) -> Result<(), FsError> {
         if let (GuardDomain::Managed { guard, .. }, Some(lease), OwnershipState::Managed(info)) =
             (&self._domain, &self.object.lease, &self.object.ownership)
@@ -61,10 +70,15 @@ impl FileObjectGuard<'_> {
     }
 
     fn resource_length(&self, length: u64) -> Result<(), FsError> {
-        if let (GuardDomain::Managed { root, .. }, OwnershipState::Managed(info)) =
+        if let (GuardDomain::Managed { root, guard }, OwnershipState::Managed(info)) =
             (&self._domain, &self.object.ownership)
         {
-            root.check_resource_write_locked(info, length, false)?;
+            root.check_resource_write_locked(
+                info,
+                length,
+                super::cache_pressure::WriteCharge::Resize,
+                guard,
+            )?;
         }
         Ok(())
     }
@@ -117,10 +131,11 @@ pub struct FileInfo {
 }
 
 impl HostFile {
-    pub(super) fn new(file: File, mode: FileMode, opened_path: String) -> Self {
+    pub(super) fn new(file: File, mode: FileMode, opened_path: String, io: Arc<super::accounting::HostIo>) -> Self {
         Self {
+            io,
             inner: Arc::new(Mutex::new(FileObject {
-                file,
+                file: Arc::new(file),
                 mode,
                 opened_path,
                 position: FilePosition::Known(0),
@@ -140,7 +155,10 @@ impl HostFile {
         lease: super::host_locks::OpenLease,
     ) -> Self {
         let root = lease.root.clone();
+        let file = Arc::new(file);
+        root.host_payloads.observe(&info, &file);
         Self {
+            io: root.host_io.clone(),
             inner: Arc::new(Mutex::new(FileObject {
                 file,
                 mode,
@@ -216,7 +234,7 @@ impl HostFile {
         let mut object = self.lock()?;
         let offset = object.offset()?;
         object.check_io(false)?;
-        let bytes = object.read_at(offset, maximum)?;
+        let bytes = object.read_at(offset, maximum, &self.io)?;
         object.position = FilePosition::Known(offset + bytes.len() as u64);
         Ok(bytes)
     }
@@ -228,11 +246,11 @@ impl HostFile {
         bounded(bytes.len())?;
         if object.mode.behavior() == FileBehavior::Append {
             object.resource_write(object.file.metadata()?.len(), bytes.len())?;
-            object.file.seek(SeekFrom::End(0))?;
+            object.file.as_ref().seek(SeekFrom::End(0))?;
             if !bytes.is_empty() {
                 object.clear_privilege()?;
             }
-            let count = object.file.write(bytes)?;
+            let count = object.storage_io(bytes.len() as u64, || self.io.meter(object.file.as_ref()).write(bytes))?;
             object.position = FilePosition::Unconfirmed;
             match object.append_position() {
                 Ok(position) => object.position = FilePosition::Known(position),
@@ -248,11 +266,11 @@ impl HostFile {
         let offset = object.offset()?;
         checked_range(offset, bytes.len())?;
         object.resource_write(offset, bytes.len())?;
-        object.file.seek(SeekFrom::Start(offset))?;
+        object.file.as_ref().seek(SeekFrom::Start(offset))?;
         if !bytes.is_empty() {
             object.clear_privilege()?;
         }
-        let count = object.file.write(bytes)?;
+        let count = object.storage_io(bytes.len() as u64, || self.io.meter(object.file.as_ref()).write(bytes))?;
         object.position = FilePosition::Known(offset + count as u64);
         Ok(count)
     }
@@ -272,17 +290,17 @@ impl HostFile {
                 .ok_or(FsError::InvalidOffset)?,
         };
         // Ask the host before accepting a range it cannot represent.
-        object.file.seek(SeekFrom::Start(offset))?;
+        object.file.as_ref().seek(SeekFrom::Start(offset))?;
         object.position = FilePosition::Known(offset);
         Ok(offset)
     }
     pub fn read_at(&self, offset: u64, maximum: usize) -> Result<Vec<u8>, FsError> {
         let mut object = self.lock()?;
         object.check_io(false)?;
-        object.read_at(offset, maximum)
+        object.read_at(offset, maximum, &self.io)
     }
     pub fn write_at(&self, offset: u64, bytes: &[u8]) -> Result<usize, FsError> {
-        let mut object = self.lock()?;
+        let object = self.lock()?;
         object.require_write()?;
         object.check_io(true)?;
         if object.mode.behavior() == FileBehavior::Append {
@@ -294,8 +312,9 @@ impl HostFile {
         if !bytes.is_empty() {
             object.clear_privilege()?;
         }
-        object.file.seek(SeekFrom::Start(offset))?;
-        Ok(object.file.write(bytes)?)
+        object.file.as_ref().seek(SeekFrom::Start(offset))?;
+        let count=object.storage_io(bytes.len() as u64, || self.io.meter(object.file.as_ref()).write(bytes))?;
+        Ok(count)
     }
     /// Does not change logical position. Host backend extends with zero bytes.
     pub fn truncate(&self, length: u64) -> Result<(), FsError> {
@@ -304,7 +323,7 @@ impl HostFile {
         object.check_io(true)?;
         object.resource_length(length)?;
         object.clear_privilege()?;
-        object.file.set_len(length)?;
+        object.storage_io(length.saturating_sub(object.file.metadata()?.len()), || object.file.set_len(length))?;
         Ok(())
     }
     pub fn sync_data(&self) -> Result<(), FsError> {
@@ -362,21 +381,21 @@ impl FileObject {
             self.fail_append_position = false;
             return Err(std::io::Error::other("injected append-position failure"));
         }
-        self.file.stream_position()
+        self.file.as_ref().stream_position()
     }
-    fn read_at(&mut self, offset: u64, maximum: usize) -> Result<Vec<u8>, FsError> {
+    fn read_at(&mut self, offset: u64, maximum: usize, io: &super::accounting::HostIo) -> Result<Vec<u8>, FsError> {
         if !self.mode.readable() {
             return Err(FsError::HandleReadDenied);
         }
         bounded(maximum)?;
         checked_range(offset, maximum)?;
-        self.file.seek(SeekFrom::Start(offset))?;
+        self.file.as_ref().seek(SeekFrom::Start(offset))?;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(maximum)
             .map_err(|_| FsError::AllocationFailed)?;
         bytes.resize(maximum, 0);
-        let count = self.file.read(&mut bytes)?;
+        let count = io.meter(self.file.as_ref()).read(&mut bytes)?;
         bytes.truncate(count);
         Ok(bytes)
     }
@@ -413,8 +432,14 @@ pub struct OpenFile {
     virtual_application: Option<(Arc<DataRoot>, Arc<crate::users::Account>)>,
 }
 impl OpenFile {
-    pub(super) fn bind_application(mut self, root: &DataRoot, actor: &crate::users::Account) -> Result<Self, FsError> {
-        if actor.application_domain().is_none() { return Ok(self); }
+    pub(super) fn bind_application(
+        mut self,
+        root: &DataRoot,
+        actor: &crate::users::Account,
+    ) -> Result<Self, FsError> {
+        if actor.application_domain().is_none() {
+            return Ok(self);
+        }
         match &mut self.backend {
             BackendFile::Host(file) => {
                 if let IoDomain::Legacy = file.domain {
@@ -423,23 +448,42 @@ impl OpenFile {
                 file.application = Some(Arc::new(actor.clone()));
             }
             BackendFile::Virtual { .. } => {
-                self.virtual_application = Some((Arc::new(root.clone_file_domain()?), Arc::new(actor.clone())));
+                self.virtual_application =
+                    Some((Arc::new(root.clone_file_domain()?), Arc::new(actor.clone())));
             }
         }
         Ok(self)
     }
     fn application_guard(&self) -> Result<Option<NamespaceGuard<'_>>, FsError> {
-        let Some((root, actor)) = &self.virtual_application else { return Ok(None); };
+        let Some((root, actor)) = &self.virtual_application else {
+            return Ok(None);
+        };
         let guard = root.namespace_guard()?;
         root.validate_application_locked(actor, &root.load_access_catalog()?)?;
         Ok(Some(guard))
     }
 
-    pub(super) fn new(file: File, mode: FileMode, path: String) -> Self {
+    pub(super) fn new(file: File, mode: FileMode, path: String, io: Arc<super::accounting::HostIo>) -> Self {
         Self {
-            backend: BackendFile::Host(HostFile::new(file, mode, path)),
+            backend: BackendFile::Host(HostFile::new(file, mode, path, io)),
             virtual_application: None,
         }
+    }
+    pub(super) fn new_pinned(
+        file: File,
+        mode: FileMode,
+        path: String,
+        io: Arc<super::accounting::HostIo>,
+        lease: super::host_locks::OpenLease,
+    ) -> Self {
+        let value = Self::new(file, mode, path, io);
+        if let BackendFile::Host(host) = &value.backend {
+            host.inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .lease = Some(lease);
+        }
+        value
     }
     pub(super) fn new_owned(
         file: File,
@@ -462,8 +506,10 @@ impl OpenFile {
     /// Host probes may be Unconfirmed (e.g. readonly or externally locked).
     pub fn compare_identity(&self, other: &Self) -> Result<super::ObjectBinding, FsError> {
         use super::ObjectBinding;
-        let application_bound = |file: &Self| file.virtual_application.is_some()
-            || std::matches!(&file.backend, BackendFile::Host(host) if host.application.is_some());
+        let application_bound = |file: &Self| {
+            file.virtual_application.is_some()
+                || std::matches!(&file.backend, BackendFile::Host(host) if host.application.is_some())
+        };
         if application_bound(self) || application_bound(other) {
             return Err(FsError::OwnershipDenied);
         }

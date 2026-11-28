@@ -1,7 +1,6 @@
 use crate::config::ROOTFS_DEFAULTS;
-use crate::filesystem::{DataRoot, FsError};
+use crate::filesystem::{DataRoot, FsError, RootGrantIoScope, RootGrantMeter};
 use cap_std::{ambient_authority, fs::{Dir, Metadata, OpenOptions}};
-use std::io::{Read, Write};
 #[cfg(windows)]
 use std::os::windows::fs::MetadataExt;
 use std::path::Path;
@@ -60,7 +59,8 @@ pub fn prepare(root: &Path) -> Result<InitState, FsError> {
 /// Only bootstrap touches the host parent, to create the explicitly selected
 /// root itself. Missing ancestors are refused, never created outside that root.
 pub fn prepare_open(root: &Path) -> Result<(DataRoot, InitState), FsError> {
-    prepare_open_checked(root, |_, _| {})
+    let grant = RootGrantMeter::new(RootGrantIoScope::PreparedRootMarkerTransfersAndValidation);
+    prepare_open_checked(root, &grant, |_, _| {})
 }
 
 fn inspect_capability_path(dir: &Dir, path: &Path) -> Result<(), FsError> {
@@ -87,7 +87,11 @@ fn cap_linked(metadata: &Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
-fn prepare_open_checked(root: &Path, mut before_create: impl FnMut(&Dir, &str)) -> Result<(DataRoot, InitState), FsError> {
+fn prepare_open_checked(
+    root: &Path,
+    grant: &RootGrantMeter,
+    mut before_create: impl FnMut(&Dir, &str),
+) -> Result<(DataRoot, InitState), FsError> {
     crate::filesystem::validate_root_location(root)?;
     inspect_ancestors(root)?;
     let parent = root.parent().ok_or(FsError::InvalidRoot)?;
@@ -117,8 +121,7 @@ fn prepare_open_checked(root: &Path, mut before_create: impl FnMut(&Dir, &str)) 
         Err(error) => return Err(error.into()),
     };
     if owned {
-        let mut bytes = Vec::new();
-        dir.open(marker)?.take((ROOTFS_DEFAULTS.marker_contents.len() + 1) as u64).read_to_end(&mut bytes)?;
+        let bytes = grant.read_marker(dir.open(marker)?)?;
         if bytes != ROOTFS_DEFAULTS.marker_contents { return Err(FsError::UnmarkedRoot); }
     } else if dir.entries()?.next().is_some() { return Err(FsError::UnmarkedRoot); }
     let mut created = 0;
@@ -132,7 +135,7 @@ fn prepare_open_checked(root: &Path, mut before_create: impl FnMut(&Dir, &str)) 
     }
     if !owned {
         let mut file = dir.open_with(marker, OpenOptions::new().write(true).create_new(true))?;
-        file.write_all(ROOTFS_DEFAULTS.marker_contents)?;
+        grant.write_marker(&mut file)?;
         file.sync_all()?;
     }
     for relative in ROOTFS_DEFAULTS.directories {
@@ -140,7 +143,7 @@ fn prepare_open_checked(root: &Path, mut before_create: impl FnMut(&Dir, &str)) 
         dir.create_dir_all(relative)?;
         inspect_capability_path(&dir, Path::new(relative))?;
     }
-    let data = DataRoot::from_granted_directory(root, dir)?;
+    let data = DataRoot::from_granted_directory(root, dir, grant)?;
     data.recover_transactions()?;
     let state = if !existed { InitState::CreatedNewRoot(created) }
         else if !owned { InitState::ClaimedEmptyRoot(created) }
@@ -148,6 +151,10 @@ fn prepare_open_checked(root: &Path, mut before_create: impl FnMut(&Dir, &str)) 
         else { InitState::AlreadyReady };
     Ok((data, state))
 }
+
+#[cfg(test)]
+#[path = "../tests/filesystem/accounting_bootstrap.rs"]
+mod accounting_tests;
 
 #[cfg(test)]
 mod tests {
@@ -243,7 +250,10 @@ mod tests {
         let path = fresh_path(); prepare(&path).unwrap();
         let outside = fresh_path(); fs::create_dir(&outside).unwrap();
         fs::write(outside.join("sentinel"), b"outside").unwrap();
-        let result = super::prepare_open_checked(&path, |_, relative| {
+        let grant = super::RootGrantMeter::new(
+            super::RootGrantIoScope::PreparedRootMarkerTransfersAndValidation,
+        );
+        let result = super::prepare_open_checked(&path, &grant, |_, relative| {
             if relative != "usr/bin" { return; }
             // Parent usr has already passed the preceding create/inspect step.
             fs::rename(path.join("usr"), path.join("usr.saved")).unwrap();

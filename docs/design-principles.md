@@ -1,6 +1,28 @@
 # ElaraOS 设计原则：无垃圾与流畅
 
+2026-11-28实现增量：缓存空间回收必须显式授权并报告已付出的删除成本；Store工作集预留不冒充OS内存总量；跨根归档认证验证先于创建，新域重加密，失败不擅自清理。数值网络端点必须显式选择且保留默认loopback，细节见[文件系统当前账本](filesystem.md#filesystem-pressure-portable-2026-11-28)。任务销毁、身份切换、wait与terminate回收自有timer线程，避免只撤观察行而遗留worker，范围与验收见[任务生命周期](task-lifecycle.md)。
+
+历史快照（先于本轮新增源码）：第9/10/11项Windows/Linux VM受影响范围验收完成：显式安全域、多池物理去重、KEK封套轮换、认证发现及数值loopback加密网络FS已实跑。Windows与Linux五核心组均31/0/1（1辅助忽略），新旧两CLI在两平台各1/0；严格全目标Clippy通过。六边界VM突然掉电6/6，7个boot_id互不重复，原子回执与幂等重试通过。宿主物理断电未验证，最新整树长回归依前序决定未重启。完整范围与证据见[第11项权威账本](filesystem.md#linux-vm-acceptance-2026-11-28)。
+
+第8项共享持久块、快照与live overlay已完成当前Windows冻结验收：最新整树1152/0/6、严格Clippy/build、默认程序双启动合并重开通过。实现成本与O(pool)边界保留；旧1084/2/3作为历史保留。当前结果统一见[最新权威账本](filesystem.md#windows-fs78-full-acceptance-2026-11-28)，原实现见[共享卷记录](filesystem.md#shared-live-store-2026-11-28)。
+
+第7项统一空间与IO总账已完成当前Windows冻结验收：全根占用、原生allocation去重、跨进程持久十通道IO、旧FD真实data pin及受管镜像发现均通过；fsstat/full/io/pools双启动核对通过，265文件前后冻结。证据见[最新权威账本](filesystem.md#windows-fs78-full-acceptance-2026-11-28)。
+
+以下保留各历史增量的原快照证据，历史“未完成”描述不作为当前能力判定。
+
+任务租约空间按证据分列：竞争活锁只观察句柄长度，内容保持未验证；缺失/不确认显式报告。统一registered查询复用原门，不把重叠视图相加成物理总量。本增量Windows受影响范围314项相关回归、必要性与默认双进程验收完成。实现和验收以[本轮权威账本](filesystem.md#accounting-task-and-registered-space-2026-11-27)为准。
+
+- **已登记租约控制空间（2026-11-27）**：复用原恢复只读前置门，只计catalog和已验证owner；payload/witness登记及长度不证明身份/内容，类型固定为Unvalidated，不扫描或回收未登记记录。逻辑角色合计不冒充物理union。Windows受影响范围308项相关回归、必要性和默认双进程验收通过；范围与证据见[租约控制空间](filesystem.md#accounting-open-lease-control-space-2026-11-27)。
+
+- **根授权IO独立口径（2026-11-27）**：根标记验证发生在family构造前，使用RootGrantIoScope区分直接open与prepare_open；成功交接后冻结，不并入九条SinceOpen通道，clone复制原授权证据。原门、读取上界与二次验证保留；失败授权不返回DataRoot。Windows受影响范围验收263项相关回归、必要性与默认双进程实跑已通过，完整边界见[根授权IO](filesystem.md#accounting-root-grant-io-2026-11-27)。
+
+- **固定事务控制空间（2026-11-27）**：仅采样原验证门确认的store.owner、可选replace.owner及已持namespace锁句柄，缺seed用NotPublished，不初始化seed、不扫描或回收stage。空lock仍是一条零字节，实际读取归transaction_io；既有namespace门可创建store/lock，不能承诺整条API绝对无写入。本增量Windows受影响范围验收完成：233项相关回归、摘线必要性、默认双进程重开均通过。范围与证据见[事务控制空间](filesystem.md#accounting-transaction-control-space-2026-11-27)。
+
+- **显式应用版本记录空间（2026-11-27）**：只以access登记Application及已验证ledger.archive_versions为权威，复用原owner/manifest/payload及witness门；未知记录不采用，witness别名不二次计，retired_trees只标被排除登记数。缺ledger显式标implicit_ledger，不把未选或未确认legacy降级成零；真实重复验证读取继续归application_version_io，协议角色checked sum不冒充Host物理分配。本增量Windows受影响配对验收及默认程序双进程重开已完成，范围与证据以[版本空间账本](filesystem.md#accounting-application-version-space-2026-11-27)为准。
+
 > 规定系统如何从源头避免积累垃圾、保持响应，而不是事后清理。其他会话实现任何写入、任务或资源相关功能前必须先读本文件。
+
+- **显式日志空间（2026-11-27）**：只从已验证manifest引用枚举，LogPolicy由调用者显式提供并与持久策略核对；默认不选日志，legacy不采用，坏记录整体拒绝。完整payload/journal长度保留未提交尾部，committed正文仅作重叠子视图；查询不修复日志或认领孤儿，实际验证IO归既有通道，四类协议角色的空间之和不冒充物理union。本增量Windows受影响配对验收已完成，证据以[日志空间账本](filesystem.md#accounting-log-space-2026-11-27)为准；Host物理分配、全私有协议空间与跨进程持久IO仍未完成。
 
 ## 1. 文档信息与权威入口
 
@@ -58,7 +80,12 @@
 - "缓存"的定义：删了之后程序仍然正确只是变慢。不满足这个定义的东西不许放进 `/var/cache`。
 - **macOS 参照**：`~/Library/Caches` 由系统在存储紧张时清空；`/private/tmp` 启动清理；`launchd` 维护 `periodic` 清理日志。
 - **模块章节**：§13、§18.2 日志/配置、§21 日志轮转。
-- **当前源码**：`config.rs` 集中分类与普通写入门、受管文件/目录持久所有者、任务临时及RuntimeState租约均已接并通过运行验收。应用/缓存行政资源登记、全写入通道逻辑配额、持久Removing/Evicting和精确恢复已接，独立资源489项全回归通过，应用关联增量20项专项通过；已接缓存/数据位置关联与整组卸载，尚无每应用独立执行身份及压力驱逐，不能写成P2全部完成。文件系统租约与`tasks.rs`调度模型职责不同，最新状态以[文件系统账本](filesystem.md#resources-2026-11-15)为准。
+- **当前源码**：`config.rs`集中分类与普通写入门、受管文件/目录持久所有者、任务临时及RuntimeState租约、应用关联data/cache、应用执行域及整组卸载均已接入。应用聚合预算对应Windows历史快照754/0/0；当前新增管理员显式授权的缓存配额压力驱逐，覆盖路径/FD增长、目录创建和副本峰值，已通过Windows串行全目标测试、默认构建和197文件配对指纹冻结。未实现系统磁盘水位或页缓存压力，不将P2全部改判完成；文件系统租约与`tasks.rs`调度职责不同，最新状态见[压力驱逐账本](filesystem.md#cache-pressure-2026-11-26)。本条就地修订先前“尚无应用聚合预算”的过期表述，历史验收数字不外推当前源码。 统一空间/IO总账首增量已接入明确范围的Host载荷、块镜像Device及日志API载荷独立计量、挂载页去重采样，fsstat只提供管理员查询；受管Host空间按(ObjectId, storage_generation)去重，并计同family仍被FD持有的无名旧代，不能据此推断其他进程或私有协议全空间。[显式镜像集合](filesystem.md#accounting-block-images-2026-11-26)按当前受管代去重，只将Clean协议余量报告为格式层空闲，恢复只读余量单列；检查缓存返回前关闭。显式镜像集合213项属于对应历史快照；历史[日志API载荷增量](filesystem.md#accounting-log-body-2026-11-26)严格Clippy、12组相关回归133/0/0、默认构建及207文件配对摘要一致，非all-targets全量；CLI三项内部11进程及独立两进程通过。日志校验读取和失败前传输保留，journal/manifest等协议元数据、sync/resize暂不在该通道内。资源/应用视图重叠，物理占用、块池全局空间/驻留和跨进程持久IO仍未实现，见[总账范围](filesystem.md#accounting-2026-11-26)。
+- **空间/IO总账事务增量（2026-11-26）**：共享事务owner校验/写入、恢复辨认与通用私有原子协议stage载荷现使用独立的family计数；普通用户文件仍走Host载荷通道，日志body仍走日志通道。Accounting查询和fsstat也会经过共享事务锁及恢复标记校验，因此查询会计入自身读取，并可初始化事务store owner标记。该事件计量不等于宿主磁盘IO，不覆盖每种协议直接读写、物理占用、同步/缩放或跨进程持久统计；完整口径见[共享事务账本](filesystem.md#accounting-shared-transactions-2026-11-26)。
+- **日志控制元数据计量（2026-11-26）**：直接manifest读取与store.owner/maintenance校验、创建另归log_metadata_io；manifest共享stage字节仍归transaction_io，不把hard link/rename发布计算为复制。family clone共享、独立open/进程重置；后续校验失败保留已发生传输。直接accounting API不额外打开日志body/journal/metadata，shell命令记录则另触发日志API；当前验收状态以[metadata单一账本](filesystem.md#accounting-log-metadata-2026-11-26)为准。
+- **Host目录表与绑定marker实际IO（2026-11-26）**：V1 files/access、V2 joint、migration读取/恢复比较、ownership store.owner直接读写，以及对象/目录owner marker直接读取归catalog_io。目录表、迁移标记及owned marker的stage读写仍归transaction_io，发布不虚构复制；公共/私有名各自的实际读取分别计数，不能因硬链接而合并事件。报告包含自身catalog/marker读取，不能要求完整IO快照在重复查询后不变。计量共family、独立open/进程重置；坏格式、绑定失败和恢复比较拒绝不退款，内容IO前的类型/权限拒绝不凭空计量。操作pending直接读取已由[intent增量](filesystem.md#accounting-operation-intents-2026-11-26)计入transaction_io；archive/ledger直接读取现已接入后续[version独立计量](filesystem.md#accounting-application-versions-2026-11-26)，version对应217文件历史快照七组178/0/0、严格Clippy及默认build通过；全私有空间和其余直接协议IO仍待补齐。marker增量Windows配对冻结230/0/0及严格Clippy、默认build通过，非全量/断电验收；证据见[marker当前账本](filesystem.md#accounting-namespace-markers-2026-11-26)及[catalog历史冻结](filesystem.md#accounting-namespace-catalog-2026-11-26)。
+- **当前Host控制记录空间（2026-11-27）**：只由已验证的V1/V2活跃目录表及其当前引用的文件/目录marker确定成员，逐alias/双marker身份验证先于计数；公共hard link名称不重复计，未知/退休协议不猜测认领。坏记录报错，checked sum溢出不降级为零；records/logical_bytes不能当作宿主分配块。新读取只计原catalog_io，查询后再取事件快照；不新增长期缓存或持久格式。当前Host命名空间控制记录空间已接入fsstat：V1/V2活跃目录表及当前文件/目录身份marker，按协议记录数和逻辑字节分列；13项专项、三进程CLI和五处接线六命令必要性对照通过。221文件配对验收六组213/0/0，严格全目标Clippy零告警、默认build和格式检查通过，前后源码摘要一致；第7项整体仍in_progress。证据以[空间权威账本](filesystem.md#accounting-namespace-control-space-2026-11-27)为准。
+- **租约与密钥实际IO（2026-11-26）**：直接open catalog/container验证及task lease/status读写单列lease_io；共用transaction-owner helper检查和shared发布仍只计transaction_io，硬链接不虚构复制。锁竞争分支未读取内容，不得增加内容read_calls；拿锁后校验失败不退回已传输字节。image key实际内容读取归host_payload_io，保留Zeroizing、take33及必须32字节门，计量和命令不含密钥值。clone共享，独立open/进程重置；bootstrap根标记位于family构造前，明确不并入SinceOpen。lease_io与image key计量增量已通过20项核心专项、三进程CLI及九处接线十路必要性对照；219文件配对冻结53885八组219/0/0、严格Clippy零告警、默认build及格式检查通过，前后摘要一致；证据和未完成边界以[租约权威账本](filesystem.md#accounting-lease-protocol-2026-11-26)为准。
 - **日志增量（2026-11-08）**：新建受管日志实现分代限额、轮转、提交前缀校验及有归属恢复；日志预算集中在 `config.rs`，调用接口在 `logging.rs`、实现协议在 `filesystem/log_store.rs`。普通修改受管日志被拒绝，历史无归属日志保留只读，不自动认领。这是日志阶段的历史范围；当时未实现的任务/运行态生命周期现已验收，应用与缓存增量见上条及文件系统账本，完整应用治理仍未完成。不实施未知临时目录全扫。普通追加为 HostBuffered，不能据此宣称断电持久化。
 - **实现位置**：`config.rs` 把 `directories: &[&str]` 改成带类别的结构（如 `(path, WriteClass)`），`WriteClass` 枚举 `SystemReadOnly / UserData / Temporary / Cache / Log / RuntimeState / Configuration / Application`；文件系统写接口按类别检查。
 - **验收**：启动/任务退出只回收明确登记且已死任务的临时对象；活任务临时对象、未知 tmp 哨兵和 home 持久文件保留。损坏或替换对象必须 deferred，不为通过判据清空整目录。
@@ -83,7 +110,7 @@
 | 登记表 | `/var/lib/elara/apps/<name>` 记录该应用登记过的所有写入位置；没登记的位置写入被拒绝。这张表就是"系统知道每个字节属于谁"的实现。 |
 | macOS 参照 | `.app` bundle 自包含；删除 = 拖进废纸篓；沙箱容器 `~/Library/Containers/<bundle-id>`。 |
 | 模块章节 | §20 软件包格式、包数据库。 |
-| 当前源码 | 已有Application/Cache持久资源记录及独立生命周期，登记位于私有AccessCatalog，已补Application(ID)关联缓存/数据位置与整组卸载，但尚不是本条要求的完整应用模型：没有应用写入身份限制、指定应用登记表视图及包安装流程。P4保持未完成，不能用行政资源登记替代验收。 |
+| 当前源码 | 已有Application/Cache持久资源、关联data/cache、整组卸载、应用域及安装/更新/回滚和自包含依赖；依赖快照Windows本机741/0/0冻结见[集成证据](filesystem.md#dependency-integration-2026-11-26)。应用聚合配额已接入，计入候选树/归档/退休对象及路径/FD增长，已通过Windows本机754/0/0冻结，证据见[聚合配额](filesystem.md#application-quota-2026-11-26)；完整P4身份及后续能力仍未完成。 |
 | 验收 | 安装一个示例应用后 `find /` 的新增条目只在 `/opt/<name>` 和登记表列出的位置；卸载后 `find /` 与安装前一致。 |
 
 ### P5 任务有优先级类别，前台永远优先
@@ -159,3 +186,9 @@
 | 2026-11-08 | 日志生命周期子项增量：受管日志 V2 源头限额、分代轮转、有归属 /tmp 暂存及提交前缀校验；普通追加显式 HostBuffered，轮转才同步。旧未知归属日志保留只读；普通对象/任务/缓存生命周期不计为完成。发生时序回归后改提交策略，未放宽原 sleep1 判据。 |
 | 2026-11-07 | 文件系统增量修订：P1 普通写入系统只读门落实；P2 集中分类表落实但 owner 登记与完整生命周期仍待实现；P3 从最初推荐 (b) 改选 (a)，采用能力目录下 `/tmp` 私有事务暂存、失败无复制回退、有归属恢复和共享文件锁。24 项 FS 功能测试及全量跨模块测试/CLI 验收通过，真实断电/跨卷/Linux 未外推。 |
 | 2026-11-09 | 用户确认九类宿主影响硬边界：虚拟权限不映射宿主提权；初始化使用固定目录能力；镜像/内部挂载不接管真实设备或卷。就地废止 P2 与优先级表中 tmp/run 启动全清的旧措辞，改为精确归属及活任务保护。当前源码严格 Clippy 6.39s 通过，新增运行测试未执行；权威记录见[宿主影响硬边界](filesystem.md#host-impact-boundary-2026-11-09)。 |
+
+### 2026-11-18 应用包构造边界
+
+安装源先有界捕获再写持久意图，整次持有namespace锁；失败以ResourceId和物理标记核验回收，未知内容阻断而不清空。父default ACL不静默改写包内mode，复制身份不伪装成源owner/group；回执必须携带同步与清理降级。Windows 本机验收已通过，Linux 原生和真实断电未验，详见[应用安装事务](filesystem.md#application-install-2026-11-18)。
+
+第7项主体入口fsstat、fsstat full/io/pools已通过当前Windows整树与双启动验收；范围和证据统一见[最新权威记录](filesystem.md#windows-fs78-full-acceptance-2026-11-28)。历史增量中的未完成描述只保留对应快照意义。

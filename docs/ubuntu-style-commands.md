@@ -1,10 +1,46 @@
 # ElaraOS 初始化后命令与模块开发对照
 
+当前新增入口（2026-11-28）：`kill [-TERM|-INT] TASK_ID`同步回收本会话timer，`wait TASK_ID`返回143/130等实际终态，`%ID`仍为作用域作业，详见[任务生命周期](task-lifecycle.md)。`cache space`、`cache policy PATH storage RESERVE_BYTES`、`vfs working-set`、`vfs domain-export/domain-import`和`vfs net-serve-at/net-mount-at`的字面参数与限制见[当前文件系统增量](filesystem.md#filesystem-pressure-portable-2026-11-28)。下方第11项VM回执是旧源码证据，不能替代本轮新实现验收。
+
+历史快照（先于本轮新增源码）：第9/10/11项Windows/Linux VM受影响范围验收完成：显式安全域、多池物理去重、KEK封套轮换、认证发现及数值loopback加密网络FS已实跑。Windows与Linux五核心组均31/0/1（1辅助忽略），新旧两CLI在两平台各1/0；严格全目标Clippy通过。六边界VM突然掉电6/6，7个boot_id互不重复，原子回执与幂等重试通过。宿主物理断电未验证，最新整树长回归依前序决定未重启。完整范围与证据见[第11项权威账本](filesystem.md#linux-vm-acceptance-2026-11-28)。
+
+第8项共享持久块、快照与live overlay已完成当前Windows冻结验收：最新整树1152/0/6、严格Clippy/build、默认程序双启动合并重开通过。实现成本与O(pool)边界保留；旧1084/2/3作为历史保留。当前结果统一见[最新权威账本](filesystem.md#windows-fs78-full-acceptance-2026-11-28)，原实现见[共享卷记录](filesystem.md#shared-live-store-2026-11-28)。
+
+第7项统一空间与IO总账已完成当前Windows冻结验收：全根占用、原生allocation去重、跨进程持久十通道IO、旧FD真实data pin及受管镜像发现均通过；fsstat/full/io/pools双启动核对通过，265文件前后冻结。证据见[最新权威账本](filesystem.md#windows-fs78-full-acceptance-2026-11-28)。
+
+以下保留各历史增量的原快照证据，历史“未完成”描述不作为当前能力判定。
+
+新增管理员命令fsstat tasks与fsstat registered SEGMENT_BYTES ARCHIVES（默认程序实例：fsstat registered 65536 4）。前者观察已登记task租约，后者在同一namespace guard下查询当前已接入的登记协议；活锁内容、缺失与不确认单列。本增量Windows受影响范围314项相关回归、严格Clippy、默认build及双进程烟测完成；活锁1条24字节的内容保持未验证。范围与证据见[权威账本](filesystem.md#accounting-task-and-registered-space-2026-11-27)。
+
+显式租约控制空间命令：fsstat leases（管理员，无额外参数）。输出scope、catalog、container owner、Pending/Held/Retiring、缺容器/缺owner、Unvalidated及total共8行；默认及未选该scope的模式为NotSelected；registered组合查询也选择此scope（2026-11-27修订）。仅统计已登记控制记录，payload/witness与task lease不计；Windows受影响范围308项相关回归、必要性与默认双进程验收完成。空烟测明确NotPublished；另有真实跨进程Held1条夹具，catalog136字节+owner24字节=2条160字节，见[租约控制空间账本](filesystem.md#accounting-open-lease-control-space-2026-11-27)。
+
+fsstat所有模式新增root_grant_io_scope与root_grant_io：报告本次成功根授权的冻结标记传输，区分DirectOpenRootMarkerValidation与PreparedRootMarkerTransfersAndValidation。重复查询不累计根标记IO；新根19字节写入/19字节验证、已有bootstrap两次共38字节读取，均与原九通道分列。Windows受影响范围263项相关回归及默认双进程实跑已通过，完整证据见[根授权IO账本](filesystem.md#accounting-root-grant-io-2026-11-27)。
+
+显式事务控制空间命令：fsstat transactions（管理员，无额外参数）。报告transaction_control_space_scope、transaction_store_owner_space、transaction_replace_owner_space、transaction_held_namespace_lock_space与transaction_control_space_total；scope为CurrentTransactionStoreControlRecords。replace_owner以NotPublished/Published区分可选seed缺失与存在，空lock为1条/0字节；默认及未选该scope的模式为transaction_control_space: NotSelected；registered组合查询也选择此scope（2026-11-27修订）。仅计固定控制记录，不代表stage/intent/lease等全库空间；既有namespace门可初始化store/lock，坏记录整份拒绝。Windows受影响范围验收已完成：233项相关回归及默认双进程重开通过，实测3条56字节。完整证据见[事务控制空间账本](filesystem.md#accounting-transaction-control-space-2026-11-27)。
+
+显式应用版本空间命令：fsstat versions（管理员，无额外参数），scope为RegisteredApplicationVersionRecords；逐应用输出resource、active/previous、implicit_ledger、被排除的退役树登记数、archive数、ledger/owner/manifest/payload各records与logical_bytes及total，另给全应用checked sum。只跟随当前access登记及ledger索引，不扫描孤儿/未知/退役记录，不重复计witness硬链接，空payload仍计一条。默认fsstat及blocks/log模式返回application_version_space: NotSelected，不新增版本空间采样，原有usage/配额验证IO照常；显式查询的全部真实读取计application_version_io，损坏整份拒绝且stdout无半份报告。本增量Windows配对验收219/0/0、严格Clippy/默认build和默认程序双进程重开已完成，版本空间报告均为7条/751字节（payload2条/11字节）；实现和证据见[版本空间账本](filesystem.md#accounting-application-version-space-2026-11-27)。
+
+显式日志空间命令：fsstat log SEGMENT_BYTES ARCHIVES；当前默认程序策略的可运行实例为fsstat log 65536 4（segment界限64—65536字节，archives界限0—4，仍须匹配该store的持久策略）。仅按当前已验证manifest的active/archives计payload、journal、控制记录和generation marker；scope为CurrentManifestLogRecords，完整记录长度包含未提交尾部，已提交正文另列且不二次相加。参数必须能解析为usize、满足原LogPolicy界限并与持久manifest一致；出错无半份报告。默认fsstat和blocks模式的log_space为NotSelected，受管store不存在时显式查询为NoManagedStore，不采用legacy日志。实际查询读取计入原body/journal/metadata/transaction IO；本增量Windows受影响配对验收已完成，验证与边界见[日志空间账本](filesystem.md#accounting-log-space-2026-11-27)。
+
+fsstat新增namespace_control_space_scope = CurrentNamespaceControlRecords，并逐值输出namespace_catalog_space、namespace_file_marker_space、namespace_directory_marker_space、namespace_control_total；分量类型ProtocolSpace含records/logical_bytes。V1 access不存在不计记录，V2只计活跃joint目录表；文件alias/公共目录marker硬链接不重复计记录。空间可跨进程重新采样，事件IO仍各自按family累计；查询新增真实验证读取计catalog_io。验收与未完成范围见[Host控制记录空间](filesystem.md#accounting-namespace-control-space-2026-11-27)。
+
+fsstat新增lease_io_scope = ProcessFamilyLeaseProtocolSinceOpen及lease_io：直接open catalog/container验证、task lease创建/恢复/status的实际传输；shared stage和共用transaction-owner helper检查仍计transaction_io。锁竞争/内容IO前拒绝不虚构读取，失败校验保留真实字节；image key的直接读取归host_payload_io，仅报告计数，不输出密钥。family clone共享、独立open/进程重置。lease_io与image key计量增量已通过20项核心专项、三进程CLI及九处接线十路必要性对照；219文件配对冻结53885八组219/0/0、严格Clippy零告警、默认build及格式检查通过，前后摘要一致，见[租约与密钥验收](filesystem.md#accounting-lease-protocol-2026-11-26)。
+
 > 按 Ubuntu 常见命令组织操作入口；区分当前可用能力与待实现目标，供其他会话结合模块总览选择开发增量。
+
+fsstat还报告日志journal独立传输计数；它与body、共享事务及Host载荷事件分开，非宿主物理IO。本轮验收状态与未覆盖范围见[日志journal口径](filesystem.md#accounting-log-journal-2026-11-26)。
+
+fsstat新增log_metadata_io_scope和log_metadata_io：manifest直接读取及store.owner/maintenance标记直接传输；manifest的原子暂存写入仍归transaction_io，发布链接不伪造复制。本增量验收状态见[metadata口径](filesystem.md#accounting-log-metadata-2026-11-26)。
+
+fsstat的catalog_io_scope = ProcessFamilyNamespaceCatalogSinceOpen及catalog_io分列Host V1 files/access、V2 joint、迁移准备/恢复比较及ownership store.owner的直接传输；现也包含对象/目录owner marker直接读取。原子发布及owned marker stage读写仍在transaction_io，hard link不虚构复制。报告包含自身catalog/marker读取，重复查询可增长；family clone共享，独立open/进程重新计数。不是宿主物理IO；操作pending读取已并入transaction_io，archive/ledger直接读取现单列下述version通道，marker增量已通过Windows配对冻结230/0/0、严格Clippy及默认build，详见[marker当前验收与边界](filesystem.md#accounting-namespace-markers-2026-11-26)及[catalog历史证据](filesystem.md#accounting-namespace-catalog-2026-11-26)。
+
+fsstat新增application_version_io_scope = ProcessFamilyApplicationVersionSinceOpen及application_version_io：直接ledger、archive owner/manifest/payload读取，包含重复校验、恢复/清退及报告自身校验，shared stage写入继续只在transaction_io。family clone共享、独立open/进程重置；不是宿主物理IO或归档逻辑字节数。16项核心专项、三进程CLI及必要性对照通过，217文件配对冻结七组178/0/0、严格Clippy零告警和默认build通过，见[version历史验收](filesystem.md#accounting-application-versions-2026-11-26)。
+
+fsstat沿用transaction_io字段与原scope，现包含ownership/access/install/update操作intent直接读取；恢复、actor探测及提交前复核均按实际传输计数，原子发布stage不重复计算。重启重新计数；验收见[操作intent账本](filesystem.md#accounting-operation-intents-2026-11-26)。
 
 ## 1. 权威入口、范围与证据
 
-- **核对日期**：2026-11-15。内部 VFS 命令见[本批](#internal-vfs-commands)，应用/缓存命令见[资源生命周期](#resource-commands)。独立资源已通过489项完整回归；应用关联增量20项专项已通过，新增验收中。完整能力与最新结果以[文件系统单一账本](filesystem.md)为准；408/421/432是历史快照。
+- **核对日期**：2026-11-26。内部VFS命令见[本批](#internal-vfs-commands)，应用/缓存命令见[资源生命周期](#resource-commands)。自包含依赖已接入安装/更新/回滚，Windows本机冻结全目标741/0/0、严格Clippy和默认build均通过，189文件前后指纹一致，证据见[依赖集成](filesystem.md#dependency-integration-2026-11-26)；Linux原生和真实断电未验证。完整能力与最新结果以[文件系统单一账本](filesystem.md)为准；旧测试数量均是历史快照。
 - **项目入口**：[README](../README.md) 管理工程状态、启动验收与文档索引。
 - **模块职责**：[完整操作系统模块总览](operating-system-modules.md) 解释底层模块及依赖。
 - **命令账本**：本文件维护初始化后命令的可用性、实际语义、Ubuntu 风格目标及命令到模块的映射；新增命令必须同步本文件、程序 `help` 和 README。
@@ -29,7 +65,7 @@
 | 部分可用 | 已有命令，但与 Ubuntu 的常见能力有差异 | 只使用明确列出的子集，先补契约再扩展 |
 | 待实现 | 当前入口没有此能力 | 用于选模块和定验收，不得报告为初始化后已经能运行 |
 
-**本表列三十四个常用系统/会话命令：`help`、`info`、`pwd`、`cd`、`ls`、`cat`、`mkdir`、`touch`、`rm`、`rmdir`、`mv`、`cp`、`stat`、`find`、`du`、`echo`、`sleep`、`ps`、`wait`、`jobs`、`fg`、`bg`、`kill`、`whoami`、`users`、`useradd`、`passwd`、`su`、`log`、`sh`、`source`、`fd`、`clear`、`exit`。`.` 为 `source` 别名，`&` 是语法操作符，`fd` 子命令不重复计。共同语言另有 `printf/wc/test/true/false/export/:` 等内建；新增对象归属桥以文件系统账本为准，不将三十四误称全部可解析命令总数。创建了 Ubuntu 风格目录，不等于对应内核、服务或工具已经实现。**
+**本表列三十五个常用系统/会话命令：`help`、`info`、`pwd`、`cd`、`ls`、`cat`、`mkdir`、`touch`、`rm`、`rmdir`、`mv`、`cp`、`stat`、`find`、`du`、`fsstat`、`echo`、`sleep`、`ps`、`wait`、`jobs`、`fg`、`bg`、`kill`、`whoami`、`users`、`useradd`、`passwd`、`su`、`log`、`sh`、`source`、`fd`、`clear`、`exit`。`.` 为 `source` 别名，`&` 是语法操作符，`fd` 子命令不重复计。共同语言另有 `printf/wc/test/true/false/export/:` 等内建；新增对象归属桥以文件系统账本为准，不将三十五误称全部可解析命令总数。创建了 Ubuntu 风格目录，不等于对应内核、服务或工具已经实现。**
 
 `owned` 是额外的受管普通对象接口，不计入上面的 34 个常用命令子集；语法见下表与文件系统账本。
 
@@ -73,16 +109,21 @@ Windows 路径的权限比较同时覆盖大小写别名，例如 `/ROOT`、`/VA
 
 | 字面语法 | 实际语义 |
 |---|---|
+| `app install SOURCE TARGET BYTES OBJECTS` | 管理员将受管Host目录树复制到全新应用根；ID绑定中断恢复、mode保留；不下载、不执行宿主程序；[边界与验收状态](filesystem.md#application-install-2026-11-18) |
+| `app update SOURCE TARGET` / `app rollback TARGET` | 已实现并通过 Windows 本机冻结：先显式 `vfs catalog-upgrade`；更新受管应用包 / 切回一个保留前驱，不回滚关联data/cache；活跃运行租约返回Busy；成功切换分别报告提交与后置维护。维护回执与提交回执分离，`deferred: 0` 不等于目录同步确认；已接自包含manifest/lock及原锁回滚校验，正式验收见[依赖集成](filesystem.md#dependency-integration-2026-11-26) |
+| `app version TARGET` | 只读查询活动与前驱版本；不触发退休回收，维护为 `NotAttempted`。更新已提交后的后续失败必须区分于回滚，不可盲目重试 |
 | `app register PATH BYTES OBJECTS` | 在 `/opt` 或 `/srv` 下新建并持久登记应用资源根；不是下载/安装软件包 |
 | `app list` / `app stat PATH` | 列应用记录 / 查看记录及当前登记对象逻辑用量 |
 | `app quota PATH BYTES OBJECTS` | 改配额；低于当前用量拒绝；既有FD下一次写也受新配额约束 |
+| `app budget APP [BYTES OBJECTS]` | 新增整组逻辑预算/查询，合计应用包、关联data/cache、版本副本和存活退休树；局部quota仍同时有效，更新需容纳副本峰值。Windows本机754/0/0冻结通过，证据见[聚合配额](filesystem.md#application-quota-2026-11-26) |
 | `app cache APP PATH BYTES OBJECTS` / `app data APP PATH BYTES OBJECTS` | 为已登记应用原子创建关联缓存/数据目录；数据位置限home用户子目录或root子目录，仍由管理员拥有和控制 |
 | `app locations APP` | 列出该应用绑定的缓存/数据资源位置、ID和配额 |
-| `app run APP EXECUTABLE [args...]` | 前台运行受管虚拟脚本；以应用目录解析相对程序路径，不继承父变量/函数/FD；程序目录只读、关联data/cache可写，退出取消并等待子作业；应用域专项通过，完整边界验收状态见filesystem账本 |
-| `app uninstall PATH` | 一次持久事务冻结应用及所有关联位置，再先子后父逐项回收；未知或被替换对象保留，整组支持重启续办 |
+| `app run APP EXECUTABLE [args...]` | 受管虚拟脚本应用，支持作用域后台`app run APP EXECUTABLE &`及父子取消；退出join后释放版本租约，完整脚本193/0。见[后台应用账本](filesystem.md#background-application-2026-11-26) |
+| `app uninstall PATH` | 持久冻结应用及关联位置；先完成明确登记的旧树/归档退休，再先子后父回收。旧版本FD未关闭、未知或替换对象使deferred非零并保留登记及根见证；维护回执独立报告目录同步与清理，`deferred: 0` 不等于目录同步确认；验收边界见[更新验收账本](filesystem.md#application-update-2026-11-19) |
 | `cache register PATH BYTES OBJECTS` | 在 `/var/cache` 下新建并持久登记缓存资源根 |
 | `cache list` / `cache stat PATH` / `cache quota PATH BYTES OBJECTS` | 列表、用量及配额，语义与应用资源一致 |
 | `cache clear PATH` | 将明确登记缓存标记Evicting，只失效其登记子对象；完成后根目录及ID保留，可再生成缓存 |
+| `cache policy PATH [manual|pressure]` | 管理员查询/持久授予配额压力驱逐；默认manual。仅删除授权缓存中所需的未钉住对象，保护当前写入及应用数据。实现范围和验收见[压力驱逐](filesystem.md#cache-pressure-2026-11-26) |
 | `cache unregister PATH` | 持久标记Removing并撤销该缓存资源，完成后移除登记根 |
 | `app help` / `cache help` | 查看实际参数和边界 |
 
@@ -135,6 +176,7 @@ Windows 路径的权限比较同时覆盖大小写别名，例如 `/ROOT`、`/VA
 | `stat` | `stat /tmp/a` | 读取真实宿主后端元数据 | 部分可用；host_readonly不是虚拟账号权限 |
 | `find` | `find /tmp` | 有界、逐路径授权的目录树列举 | 部分可用；无GNU选项，不公布失败的半棵树 |
 | `du` | `du /tmp` | 逻辑字节和对象计数 | 部分可用；physical_usage明确UnavailableOnHostBackend |
+| `fsstat` | `fsstat`、`fsstat blocks IMAGE ...`、`fsstat log SEGMENT_BYTES ARCHIVES`、`fsstat versions`、`fsstat transactions`、`fsstat leases`、`fsstat tasks`、`fsstat registered SEGMENT_BYTES ARCHIVES` | 管理员查看受管Host载荷空间、当前Host命名空间控制记录空间、Host载荷/块镜像Device/日志body/journal/metadata/共享事务/catalog/version/lease独立IO、资源/应用重叠视图及挂载页样本；blocks可检查最多16个显式镜像名；versions按登记ledger索引给出版本记录空间；transactions给出固定事务库控制记录空间；tasks观察登记任务租约；registered按显式日志策略组合当前已接入的登记协议空间 | 默认不发现块镜像；显式集合按对象代去重并分列Clean协议空闲与恢复只读余量，检查读取计入块IO，检查缓存返回前关闭；与Host空间重叠，非全局驻留或物理空间。日志通道累计实际校验读取与失败前传输，独立open/进程重置，journal/manifest等日志直接元数据IO和sync/resize未纳入日志body通道；共享事务owner标记、恢复辨认、原子私有协议暂存字节另计transaction_io，查询自身也会读取事务标记，但其他直接协议IO仍不完整，见[日志口径](filesystem.md#accounting-log-body-2026-11-26)及[共享事务口径](filesystem.md#accounting-shared-transactions-2026-11-26)。见[总账范围](filesystem.md#accounting-2026-11-26)及[镜像集合](filesystem.md#accounting-block-images-2026-11-26) |
 | `fd` | `fd help`、`fd open /tmp/a create`、`fd read SLOT:GEN 10` | 真实文件对象/代际表的薄接入，交互与脚本共用表；su 关闭旧能力 | 部分可用；SLOT:GEN 只在本会话有效，read 不添换行；详见[句柄命令](file-descriptors.md) |
 | `sh` | `sh -c 'echo hello; false || echo recovered'`、`sh /tmp/demo.sh`、`sh -n /tmp/demo.sh` | 运行脚本文本/文件或仅检查语法；采用隔离的脚本上下文 | 部分可用；详见[脚本专题](shell-scripting.md)，不执行宿主程序 |
 | `source` | `source /tmp/context.sh`、`. /tmp/context.sh` | 保留变量、函数、目录；参数调用后恢复，`.` 为别名 | 部分可用；`return`结束source调用，`exit`结束当前调用环境 |
@@ -154,7 +196,7 @@ Windows 路径的权限比较同时覆盖大小写别名，例如 `/ROOT`、`/VA
 | `jobs` | `jobs` | 列出当前UID的作用域作业及实际状态 | 部分可用；完成未wait仍占槽，总记录最多16 |
 | `fg` | `fg %2` | 请求恢复、等待并回收作用域作业 | 合作式，不切换宿主TTY进程组 |
 | `bg` | `bg %2` | 请求恢复作用域作业，不等待 | 仅恢复已有ID，不创建新的后台作业 |
-| `kill` | `kill -STOP %2`、`kill -CONT %2`、`kill -TERM %2` | STOP等实际ACK；CONT恢复；TERM/INT请求取消 | 部分可用；缺省TERM，取消需实际观察；不接受宿主PID/真实信号 |
+| `kill` | `kill -TERM 2`、`kill -INT 2`；`kill -STOP %2`、`kill -CONT %2`、`kill -TERM %2` | 数字timer同步终止并join，wait保留真实退出码；%ID的STOP等实际ACK、CONT恢复、TERM/INT请求取消 | 缺省TERM；数字仅本会话且前台调用；两种ID空间独立，不接受宿主PID/真实信号，见[当前任务账本](task-lifecycle.md) |
 | `whoami` | `whoami` | 显示当前 ElaraOS 用户名 | 当前可用；与宿主登录账户无关 |
 | `users` | `users` | 列出 `/etc/passwd` 中的账户、uid、home | 部分可用；格式为项目自定义 |
 | `useradd` | `useradd alice`、`useradd alice pass1234` | 创建账户、设置密码并建立 `/home/alice`；仅 root。省略密码时隐藏输入两次 | 部分可用；密码至少 4 字符，不含空格和 `:` |
@@ -553,6 +595,16 @@ exit
 | `vfs keygen KEYFILE` | 新建32字节随机0600密钥；不接受资源卸载生命周期，不输出密钥 |
 | `vfs seal MOUNT IMAGE KEYFILE` | ChaCha20-Poly1305认证密封ELARAFS1 checkpoint；不是透明块加密 |
 | `vfs unseal IMAGE MOUNT KEYFILE` | 先认证后解析；错误密钥/篡改拒绝且不挂载 |
+| `vfs disk-sealed-create MOUNT IMAGE KEYFILE SLOTS CACHE_PAGES` | 创建ELARABD1透明AEAD块镜像；每个4096字节逻辑块编码为4124字节并占用8192字节物理槽 |
+| `vfs disk-sealed-save MOUNT IMAGE KEYFILE CACHE_PAGES` / `disk-sealed-load` / `disk-sealed-stat` / `disk-sealed-repair` | 加密块镜像的增量保存、认证加载、统计和幸存根修复；错密钥/两根认证均失败返回Crypto；单根认证损坏只读回退 |
+| `vfs shared-sealed-create MOUNT IMAGE KEYFILE NAME SLOTS CACHE_PAGES` | 创建新的认证加密共享pool；只允许普通受管UserData镜像；边界与证据见[加密共享卷](filesystem.md#sealed-shared-live-2026-11-28) |
+| `vfs shared-sealed-stat IMAGE KEYFILE CACHE_PAGES` | 认证读取view、引用/去重和逻辑块统计；边界与证据见[加密共享卷](filesystem.md#sealed-shared-live-2026-11-28) |
+| `vfs shared-sealed-snapshot IMAGE KEYFILE SOURCE NAME CACHE_PAGES` | 冻结已有view，只增加引用元数据；边界与证据见[加密共享卷](filesystem.md#sealed-shared-live-2026-11-28) |
+| `vfs shared-sealed-overlay IMAGE KEYFILE BASE NAME CACHE_PAGES` | 基于冻结snapshot建立可写overlay；边界与证据见[加密共享卷](filesystem.md#sealed-shared-live-2026-11-28) |
+| `vfs shared-sealed-mount IMAGE KEYFILE NAME MOUNT CACHE_PAGES` | 普通路径/FD写入在持久发布成功后返回；边界与证据见[加密共享卷](filesystem.md#sealed-shared-live-2026-11-28) |
+| `vfs shared-sealed-merge IMAGE KEYFILE OVERLAY TARGET CACHE_PAGES` | 三方record合并；目标view必须卸载；边界与证据见[加密共享卷](filesystem.md#sealed-shared-live-2026-11-28) |
+| `vfs shared-sealed-remove IMAGE KEYFILE NAME CACHE_PAGES` | 只移除未挂载view；仍被overlay引用的base保持Busy；边界与证据见[加密共享卷](filesystem.md#sealed-shared-live-2026-11-28) |
+| `vfs shared-sealed-repair IMAGE KEYFILE CACHE_PAGES` | 所有view卸载后重新发布已验证幸存根；边界与证据见[加密共享卷](filesystem.md#sealed-shared-live-2026-11-28) |
 | `vfs dedup MOUNT` | 显式卷内页去重；全字节比较和后续COW隔离；输出引用减少而非RSS/磁盘释放 |
 | `vfs overlay LOWER UPPER DEST [WHITEOUT...]` | 分别冻结源卷、upper覆盖、目录合并；whiteout是卷内绝对路径；结果独立可写，不跟随源变化 |
 
@@ -658,3 +710,49 @@ cat /root/joint/sub/moved
 ```
 
 两次读取都为`after`。升级打印`Migrated`或`AlreadyCurrent`及目录耐久状态；`Unconfirmed(PermissionDenied)`不等于数据未发布，也不保证断电后存活。升级只允许root，重复执行不重编号；升级后旧运行时不能继续写V1账本，不要手工改marker降级。rename可能保留目录同步未确认告警。协议及实测状态见[联合账本单一权威记录](filesystem.md#joint-catalog-2026-11-16)。
+
+第7项主体入口（实现已接，验收见[权威账本](filesystem.md#accounting-global-space-and-io-2026-11-27)）：
+
+| 命令 | 行为 |
+|---|---|
+| fsstat | 原资源/挂载/协议选择视图，加全根名字占用、原生身份去重的宿主分配及持久十通道IO |
+| fsstat full | 不恢复地盘点所有普通/私有名字、未知/孤儿/stage/intent/退休代；给逻辑量与真实allocation |
+| fsstat io | 根内跨进程持久总账，明确Synchronized / InFlight / Unconfirmed及各通道未闭合票据 |
+| fsstat pools | 自动发现所有当前受管UserData镜像代并按原门验证，汇总块容量/used/free/只读未分类 |
+
+上述入口均为管理员；完整盘点有界，遇链接、权限或遍历上限整体拒绝。区域分类不代表认领未知内容；native allocation不是设备extent union。数据pin保留删除后的旧FD占用，关闭最后一个描述符后按租约门释放。
+
+
+## 安全域与回环网络FS（2026-11-28）
+
+管理员入口；语义、限制与真实验收以[唯一权威章节](filesystem.md#secure-domain-network-2026-11-28)为准。现有shared-*格式不自动迁移；无外部网络授权或系统服务安装。
+
+| 命令 | 行为 |
+|---|---|
+| vfs root-id | 只读输出当前根native身份 |
+| vfs domains | 认证发现域及密钥关联 |
+| vfs domain-create DESCRIPTOR ARENA KEYFILE SLOTS | 创建显式加密安全域 |
+| vfs domain-stat DESCRIPTOR | 独立池revision、逻辑块仓与共享blob统计 |
+| vfs domain-rotate DESCRIPTOR NEW_KEYFILE | 原子更换KEK封套，保留DEK和arena |
+| vfs domain-pool-create DESCRIPTOR POOL MOUNT | 从已挂载卷建立独立镜像池 |
+| vfs domain-mount DESCRIPTOR POOL MOUNT | 持久挂载域内镜像池 |
+| vfs domain-snapshot DESCRIPTOR SOURCE NAME | 引用共享的新冻结池 |
+| vfs domain-clone DESCRIPTOR SOURCE NAME | 引用共享的新可写池 |
+| vfs domain-remove DESCRIPTOR POOL | 删除未挂载/未导出的池 |
+| vfs domain-repair DESCRIPTOR | 无活挂载/导出时重发幸存根 |
+| vfs net-serve DESCRIPTOR POOL TOKENFILE PORT | loopback导出固定池；0返回实际端口/pin |
+| vfs net-stop PORT | 停止本进程导出并释放pin |
+| vfs net-mount ADDRESS IDENTITY TOKENFILE MOUNT | 真实TCP固定revision checkout |
+| vfs net-cancel MOUNT | 取消传输，恢复需重挂载 |
+| vfs net-inode PATH | 远端root/domain/pool/inode身份 |
+
+## Windows宿主上的Linux VM验收（2026-11-28）
+
+以下是项目根目录Windows PowerShell入口；固定工具、编译缓存、JSON回执和独立虚拟盘全部位于target/，不更改宿主系统配置。
+```powershell
+python -X utf8 -u tools/linux_acceptance.py verify --powercuts
+```
+
+已有本轮构建时，可用run --powercuts只重跑实际Linux/VM阶段，每次默认建立新夹具。check执行Linux全目标严格Clippy，build生成ELF；本轮分别实跑上述阶段，实际run从boots=0的失败启动夹具通过--resume继续，完整exit0。已经passed或已确认启动的夹具禁止resume；本轮未额外重跑整条verify。
+
+最终证据：Linux核心31/0/1、新旧默认程序CLI各1/0、六个真实write/sync边界VM突然掉电6/6、七个不同boot_id。物理断电和最新整树长回归不在本轮通过范围；细节、来源及可往返回执见[唯一权威记录](filesystem.md#linux-vm-acceptance-2026-11-28)，实现见[验收入口](../tools/linux_acceptance.py)。

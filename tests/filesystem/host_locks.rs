@@ -258,7 +258,7 @@ fn host_locks_pending_and_retiring_recovery_is_exact_and_ids_never_reuse() {
         fs::write(&catalog, &encoded).unwrap();
         let lease = base.join(std::format!("open-{id}.lease"));
         if !has_marker {
-            for name in ["payload", "witness", "transaction.owner"] {
+            for name in ["payload", "witness", "transaction.owner", "data"] {
                 fs::remove_file(lease.join(name)).unwrap();
             }
             fs::remove_dir(&lease).unwrap();
@@ -526,7 +526,7 @@ fn host_locks_io_probes_only_self_and_conflicts_but_startup_inspects_all() {
 
 #[test]
 fn host_locks_retiring_interrupted_unlinks_finish_without_adopting_unknown_bytes() {
-    for remaining in [0, 1, 2] {
+    for remaining in 0..=4 {
         let path = fixture();
         let root = DataRoot::open(&path).unwrap();
         let user = admin();
@@ -552,7 +552,7 @@ fn host_locks_retiring_interrupted_unlinks_finish_without_adopting_unknown_bytes
         let mut encoded = prefix.to_vec();
         encoded.extend(serde_json::to_vec(&data).unwrap());
         fs::write(&catalog, encoded).unwrap();
-        for name in ["payload", "witness", "transaction.owner"]
+        for name in ["payload", "witness", "transaction.owner", "data"]
             .iter()
             .skip(remaining)
         {

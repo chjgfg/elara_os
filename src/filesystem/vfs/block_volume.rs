@@ -36,29 +36,8 @@ fn join(records: &Records, kind: u8, inode: u64) -> Result<Vec<u8>, Error> {
 }
 impl Volume {
     pub fn block_records(&self, actor: &Credentials) -> Result<Records, Error> {
-        let (mut tree, kind) = self.archived_tree(actor)?;
-        let nodes = std::mem::take(&mut tree.nodes);
-        let mut records = Records::new();
-        split(&mut records, 0, 0, &archive::encode(&tree, kind)?);
-        for (id, mut node) in nodes {
-            let length = node.size();
-            if let Content::File(data) = &node.content {
-                for page in 0..data.len().div_ceil(BLOCK) {
-                    let bytes = data.read(page * BLOCK, BLOCK);
-                    if bytes.iter().any(|b| *b != 0) {
-                        records.insert((2, id, page as u32), bytes);
-                    }
-                }
-                node.content = Content::File(Data::default());
-            }
-            split(
-                &mut records,
-                1,
-                id,
-                &serde_json::to_vec(&(node, length)).map_err(|_| Error::InvalidImage)?,
-            );
-        }
-        Ok(records)
+        let (tree, kind) = self.archived_tree(actor)?;
+        tree_records(&tree, kind)
     }
     pub fn load_block_records(records: &Records, readonly: bool) -> Result<Arc<Self>, Error> {
         let (mut tree, kind) = archive::decode(&join(records, 0, 0)?)?;
@@ -126,4 +105,31 @@ impl Volume {
         tree.validate()?;
         Self::from_tree_access(tree, VolumeAccess::restored(kind, readonly))
     }
+}
+pub(super) fn tree_records(tree: &super::model::Tree, kind: super::archive::ArchiveKind) -> Result<Records, Error> {
+    let mut tree = tree.clone();
+    tree.nodes.retain(|_, node| node.links != 0);
+    tree.validate()?;
+    let nodes = std::mem::take(&mut tree.nodes);
+    let mut records = Records::new();
+    split(&mut records, 0, 0, &archive::encode(&tree, kind)?);
+    for (id, mut node) in nodes {
+        let length = node.size();
+        if let Content::File(data) = &node.content {
+            for page in 0..data.len().div_ceil(BLOCK) {
+                let bytes = data.read(page * BLOCK, BLOCK);
+                if bytes.iter().any(|b| *b != 0) {
+                    records.insert((2, id, page as u32), bytes);
+                }
+            }
+            node.content = Content::File(Data::default());
+        }
+        split(
+            &mut records,
+            1,
+            id,
+            &serde_json::to_vec(&(node, length)).map_err(|_| Error::InvalidImage)?,
+        );
+    }
+    Ok(records)
 }

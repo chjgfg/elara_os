@@ -140,7 +140,7 @@ impl ModuleCommands for SystemModules<'_> {
                 return super::owned::execute(self.root, self.user, cwd, args, creation)
                     .map(Dispatch::Handled)
             }
-            "mv" | "cp" | "stat" | "find" | "du" => {
+            "mv" | "cp" | "stat" | "find" | "du" | "fsstat" => {
                 return super::fs_commands::execute(
                     self.root, self.user, cwd, name, args, creation,
                 )
@@ -247,6 +247,20 @@ impl ModuleCommands for SystemModules<'_> {
                         writeln!(out, "[{id}] exited {code}").map_err(|e| e.to_string())?;
                     }
                 }
+            }
+            "kill" => {
+                let (signal,id) = match args {
+                    [id] => (tasks::TerminateSignal::Term,id),
+                    [signal,id] if signal == "-TERM" => (tasks::TerminateSignal::Term,id),
+                    [signal,id] if signal == "-INT" => (tasks::TerminateSignal::Interrupt,id),
+                    _ => return Err("Usage: kill [-TERM|-INT] TASK_ID; scoped jobs also support -STOP/-CONT with %ID".into()),
+                };
+                let id=id.parse::<tasks::TaskId>().ok().filter(|id|*id!=0).ok_or("invalid task id")?;
+                let (label,exit)=match self.tasks.terminate(id,signal).map_err(|e|e.to_string())? {
+                    tasks::TerminationOutcome::AlreadyExited(exit)=>("already exited",exit),
+                    tasks::TerminationOutcome::Joined(exit)=>("joined",exit),
+                };
+                writeln!(out,"[{id}] {label}: {}",tasks::TaskState::Exited(exit)).map_err(|e|e.to_string())?;
             }
             "users" => {
                 if !args.is_empty() {

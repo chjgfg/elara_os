@@ -64,3 +64,32 @@ pub fn transcript(commands: &str) -> String {
     let (root, _) = fixture();
     transcript_in(&root, commands)
 }
+
+/// Wait for a real module effect, or reject a worker that finishes without it.
+/// This is a protocol rendezvous; the no-IO control tests own the wake deadline.
+pub fn await_job_effect(
+    jobs: &script::jobs::JobTable<'_, '_>,
+    uid: u32,
+    id: script::jobs::JobId,
+    mut published: impl FnMut() -> bool,
+) -> bool {
+    loop {
+        if published() {
+            return true;
+        }
+        let live = jobs.snapshot(uid).unwrap().into_iter().any(|row| {
+            row.id == id
+                && !std::matches!(
+                    row.state,
+                    elara_os::filesystem::RuntimeJobState::Exited(_)
+                        | elara_os::filesystem::RuntimeJobState::Cancelled
+                        | elara_os::filesystem::RuntimeJobState::Panicked
+                )
+        });
+        if !live {
+            // Recheck after observing termination, avoiding a publication race.
+            return published();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}

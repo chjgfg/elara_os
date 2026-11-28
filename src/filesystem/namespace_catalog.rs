@@ -1,7 +1,8 @@
 //! One authoritative Host catalog after an explicit, recoverable V1 -> V2 upgrade.
 //! Legacy transaction checkpoints remain in force, under the same namespace lock.
 use super::access_model::{AccessCatalog, MAX_ACCESS_BYTES};
-use super::ownership::{read_bounded, store_path};
+use super::accounting::HostIo;
+use super::ownership::{bounded_file, read_bounded_from, store_path};
 use super::ownership_model::{Catalog, MAX_CATALOG_BYTES};
 use super::transaction::NamespaceGuard;
 use super::{CommitReceipt, DataRoot, FsError};
@@ -35,7 +36,7 @@ pub(super) enum CatalogFormat {
     Legacy,
     Joint,
 }
-pub(super) fn read_store_format(store: &Dir) -> Result<CatalogFormat, FsError> {
+pub(super) fn read_store_format(io: &HostIo, store: &Dir) -> Result<CatalogFormat, FsError> {
     use std::io::Read;
     let metadata = store
         .symlink_metadata(STORE_OWNER)
@@ -44,7 +45,9 @@ pub(super) fn read_store_format(store: &Dir) -> Result<CatalogFormat, FsError> {
         return Err(FsError::UnownedOwnershipStore);
     }
     let mut bytes = Vec::new();
-    store.open(STORE_OWNER)?.take(33).read_to_end(&mut bytes)?;
+    io.meter(store.open(STORE_OWNER)?)
+        .take(33)
+        .read_to_end(&mut bytes)?;
     match bytes.as_slice() {
         super::ownership::STORE_MAGIC => Ok(CatalogFormat::Legacy),
         JOINT_STORE_MAGIC => Ok(CatalogFormat::Joint),
@@ -197,18 +200,68 @@ fn absent(store: &Dir, name: &str) -> Result<(), FsError> {
     }
     Ok(())
 }
-fn exact_file(store: &Dir, name: &str, expected: &[u8]) -> Result<(), FsError> {
-    if read_bounded(store, Path::new(name), expected.len())? != expected {
+fn exact_file(root: &DataRoot, store: &Dir, name: &str, expected: &[u8]) -> Result<(), FsError> {
+    if root.read_catalog_bytes(store, Path::new(name), expected.len())? != expected {
         return Err(FsError::OwnershipRecoveryBlocked);
     }
     Ok(())
 }
 impl DataRoot {
+    pub(super) fn namespace_catalog_space(
+        &self,
+        store: &super::ownership::OwnerStore,
+    ) -> Result<super::accounting_namespace::CatalogSpaceSample, FsError> {
+        // Existing readers enforce bounded parsing, canonical joint framing and
+        // task ownership consistency. Only their active record names are sampled.
+        let files = self.load_owner_catalog(&store.dir)?;
+        let access = match store.format {
+            CatalogFormat::Legacy => self.read_legacy_access_catalog(&store.dir)?,
+            CatalogFormat::Joint => self.joint_catalogs(&store.dir)?.1,
+        };
+        let mut space = super::ProtocolSpace::default();
+        space.add(
+            bounded_file(&store.dir, Path::new(STORE_OWNER))?
+                .metadata()?
+                .len(),
+        )?;
+        match store.format {
+            CatalogFormat::Legacy => {
+                space.add(
+                    bounded_file(&store.dir, Path::new(FILE_CATALOG))?
+                        .metadata()?
+                        .len(),
+                )?;
+                if exists(&store.dir, ACCESS_CATALOG)? {
+                    space.add(
+                        bounded_file(&store.dir, Path::new(ACCESS_CATALOG))?
+                            .metadata()?
+                            .len(),
+                    )?;
+                }
+            }
+            CatalogFormat::Joint => {
+                space.add(
+                    bounded_file(&store.dir, Path::new(JOINT_NAME))?
+                        .metadata()?
+                        .len(),
+                )?;
+            }
+        }
+        Ok((files, access, space))
+    }
+    pub(super) fn read_catalog_bytes(
+        &self,
+        dir: &Dir,
+        path: &Path,
+        limit: usize,
+    ) -> Result<Vec<u8>, FsError> {
+        read_bounded_from(self.catalog_io.meter(bounded_file(dir, path)?), limit)
+    }
     pub(super) fn joint_store(&self, store: &Dir) -> Result<bool, FsError> {
-        Ok(read_store_format(store)? == CatalogFormat::Joint)
+        Ok(read_store_format(&self.catalog_io, store)? == CatalogFormat::Joint)
     }
     pub(super) fn joint_catalogs(&self, store: &Dir) -> Result<(Catalog, AccessCatalog), FsError> {
-        decode_joint(&read_bounded(
+        decode_joint(&self.read_catalog_bytes(
             store,
             Path::new(JOINT_NAME),
             ROOTFS_DEFAULTS.max_transaction_bytes,
@@ -247,6 +300,28 @@ impl DataRoot {
             guard,
         )
     }
+    /// Publish both validated components in one atomic Host catalog replacement.
+    /// Version-tree swaps require the explicit V2 store upgrade first.
+    pub(super) fn publish_joint_catalogs_locked(
+        &self,
+        files: &Catalog,
+        access: &AccessCatalog,
+        guard: &NamespaceGuard<'_>,
+    ) -> Result<CommitReceipt, FsError> {
+        guard.require_root(self)?;
+        let store = self
+            .existing_owner_store()?
+            .ok_or(FsError::UnownedOwnershipStore)?;
+        if !self.joint_store(&store)? {
+            return Err(FsError::ApplicationUpdateRequiresJointCatalog);
+        }
+        self.publish_protocol_locked(
+            &store_path().join(JOINT_NAME),
+            &joint_bytes(files, access)?,
+            false,
+            guard,
+        )
+    }
     /// Root-only, idempotent upgrade. Host directory-sync limitations still apply;
     /// this does not promise power-loss durability on an unsupported host.
     pub fn upgrade_catalog_as(&self, actor: &Account) -> Result<CatalogUpgrade, FsError> {
@@ -272,9 +347,9 @@ impl DataRoot {
         for name in ["pending", "access.pending", JOINT_NAME, MIGRATION_NAME] {
             absent(&store, name)?;
         }
-        let files = read_bounded(&store, Path::new(FILE_CATALOG), MAX_CATALOG_BYTES)?;
+        let files = self.read_catalog_bytes(&store, Path::new(FILE_CATALOG), MAX_CATALOG_BYTES)?;
         let access = if exists(&store, ACCESS_CATALOG)? {
-            Some(read_bounded(
+            Some(self.read_catalog_bytes(
                 &store,
                 Path::new(ACCESS_CATALOG),
                 MAX_ACCESS_BYTES,
@@ -310,7 +385,7 @@ impl DataRoot {
         let store = self
             .existing_owner_store()?
             .ok_or(FsError::UnownedOwnershipStore)?;
-        let intent = read_bounded(
+        let intent = self.read_catalog_bytes(
             &store,
             Path::new(MIGRATION_NAME),
             ROOTFS_DEFAULTS.max_transaction_bytes,
@@ -320,17 +395,17 @@ impl DataRoot {
         let switched = self.joint_store(&store)?;
         // Validate every old file before retiring any. In V1, missing is data loss.
         if !switched || exists(&store, FILE_CATALOG)? {
-            exact_file(&store, FILE_CATALOG, migration.files)?;
+            exact_file(self, &store, FILE_CATALOG, migration.files)?;
         }
         match migration.access {
             LegacyAccess::Missing => absent(&store, ACCESS_CATALOG)?,
             LegacyAccess::Present(bytes) if !switched || exists(&store, ACCESS_CATALOG)? => {
-                exact_file(&store, ACCESS_CATALOG, bytes)?
+                exact_file(self, &store, ACCESS_CATALOG, bytes)?
             }
             LegacyAccess::Present(_) => {}
         }
         if switched || exists(&store, JOINT_NAME)? {
-            exact_file(&store, JOINT_NAME, &joint)?;
+            exact_file(self, &store, JOINT_NAME, &joint)?;
         } else {
             self.publish_protocol_locked(&store_path().join(JOINT_NAME), &joint, true, guard)?;
         }
@@ -380,6 +455,8 @@ impl DataRoot {
         self.recover_catalog_migration_locked(&observed, guard)?;
         self.recover_access_intent_locked(&observed.dir, guard)?;
         self.recover_owner_intent_locked(&observed.dir, guard)?;
+        self.recover_install_locked(guard)?;
+        self.recover_application_update_locked(guard)?;
         Ok(())
     }
     fn recover_catalog_migration_locked(
@@ -408,3 +485,7 @@ impl DataRoot {
 #[cfg(test)]
 #[path = "../../tests/filesystem/namespace_catalog.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/filesystem/accounting_catalog.rs"]
+mod accounting_tests;

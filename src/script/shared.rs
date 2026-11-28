@@ -59,6 +59,10 @@ impl<'a> SharedModules<'a> {
             active_task: None,
         }
     }
+    pub(super) fn with_worker(mut self, worker: Option<Worker>) -> Self {
+        self.worker = worker;
+        self
+    }
     fn result(status: u8, stdout: String) -> Dispatch {
         Dispatch::Handled(CommandOutput {
             status,
@@ -122,13 +126,16 @@ impl ModuleCommands for SharedModules<'_> {
         if self.user.application_domain() != self.resources.domain.as_ref() {
             return Err("module resource domain mismatch".into());
         }
-        if request.name == "app" && request.args.first().is_some_and(|s| s == "run") && self.worker.is_some() {
-            return Err("app run currently requires a foreground session".into());
-        }
         self.root.validate_application(&self.user).map_err(|e| e.to_string())?;
         if let Some(scope) = request.creation.scope { self.active_task = Some(scope.id()); }
         if let Some(worker) = &self.worker {
             worker.checkpoint().map_err(|e| e.to_string())?;
+        }
+        // Joining applications must never hold caller task or FD locks.
+        if request.name == "app" && request.args.first().is_some_and(|s| s == "run") {
+            return super::application::run_controlled(
+                self.root, &self.user, request.cwd, &request.args[1..], self.worker.clone(),
+            ).map(Dispatch::Handled);
         }
         if request.name == "sleep" {
             let (seconds, background) = match request.args {
@@ -179,7 +186,11 @@ impl ModuleCommands for SharedModules<'_> {
             };
             return Ok(Self::result(code, format!("[{id}] exited {raw}\n")));
         }
-        // Fixed lock order. Blocking timers/waits above never hold the FD lock.
+        if request.name == "kill" && self.worker.is_some() {
+            return Err("legacy timer termination is foreground-only; scoped jobs use kill %ID".into());
+        }
+        // Fixed lock order. Timers only need their own channel to exit, so
+        // synchronous legacy termination cannot depend on these resource locks.
         let mut tasks = self
             .resources
             .tasks

@@ -197,8 +197,7 @@ impl DataRoot {
         self.verify_public_binding(&info, &guard)?;
         self.check_host_io_locked(&info, None, false, &guard)?;
         let mut bytes = Vec::new();
-        self.dir
-            .open(payload(&info))?
+        self.host_io.meter(self.dir.open(payload(&info))?)
             .take(limit + 1)
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > limit {

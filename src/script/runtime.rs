@@ -836,17 +836,16 @@ impl Engine<'_, '_, '_> {
                     .clone()
                     .ok_or("background execution requires a scoped job environment")?;
                 let label = super::interactive::audit_label(std::slice::from_ref(body.as_ref()));
-                let id = jobs.spawn(
-                    self.root,
-                    &self.user,
-                    super::jobs::Spawn {
-                        context: self.ctx.clone(),
-                        program: vec![body.as_ref().clone()],
-                        label: label.clone(),
-                        budget: self.budget.clone(),
-                    },
-                    self.modules,
-                )?;
+                let request = super::jobs::Spawn {
+                    context: self.ctx.clone(),
+                    program: vec![body.as_ref().clone()],
+                    label: label.clone(),
+                    budget: self.budget.clone(),
+                };
+                let id = match &self.worker {
+                    Some(worker) => jobs.spawn_child(self.root, &self.user, request, self.modules, worker),
+                    None => jobs.spawn(self.root, &self.user, request, self.modules),
+                }?;
                 append(
                     &mut self.report.stdout,
                     format!("[{}] started job: {label}\n", id.number()).as_bytes(),
@@ -949,7 +948,7 @@ impl Engine<'_, '_, '_> {
                     "echo", "printf", "pwd", "cd", "whoami", "cat", "wc", "ls", "mkdir", "touch",
                     "rm", "rmdir", "export", "test", "exit", "return", "break", "continue", "true",
                     "false", "ps", "sleep", "wait", "users", "log", "fd", "mv", "cp", "stat",
-                    "find", "du", "owned", "vfs", "app", "cache", "umask", "chmod", "chgrp",
+                    "find", "du", "fsstat", "owned", "vfs", "app", "cache", "umask", "chmod", "chgrp",
                     "getfacl", "setfacl", "groupadd", "groupmem", "groups", "id", "sh", "exec",
                     "source", ".", "su", "passwd", "useradd", "clear", "help", "info", "local",
                     "unset", "set", "trap", "jobs", "fg", "bg", "kill",
@@ -1524,7 +1523,10 @@ impl Engine<'_, '_, '_> {
                     .map_err(|e| e.to_string())?;
                 }
             }
-            "jobs" | "fg" | "bg" | "kill" => return self.job_command(command, arguments),
+            "jobs" | "fg" | "bg" => return self.job_command(command, arguments),
+            "kill" if arguments.last().is_some_and(|id| id.starts_with('%')) => {
+                return self.job_command(command, arguments)
+            }
             "wait" if arguments.first().is_some_and(|id| id.starts_with('%')) => {
                 return self.job_command(command, arguments)
             }
@@ -2221,18 +2223,23 @@ pub fn execute_job<'scope, 'env>(
 }
 /// Application programs run EXIT traps even on normal EOF. Their caller joins
 /// private jobs before task cleanup, unlike a standalone Program boundary.
+pub(super) struct ApplicationRun<'scope, 'env> {
+    pub jobs: super::jobs::JobTable<'scope, 'env>,
+    pub worker: Option<super::control::Worker>,
+}
 pub(super) fn execute_application<'scope, 'env>(
     list: &List,
     root: &'env DataRoot,
     user: &Account,
     context: &mut Context,
     modules: &mut dyn ModuleCommands,
-    jobs: super::jobs::JobTable<'scope, 'env>,
+    run: ApplicationRun<'scope, 'env>,
 ) -> Report {
     context.prepare_identity(user);
     let parameters = context.parameters.clone();
     let mut entry = Entry::new(Boundary::Application);
-    entry.jobs = Some(jobs);
+    entry.jobs = Some(run.jobs);
+    entry.worker = run.worker;
     execute_entry(list, root, user, context, &parameters, modules, entry)
 }
 pub fn execute_in_session<'scope, 'env>(

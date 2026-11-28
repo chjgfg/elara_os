@@ -121,6 +121,7 @@ struct Record<'scope> {
 struct Registry<'scope> {
     next: u64,
     records: BTreeMap<JobId, Record<'scope>>,
+    reaping: BTreeMap<JobId, Control>,
 }
 struct Core<'scope, 'env> {
     scope: &'scope Scope<'scope, 'env>,
@@ -148,6 +149,7 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
                 registry: Mutex::new(Registry {
                     next: 1,
                     records: BTreeMap::new(),
+                    reaping: BTreeMap::new(),
                 }),
                 changed: Condvar::new(),
                 owner: AtomicU32::new(uid),
@@ -185,12 +187,45 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
             Phase::Running => record.observation.state().map_err(|e| e.to_string())?,
         })
     }
+    fn descendants_pending(registry: &Registry<'scope>, ancestor: &Control) -> bool {
+        registry.records.values().any(|record| {
+            record.control.is_descendant_of(ancestor)
+                && (matches!(record.phase, Phase::Running)
+                    || record
+                        .handle
+                        .as_ref()
+                        .is_some_and(|handle| !handle.is_finished()))
+        }) || registry
+            .reaping
+            .values()
+            .any(|control| control.is_descendant_of(ancestor))
+    }
     pub fn spawn(
         &self,
         root: &'env DataRoot,
         user: &Account,
         request: Spawn,
         modules: &dyn ModuleCommands,
+    ) -> Result<JobId, String> {
+        self.spawn_inner(root, user, request, modules, None)
+    }
+    pub(crate) fn spawn_child(
+        &self,
+        root: &'env DataRoot,
+        user: &Account,
+        request: Spawn,
+        modules: &dyn ModuleCommands,
+        parent: &Worker,
+    ) -> Result<JobId, String> {
+        self.spawn_inner(root, user, request, modules, Some(parent))
+    }
+    fn spawn_inner(
+        &self,
+        root: &'env DataRoot,
+        user: &Account,
+        request: Spawn,
+        modules: &dyn ModuleCommands,
+        parent: Option<&Worker>,
     ) -> Result<JobId, String> {
         let Spawn {
             context,
@@ -208,7 +243,7 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
         if self.core.closing.load(Ordering::Acquire) {
             return Err("job environment is closing".into());
         }
-        if registry.records.len() >= self.core.capacity {
+        if registry.records.len() + registry.reaping.len() >= self.core.capacity {
             return Err("job table full; wait/reap completed jobs before spawning more".into());
         }
         let id = JobId(registry.next);
@@ -218,7 +253,10 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
             .ok_or("job ids exhausted; no wrap/reuse")?;
         // Reserve admission under the registry lock before granting module
         // capabilities; fork is a nonblocking clone, never a script callback.
-        let control = Control::new();
+        let control = match parent {
+            Some(parent) => Control::child(&parent.control()),
+            None => Control::new(),
+        };
         let worker = control.worker().map_err(|e| e.to_string())?;
         let mut modules = match modules.fork(root, user, worker.clone())? {
             ModuleFork::Ready(modules) => modules,
@@ -269,6 +307,10 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
                     .unwrap_or(false);
                 if cancelled {
                     report.status = 130;
+                    // Cancellation completes as a tree. A parent wait must not
+                    // leave descendants finalizing until table-wide shutdown.
+                    jobs.join_cancelled_descendants(&control)
+                        .expect("cancelled descendant join failed");
                 }
                 if let Ok(mut registry) = jobs.core.registry.lock() {
                     if let Some(record) = registry.records.get_mut(&id) {
@@ -391,17 +433,40 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
                 .lock()
                 .map_err(|_| "job registry poisoned")?;
             Self::refresh(&mut registry);
-            let record = registry
-                .records
-                .get(&id)
-                .ok_or_else(|| format!("no scoped job %{}", id.0))?;
+            let Some(record) = registry.records.get(&id) else {
+                if registry.reaping.contains_key(&id) {
+                    drop(
+                        self.core
+                            .changed
+                            .wait_timeout(registry, Duration::from_millis(20))
+                            .map_err(|_| "job registry poisoned")?,
+                    );
+                    continue;
+                }
+                return Err(format!("no scoped job %{}", id.0));
+            };
             if !matches!(record.phase, Phase::Running) {
                 let mut record = registry.records.remove(&id).ok_or("job disappeared")?;
+                let handle = record.handle.take();
+                if handle.is_some() {
+                    registry.reaping.insert(id, record.control.clone());
+                }
                 drop(registry);
-                if let Some(handle) = record.handle.take() {
-                    if handle.join().is_err() {
-                        return Ok(Waited::Panicked);
-                    }
+                let panicked = if let Some(handle) = handle {
+                    let panicked = handle.join().is_err();
+                    let mut registry = self
+                        .core
+                        .registry
+                        .lock()
+                        .map_err(|_| "job registry poisoned")?;
+                    registry.reaping.remove(&id);
+                    self.core.changed.notify_all();
+                    panicked
+                } else {
+                    false
+                };
+                if panicked {
+                    return Ok(Waited::Panicked);
                 }
                 return match record.phase {
                     Phase::Finished { report, cancelled } => {
@@ -417,6 +482,28 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
                 .wait_timeout(registry, Duration::from_millis(20))
                 .map_err(|_| "job registry poisoned")?;
             drop(waited);
+        }
+    }
+    fn join_cancelled_descendants(&self, ancestor: &Control) -> Result<(), String> {
+        loop {
+            let mut registry = self
+                .core
+                .registry
+                .lock()
+                .map_err(|_| "job registry poisoned")?;
+            Self::refresh(&mut registry);
+            let pending = Self::descendants_pending(&registry, ancestor);
+            if !pending {
+                return Ok(());
+            }
+            // Keep completed records available to explicit wait/reap. Wait with
+            // no registry lock held while descendants release filesystem leases.
+            drop(
+                self.core
+                    .changed
+                    .wait_timeout(registry, Duration::from_millis(20))
+                    .map_err(|_| "job registry poisoned")?,
+            );
         }
     }
     pub fn shutdown(&self) -> Result<usize, String> {
@@ -442,6 +529,22 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
             self.wait(uid, id, None, None)?;
             reaped += 1;
         }
+        loop {
+            let registry = self
+                .core
+                .registry
+                .lock()
+                .map_err(|_| "job registry poisoned")?;
+            if registry.reaping.is_empty() {
+                break;
+            }
+            drop(
+                self.core
+                    .changed
+                    .wait_timeout(registry, Duration::from_millis(20))
+                    .map_err(|_| "job registry poisoned")?,
+            );
+        }
         Ok(reaped)
     }
     pub fn complete_owner_switch(&self, uid: u32) -> Result<(), String> {
@@ -450,7 +553,10 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
             .registry
             .lock()
             .map_err(|_| "job registry poisoned")?;
-        if !self.core.closing.load(Ordering::Acquire) || !registry.records.is_empty() {
+        if !self.core.closing.load(Ordering::Acquire)
+            || !registry.records.is_empty()
+            || !registry.reaping.is_empty()
+        {
             return Err("job owner switch requires completed shutdown".into());
         }
         self.core.owner.store(uid, Ordering::Release);
@@ -467,7 +573,23 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
 #[cfg(test)]
 mod observation_tests {
     use super::*;
+    use std::collections::BTreeMap;
     use std::{assert_eq, panic};
+    #[test]
+    fn cancellation_join_includes_descendants_transferred_to_reaping() {
+        let ancestor = Control::new();
+        let descendant = Control::child(&ancestor);
+        let independent = Control::new();
+        let mut registry = Registry {
+            next: 1,
+            records: BTreeMap::new(),
+            reaping: BTreeMap::new(),
+        };
+        assert!(!JobTable::descendants_pending(&registry, &ancestor));
+        registry.reaping.insert(JobId(1), descendant);
+        registry.reaping.insert(JobId(2), independent);
+        assert!(JobTable::descendants_pending(&registry, &ancestor));
+    }
     #[test]
     fn proc_jobs_observer_requires_pause_ack_and_keeps_terminal_state() {
         let control = Control::new();

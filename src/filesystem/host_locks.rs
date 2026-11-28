@@ -4,7 +4,7 @@ use super::ownership::store_path;
 use super::transaction::{self, NamespaceGuard};
 use super::vfs::{Error, LockMode, ShareMode};
 use super::{DataRoot, FsError, OwnedFileInfo};
-use cap_std::fs::OpenOptions;
+use cap_std::fs::{Dir, OpenOptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::format;
@@ -13,7 +13,25 @@ use std::io::{self, Read};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(test)]
+#[path = "../../tests/filesystem/accounting_leases.rs"]
+mod accounting_lease_tests;
+
+#[path = "accounting_lease_space.rs"]
+pub(super) mod space_accounting;
+
+struct CheckedOpenLeaseContainer {
+    dir: Dir,
+    names: Vec<std::ffi::OsString>,
+    expected: Vec<u8>,
+}
+enum OpenLeaseContainer {
+    Absent,
+    Present(CheckedOpenLeaseContainer),
+}
+
 const MAGIC: &[u8] = b"ELARA_OPEN_CATALOG_V4\n";
+const APP_MAGIC: &[u8] = b"ELARA_OPEN_CATALOG_V5\n";
 const V3_MAGIC: &[u8] = b"ELARA_OPEN_CATALOG_V3\n";
 const LEGACY_MAGIC: &[u8] = b"ELARA_OPEN_CATALOG_V1\n";
 pub(super) const CONTAINER_MAGIC: &[u8] = b"ELARA_OPEN_CONTAINER_V3\n";
@@ -27,8 +45,29 @@ pub(super) enum HostOpenFault {
     AfterOwner,
     AfterPayload,
     AfterWitness,
+    AfterData,
 }
 const LEGACY_V2_MAGIC: &[u8] = b"ELARA_OPEN_CATALOG_V2\n";
+const PIN_CONTAINER_MAGIC: &[u8] = b"ELARA_OPEN_CONTAINER_V4\n";
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum Retention {
+    #[default]
+    Legacy,
+    Pinned {
+        identity: (u64, u64),
+    },
+}
+impl Retention {
+    fn legacy(&self) -> bool {
+        *self == Self::Legacy
+    }
+    fn magic(self) -> &'static [u8] {
+        match self {
+            Self::Legacy => CONTAINER_MAGIC,
+            Self::Pinned { .. } => PIN_CONTAINER_MAGIC,
+        }
+    }
+}
 const MAX_OPENS: usize = 256;
 const MAX_BYTES: u64 = 128 * 1024;
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +87,8 @@ enum ObjectDomain {
     #[default]
     File,
     Directory,
+    Application,
+    OrdinaryFile,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +100,8 @@ struct Row {
     exclusive: bool,
     lock: Lock,
     phase: Phase,
+    #[serde(default, skip_serializing_if = "Retention::legacy")]
+    retention: Retention,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,10 +116,26 @@ fn lease_path(id: u64) -> PathBuf {
     store_path().join(format!("open-{id}.lease"))
 }
 fn marker(id: u64, row: &Row) -> Vec<u8> {
+    if row.domain == ObjectDomain::OrdinaryFile {
+        return format!("ELARA_ORDINARY_OPEN_LEASE_V1\n{id} {}\n", row.object).into_bytes();
+    }
     if row.domain == ObjectDomain::Directory {
-        return format!("ELARA_CWD_LEASE_V1
+        return format!(
+            "ELARA_CWD_LEASE_V1
 {id} {}
-", row.object).into_bytes();
+",
+            row.object
+        )
+        .into_bytes();
+    }
+    if row.domain == ObjectDomain::Application {
+        return format!(
+            "ELARA_APPLICATION_RUN_LEASE_V1
+{id} {} {}
+",
+            row.object, row.generation
+        )
+        .into_bytes();
     }
     format!(
         "ELARA_OPEN_LEASE_V3\n{id} {} {}\n",
@@ -89,10 +148,13 @@ fn invalid() -> FsError {
 }
 
 /// Explicit recovery cost: never silently promote an IO check to a full sweep.
+#[derive(Clone, Copy)]
 enum Scan<'a> {
     All,
     One(u64),
     Directories(&'a BTreeSet<u64>),
+    FileGenerations(&'a BTreeSet<(u64, u64)>),
+    Application(u64),
     Io {
         info: &'a OwnedFileInfo,
         own: Option<u64>,
@@ -109,7 +171,13 @@ impl Scan<'_> {
         match self {
             Self::All => true,
             Self::One(own) => *own == id,
-            Self::Directories(directories) => row.domain == ObjectDomain::Directory && directories.contains(&row.object),
+            Self::Directories(directories) => {
+                row.domain == ObjectDomain::Directory && directories.contains(&row.object)
+            }
+            Self::FileGenerations(files) => {
+                row.domain == ObjectDomain::File && files.contains(&(row.object, row.generation))
+            }
+            Self::Application(app) => row.domain == ObjectDomain::Application && row.object == *app,
             Self::Io { info, own, write } => {
                 *own == Some(id)
                     || (row.domain == ObjectDomain::File
@@ -204,8 +272,8 @@ impl DataRoot {
         }
         self.inspect_relative(&path)?;
         let mut bytes = Vec::new();
-        self.dir
-            .open(path)?
+        self.lease_io
+            .meter(self.dir.open(path)?)
             .take(MAX_BYTES + 1)
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_BYTES {
@@ -213,22 +281,41 @@ impl DataRoot {
         }
         let legacy = bytes.starts_with(LEGACY_MAGIC) || bytes.starts_with(LEGACY_V2_MAGIC);
         let data = bytes
-            .strip_prefix(MAGIC)
+            .strip_prefix(APP_MAGIC)
+            .or_else(|| bytes.strip_prefix(MAGIC))
             .or_else(|| bytes.strip_prefix(V3_MAGIC))
             .or_else(|| bytes.strip_prefix(LEGACY_MAGIC))
             .or_else(|| bytes.strip_prefix(LEGACY_V2_MAGIC))
             .ok_or_else(invalid)?;
         let catalog: Catalog = serde_json::from_slice(data).map_err(|_| invalid())?;
+        let has_application = catalog
+            .rows
+            .values()
+            .any(|r| r.domain == ObjectDomain::Application);
         if (legacy && !catalog.rows.is_empty())
-            || (!bytes.starts_with(MAGIC) && catalog.rows.values().any(|r| r.domain != ObjectDomain::File))
+            || (has_application != bytes.starts_with(APP_MAGIC))
+            || (!bytes.starts_with(APP_MAGIC)
+                && !bytes.starts_with(MAGIC)
+                && catalog
+                    .rows
+                    .values()
+                    .any(|r| r.domain != ObjectDomain::File))
         {
             return Err(invalid());
         }
         if catalog.next == 0
             || catalog.rows.len() > MAX_OPENS
             || catalog.rows.iter().any(|(id, r)| {
-                *id == 0 || *id >= catalog.next || r.object == 0 || r.generation == 0
-                    || (r.domain == ObjectDomain::Directory && (r.generation != 1 || r.exclusive || r.lock != Lock::None))
+                *id == 0
+                    || *id >= catalog.next
+                    || r.object == 0
+                    || (!std::matches!(r.domain, ObjectDomain::File | ObjectDomain::OrdinaryFile)
+                        && r.retention != Retention::Legacy)
+                    || (r.domain == ObjectDomain::OrdinaryFile
+                        && (r.generation != 1 || r.retention == Retention::Legacy))
+                    || (r.domain == ObjectDomain::File && r.generation == 0)
+                    || (r.domain == ObjectDomain::Directory && r.generation != 1)
+                    || (r.domain != ObjectDomain::File && (r.exclusive || r.lock != Lock::None))
             })
         {
             return Err(invalid());
@@ -240,7 +327,15 @@ impl DataRoot {
         catalog: &Catalog,
         guard: &NamespaceGuard<'_>,
     ) -> Result<(), FsError> {
-        let mut bytes = MAGIC.to_vec();
+        let mut bytes = if catalog
+            .rows
+            .values()
+            .any(|r| r.domain == ObjectDomain::Application)
+        {
+            APP_MAGIC.to_vec()
+        } else {
+            MAGIC.to_vec()
+        };
         serde_json::to_writer(&mut bytes, catalog).map_err(|_| invalid())?;
         if bytes.len() as u64 > MAX_BYTES {
             return Err(FsError::OwnershipCapacity);
@@ -254,6 +349,89 @@ impl DataRoot {
     ) -> Result<(), FsError> {
         self.recover_host_scan_locked(Scan::All, guard).map(|_| ())
     }
+    fn inspect_open_lease_container(
+        &self,
+        id: u64,
+        row: &Row,
+    ) -> Result<OpenLeaseContainer, FsError> {
+        let path = lease_path(id);
+        let expected = marker(id, row);
+        let exists = match self.dir.symlink_metadata(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && row.phase != Phase::Held => false,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(invalid()),
+            Err(e) => return Err(e.into()),
+            Ok(meta) if !meta.is_dir() => return Err(invalid()),
+            Ok(_) => true,
+        };
+        if !exists {
+            return Ok(OpenLeaseContainer::Absent);
+        }
+        self.inspect_relative(&path)?;
+        let container = self.dir.open_dir(&path)?;
+        let mut names = Vec::new();
+        for entry in container.entries()? {
+            let name = entry?.file_name();
+            if names.len() >= 4
+                || (name != transaction::TX_OWNER
+                    && name != "payload"
+                    && name != "witness"
+                    && !(name == "data" && std::matches!(row.retention, Retention::Pinned { .. })))
+            {
+                return Err(invalid());
+            }
+            self.inspect_relative(&path.join(&name))?;
+            if !container.symlink_metadata(&name)?.is_file() {
+                return Err(invalid());
+            }
+            names.push(name);
+        }
+        let has = |name: &str| names.iter().any(|v| v == name);
+        if row.phase == Phase::Pending
+            && ((!names.is_empty() && !has(transaction::TX_OWNER))
+                || (has("witness") && !has("payload"))
+                || (has("data") && !has("witness")))
+        {
+            return Err(invalid());
+        }
+        if row.phase == Phase::Held
+            && (!has(transaction::TX_OWNER)
+                || !has("payload")
+                || !has("witness")
+                || (std::matches!(row.retention, Retention::Pinned { .. }) && !has("data")))
+        {
+            return Err(invalid());
+        }
+        if has(transaction::TX_OWNER)
+            && !transaction::read_transaction_magic(
+                &self.transaction_io,
+                &container,
+                transaction::TX_OWNER,
+                row.retention.magic(),
+            )?
+        {
+            return Err(invalid());
+        }
+        if has("data") {
+            let Retention::Pinned { identity } = row.retention else {
+                return Err(invalid());
+            };
+            let file = container.open("data")?.into_std();
+            if super::accounting_inventory::identity(&file)? != identity {
+                return Err(invalid());
+            }
+        }
+        for name in ["payload", "witness"] {
+            if has(name) && container.symlink_metadata(name)?.len() != expected.len() as u64 {
+                return Err(invalid());
+            }
+        }
+        Ok(OpenLeaseContainer::Present(CheckedOpenLeaseContainer {
+            dir: container,
+            names,
+            expected,
+        }))
+    }
+
     fn recover_host_scan_locked(
         &self,
         scan: Scan<'_>,
@@ -270,54 +448,13 @@ impl DataRoot {
         for id in ids {
             let row = &catalog.rows[&id];
             let path = lease_path(id);
-            let expected = marker(id, row);
-            let exists = match self.dir.symlink_metadata(&path) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound && row.phase != Phase::Held => false,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(invalid()),
-                Err(e) => return Err(e.into()),
-                Ok(meta) if !meta.is_dir() => return Err(invalid()),
-                Ok(_) => true,
-            };
-            if exists {
-                self.inspect_relative(&path)?;
-                let container = self.dir.open_dir(&path)?;
-                let mut names = Vec::new();
-                for entry in container.entries()? {
-                    let name = entry?.file_name();
-                    if names.len() >= 3
-                        || (name != transaction::TX_OWNER && name != "payload" && name != "witness")
-                    {
-                        return Err(invalid());
-                    }
-                    self.inspect_relative(&path.join(&name))?;
-                    if !container.symlink_metadata(&name)?.is_file() {
-                        return Err(invalid());
-                    }
-                    names.push(name);
-                }
+            if let OpenLeaseContainer::Present(CheckedOpenLeaseContainer {
+                dir: container,
+                names,
+                expected,
+            }) = self.inspect_open_lease_container(id, row)?
+            {
                 let has = |name: &str| names.iter().any(|v| v == name);
-                if row.phase == Phase::Pending
-                    && ((!names.is_empty() && !has(transaction::TX_OWNER))
-                        || (has("witness") && !has("payload")))
-                {
-                    return Err(invalid());
-                }
-                if row.phase == Phase::Held
-                    && (!has(transaction::TX_OWNER) || !has("payload") || !has("witness"))
-                {
-                    return Err(invalid());
-                }
-                if has(transaction::TX_OWNER)
-                    && !transaction::read_magic(&container, transaction::TX_OWNER, CONTAINER_MAGIC)?
-                {
-                    return Err(invalid());
-                }
-                for name in ["payload", "witness"] {
-                    if has(name) && container.symlink_metadata(name)?.len() != expected.len() as u64
-                    {
-                        return Err(invalid());
-                    }
-                }
                 let options = OpenOptions::new().read(true).write(true).to_owned();
                 if has("payload") && has("witness") {
                     let a = container.open_with("payload", &options)?.into_std();
@@ -343,15 +480,19 @@ impl DataRoot {
                 // Retiring is durable proof that the complete pair was checked
                 // while dead. It permits finishing an interrupted bounded unlink.
                 for name in &names {
+                    if name == "data" {
+                        continue;
+                    } // identity checked above; never parse user bytes
                     let expected_bytes = if name == transaction::TX_OWNER {
-                        CONTAINER_MAGIC
+                        row.retention.magic()
                     } else {
                         expected.as_slice()
                     };
                     let mut file = container.open_with(name, &options)?.into_std();
                     file.try_lock().map_err(|_| invalid())?;
                     let mut bytes = Vec::new();
-                    (&mut file)
+                    self.lease_io
+                        .meter(&mut file)
                         .take(expected_bytes.len() as u64 + 1)
                         .read_to_end(&mut bytes)?;
                     if bytes != expected_bytes {
@@ -375,6 +516,8 @@ impl DataRoot {
         &self,
         id: u64,
         bytes: &[u8],
+        row: &Row,
+        source: Option<&std::path::Path>,
         guard: &NamespaceGuard<'_>,
     ) -> Result<(), FsError> {
         // The Pending catalog already owns this birth. No open capability is
@@ -389,7 +532,7 @@ impl DataRoot {
         self.host_open_checkpoint(HostOpenFault::AfterContainerCreate)?;
         self.publish_protocol_locked(
             &path.join(transaction::TX_OWNER),
-            CONTAINER_MAGIC,
+            row.retention.magic(),
             true,
             guard,
         )?;
@@ -402,6 +545,23 @@ impl DataRoot {
             .hard_link(path.join("payload"), &self.dir, path.join("witness"))?;
         #[cfg(test)]
         self.host_open_checkpoint(HostOpenFault::AfterWitness)?;
+        if let Retention::Pinned { identity } = row.retention {
+            let managed = store_path().join(format!("payload-{}-{}", row.object, row.generation));
+            let source = match row.domain {
+                ObjectDomain::File => managed.as_path(),
+                ObjectDomain::OrdinaryFile => source.ok_or_else(invalid)?,
+                _ => return Err(invalid()),
+            };
+            self.inspect_relative(source)?;
+            self.dir.hard_link(source, &self.dir, path.join("data"))?;
+            let file = self.dir.open(path.join("data"))?.into_std();
+            if super::accounting_inventory::identity(&file)? != identity {
+                return Err(invalid());
+            }
+            // Linking changes directory metadata; no content was written here.
+        }
+        #[cfg(test)]
+        self.host_open_checkpoint(HostOpenFault::AfterData)?;
         Ok(())
     }
     #[cfg(test)]
@@ -483,6 +643,11 @@ impl DataRoot {
         }
         let row = Row {
             domain: ObjectDomain::File,
+            retention: Retention::Pinned {
+                identity: super::accounting_inventory::identity(
+                    &self.dir.open(super::ownership::payload(info))?.into_std(),
+                )?,
+            },
             object: info.id.value(),
             generation: info.storage_generation,
             exclusive: share == ShareMode::Exclusive,
@@ -491,45 +656,142 @@ impl DataRoot {
         };
         self.register_lease_row(catalog, row, guard)
     }
+    pub(super) fn check_host_files_unpinned_locked(
+        &self,
+        files: &BTreeSet<(u64, u64)>,
+        guard: &NamespaceGuard<'_>,
+    ) -> Result<(), FsError> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let scan = Scan::FileGenerations(files);
+        let catalog = self.recover_host_scan_locked(scan, guard)?;
+        if catalog.rows.iter().any(|(id, row)| scan.includes(*id, row)) {
+            return Err(Error::Busy.into());
+        }
+        Ok(())
+    }
     pub(super) fn register_host_cwd_locked(
         &self,
         directory: u64,
         guard: &NamespaceGuard<'_>,
     ) -> Result<(u64, File), FsError> {
         self.check_host_open_capacity_locked(guard)?;
-        let catalog = self.recover_host_scan_locked(Scan::Directories(&BTreeSet::from([directory])), guard)?;
-        self.register_lease_row(catalog, Row {
-            domain: ObjectDomain::Directory,
-            object: directory,
-            generation: 1,
-            exclusive: false,
-            lock: Lock::None,
-            phase: Phase::Pending,
-        }, guard)
+        let catalog =
+            self.recover_host_scan_locked(Scan::Directories(&BTreeSet::from([directory])), guard)?;
+        self.register_lease_row(
+            catalog,
+            Row {
+                domain: ObjectDomain::Directory,
+                retention: Retention::Legacy,
+                object: directory,
+                generation: 1,
+                exclusive: false,
+                lock: Lock::None,
+                phase: Phase::Pending,
+            },
+            guard,
+        )
     }
     pub(super) fn check_host_cwd_unpinned_locked(
         &self,
         directories: &BTreeSet<u64>,
         guard: &NamespaceGuard<'_>,
     ) -> Result<(), FsError> {
-        if directories.is_empty() { return Ok(()); }
+        if directories.is_empty() {
+            return Ok(());
+        }
         let catalog = self.recover_host_scan_locked(Scan::Directories(directories), guard)?;
-        if catalog.rows.values().any(|r| r.domain == ObjectDomain::Directory && directories.contains(&r.object)) {
+        if catalog
+            .rows
+            .values()
+            .any(|r| r.domain == ObjectDomain::Directory && directories.contains(&r.object))
+        {
             return Err(Error::Busy.into());
         }
         Ok(())
     }
+    pub(super) fn register_application_run_locked(
+        &self,
+        app: super::ResourceId,
+        version: u64,
+        guard: &NamespaceGuard<'_>,
+    ) -> Result<(u64, File), FsError> {
+        self.check_host_open_capacity_locked(guard)?;
+        let catalog = self.recover_host_scan_locked(Scan::Application(app.value()), guard)?;
+        self.register_lease_row(
+            catalog,
+            Row {
+                domain: ObjectDomain::Application,
+                retention: Retention::Legacy,
+                object: app.value(),
+                generation: version,
+                exclusive: false,
+                lock: Lock::None,
+                phase: Phase::Pending,
+            },
+            guard,
+        )
+    }
+    pub(super) fn check_application_idle_locked(
+        &self,
+        app: super::ResourceId,
+        guard: &NamespaceGuard<'_>,
+    ) -> Result<(), FsError> {
+        let scan = Scan::Application(app.value());
+        let catalog = self.recover_host_scan_locked(scan, guard)?;
+        if catalog.rows.iter().any(|(id, row)| scan.includes(*id, row)) {
+            return Err(Error::Busy.into());
+        }
+        Ok(())
+    }
+    pub(super) fn register_ordinary_open_locked(
+        &self,
+        path: &std::path::Path,
+        file: &cap_std::fs::File,
+        guard: &NamespaceGuard<'_>,
+    ) -> Result<(u64, File), FsError> {
+        self.check_host_open_capacity_locked(guard)?;
+        self.ensure_owner_store(guard)?;
+        let identity = super::accounting_inventory::identity(&file.try_clone()?.into_std())?;
+        let catalog = self.capacity_catalog_locked(guard)?;
+        self.register_lease_row_from(
+            catalog,
+            Row {
+                domain: ObjectDomain::OrdinaryFile,
+                object: identity.1,
+                generation: 1,
+                exclusive: false,
+                lock: Lock::None,
+                phase: Phase::Pending,
+                retention: Retention::Pinned { identity },
+            },
+            Some(path),
+            guard,
+        )
+    }
     fn register_lease_row(
+        &self,
+        catalog: Catalog,
+        row: Row,
+        guard: &NamespaceGuard<'_>,
+    ) -> Result<(u64, File), FsError> {
+        self.register_lease_row_from(catalog, row, None, guard)
+    }
+    fn register_lease_row_from(
         &self,
         mut catalog: Catalog,
         row: Row,
+        source: Option<&std::path::Path>,
         guard: &NamespaceGuard<'_>,
     ) -> Result<(u64, File), FsError> {
         if catalog.rows.len() >= MAX_OPENS {
             return Err(FsError::OwnershipCapacity);
         }
         let id = catalog.next;
-        catalog.next = id.checked_add(1).ok_or(FsError::OwnershipIdentityExhausted)?;
+        catalog.next = id
+            .checked_add(1)
+            .ok_or(FsError::OwnershipIdentityExhausted)?;
         match self.dir.symlink_metadata(lease_path(id)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
@@ -538,7 +800,7 @@ impl DataRoot {
         let bytes = marker(id, &row);
         catalog.rows.insert(id, row);
         self.save_open_catalog(&catalog, guard)?;
-        self.publish_host_lease_container(id, &bytes, guard)?;
+        self.publish_host_lease_container(id, &bytes, &catalog.rows[&id], source, guard)?;
         let file = self
             .dir
             .open_with(
@@ -589,3 +851,7 @@ impl DataRoot {
         self.save_open_catalog(&catalog, guard)
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/filesystem/accounting_retention.rs"]
+mod retention_tests;

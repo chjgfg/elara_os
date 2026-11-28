@@ -33,6 +33,7 @@ pub struct Volume {
     pub(super) state: Mutex<State>,
     pub(super) pseudo: Option<super::PseudoKind>,
     pub(super) started: std::time::Instant,
+    pub(super) persistence: Option<Arc<dyn super::persistence::Persistence>>,
 }
 impl Volume {
     pub fn memory(owner: FileOwner, limits: Limits) -> Result<Arc<Self>, Error> {
@@ -72,6 +73,7 @@ impl Volume {
             id,
             pseudo,
             started: std::time::Instant::now(),
+            persistence: None,
             state: Mutex::new(State {
                 tree,
                 opens: BTreeMap::new(),
@@ -94,6 +96,7 @@ impl Volume {
         self.state.lock().map_err(|_| Error::Busy)
     }
     fn edit<T>(&self, change: impl FnOnce(&mut Tree) -> Result<T, Error>) -> Result<T, Error> {
+        let mut mutation = self.mutation()?;
         let mut state = self.guard()?;
         if state.access.is_readonly() {
             return Err(Error::ReadOnly);
@@ -110,6 +113,7 @@ impl Volume {
                 }
             }
         }
+        mutation.publish(&mut state, &next)?;
         state.tree = next;
         Ok(result)
     }
@@ -580,6 +584,7 @@ impl Volume {
         if bytes.len() > 1024 * 1024 {
             return Err(Error::Quota);
         }
+        let mut mutation = self.mutation()?;
         let mut state = self.guard()?;
         if state.access.is_readonly() {
             return Err(Error::ReadOnly);
@@ -606,6 +611,7 @@ impl Volume {
         node.modified = now;
         node.changed = now;
         tree.check_limits()?;
+        mutation.publish(&mut state, &tree)?;
         state.tree = tree;
         state.stats.writes = state.stats.writes.saturating_add(1);
         state.stats.bytes_written = state.stats.bytes_written.saturating_add(bytes.len() as u64);
@@ -709,6 +715,24 @@ impl Volume {
     }
     pub fn stats(&self) -> Result<Stats, Error> {
         let state = self.guard()?;
+        Self::stats_locked(&state)
+    }
+    pub(super) fn accounting_sample(
+        &self,
+        pages: &mut super::accounting::SampledPages,
+    ) -> Result<Stats, Error> {
+        let state = self.guard()?;
+        let stats = Self::stats_locked(&state)?;
+        for node in state.tree.nodes.values() {
+            if let Content::File(data) = &node.content {
+                for page in data.pages() {
+                    pages.entry(Arc::as_ptr(page) as usize).or_insert_with(|| Arc::downgrade(page));
+                }
+            }
+        }
+        Ok(stats)
+    }
+    fn stats_locked(state: &State) -> Result<Stats, Error> {
         let mut stats = state.stats.clone();
         stats.access = state.access;
         stats.bytes = state.tree.nodes.values().map(Inode::size).sum();
@@ -748,6 +772,11 @@ impl Volume {
         share: ShareMode,
         umask: Umask,
     ) -> Result<File, Error> {
+        let mut mutation = if mode.creation() != FileCreation::Existing || mode.behavior() == FileBehavior::Truncate {
+            self.mutation()?
+        } else {
+            super::persistence::Mutation::Volatile
+        };
         let mut state = self.guard()?;
         if state.opens.len() >= 1024 {
             return Err(Error::Busy);
@@ -815,6 +844,9 @@ impl Volume {
         tree.check_limits()?;
         let token = state.next_open;
         let next = token.checked_add(1).ok_or(Error::Overflow)?;
+        if created || mode.behavior() == FileBehavior::Truncate {
+            mutation.publish(&mut state, &tree)?;
+        }
         state.tree = tree;
         state.next_open = next;
         state.opens.insert(
@@ -1069,6 +1101,7 @@ impl File {
         truncate: bool,
         append: bool,
     ) -> Result<(usize, u64), Error> {
+        let mut mutation = self.lease.volume.mutation()?;
         let mut state = self.lease.volume.guard()?;
         let open = state
             .opens
@@ -1135,6 +1168,7 @@ impl File {
         node.modified = now;
         node.changed = now;
         tree.check_limits()?;
+        mutation.publish(&mut state, &tree)?;
         state.tree = tree;
         state.stats.cow_copied_bytes = state.stats.cow_copied_bytes.saturating_add(copied);
         state.stats.writes = state.stats.writes.saturating_add(1);

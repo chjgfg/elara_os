@@ -2,7 +2,7 @@
 //! generation changes only at rotation. The public view is an internal hard
 //! link, never a virtual-link feature. Buffered appends are NOT fsync promises.
 use super::backend::linked;
-use super::transaction::{read_magic, NamespaceGuard, LOG_GENERATION_TX_MAGIC, TX_OWNER};
+use super::transaction::{NamespaceGuard, LOG_GENERATION_TX_MAGIC, TX_OWNER};
 use super::{CleanupStatus, DataRoot, DirectoryDurability, FsError};
 use crate::config::{LOG_ARCHIVES, LOG_SEGMENT_BYTES, LOG_TAIL_BYTES, PRIVATE_LOG_DIRECTORY};
 use cap_std::fs::{Dir, OpenOptions};
@@ -15,6 +15,15 @@ const MANIFEST_MAGIC: &str = "ELARA_LOG_MANIFEST_V2";
 const GENERATION_MAGIC: &str = "ELARA_LOG_GENERATION_V2";
 const VIEW: &str = "var/log/elara.log";
 const MAINTENANCE_MAGIC: &[u8] = b"ELARA_LOG_MAINTENANCE_V2\n";
+#[path = "accounting_log_space.rs"]
+mod space_accounting;
+pub use space_accounting::{LogSpaceAccounting, LogSpaceScope, ManifestLogSpace};
+#[cfg(test)]
+#[path = "../../tests/filesystem/accounting_logs.rs"]
+mod accounting_tests;
+#[cfg(test)]
+#[path = "../../tests/filesystem/accounting_log_metadata.rs"]
+mod metadata_accounting_tests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LogPolicy {
     segment_bytes: usize,
@@ -195,28 +204,36 @@ fn proof(bytes: &[u8]) -> Vec<u8> {
 fn journal_header(id: u64) -> Vec<u8> {
     format!("{GENERATION_MAGIC}\n{id}\n").into_bytes()
 }
-fn read_bounded(dir: &Dir, name: &str, maximum: usize) -> Result<Vec<u8>, FsError> {
+fn bounded_file(dir: &Dir, name: &str) -> Result<cap_std::fs::File, FsError> {
     let metadata = dir.symlink_metadata(name)?;
     if linked(&metadata) || !metadata.is_file() {
         return Err(FsError::CorruptLogStore);
     }
+    Ok(dir.open(name)?)
+}
+fn read_limit(file: impl Read, maximum: usize) -> Result<Vec<u8>, FsError> {
     let mut bytes = Vec::new();
-    dir.open(name)?
-        .take(maximum as u64 + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(maximum as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > maximum {
         return Err(FsError::CorruptLogStore);
     }
     Ok(bytes)
 }
-fn owned_generation(store: &Dir, id: u64) -> Result<Dir, FsError> {
+fn owned_generation(
+    store: &Dir,
+    id: u64,
+    journal_io: &super::accounting::HostIo,
+) -> Result<Dir, FsError> {
     let name = generation(id);
     let metadata = store.symlink_metadata(&name)?;
     if linked(&metadata) || !metadata.is_dir() {
         return Err(FsError::CorruptLogStore);
     }
     let dir = store.open_dir(name)?;
-    let journal = read_bounded(&dir, "journal", LOG_SEGMENT_BYTES * 4 + 256)?;
+    let journal = read_limit(
+        journal_io.meter(bounded_file(&dir, "journal")?),
+        LOG_SEGMENT_BYTES * 4 + 256,
+    )?;
     if !journal.starts_with(&journal_header(id)) {
         return Err(FsError::CorruptLogStore);
     }
@@ -228,8 +245,14 @@ struct Committed {
     journal_length: usize,
     sealed_journal: usize,
 }
-fn committed(store: &Dir, id: u64, policy: LogPolicy) -> Result<Committed, FsError> {
-    committed_checked(store, id, policy, |bytes, expected| {
+fn committed(
+    store: &Dir,
+    id: u64,
+    policy: LogPolicy,
+    body_io: &super::accounting::HostIo,
+    journal_io: &super::accounting::HostIo,
+) -> Result<Committed, FsError> {
+    committed_checked(store, id, policy, body_io, journal_io, |bytes, expected| {
         digest(bytes) == expected
     })
 }
@@ -237,13 +260,18 @@ fn committed_checked<F>(
     store: &Dir,
     id: u64,
     policy: LogPolicy,
+    body_io: &super::accounting::HostIo,
+    journal_io: &super::accounting::HostIo,
     verify: F,
 ) -> Result<Committed, FsError>
 where
     F: FnOnce(&[u8], &str) -> bool,
 {
-    let dir = owned_generation(store, id)?;
-    let journal = read_bounded(&dir, "journal", policy.journal_bytes())?;
+    let dir = owned_generation(store, id, journal_io)?;
+    let journal = read_limit(
+        journal_io.meter(bounded_file(&dir, "journal")?),
+        policy.journal_bytes(),
+    )?;
     let header = journal_header(id);
     let sealed_journal = journal
         .iter()
@@ -270,7 +298,10 @@ where
         last = Some((length, hash));
     }
     let (length, hash) = last.ok_or(FsError::CorruptLogStore)?;
-    let mut bytes = read_bounded(&dir, "payload", policy.segment_bytes)?;
+    let mut bytes = read_limit(
+        body_io.meter(bounded_file(&dir, "payload")?),
+        policy.segment_bytes,
+    )?;
     let payload_length = bytes.len();
     if length > bytes.len() || !verify(&bytes[..length], hash) {
         return Err(FsError::CorruptLogStore);
@@ -286,8 +317,13 @@ where
         sealed_journal,
     })
 }
-fn repair_active(store: &Dir, id: u64, state: &Committed) -> Result<(), FsError> {
-    let dir = owned_generation(store, id)?;
+fn repair_active(
+    store: &Dir,
+    id: u64,
+    state: &Committed,
+    journal_io: &super::accounting::HostIo,
+) -> Result<(), FsError> {
+    let dir = owned_generation(store, id, journal_io)?;
     // Only trim beyond a verified committed prefix; hash mismatches are preserved.
     if state.payload_length != state.bytes.len() {
         dir.open_with("payload", OpenOptions::new().write(true))?
@@ -316,6 +352,15 @@ fn merge_cleanup(first: CleanupStatus, second: CleanupStatus) -> CleanupStatus {
     }
 }
 impl DataRoot {
+    fn log_metadata_magic(&self, dir: &Dir, name: &str, expected: &[u8]) -> io::Result<bool> {
+        let mut bytes = Vec::new();
+        self.log_metadata_io
+            .meter(dir.open(name)?)
+            .take(expected.len() as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        Ok(bytes == expected)
+    }
+
     #[cfg(test)]
     pub(super) fn log_active_without_hash_guard(
         &self,
@@ -324,7 +369,15 @@ impl DataRoot {
         let _guard = self.namespace_guard()?;
         let store = self.existing_log_store()?.ok_or(FsError::UnownedLogStore)?;
         let manifest = self.manifest(&store, policy)?;
-        Ok(committed_checked(&store, manifest.active, policy, |_, _| true)?.bytes)
+        Ok(committed_checked(
+            &store,
+            manifest.active,
+            policy,
+            &self.log_body_io,
+            &self.log_journal_io,
+            |_, _| true,
+        )?
+        .bytes)
     }
     fn existing_log_store(&self) -> Result<Option<Dir>, FsError> {
         let store = if let Some(store) = self.log_store_cache.get() {
@@ -345,7 +398,9 @@ impl DataRoot {
         let marker = store
             .symlink_metadata("store.owner")
             .map_err(|_| FsError::UnownedLogStore)?;
-        if linked(&marker) || !marker.is_file() || !read_magic(&store, "store.owner", STORE_MAGIC)?
+        if linked(&marker)
+            || !marker.is_file()
+            || !self.log_metadata_magic(&store, "store.owner", STORE_MAGIC)?
         {
             return Err(FsError::UnownedLogStore);
         }
@@ -353,7 +408,13 @@ impl DataRoot {
         Ok(Some(store))
     }
     fn manifest(&self, store: &Dir, policy: LogPolicy) -> Result<Manifest, FsError> {
-        Manifest::decode(&read_bounded(store, "manifest", 1024)?, policy)
+        Manifest::decode(
+            &read_limit(
+                self.log_metadata_io.meter(bounded_file(store, "manifest")?),
+                1024,
+            )?,
+            policy,
+        )
     }
     fn create_log_generation(
         &self,
@@ -371,25 +432,34 @@ impl DataRoot {
         let (staging, name) = self.create_protocol_stage(guard)?;
         let dir = staging.open_dir(&name)?;
         let mut owner = dir.open_with(TX_OWNER, OpenOptions::new().write(true).create_new(true))?;
-        owner.write_all(LOG_GENERATION_TX_MAGIC)?;
+        self.transaction_io
+            .meter(&mut owner)
+            .write_all(LOG_GENERATION_TX_MAGIC)?;
         owner.sync_all()?;
         drop(owner);
         let mut journal =
             dir.open_with("journal", OpenOptions::new().write(true).create_new(true))?;
-        journal.write_all(&journal_header(id))?;
-        journal.write_all(&proof(b""))?;
+        self.log_journal_io
+            .meter(&mut journal)
+            .write_all(&journal_header(id))?;
+        self.log_journal_io
+            .meter(&mut journal)
+            .write_all(&proof(b""))?;
         journal.sync_all()?;
-        let mut payload =
-            dir.open_with("payload", OpenOptions::new().write(true).create_new(true))?;
+        let payload = dir.open_with("payload", OpenOptions::new().write(true).create_new(true))?;
         #[cfg(test)]
         if _fault == LogFault::PartialGeneration {
-            payload.write_all(&bytes[..bytes.len() / 2])?;
+            self.log_body_io
+                .meter(&payload)
+                .write_all(&bytes[..bytes.len() / 2])?;
             return Err(io::Error::other("injected partial log generation staging").into());
         }
-        payload.write_all(bytes)?;
+        self.log_body_io.meter(&payload).write_all(bytes)?;
         payload.sync_all()?;
         if !bytes.is_empty() {
-            journal.write_all(&proof(bytes))?;
+            self.log_journal_io
+                .meter(&mut journal)
+                .write_all(&proof(bytes))?;
             journal.sync_all()?;
         }
         drop(payload);
@@ -423,7 +493,7 @@ impl DataRoot {
                 if id == 0 || name != generation(id) || manifest.contains(id) {
                     continue;
                 }
-                let Ok(dir) = owned_generation(store, id) else {
+                let Ok(dir) = owned_generation(store, id, &self.log_journal_io) else {
                     continue;
                 };
                 let mut entries = Vec::new();
@@ -435,7 +505,12 @@ impl DataRoot {
                     if (!["journal", "payload"].iter().any(|part| name == *part)
                         && name != TX_OWNER)
                         || (name == TX_OWNER
-                            && !read_magic(&dir, TX_OWNER, LOG_GENERATION_TX_MAGIC)?)
+                            && !super::transaction::read_transaction_magic(
+                                &self.transaction_io,
+                                &dir,
+                                TX_OWNER,
+                                LOG_GENERATION_TX_MAGIC,
+                            )?)
                         || linked(&meta)
                         || !meta.is_file()
                     {
@@ -468,7 +543,7 @@ impl DataRoot {
                 Err(FsError::CorruptLogStore)
             }
             Ok(_) => {
-                if read_magic(store, "maintenance", MAINTENANCE_MAGIC)? {
+                if self.log_metadata_magic(store, "maintenance", MAINTENANCE_MAGIC)? {
                     Ok(true)
                 } else {
                     Err(FsError::CorruptLogStore)
@@ -482,7 +557,9 @@ impl DataRoot {
                 "maintenance",
                 OpenOptions::new().write(true).create_new(true),
             )?;
-            file.write_all(MAINTENANCE_MAGIC)?;
+            self.log_metadata_io
+                .meter(&mut file)
+                .write_all(MAINTENANCE_MAGIC)?;
             file.sync_all()?;
         }
         Ok(())
@@ -541,7 +618,9 @@ impl DataRoot {
                     "store.owner",
                     OpenOptions::new().write(true).create_new(true),
                 )?;
-                owner.write_all(STORE_MAGIC)?;
+                self.log_metadata_io
+                    .meter(&mut owner)
+                    .write_all(STORE_MAGIC)?;
                 owner.sync_all()?;
                 drop(owner);
                 let _ = self.log_store_cache.set(store.try_clone()?);
@@ -577,10 +656,22 @@ impl DataRoot {
             }
             Err(error) => return Err(error.into()),
         };
-        let state = committed(&store, manifest.active, policy)?;
-        repair_active(&store, manifest.active, &state)?;
+        let state = committed(
+            &store,
+            manifest.active,
+            policy,
+            &self.log_body_io,
+            &self.log_journal_io,
+        )?;
+        repair_active(&store, manifest.active, &state, &self.log_journal_io)?;
         for id in &manifest.archives {
-            committed(&store, *id, policy)?;
+            committed(
+                &store,
+                *id,
+                policy,
+                &self.log_body_io,
+                &self.log_journal_io,
+            )?;
         }
         if let CleanupStatus::Deferred(error) =
             self.finish_log_rotation(&store, &mut manifest, &guard)?
@@ -627,8 +718,14 @@ impl DataRoot {
                 });
             }
         }
-        let state = committed(&store, manifest.active, policy)?;
-        repair_active(&store, manifest.active, &state)?;
+        let state = committed(
+            &store,
+            manifest.active,
+            policy,
+            &self.log_body_io,
+            &self.log_journal_io,
+        )?;
+        repair_active(&store, manifest.active, &state, &self.log_journal_io)?;
         let mut next = state.bytes.clone();
         next.extend_from_slice(record);
         let receipt_line = proof(&next);
@@ -644,8 +741,10 @@ impl DataRoot {
             ]
             .contains(&_fault);
         if !rotated {
-            let dir = owned_generation(&store, manifest.active)?;
-            let mut payload = dir.open_with("payload", OpenOptions::new().append(true))?;
+            let dir = owned_generation(&store, manifest.active, &self.log_journal_io)?;
+            let mut payload = self
+                .log_body_io
+                .meter(dir.open_with("payload", OpenOptions::new().append(true))?);
             #[cfg(test)]
             if _fault == LogFault::PartialAppend {
                 let count = payload.write(&record[..record.len() / 2])?;
@@ -673,7 +772,8 @@ impl DataRoot {
                     error: error.kind(),
                 })?;
             let committed =
-                journal
+                self.log_journal_io
+                    .meter(&mut journal)
                     .write(&receipt_line)
                     .map_err(|error| FsError::LogAppendUnconfirmed {
                         progress: LogWriteProgress::Known(count),
@@ -700,7 +800,7 @@ impl DataRoot {
                 error,
             });
         }
-        let old = owned_generation(&store, manifest.active)?;
+        let old = owned_generation(&store, manifest.active, &self.log_journal_io)?;
         old.open_with("payload", OpenOptions::new().write(true))?
             .sync_all()?;
         old.open_with("journal", OpenOptions::new().write(true))?
@@ -780,7 +880,10 @@ impl DataRoot {
             let start = length.saturating_sub(LOG_TAIL_BYTES as u64);
             file.seek(SeekFrom::Start(start))?;
             let mut bytes = Vec::new();
-            file.take(LOG_TAIL_BYTES as u64).read_to_end(&mut bytes)?;
+            self.log_body_io
+                .meter(file)
+                .take(LOG_TAIL_BYTES as u64)
+                .read_to_end(&mut bytes)?;
             let bytes = if start != 0 {
                 let at = bytes
                     .iter()
@@ -803,7 +906,13 @@ impl DataRoot {
         let manifest = self.manifest(&store, policy)?;
         let mut lines = Vec::new();
         for id in std::iter::once(manifest.active).chain(manifest.archives.iter().copied()) {
-            let state = committed(&store, id, policy)?;
+            let state = committed(
+                &store,
+                id,
+                policy,
+                &self.log_body_io,
+                &self.log_journal_io,
+            )?;
             let text = std::str::from_utf8(&state.bytes).map_err(|_| FsError::CorruptLogStore)?;
             for line in text.lines().rev() {
                 if lines.len() == count {
@@ -836,10 +945,26 @@ impl DataRoot {
             });
         };
         let manifest = self.manifest(&store, policy)?;
-        let active_bytes = committed(&store, manifest.active, policy)?.bytes.len();
+        let active_bytes = committed(
+            &store,
+            manifest.active,
+            policy,
+            &self.log_body_io,
+            &self.log_journal_io,
+        )?
+            .bytes
+            .len();
         let mut retained_body_bytes = active_bytes;
         for id in &manifest.archives {
-            retained_body_bytes += committed(&store, *id, policy)?.bytes.len();
+            retained_body_bytes += committed(
+                &store,
+                *id,
+                policy,
+                &self.log_body_io,
+                &self.log_journal_io,
+            )?
+                .bytes
+                .len();
         }
         Ok(LogStats {
             budget: LogBudget::Managed {

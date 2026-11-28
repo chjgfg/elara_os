@@ -8,7 +8,7 @@ use super::ownership_model::{
     key, Catalog, FileOwner, ObjectId, OwnedFileInfo, OwnedStorageClass, OwnershipState,
     VirtualMode, MAX_CATALOG_BYTES,
 };
-use super::transaction::{read_magic, store_path as tx_path, NamespaceGuard, TX_OWNER};
+use super::transaction::{store_path as tx_path, NamespaceGuard, TX_OWNER};
 use super::{CleanupStatus, CommitReceipt, DataRoot, DirectoryDurability, FsError, ObjectBinding};
 use crate::config::{write_class, WriteClass, ROOTFS_DEFAULTS};
 use crate::permissions::{self, Access};
@@ -20,6 +20,17 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 pub(super) const OWNER_STORE: &str = crate::config::PRIVATE_OWNER_DIRECTORY;
+#[cfg(test)]
+#[path = "../../tests/filesystem/accounting_markers.rs"]
+mod accounting_marker_tests;
+fn check_payload_size(bytes: &[u8]) -> Result<(), FsError> {
+    if bytes.len() > ROOTFS_DEFAULTS.max_transaction_bytes {
+        return Err(FsError::IoRequestTooLarge(
+            ROOTFS_DEFAULTS.max_transaction_bytes,
+        ));
+    }
+    Ok(())
+}
 pub(super) const STORE_MAGIC: &[u8] = b"ELARA_OWNERSHIP_STORE_V1\n";
 pub(super) const OWNED_TX_MAGIC: &[u8] = b"ELARA_OWNED_OBJECT_TX_V1\n";
 const INTENT_MAGIC: &str = "ELARA_OWNERSHIP_INTENT_V1";
@@ -212,14 +223,14 @@ pub(super) fn payload(info: &OwnedFileInfo) -> PathBuf {
         info.storage_generation
     ))
 }
-fn marker(info: &OwnedFileInfo) -> PathBuf {
+pub(super) fn marker(info: &OwnedFileInfo) -> PathBuf {
     store_path().join(format!(
         "owner-{}-{}",
         info.id.value(),
         info.storage_generation
     ))
 }
-fn object_magic(info: &OwnedFileInfo) -> Vec<u8> {
+pub(super) fn object_magic(info: &OwnedFileInfo) -> Vec<u8> {
     format!(
         "{OBJECT_MAGIC}\n{} {}\n",
         info.id.value(),
@@ -227,15 +238,16 @@ fn object_magic(info: &OwnedFileInfo) -> Vec<u8> {
     )
     .into_bytes()
 }
-pub(super) fn read_bounded(dir: &Dir, path: &Path, limit: usize) -> Result<Vec<u8>, FsError> {
+pub(super) fn bounded_file(dir: &Dir, path: &Path) -> Result<cap_std::fs::File, FsError> {
     let meta = dir.symlink_metadata(path)?;
     if linked(&meta) || !meta.is_file() {
         return Err(FsError::InvalidOwnershipRecord);
     }
+    Ok(dir.open(path)?)
+}
+pub(super) fn read_bounded_from(file: impl Read, limit: usize) -> Result<Vec<u8>, FsError> {
     let mut bytes = Vec::new();
-    dir.open(path)?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > limit {
         return Err(FsError::OwnershipCapacity);
     }
@@ -387,6 +399,12 @@ pub(super) struct OwnerStore {
     pub format: CatalogFormat,
 }
 impl DataRoot {
+    /// Direct binding-marker reads belong to namespace metadata. Staging writes
+    /// and reads remain in transaction_io, even when later hard-linked here.
+    pub(super) fn read_namespace_marker(&self, path: &Path) -> Result<Vec<u8>, FsError> {
+        read_bounded_from(self.catalog_io.meter(bounded_file(&self.dir, path)?), 128)
+    }
+
     pub(super) fn existing_owner_store(&self) -> Result<Option<Dir>, FsError> {
         Ok(self.owner_store_state()?.map(|store| store.dir))
     }
@@ -401,7 +419,7 @@ impl DataRoot {
         }
         self.inspect_relative(&store_path())?;
         let store = self.dir.open_dir(store_path())?;
-        let format = read_store_format(&store)?;
+        let format = read_store_format(&self.catalog_io, &store)?;
         Ok(Some(OwnerStore { dir: store, format }))
     }
     pub(super) fn ensure_owner_store(&self, guard: &NamespaceGuard<'_>) -> Result<Dir, FsError> {
@@ -414,7 +432,7 @@ impl DataRoot {
             "store.owner",
             OpenOptions::new().write(true).create_new(true),
         )?;
-        marker.write_all(STORE_MAGIC)?;
+        self.catalog_io.meter(&mut marker).write_all(STORE_MAGIC)?;
         marker.sync_all()?;
         drop(marker);
         self.publish_catalog_locked(
@@ -429,8 +447,14 @@ impl DataRoot {
         let (catalog, access) = if self.joint_store(store)? {
             self.joint_catalogs(store)?
         } else {
-            (Catalog::decode(&read_bounded(store, Path::new("catalog"), MAX_CATALOG_BYTES)?)?,
-             Self::read_legacy_access_catalog(store)?)
+            (
+                Catalog::decode(&self.read_catalog_bytes(
+                    store,
+                    Path::new("catalog"),
+                    MAX_CATALOG_BYTES,
+                )?)?,
+                self.read_legacy_access_catalog(store)?,
+            )
         };
         for info in catalog.entries.values() {
             if let super::DeleteCondition::TaskExit(id) = info.delete_condition {
@@ -444,7 +468,7 @@ impl DataRoot {
     pub(super) fn verify_storage(&self, info: &OwnedFileInfo) -> Result<(), FsError> {
         self.inspect_relative(&marker(info))?;
         self.inspect_relative(&payload(info))?;
-        if read_bounded(&self.dir, &marker(info), 128)? != object_magic(info)
+        if self.read_namespace_marker(&marker(info))? != object_magic(info)
             || !self.dir.metadata(payload(info))?.is_file()
         {
             return Err(FsError::InvalidOwnershipRecord);
@@ -474,26 +498,31 @@ impl DataRoot {
         bytes: &[u8],
         guard: &NamespaceGuard<'_>,
     ) -> Result<String, FsError> {
-        if bytes.len() > ROOTFS_DEFAULTS.max_transaction_bytes {
-            return Err(FsError::IoRequestTooLarge(
-                ROOTFS_DEFAULTS.max_transaction_bytes,
-            ));
-        }
+        check_payload_size(bytes)?;
         let (staging, name) = self.create_protocol_stage(guard)?;
         let stage = staging.open_dir(&name)?;
         let mut owner =
             stage.open_with(TX_OWNER, OpenOptions::new().write(true).create_new(true))?;
-        owner.write_all(OWNED_TX_MAGIC)?;
+        self.transaction_io
+            .meter(&mut owner)
+            .write_all(OWNED_TX_MAGIC)?;
         owner.sync_all()?;
         let mut description = stage.open_with(
             "object.owner",
             OpenOptions::new().write(true).create_new(true),
         )?;
-        description.write_all(&object_magic(info))?;
+        self.transaction_io
+            .meter(&mut description)
+            .write_all(&object_magic(info))?;
         description.sync_all()?;
         let mut data =
             stage.open_with("payload", OpenOptions::new().write(true).create_new(true))?;
-        data.write_all(bytes)?;
+        let mut remaining = bytes;
+        while !remaining.is_empty() {
+            let count = self.retry_storage_io_locked(info, remaining.len() as u64, guard, || self.host_io.meter(&mut data).write(remaining))?;
+            if count == 0 { return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into()); }
+            remaining = &remaining[count..];
+        }
         data.sync_all()?;
         Ok(name)
     }
@@ -515,9 +544,17 @@ impl DataRoot {
         let stage_path = tx_path().join(stage_name);
         self.inspect_relative(&stage_path)?;
         let stage = self.dir.open_dir(stage_path)?;
-        if !read_magic(&stage, TX_OWNER, OWNED_TX_MAGIC)?
-            || !read_magic(&stage, "object.owner", &object_magic(info))?
-        {
+        if !super::transaction::read_transaction_magic(
+            &self.transaction_io,
+            &stage,
+            TX_OWNER,
+            OWNED_TX_MAGIC,
+        )? || !super::transaction::read_transaction_magic(
+            &self.transaction_io,
+            &stage,
+            "object.owner",
+            &object_magic(info),
+        )? {
             return Err(FsError::InvalidOwnershipRecord);
         }
         match self.dir.symlink_metadata(&private_marker) {
@@ -525,7 +562,7 @@ impl DataRoot {
                 stage.hard_link("object.owner", &self.dir, &private_marker)?
             }
             Err(e) => return Err(e.into()),
-            Ok(_) if read_bounded(&self.dir, &private_marker, 128)? == object_magic(info) => {}
+            Ok(_) if self.read_namespace_marker(&private_marker)? == object_magic(info) => {}
             Ok(_) => return Err(FsError::OwnershipRecoveryBlocked),
         }
         stage.hard_link("payload", &self.dir, &private_payload)?;
@@ -720,6 +757,7 @@ impl DataRoot {
             let staging = self.dir.open_dir(tx_path())?;
             if staging.symlink_metadata(&intent.stage).is_ok()
                 && !super::transaction::discard_owned(
+                    &self.transaction_io,
                     &staging,
                     std::ffi::OsStr::new(&intent.stage),
                 )?
@@ -756,7 +794,7 @@ impl DataRoot {
         };
         match self.dir.symlink_metadata(&private_marker) {
             Ok(_) => {
-                if read_bounded(&self.dir, &private_marker, 128)? != object_magic(old) {
+                if self.read_namespace_marker(&private_marker)? != object_magic(old) {
                     return Err(FsError::OwnershipRecoveryBlocked);
                 }
                 if payload_exists {
@@ -784,7 +822,7 @@ impl DataRoot {
             Err(e) => return Err(e.into()),
             Ok(_) => {}
         }
-        let intent = Intent::decode(&read_bounded(
+        let intent = Intent::decode(&self.read_operation_intent(
             store,
             Path::new("pending"),
             ROOTFS_DEFAULTS.max_transaction_bytes,
@@ -861,7 +899,7 @@ impl DataRoot {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e.into()),
             Ok(_) => {
-                let intent = Intent::decode(&read_bounded(
+                let intent = Intent::decode(&self.read_operation_intent(
                     &store,
                     Path::new("pending"),
                     ROOTFS_DEFAULTS.max_transaction_bytes,
@@ -1031,6 +1069,7 @@ impl DataRoot {
         let condition = options.condition(self, user, path)?;
         self.resolve_new(path)?;
         self.parent_mutation_locked(user, path)?;
+        check_payload_size(bytes)?;
         let store = self.ensure_owner_store(guard)?;
         let old = self.load_owner_catalog(&store)?;
         let mut new = old.clone();
@@ -1041,7 +1080,6 @@ impl DataRoot {
             new.allocate(path, FileOwner { uid: user.uid, gid }, policy.mode(), class)?;
         info.kind = kind;
         info.delete_condition = condition;
-        self.check_resource_write_locked(&info, bytes.len() as u64, true)?;
         new.entries.insert(info.path.clone(), info.clone())?;
         let access = match policy {
             CreationAccess::Inherited { acl, .. } => {
@@ -1065,6 +1103,25 @@ impl DataRoot {
             access,
         };
         intent.encode()?;
+        if self
+            .check_resource_write_locked(
+                &info,
+                bytes.len() as u64,
+                super::cache_pressure::WriteCharge::Create,
+                guard,
+            )?
+            .changed()
+        {
+            // Preflight ACLs and intent capacity before disposing any cache.
+            // Then rebuild every snapshot from the catalogs eviction published.
+            return self.create_owned_node_configured_locked(
+                user,
+                path,
+                bytes,
+                (input, fault, options, info.kind.clone()),
+                guard,
+            );
+        }
         intent.stage = self.prepare_owned_payload(&info, bytes, guard)?;
         self.commit_owned_change(&store, intent, guard, fault)
     }
@@ -1112,8 +1169,8 @@ impl DataRoot {
         self.verify_public_binding(&info, &guard)?;
         self.check_host_io_locked(&info, None, false, &guard)?;
         let mut bytes = Vec::new();
-        self.dir
-            .open(payload(&info))?
+        self.host_io
+            .meter(self.dir.open(payload(&info))?)
             .take(limit.saturating_add(1))
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > limit {
@@ -1175,14 +1232,17 @@ impl DataRoot {
             .len()
             .checked_add(bytes.len() as u64)
             .ok_or(FsError::ResourceQuota)?;
-        self.check_resource_write_locked(&info, length, false)?;
+        self.check_resource_write_locked(
+            &info,
+            length,
+            super::cache_pressure::WriteCharge::Resize,
+            &guard,
+        )?;
         if !bytes.is_empty() {
             self.clear_privilege_locked(info.id, info.storage_generation, &guard)?;
         }
-        Ok(self
-            .dir
-            .open_with(payload(&info), OpenOptions::new().append(true))?
-            .write(bytes)?)
+        let mut file = self.dir.open_with(payload(&info), OpenOptions::new().append(true))?;
+        self.retry_storage_io_locked(&info, bytes.len() as u64, &guard, || self.host_io.meter(&mut file).write(bytes))
     }
     pub fn replace_owned_file(
         &self,
@@ -1208,7 +1268,18 @@ impl DataRoot {
     ) -> Result<OwnedCommit, FsError> {
         let path = user_path(user, path, Access::Write)?.to_string();
         let guard = self.namespace_guard()?;
-        let path = self.resolve_host_locked(user, &path, Access::Write, true, &guard)?;
+        self.replace_owned_file_guarded(user, &path, bytes, fault, guard)
+    }
+    pub(super) fn replace_owned_file_guarded(
+        &self,
+        user: &Account,
+        path: &str,
+        bytes: &[u8],
+        fault: OwnershipFault,
+        guard: NamespaceGuard<'_>,
+    ) -> Result<OwnedCommit, FsError> {
+        guard.require_root(self)?;
+        let path = self.resolve_host_locked(user, path, Access::Write, true, &guard)?;
         let store = self
             .existing_owner_store()?
             .ok_or(FsError::LegacyOwnershipUnknown)?;
@@ -1220,10 +1291,27 @@ impl DataRoot {
         self.authorize_file(user, &original, false, true)?;
         self.verify_public_binding(&original, &guard)?;
         self.check_host_io_locked(&original, None, true, &guard)?;
-        self.check_resource_write_locked(&original, bytes.len() as u64, false)?;
+        check_payload_size(bytes)?;
+        original
+            .storage_generation
+            .checked_add(1)
+            .ok_or(FsError::OwnershipIdentityExhausted)?;
+        old.revision
+            .checked_add(if original.mode.bits() & 0o6000 == 0 {
+                1
+            } else {
+                2
+            })
+            .ok_or(FsError::OwnershipIdentityExhausted)?;
         for alias in old.entries.values().filter(|info| info.id == original.id) {
             self.verify_public_binding(&alias, &guard)?;
         }
+        self.check_resource_write_locked(
+            &original,
+            bytes.len() as u64,
+            super::cache_pressure::WriteCharge::Replace,
+            &guard,
+        )?;
         self.clear_privilege_locked(original.id, original.storage_generation, &guard)?;
         let old = self.load_owner_catalog(&store)?;
         let mut new = old.clone();
