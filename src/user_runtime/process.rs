@@ -20,6 +20,7 @@ impl Pid {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
+    Signal(u8),
     Code(i32),
     Fault { address: u64, code: u64 },
     Stopped(StopReason),
@@ -27,6 +28,7 @@ pub enum Exit {
 impl Exit {
     pub fn status(self) -> i64 {
         match self {
+            Self::Signal(number) => 0x3_0000_0000 | number as i64,
             // Wait statuses are nonnegative tagged values. Negative syscall
             // returns are exclusively errno, including for exit(-10/-14).
             Self::Code(n) => n as u32 as i64,
@@ -47,6 +49,7 @@ impl Exit {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessState {
+    Suspended,
     Live,
     Waiting(Pid),
     Joining(super::Tid),
@@ -153,6 +156,8 @@ pub(super) struct Process {
     pub limit: usize,
     pub priority: u8,
     pub bandwidth: Bandwidth,
+    pub group: u64,
+    pub session: u64,
 }
 /// One authority owns the actual scheduler and memory manager; no default side runtime.
 pub struct Runtime<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize> {
@@ -161,6 +166,12 @@ pub struct Runtime<B: Backend, const F: usize, const V: usize, const M: usize, c
     pub(super) processes: [Option<Process>; TASKS],
     pub(super) threads: [Option<super::threads::UserThread>; TASKS],
     pub(super) execs: [Option<super::exec::PendingExec>; TASKS],
+    pub(super) streams: [Option<super::ipc::Stream>; 8],
+    pub(super) loaders: [super::lifecycle::Loader; TASKS],
+    pub(super) dsos: [Option<super::dload::Dso>; TASKS],
+    pub(super) signals: [super::signals::Signals; TASKS],
+    pub(super) terminal: Option<super::signals::Terminal>,
+    pub(super) cwd: [super::environment::Path; TASKS],
     pub(super) io: IoShaper,
     pub(super) closed: [Option<u64>; 128],
     pub(super) forgotten: [Option<Pid>; 16],
@@ -191,6 +202,12 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             processes: array::from_fn(|_| None),
             threads: [None; TASKS],
             execs: [None; TASKS],
+            streams: [None; 8],
+            loaders: [super::lifecycle::Loader::EMPTY; TASKS],
+            dsos: [None; TASKS],
+            signals: [super::signals::Signals::EMPTY; TASKS],
+            terminal: None,
+            cwd: [super::environment::Path::ROOT; TASKS],
             io: IoShaper::new(bandwidth).map_err(|_| Error::State)?,
             closed: [None; 128],
             forgotten: [None; 16],
@@ -242,7 +259,16 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .ok_or(Error::Stale)
     }
     pub fn state(&self, pid: Pid) -> Result<ProcessState, Error> {
-        Ok(self.process(pid)?.state)
+        let p = self.process(pid)?;
+        Ok(
+            if self.signals[p.task.slot()].stopped
+                && !matches!(p.state, ProcessState::Zombie { .. })
+            {
+                ProcessState::Suspended
+            } else {
+                p.state
+            },
+        )
     }
     pub fn task(&self, pid: Pid) -> Result<TaskKey, Error> {
         Ok(self.process(pid)?.task)
@@ -252,6 +278,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     }
     pub fn spawn_set(&mut self, set: &ExecutableSet<'_>, config: Spawn<'_>) -> Result<Boot, Error> {
         let image = super::linker::LinkPlan::new(set)?;
+        let loader = image.lifecycle()?;
         let stack = image.stack(config.args, config.env)?;
         let parent = match config.parent {
             Some(p) => {
@@ -324,6 +351,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             self.scheduler.reap(task).expect("rollback task");
             return Err(e);
         }
+        let (group, session) = config
+            .parent
+            .and_then(|id| self.process(id).ok())
+            .map_or((pid.raw(), pid.raw()), |p| (p.group, p.session));
         self.processes[task.slot()] = Some(Process {
             pid,
             task,
@@ -343,7 +374,16 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 super::linker::TLS_POINTER + crate::memory::PAGE_SIZE
             },
             managed: false,
+            group,
+            session,
         });
+        self.loaders[task.slot()] = loader;
+        self.dsos[task.slot()] = None;
+        self.signals[task.slot()] = super::signals::Signals::EMPTY;
+        self.cwd[task.slot()] = config
+            .parent
+            .and_then(|id| self.process(id).ok())
+            .map_or(super::environment::Path::ROOT, |p| self.cwd[p.task.slot()]);
         let boot = Boot {
             pid,
             task,
@@ -363,6 +403,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             return Err(Error::State);
         }
         self.abort_exec(pid)?;
+        self.release_terminal(pid);
         self.io.retire(p.task).expect("live task bandwidth");
         for at in 0..TASKS {
             if let Some(mut t) = self.threads[at].filter(|t| t.pid == pid) {
@@ -403,6 +444,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         }
         // Waiters wake only after off-CPU reclamation; a remote zombie can still
         // own its CR3/context until that CPU takes a reschedule interrupt.
+        if let Some(parent) = p.parent {
+            let _ = self.queue_signal(parent, 17);
+        }
         Ok(())
     }
     /// Fork the current process through the existing COW manager and scheduler.
@@ -414,6 +458,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         let caller = self.execution(parent).map_err(as_errno)?;
         if self.current() != Some(parent) || caller.state != ProcessState::Live {
             return Err(Errno::Permission);
+        }
+        if self.signals[p.task.slot()].active() {
+            return Err(Errno::Busy);
         }
         let live = self
             .processes
@@ -511,6 +558,13 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         child.managed = managed;
         child.state = ProcessState::Live;
         child.tls = caller.tls;
+        self.loaders[task.slot()] = self.loaders[p.task.slot()].after_fork();
+        self.dsos[task.slot()] = self.dsos[p.task.slot()].map(|mut d| {
+            d.loader = d.loader.after_fork();
+            d
+        });
+        self.signals[task.slot()] = self.signals[p.task.slot()].forked();
+        self.cwd[task.slot()] = self.cwd[p.task.slot()];
         self.processes[task.slot()] = Some(child);
         let boot = Boot {
             pid,
@@ -788,8 +842,32 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                     .managed = true;
             }
         }
+        let was_live = self
+            .current()
+            .and_then(|pid| self.process(pid).ok())
+            .is_some_and(|p| {
+                !matches!(p.state, ProcessState::Zombie { .. })
+                    && !self.signals[p.task.slot()].stopped
+            });
         let result = super::syscall::execute(self, call, io);
         self.flush_io(io).expect("bound service");
+        self.collect_streams();
+        if was_live {
+            if let Some(pid) = self.current() {
+                let p = self.process(pid).expect("current");
+                if (self.signals[p.task.slot()].stopped
+                    || matches!(p.state, ProcessState::Zombie { .. }))
+                    && !matches!(result, SysResult::Exited | SysResult::Switch)
+                {
+                    if self.signals[p.task.slot()].stopped {
+                        let mut t = self.execution(pid).expect("current thread");
+                        t.resume = Some(result.abi());
+                        self.update_thread(t);
+                    }
+                    return SysResult::Switch;
+                }
+            }
+        }
         result
     }
 }

@@ -81,6 +81,30 @@ pub(super) fn execute<
         if call.number == 14 && !handle.expect("handle").write {
             return Err(Errno::Permission);
         }
+        if let Some(mut h) = handle.filter(|h| h.kind != super::ipc::Kind::External) {
+            if call.number != 16 {
+                return Err(Errno::Invalid);
+            }
+            let permit = match r.io.admit(p.task, 1, r.now()) {
+                IoAdmission::Permit(p) => p,
+                IoAdmission::Wait { .. } => return Err(Errno::Again),
+                _ => return Err(Errno::Invalid),
+            };
+            r.io.complete(permit, 0).expect("stream metadata");
+            let token = r
+                .grant(pid, h.object, h.read, h.write)
+                .map_err(super::program::as_errno)?;
+            let row = r.processes[p.task.slot()].as_mut().expect("process");
+            let slot = row
+                .handles
+                .iter_mut()
+                .find(|slot| slot.is_some_and(|h| h.token == token))
+                .expect("new stream handle");
+            h.token = token;
+            h.cloexec = b == 1;
+            *slot = Some(h);
+            return Ok(token as i64);
+        }
         let files = io.files().ok_or(Errno::NotImplemented)?;
         // Namespace/descriptor operations also consume the caller's existing bucket.
         let cost = files

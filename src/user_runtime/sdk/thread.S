@@ -1,4 +1,13 @@
 .section .text
+.global el_signal_restorer
+.type el_signal_restorer,@function
+el_signal_restorer:
+    mov $44,%eax
+    xor %edi,%edi
+    xor %esi,%esi
+    xor %edx,%edx
+    int $0x80
+    ud2
 .global el_thread_switch
 .type el_thread_switch,@function
 el_thread_switch:

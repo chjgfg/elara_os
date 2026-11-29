@@ -12,7 +12,8 @@ const BYTES: usize = RECORD * FILES;
 const BANK: u64 = 1 + BYTES as u64 / 512;
 pub const DATA_SECTORS: u64 = BANK * 2;
 pub const COMMIT_BYTES: u64 = BYTES as u64 + 512;
-const MAGIC: &[u8; 8] = b"ELARAD03";
+const MAGIC: &[u8; 8] = b"ELARAD04";
+const LEGACY_MAGIC: &[u8; 8] = b"ELARAD03";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recovery {
@@ -71,18 +72,20 @@ impl Journal {
         };
         let mut valid: [Option<(u64, u64)>; 2] = array::from_fn(|_| None);
         let mut nonempty = [false; 2];
+        let mut legacy = [false; 2];
         for bank in 0..2 {
             let mut header = [0; 512];
             r.read(disk, bank as u64 * BANK, &mut header)?;
             let mut checksum = 0xcbf2_9ce4_8422_2325;
             nonempty[bank] = header != [0; 512];
+            legacy[bank] = &header[..8] == LEGACY_MAGIC;
             for sector in 1..BANK {
                 let mut b = [0; 512];
                 r.read(disk, bank as u64 * BANK + sector, &mut b)?;
                 nonempty[bank] |= b != [0; 512];
                 checksum = hash_update(checksum, &b);
             }
-            if &header[..8] == MAGIC
+            if (&header[..8] == MAGIC || &header[..8] == LEGACY_MAGIC)
                 && word(&header, 8) > 0
                 && word(&header, 16) == checksum
                 && word(&header, 24) == hash(&header[..24])
@@ -122,6 +125,9 @@ impl Journal {
                 r.bytes[i * 512..(i + 1) * 512].copy_from_slice(&b);
             }
             r.validate()?;
+            if legacy[bank] && (0..FILES).any(|i| r.bytes[i * RECORD + 511] != 0) {
+                return Err(Errno::Invalid);
+            }
         }
         Ok(r)
     }
@@ -155,16 +161,28 @@ impl Journal {
                 }
                 continue;
             }
-            if !(7..256).contains(&n) || word(record, 8) > FILE_BYTES as u64 {
+            if !(7..256).contains(&n)
+                || word(record, 8) > FILE_BYTES as u64
+                || record[511] > 1
+                || (record[511] == 1 && word(record, 8) != 0)
+            {
                 return Err(Errno::Invalid);
             }
             let path = super::services::validate_path(&record[16..16 + n])?;
             Self::path(path)?;
-            if record[16 + n..512].iter().any(|b| *b != 0)
+            if record[16 + n..511].iter().any(|b| *b != 0)
                 || record[512 + word(record, 8) as usize..]
                     .iter()
                     .any(|b| *b != 0)
                 || (0..i).any(|j| self.name(j) == path.as_bytes())
+            {
+                return Err(Errno::Invalid);
+            }
+            let parent = path.rsplit_once('/').expect("data path").0;
+            if parent != "/data"
+                && !((0..FILES).any(|j| {
+                    self.name(j) == parent.as_bytes() && self.bytes[j * RECORD + 511] == 1
+                }))
             {
                 return Err(Errno::Invalid);
             }
@@ -173,7 +191,7 @@ impl Journal {
     }
     fn path(path: &str) -> Result<(), Errno> {
         super::services::validate_path(path.as_bytes())?;
-        if !path.starts_with("/data/") || path[6..].contains('/') {
+        if !path.starts_with("/data/") {
             return Err(Errno::Permission);
         }
         Ok(())
@@ -224,8 +242,20 @@ impl Journal {
         Ok(())
     }
     pub fn create(&mut self, disk: &mut impl SectorDevice, path: &str) -> Result<usize, Errno> {
+        self.create_kind(disk, path, false)
+    }
+    pub fn create_kind(
+        &mut self,
+        disk: &mut impl SectorDevice,
+        path: &str,
+        directory: bool,
+    ) -> Result<usize, Errno> {
         self.live()?;
         Self::path(path)?;
+        if self.find(path).is_ok() {
+            return Err(Errno::Exists);
+        }
+        self.parent_directory(path)?;
         let i = (0..FILES)
             .find(|i| self.name(*i).is_empty())
             .ok_or(Errno::TooManyFiles)?;
@@ -233,6 +263,7 @@ impl Journal {
         let at = i * RECORD;
         next[at..at + 8].copy_from_slice(&(path.len() as u64).to_le_bytes());
         next[at + 16..at + 16 + path.len()].copy_from_slice(path.as_bytes());
+        next[at + 511] = u8::from(directory);
         self.commit(disk, next)?;
         Ok(i)
     }
@@ -240,6 +271,9 @@ impl Journal {
         self.live()?;
         if i >= FILES || self.name(i).is_empty() {
             return Err(Errno::BadHandle);
+        }
+        if self.bytes[i * RECORD + 511] == 1 {
+            return Err(Errno::IsDirectory);
         }
         Ok(word(&self.bytes, i * RECORD + 8))
     }
@@ -301,5 +335,113 @@ impl Journal {
             return Err(Errno::Io);
         }
         Ok(())
+    }
+    fn parent_directory(&self, path: &str) -> Result<(), Errno> {
+        let parent = path.rsplit_once('/').ok_or(Errno::Invalid)?.0;
+        if parent == "/data" {
+            return Ok(());
+        }
+        let i = self.find(parent)?;
+        if self.bytes[i * RECORD + 511] != 1 {
+            return Err(Errno::NotDirectory);
+        }
+        Ok(())
+    }
+    pub fn item(&self, i: usize) -> Option<(&str, bool)> {
+        if i >= FILES || self.name(i).is_empty() {
+            return None;
+        }
+        Some((
+            core::str::from_utf8(self.name(i)).expect("validated journal path"),
+            self.bytes[i * RECORD + 511] == 1,
+        ))
+    }
+    pub fn info(&self, path: &str) -> Result<super::FileInfo, Errno> {
+        self.live()?;
+        if path == "/data" {
+            return Ok(super::FileInfo {
+                kind: 2,
+                length: 0,
+                mode: 0o700,
+            });
+        }
+        let i = self.find(path)?;
+        let directory = self.bytes[i * RECORD + 511] == 1;
+        Ok(super::FileInfo {
+            kind: if directory { 2 } else { 1 },
+            length: word(&self.bytes, i * RECORD + 8),
+            mode: if directory { 0o700 } else { 0o600 },
+        })
+    }
+    pub fn remove(
+        &mut self,
+        disk: &mut impl SectorDevice,
+        path: &str,
+        directory: bool,
+    ) -> Result<(), Errno> {
+        let i = self.find(path)?;
+        if (self.bytes[i * RECORD + 511] == 1) != directory {
+            return Err(if directory {
+                Errno::NotDirectory
+            } else {
+                Errno::IsDirectory
+            });
+        }
+        if directory
+            && (0..FILES).any(|j| {
+                self.name(j)
+                    .strip_prefix(path.as_bytes())
+                    .is_some_and(|rest| rest.starts_with(b"/"))
+            })
+        {
+            return Err(Errno::NotEmpty);
+        }
+        let mut next = self.bytes;
+        next[i * RECORD..(i + 1) * RECORD].fill(0);
+        self.commit(disk, next)
+    }
+    pub fn rename(
+        &mut self,
+        disk: &mut impl SectorDevice,
+        from: &str,
+        to: &str,
+    ) -> Result<(), Errno> {
+        let i = self.find(from)?;
+        Self::path(to)?;
+        self.parent_directory(to)?;
+        if from == to {
+            return Ok(());
+        }
+        if self.find(to).is_ok() {
+            return Err(Errno::Exists);
+        }
+        if to
+            .strip_prefix(from)
+            .is_some_and(|rest| rest.starts_with('/'))
+        {
+            return Err(Errno::Invalid);
+        }
+        let mut next = self.bytes;
+        for j in 0..FILES {
+            let old = self.name(j);
+            let suffix = if j == i {
+                Some(&b""[..])
+            } else {
+                old.strip_prefix(from.as_bytes())
+                    .filter(|rest| rest.starts_with(b"/"))
+            };
+            if let Some(suffix) = suffix {
+                let n = to.len() + suffix.len();
+                if n >= 256 {
+                    return Err(Errno::TooBig);
+                }
+                let at = j * RECORD;
+                next[at..at + 8].copy_from_slice(&(n as u64).to_le_bytes());
+                next[at + 16..at + 511].fill(0);
+                next[at + 16..at + 16 + to.len()].copy_from_slice(to.as_bytes());
+                next[at + 16 + to.len()..at + 16 + n].copy_from_slice(suffix);
+            }
+        }
+        self.commit(disk, next)
     }
 }

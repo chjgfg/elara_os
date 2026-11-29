@@ -94,9 +94,20 @@ pub(super) struct LinkPlan<'a> {
     tls_offsets: [i64; LIBRARIES + 2],
     tls: bool,
     interpreter: Option<usize>,
+    module_base: usize,
+    tls_used: u64,
 }
 impl<'a> LinkPlan<'a> {
     pub fn new(set: &'a ExecutableSet<'a>) -> Result<Self, ElfError> {
+        Self::at(set, USER_BASE, LIBRARY_WINDOW, 0, 0)
+    }
+    pub fn at(
+        set: &'a ExecutableSet<'a>,
+        base: u64,
+        window: u64,
+        module_base: usize,
+        used: u64,
+    ) -> Result<Self, ElfError> {
         if set.bytes() > super::EXEC_SET_BYTES
             || set.main.len() > super::EXEC_BYTES
             || set
@@ -115,8 +126,14 @@ impl<'a> LinkPlan<'a> {
             tls_offsets: [0; LIBRARIES + 2],
             tls: false,
             interpreter: None,
+            module_base,
+            tls_used: used,
         };
-        p.images[0] = Some(Image::parse(set.main)?);
+        p.images[0] = Some(if module_base == 0 {
+            Image::parse(set.main)?
+        } else {
+            Image::parse_library(set.main, base)?
+        });
         let mut names = [Name::EMPTY; LIBRARIES];
         let mut count = 0;
         dependencies(p.image(0), &mut names, &mut count)?;
@@ -131,8 +148,7 @@ impl<'a> LinkPlan<'a> {
             if found.next().is_some() {
                 return Err(ElfError::Overlap);
             }
-            let image =
-                Image::parse_library(library.bytes, USER_BASE + (at as u64 + 1) * LIBRARY_WINDOW)?;
+            let image = Image::parse_library(library.bytes, base + (at as u64 + 1) * window)?;
             dependencies(&image, &mut names, &mut count)?;
             p.images[at + 1] = Some(image);
             at += 1;
@@ -181,11 +197,17 @@ impl<'a> LinkPlan<'a> {
                     Ok(())
                 })?;
         }
-        let mut used = 0u64;
+        let mut used = used;
         let total = count + 1 + usize::from(p.interpreter.is_some());
         for i in 0..total {
             let image = p.image(i);
             for s in image.segments() {
+                if module_base != 0
+                    && (s.start < base + i as u64 * window
+                        || s.start + s.pages as u64 * PAGE_SIZE > base + (i as u64 + 1) * window)
+                {
+                    return Err(ElfError::Capacity);
+                }
                 for other in p.images[..i].iter().flatten().flat_map(Image::segments) {
                     if s.start < other.start + other.pages as u64 * PAGE_SIZE
                         && other.start < s.start + s.pages as u64 * PAGE_SIZE
@@ -205,9 +227,10 @@ impl<'a> LinkPlan<'a> {
                 p.tls = true;
             }
         }
+        p.tls_used = used;
         // Resolve and range-check EVERY relocation before allocating a process.
         for i in 0..total {
-            p.relocations(i, |_, _, _| Ok(()))?;
+            p.relocations(i, |_, _, _| Ok(()), |_| Ok(()))?;
         }
         Ok(p)
     }
@@ -281,7 +304,10 @@ impl<'a> LinkPlan<'a> {
                     && (s.visibility == 0 || s.visibility == 3)
                     && requested.version.accepts(s.version)
                 {
-                    if s.kind != requested.kind && requested.kind != 0 {
+                    if s.kind != requested.kind
+                        && requested.kind != 0
+                        && !(requested.kind == 2 && s.kind == 10)
+                    {
                         return Err(ElfError::Unsupported);
                     }
                     if s.binding == 1 {
@@ -313,6 +339,7 @@ impl<'a> LinkPlan<'a> {
         &self,
         i: usize,
         mut apply: impl FnMut(u64, [u8; 8], usize) -> Result<(), ElfError>,
+        mut defer: impl FnMut(super::lifecycle::Fixup) -> Result<(), ElfError>,
     ) -> Result<(), ElfError> {
         let image = self.image(i);
         for (address, count) in [image.dynamic.rela, image.dynamic.plt]
@@ -330,7 +357,7 @@ impl<'a> LinkPlan<'a> {
                     .checked_add(image.bias)
                     .ok_or(ElfError::Bounds)?;
                 let width = match kind {
-                    1 | 6 | 7 | 8 | 16 | 17 | 18 => 8,
+                    1 | 6 | 7 | 8 | 16 | 17 | 18 | 37 => 8,
                     2 | 10 | 11 => 4,
                     _ => return Err(ElfError::Unsupported),
                 };
@@ -339,6 +366,19 @@ impl<'a> LinkPlan<'a> {
                 }
                 let addend = word(data, 16, 8)? as i64 as i128;
                 let symbol = (info >> 32) as usize;
+                if kind == 37 {
+                    let resolver =
+                        u64::try_from(image.bias as i128 + addend).map_err(|_| ElfError::Bounds)?;
+                    if symbol != 0 || !image.executable(resolver) {
+                        return Err(ElfError::Permissions);
+                    }
+                    defer(super::lifecycle::Fixup {
+                        resolver,
+                        target,
+                        addend: 0,
+                    })?;
+                    continue;
+                }
                 let value = if kind == 8 {
                     if symbol != 0 {
                         return Err(ElfError::Unsupported);
@@ -367,6 +407,17 @@ impl<'a> LinkPlan<'a> {
                     } else {
                         self.image(owner).bias as i128 + s.value as i128
                     };
+                    if s.kind == 10 {
+                        if ![1, 6, 7].contains(&kind) {
+                            return Err(ElfError::Unsupported);
+                        }
+                        defer(super::lifecycle::Fixup {
+                            resolver: u64::try_from(address).map_err(|_| ElfError::Bounds)?,
+                            target,
+                            addend: if kind == 1 { addend as i64 } else { 0 },
+                        })?;
+                        continue;
+                    }
                     match kind {
                         1 | 10 | 11 => {
                             if s.kind == 6 {
@@ -391,7 +442,7 @@ impl<'a> LinkPlan<'a> {
                                 return Err(ElfError::Unsupported);
                             }
                             match kind {
-                                16 => owner as i128 + 1,
+                                16 => (self.module_base + owner) as i128 + 1,
                                 17 => s.value as i128 + addend,
                                 _ => self.tls_offsets[owner] as i128 + s.value as i128 + addend,
                             }
@@ -429,17 +480,23 @@ impl<'a> LinkPlan<'a> {
         }
         for i in 0..self.images.iter().flatten().count() {
             let mut failure = None;
-            self.relocations(i, |address, bytes, n| {
-                if let Err(e) = memory.write(space, address, &bytes[..n]) {
-                    failure = Some(e);
-                    return Err(ElfError::Bounds);
-                }
-                Ok(())
-            })
+            self.relocations(
+                i,
+                |address, bytes, n| {
+                    if let Err(e) = memory.write(space, address, &bytes[..n]) {
+                        failure = Some(e);
+                        return Err(ElfError::Bounds);
+                    }
+                    Ok(())
+                },
+                |_| Ok(()),
+            )
             .map_err(|e| failure.map_or(super::Error::Elf(e), super::Error::Copy))?;
         }
         if self.tls {
-            memory.map(space, TLS_BASE, 2, Permissions::WRITE, Source::Anonymous)?;
+            if self.module_base == 0 {
+                memory.map(space, TLS_BASE, 2, Permissions::WRITE, Source::Anonymous)?;
+            }
             // TCB self pointer, DTV pointer, then generation/length and (address,static) pairs.
             memory.write(space, TLS_POINTER, &TLS_POINTER.to_le_bytes())?;
             memory.write(space, TLS_POINTER + 8, &(TLS_POINTER + 32).to_le_bytes())?;
@@ -452,6 +509,11 @@ impl<'a> LinkPlan<'a> {
             {
                 if let Some(tls) = image.tls {
                     let start = (TLS_POINTER as i64 + self.tls_offsets[i]) as u64;
+                    let zero = [0; 256];
+                    for offset in (0..tls.memory as usize).step_by(zero.len()) {
+                        let n = zero.len().min(tls.memory as usize - offset);
+                        memory.write(space, start + offset as u64, &zero[..n])?;
+                    }
                     memory.write(
                         space,
                         start,
@@ -459,8 +521,13 @@ impl<'a> LinkPlan<'a> {
                     )?;
                     memory.write(
                         space,
-                        TLS_POINTER + 48 + (i as u64 + 1) * 16,
+                        TLS_POINTER + 48 + (self.module_base as u64 + i as u64 + 1) * 16,
                         &start.to_le_bytes(),
+                    )?;
+                    memory.write(
+                        space,
+                        TLS_POINTER + 56 + (self.module_base as u64 + i as u64 + 1) * 16,
+                        &tls.memory.to_le_bytes(),
                     )?;
                 }
             }
@@ -484,10 +551,180 @@ impl<'a> LinkPlan<'a> {
                     if end < s.start + s.pages as u64 * PAGE_SIZE {
                         memory.split_region(space, end)?;
                     }
-                    memory.protect(space, start, Permissions::READ)?;
+                    if !self.has_ifunc() {
+                        memory.protect(space, start, Permissions::READ)?;
+                    }
                 }
             }
         }
         Ok(())
+    }
+    fn has_ifunc(&self) -> bool {
+        let mut found = false;
+        for i in 0..self.images.iter().flatten().count() {
+            self.relocations(
+                i,
+                |_, _, _| Ok(()),
+                |_| {
+                    found = true;
+                    Ok(())
+                },
+            )
+            .expect("validated relocations");
+        }
+        found
+    }
+    pub fn lifecycle(&self) -> Result<super::lifecycle::Loader, ElfError> {
+        use super::lifecycle::{Hook, Loader};
+        let mut loader = Loader::EMPTY;
+        if self.module_base != 0 && self.image(0).dynamic.arrays[0].is_some() {
+            return Err(ElfError::Unsupported);
+        }
+        for i in 0..self.images.iter().flatten().count() {
+            self.relocations(i, |_, _, _| Ok(()), |fixup| loader.fixup(fixup))?;
+            if let Some(r) = self.image(i).relro {
+                loader.relro[i] = Some((
+                    r.address & !(PAGE_SIZE - 1),
+                    (r.address + r.memory) & !(PAGE_SIZE - 1),
+                ));
+            }
+        }
+        if let Some((address, count)) = self.image(0).dynamic.arrays[0] {
+            loader.hook(
+                false,
+                Hook::Array {
+                    address,
+                    count,
+                    reverse: false,
+                },
+            )?;
+        }
+        // Dependency postorder, cycle safe and stable in DT_NEEDED order.
+        fn visit(
+            p: &LinkPlan<'_>,
+            index: usize,
+            seen: &mut u8,
+            order: &mut [usize; 6],
+            count: &mut usize,
+        ) -> Result<(), ElfError> {
+            if *seen & (1 << index) != 0 {
+                return Ok(());
+            }
+            *seen |= 1 << index;
+            for name in p.image(index).needed() {
+                let name = name?;
+                // Dependency order was already validated; use each module's SONAME
+                // when available, otherwise the recorded breadth-first names.
+                let mut names = [Name::EMPTY; LIBRARIES];
+                let mut n = 0;
+                dependencies(p.image(0), &mut names, &mut n)?;
+                let mut at = 0;
+                while at < n {
+                    dependencies(p.image(at + 1), &mut names, &mut n)?;
+                    at += 1;
+                }
+                let child = names[..n]
+                    .iter()
+                    .position(|v| v.as_str() == name)
+                    .ok_or(ElfError::Bounds)?
+                    + 1;
+                visit(p, child, seen, order, count)?;
+            }
+            order[*count] = index;
+            *count += 1;
+            Ok(())
+        }
+        let mut order = [0; 6];
+        let mut count = 0;
+        let mut seen = 0;
+        visit(self, 0, &mut seen, &mut order, &mut count)?;
+        for &i in &order[..count] {
+            let d = self.image(i).dynamic;
+            if i != 0 && d.arrays[0].is_some() {
+                return Err(ElfError::Unsupported);
+            }
+            if let Some(address) = d.init {
+                loader.hook(false, Hook::Direct(address))?;
+            }
+            if let Some((address, count)) = d.arrays[1] {
+                loader.hook(
+                    false,
+                    Hook::Array {
+                        address,
+                        count,
+                        reverse: false,
+                    },
+                )?;
+            }
+        }
+        for &i in order[..count].iter().rev() {
+            let d = self.image(i).dynamic;
+            if let Some((address, count)) = d.arrays[2] {
+                loader.hook(
+                    true,
+                    Hook::Array {
+                        address,
+                        count,
+                        reverse: true,
+                    },
+                )?;
+            }
+            if let Some(address) = d.fini {
+                loader.hook(true, Hook::Direct(address))?;
+            }
+        }
+        loader.sealed = !self.has_ifunc();
+        loader.tls_used = self.tls_used;
+        Ok(loader)
+    }
+    pub fn modules(&self) -> [Option<super::dload::Module>; 5] {
+        array::from_fn(|i| {
+            self.images[i].as_ref().map(|image| super::dload::Module {
+                bias: image.bias,
+                symbols: image.dynamic.symbols,
+                strings: image.dynamic.strings,
+                versions: image.dynamic.versions.symbol_table(),
+                tls: image.tls.map(|tls| {
+                    (
+                        (TLS_POINTER as i64 + self.tls_offsets[i]) as u64,
+                        tls.memory,
+                    )
+                }),
+            })
+        })
+    }
+    pub fn mappings(&self) -> Result<[Option<u64>; 32], ElfError> {
+        let mut out = [None; 32];
+        let mut n = 0;
+        for image in self.images.iter().flatten() {
+            for s in image.segments() {
+                if n == out.len() {
+                    return Err(ElfError::Capacity);
+                }
+                out[n] = Some(s.start);
+                n += 1;
+            }
+            if let Some(r) = image.relro {
+                let start = r.address & !(PAGE_SIZE - 1);
+                let end = (r.address + r.memory) & !(PAGE_SIZE - 1);
+                if end <= start {
+                    continue;
+                }
+                let s = image
+                    .segments()
+                    .find(|s| s.start <= start && end <= s.start + s.pages as u64 * PAGE_SIZE)
+                    .ok_or(ElfError::Bounds)?;
+                for address in [start, end] {
+                    if address > s.start && address < s.start + s.pages as u64 * PAGE_SIZE {
+                        if n == out.len() {
+                            return Err(ElfError::Capacity);
+                        }
+                        out[n] = Some(address);
+                        n += 1;
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 }

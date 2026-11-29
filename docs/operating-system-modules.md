@@ -1,6 +1,6 @@
 # 完整操作系统模块总览
 
-当前用户程序运行与系统调用整体为 **in_progress**。PT_INTERP解释器协作启动已通过[九阶段验收](user-runtime-interpreter-acceptance-2026-11-29.json)：210项策略测试、Windows/Linux各234项相关回归、四次双核19场景及10项摘门，六TLS模块查询与线程私有复制已覆盖。此前[内核线程](user-runtime-kernel-threads-acceptance-2026-11-29.json)、[多线程exec](user-runtime-multithread-exec-acceptance-2026-11-29.json)、[ELF版本符号](user-runtime-symbol-versions-acceptance-2026-11-29.json)验收仍仅背书各自快照。剩余IFUNC/构造析构/dlopen、Ring3 Shell管道/重定向/作业控制、通用信号/IPC与用户文件环境，统一跟随[能力清单](user-runtime.md)。当前解释器使用Elara eager链接协作协议，不将本增量外推为完整Linux/POSIX或整个模块完成。
+2026-11-30，用户程序运行与系统调用的六项剩余能力已完成并通过[九阶段同源验收](user-runtime-completion-acceptance-2026-11-30.json)，在账本列明的Elara ABI与容量范围内为 **complete**。IFUNC/构造析构/独立动态装载组、Ring3 Shell管道/重定向/作业控制、进程信号/流式IPC与cwd/目录文件环境统一见[能力清单](user-runtime.md)，按[completion.py](../tools/user_runtime/completion.py)复现。Windows/Linux各254项及Windows宿主集成另37项、AVX/SSE双启动和12项必要性对照通过。历史回执各自保留；有限动态组与有界数据卷不外推为完整Linux/POSIX或其他OS模块已实现。
 
 2026-11-29 历史用户环境 V3 见[用户运行账本](user-runtime.md)：双核 Ring3、路径文件服务与 spawn/exec/fork、eager 动态链接/TLS、可取消阻塞调用与显式重启、内存运行库/M:1用户线程、有界持久/data及交互 Shell，含真实Ring3物理耗尽后的停止回收与故障重试。系统调用 ABI 与程序装载是本模块子范围；同源验收及只读启动卷/有限链接器/M:1线程边界以该账本为准；#XM/#AC已增加Bochs单核SSE/AVX真实投递补验，默认双核回归另计，不将本图谱判为全系统已实现。
 

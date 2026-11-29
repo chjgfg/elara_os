@@ -50,6 +50,9 @@ pub(super) struct Record<'a> {
     base: bool,
 }
 impl Versions {
+    pub fn symbol_table(&self) -> Option<u64> {
+        self.symbols
+    }
     pub const EMPTY: Self = Self {
         symbols: None,
         definitions: None,

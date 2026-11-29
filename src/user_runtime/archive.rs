@@ -276,13 +276,148 @@ impl<D: SectorDevice> BootArchive<D> {
         }
         IoResult::Complete(done)
     }
+    fn candidate(&self, index: usize) -> Option<(&str, bool)> {
+        if index < 32 {
+            self.entries[index].as_ref().map(|e| {
+                (
+                    core::str::from_utf8(&e.name[..e.len]).expect("archive path"),
+                    false,
+                )
+            })
+        } else if index < 40 {
+            self.data.as_ref().and_then(|d| d.item(index - 32))
+        } else if index == 40 && self.data.is_some() {
+            Some(("/data", true))
+        } else {
+            None
+        }
+    }
+}
+fn child_name<'a>(parent: &str, path: &'a str) -> Option<(&'a str, bool)> {
+    let suffix = if parent == "/" {
+        path.strip_prefix('/')?
+    } else {
+        path.strip_prefix(parent)?.strip_prefix('/')?
+    };
+    if suffix.is_empty() {
+        return None;
+    }
+    let end = suffix.find('/').unwrap_or(suffix.len());
+    Some((&suffix[..end], end < suffix.len()))
 }
 impl<D: SectorDevice> FileServices for BootArchive<D> {
     fn key(&self) -> &ServiceKey {
         &self.key
     }
+    fn stat(&mut self, pid: Pid, path: &str) -> Result<super::FileInfo, Errno> {
+        if !self.actors.contains(&Some(pid)) {
+            return Err(Errno::Permission);
+        }
+        if path == "/" {
+            return Ok(super::FileInfo {
+                kind: 2,
+                length: 0,
+                mode: 0o555,
+            });
+        }
+        super::services::validate_path(path.as_bytes())?;
+        if path == "/data" || path.starts_with("/data/") {
+            return self.data.as_ref().ok_or(Errno::NotFound)?.info(path);
+        }
+        if let Ok(i) = self.find(pid, path) {
+            let e = self.entries[i].expect("archive entry");
+            return Ok(super::FileInfo {
+                kind: 1,
+                length: e.bytes,
+                mode: e.mode,
+            });
+        }
+        if (0..41).any(|i| {
+            self.candidate(i)
+                .is_some_and(|(p, _)| child_name(path, p).is_some())
+        }) {
+            return Ok(super::FileInfo {
+                kind: 2,
+                length: 0,
+                mode: 0o555,
+            });
+        }
+        Err(Errno::NotFound)
+    }
+    fn readdir(
+        &mut self,
+        pid: Pid,
+        path: &str,
+        index: usize,
+    ) -> Result<Option<super::DirectoryItem>, Errno> {
+        self.directory(pid, path)?;
+        let mut at = 0;
+        for i in 0..41 {
+            let Some((full, directory)) = self.candidate(i) else {
+                continue;
+            };
+            let Some((name, implicit)) = child_name(path, full) else {
+                continue;
+            };
+            if (0..i).any(|j| {
+                self.candidate(j)
+                    .and_then(|(p, _)| child_name(path, p))
+                    .is_some_and(|(n, _)| n == name)
+            }) {
+                continue;
+            }
+            if at == index {
+                let mut bytes = [0; 256];
+                bytes[..name.len()].copy_from_slice(name.as_bytes());
+                return Ok(Some(super::DirectoryItem {
+                    name: bytes,
+                    length: name.len(),
+                    kind: if directory || implicit { 2 } else { 1 },
+                }));
+            }
+            at += 1;
+        }
+        Ok(None)
+    }
+    fn mkdir(&mut self, pid: Pid, path: &str) -> Result<(), Errno> {
+        if !self.actors.contains(&Some(pid)) {
+            return Err(Errno::Permission);
+        }
+        self.data
+            .as_mut()
+            .ok_or(Errno::Permission)?
+            .create_kind(&mut self.disk, path, true)
+            .map(|_| ())
+    }
+    fn remove(&mut self, pid: Pid, path: &str, directory: bool) -> Result<(), Errno> {
+        if !self.actors.contains(&Some(pid)) {
+            return Err(Errno::Permission);
+        }
+        let data = self.data.as_mut().ok_or(Errno::Permission)?;
+        let i = data.find(path)?;
+        if self
+            .descriptions
+            .iter()
+            .flatten()
+            .any(|d| d.entry == 32 + i)
+        {
+            return Err(Errno::Busy);
+        }
+        data.remove(&mut self.disk, path, directory)
+    }
+    fn rename(&mut self, pid: Pid, from: &str, to: &str) -> Result<(), Errno> {
+        if !self.actors.contains(&Some(pid)) {
+            return Err(Errno::Permission);
+        }
+        self.data
+            .as_mut()
+            .ok_or(Errno::Permission)?
+            .rename(&mut self.disk, from, to)
+    }
     fn reservation(&self, number: u64, _object: Option<u64>) -> u64 {
-        if self.data.is_some() && (number == 11 || number == 14 || number == 15) {
+        if self.data.is_some()
+            && (number == 11 || number == 14 || number == 15 || (104..=107).contains(&number))
+        {
             super::journal::COMMIT_BYTES
         } else {
             1
@@ -312,6 +447,9 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
                 }
                 Err(e) => return Err(e),
             };
+            if data.info(path)?.kind == 2 {
+                return Err(Errno::IsDirectory);
+            }
             if o.0 & super::OPEN_TRUNCATE != 0 {
                 data.truncate(&mut self.disk, index, 0)?;
             }
@@ -436,7 +574,7 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
         self.names = [super::linker::Name::EMPTY; super::LIBRARIES];
         let mut count = 0;
         super::linker::dependencies(
-            &super::Image::parse(&self.image[..main_len]).map_err(|_| Errno::Invalid)?,
+            &super::Image::metadata(&self.image[..main_len]).map_err(|_| Errno::Invalid)?,
             &mut self.names,
             &mut count,
         )
@@ -475,7 +613,7 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
         }
         let mut interpreter_len = 0;
         let mut path_buf = [0; super::PATH_BYTES];
-        let path_len = if let Some(path) = super::Image::parse(&self.image[..main_len])
+        let path_len = if let Some(path) = super::Image::metadata(&self.image[..main_len])
             .map_err(|_| Errno::Invalid)?
             .interpreter
         {
@@ -523,7 +661,7 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
                 None
             } else {
                 Some(super::Interpreter {
-                    path: super::Image::parse(&self.image[..main_len])
+                    path: super::Image::metadata(&self.image[..main_len])
                         .map_err(|_| Errno::Invalid)?
                         .interpreter
                         .expect("requested interpreter"),

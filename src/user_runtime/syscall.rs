@@ -23,6 +23,10 @@ pub enum Errno {
     TooBig = 7,
     Exists = 17,
     TooManyFiles = 24,
+    BrokenPipe = 32,
+    NotDirectory = 20,
+    IsDirectory = 21,
+    NotEmpty = 39,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IoResult {
@@ -56,6 +60,7 @@ pub enum SysResult {
     Replaced(super::Boot),
     /// Platform clones the interrupted machine context; child rax is zero.
     Forked(super::Boot),
+    SignalReturn,
     Error(Errno),
 }
 impl SysResult {
@@ -73,7 +78,7 @@ impl SysResult {
             }
             Self::Error(e) => -(e as i64),
             Self::Forked(boot) => boot.pid.raw() as i64,
-            Self::Switch | Self::Exited | Self::Replaced(_) => 0,
+            Self::Switch | Self::Exited | Self::Replaced(_) | Self::SignalReturn => 0,
         }
     }
 }
@@ -87,6 +92,7 @@ pub struct Call {
 }
 #[derive(Clone, Copy)]
 pub(super) struct Handle {
+    pub(super) kind: super::ipc::Kind,
     pub(super) token: u64,
     pub(super) object: u64,
     pub(super) read: bool,
@@ -121,6 +127,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .expect("process")
             .handles[at] = Some(Handle {
             token,
+            kind: super::ipc::Kind::External,
             object,
             read,
             write,
@@ -157,12 +164,20 @@ pub(super) fn execute<
         return SysResult::Error(Errno::Permission);
     };
     if r.execution(pid)
-        .map_or(true, |t| t.state != ProcessState::Live)
+        .map_or(true, |t| t.state != ProcessState::Live || t.suspended)
     {
         return SysResult::Error(Errno::Permission);
     }
     let [a, b, _c] = call.args;
     match call.number {
+        48 => super::environment::execute(r, pid, call, io),
+        40..=47 => super::signals::execute(r, pid, call),
+        38 | 39 => super::ipc::execute(r, pid, call, io),
+        34..=37 => super::dload::execute(r, pid, call, io),
+        33 if call.args[2] == 0 => match r.loader_step(pid, a, b) {
+            Ok(address) => SysResult::Return(address as i64),
+            Err(e) => SysResult::Error(e),
+        },
         28..=32 => super::threads::execute(r, pid, call),
         0 | 1 => transfer(r, pid, call, io),
         22..=27 => super::blocking::execute(r, pid, call, io),
@@ -180,6 +195,17 @@ pub(super) fn execute<
             // Mutations are confined to the anonymous heap window, never the image/stack.
             if !(p.heap_base..STACK_BASE - PAGE_SIZE).contains(&a) || !a.is_multiple_of(PAGE_SIZE) {
                 return SysResult::Error(Errno::Invalid);
+            }
+            let end = if call.number == 5 {
+                a.saturating_add(b.saturating_mul(PAGE_SIZE))
+            } else {
+                a.saturating_add(1)
+            };
+            if r.dsos[p.task.slot()].is_some()
+                && a < super::dload::DSO_END
+                && end > super::dload::DSO_BASE
+            {
+                return SysResult::Error(Errno::Permission);
             }
             let result = match call.number {
                 5 => {
@@ -276,6 +302,11 @@ pub(super) fn transfer<
     if if input { !h.read } else { !h.write } {
         return SysResult::Error(Errno::Permission);
     }
+    if input && h.kind == super::ipc::Kind::External {
+        if let Err(e) = r.terminal_read(pid, h.object) {
+            return SysResult::Error(e);
+        }
+    }
     if c > 256 {
         return SysResult::Error(Errno::Invalid);
     }
@@ -317,7 +348,11 @@ pub(super) fn transfer<
                 };
             }
         }
-        let reservation = io.reservation(h.object, input, count);
+        let reservation = if h.kind == super::ipc::Kind::External {
+            io.reservation(h.object, input, count)
+        } else {
+            count as u64
+        };
         if reservation < count as u64 {
             return SysResult::Error(Errno::Invalid);
         }
@@ -326,7 +361,9 @@ pub(super) fn transfer<
             IoAdmission::Wait { .. } => return SysResult::Error(Errno::Again),
             IoAdmission::Denied(_) => return SysResult::Error(Errno::Invalid),
         };
-        let progress = if input {
+        let progress = if h.kind != super::ipc::Kind::External {
+            r.stream_transfer(*h, input, &mut buffer[..count])
+        } else if input {
             io.read(h.object, &mut buffer[..count])
         } else {
             io.write(h.object, &buffer[..count])
@@ -358,6 +395,15 @@ pub(super) fn transfer<
     })();
     for page in [first, last].into_iter().take(pinned) {
         r.memory.unpin(p.space, page).expect("owned pin");
+    }
+    if matches!(
+        result,
+        SysResult::Partial {
+            error: Errno::BrokenPipe,
+            ..
+        }
+    ) {
+        r.queue_signal(pid, 13).expect("pipe owner");
     }
     result
 }

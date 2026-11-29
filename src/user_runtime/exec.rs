@@ -145,6 +145,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             caller,
             tid,
         } = transaction;
+        let loader = self.loaders[staged.task.slot()];
         let p = self.process(pid).expect("exec process");
         let proof = self
             .scheduler
@@ -168,6 +169,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         row.entry = staged.entry;
         row.stack = staged.stack;
         row.tls = staged.tls;
+        self.loaders[p.task.slot()] = loader;
+        self.dsos[p.task.slot()] = None;
+        self.signals[p.task.slot()] = self.signals[p.task.slot()].executed();
         row.state = ProcessState::Live;
         row.heap_base = if staged.tls == 0 {
             super::IMAGE_END

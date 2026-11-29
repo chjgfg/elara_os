@@ -61,6 +61,7 @@ pub(super) struct UserThread {
     pub retry_at: u64,
     pub joiner: Option<Tid>,
     pub joined: bool,
+    pub suspended: bool,
 }
 impl UserThread {
     pub fn new(boot: Boot, tid: Tid) -> Self {
@@ -79,6 +80,7 @@ impl UserThread {
             retry_at: 0,
             joiner: None,
             joined: false,
+            suspended: false,
         }
     }
 }
@@ -96,6 +98,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .ok_or(Error::Stale)?;
         let process = self.process(thread.pid)?;
         if thread.state == ProcessState::Live
+            && !thread.suspended
             && self.scheduler.state(key) == Ok(State::Running)
             && !matches!(process.state, ProcessState::Zombie { .. })
         {
@@ -177,6 +180,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     }
     pub fn create_thread(&mut self, pid: Pid, start: ThreadStart) -> Result<Tid, Errno> {
         let p = self.process(pid).map_err(super::program::as_errno)?;
+        if self.dsos[p.task.slot()].is_some() {
+            return Err(Errno::Busy);
+        }
         let caller = self.execution(pid).map_err(super::program::as_errno)?;
         if self.current() != Some(pid)
             || caller.state != ProcessState::Live
@@ -233,6 +239,8 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .stop(target.task, StopReason::Exited)
             .map_err(|_| Errno::Invalid)?;
         self.abandon_join(target);
+        let p = self.process(pid).map_err(super::program::as_errno)?;
+        self.signals[p.task.slot()].thread_exited(tid);
         let mut row = target;
         row.state = ProcessState::Zombie {
             exit,

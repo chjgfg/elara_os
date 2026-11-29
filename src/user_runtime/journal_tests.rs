@@ -72,6 +72,115 @@ fn crash(d: &Disk) {
 }
 
 #[test]
+fn legacy_files_upgrade_but_legacy_directory_markers_are_rejected() {
+    fn legacy(d: &Disk) {
+        let mut media = d.0.borrow_mut();
+        for sector in [1, 74] {
+            let header = &mut media.durable[sector];
+            if &header[..8] != b"ELARAD04" {
+                continue;
+            }
+            header[..8].copy_from_slice(b"ELARAD03");
+            let checksum = header[..24].iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3)
+            });
+            header[24..32].copy_from_slice(&checksum.to_le_bytes());
+        }
+    }
+    let mut d = disk();
+    let mut j = Journal::mount(&mut d, 1).unwrap();
+    let f = j.create(&mut d, "/data/old").unwrap();
+    j.write_file(&mut d, f, 0, b"old").unwrap();
+    legacy(&d);
+    crash(&d);
+    let mut j = Journal::mount(&mut d, 1).unwrap();
+    let mut bytes = [0; 3];
+    j.read_file(f, 0, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"old");
+    j.create_kind(&mut d, "/data/new", true).unwrap();
+    crash(&d);
+    let j = Journal::mount(&mut d, 1).unwrap();
+    assert_eq!(j.info("/data/new").unwrap().kind, 2);
+    legacy(&d);
+    crash(&d);
+    assert!(
+        Journal::mount(&mut d, 1).is_err(),
+        "legacy directory marker accepted"
+    );
+}
+
+#[test]
+fn subtree_rename_power_loss_recovers_all_old_or_all_new_names() {
+    let mut d = disk();
+    let mut j = Journal::mount(&mut d, 1).unwrap();
+    j.create_kind(&mut d, "/data/old", true).unwrap();
+    let f = j.create(&mut d, "/data/old/value").unwrap();
+    j.write_file(&mut d, f, 0, b"kept").unwrap();
+    let baseline = d.0.borrow().clone();
+    for after in [false, true] {
+        for operation in 1..=75 {
+            *d.0.borrow_mut() = baseline.clone();
+            let mut j = Journal::mount(&mut d, 1).unwrap();
+            {
+                let mut media = d.0.borrow_mut();
+                media.operations = 0;
+                media.fail = Some((operation, after));
+            }
+            assert_eq!(j.rename(&mut d, "/data/old", "/data/new"), Err(Errno::Io));
+            assert_eq!(j.find("/data/old"), Err(Errno::Io));
+            crash(&d);
+            let j = Journal::mount(&mut d, 1).unwrap();
+            let (present, absent) = if after && operation == 75 {
+                ("/data/new", "/data/old")
+            } else {
+                ("/data/old", "/data/new")
+            };
+            assert_eq!(j.info(present).unwrap().kind, 2);
+            assert_eq!(j.find(absent), Err(Errno::NotFound));
+            let name = std::format!("{present}/value");
+            let f = j.find(&name).unwrap();
+            let mut bytes = [0; 4];
+            j.read_file(f, 0, &mut bytes).unwrap();
+            assert_eq!(&bytes, b"kept");
+        }
+    }
+}
+
+#[test]
+fn directories_atomic_subtree_rename_remount_and_nonempty_removal_preserve_contents() {
+    let mut d = disk();
+    let mut j = Journal::mount(&mut d, 1).unwrap();
+    assert_eq!(j.create(&mut d, "/data/absent/file"), Err(Errno::NotFound));
+    j.create_kind(&mut d, "/data/one", true).unwrap();
+    j.create_kind(&mut d, "/data/one/two", true).unwrap();
+    let f = j.create(&mut d, "/data/one/two/value").unwrap();
+    j.write_file(&mut d, f, 0, b"kept").unwrap();
+    assert_eq!(j.remove(&mut d, "/data/one", true), Err(Errno::NotEmpty));
+    assert_eq!(
+        j.rename(&mut d, "/data/one", "/data/one/two/loop"),
+        Err(Errno::Invalid)
+    );
+    assert_eq!(
+        j.remove(&mut d, "/data/one", false),
+        Err(Errno::IsDirectory)
+    );
+    j.rename(&mut d, "/data/one", "/data/moved").unwrap();
+    crash(&d);
+    let mut j = Journal::mount(&mut d, 1).unwrap();
+    assert_eq!(j.find("/data/one/two/value"), Err(Errno::NotFound));
+    let f = j.find("/data/moved/two/value").unwrap();
+    let mut bytes = [0; 4];
+    assert_eq!(j.read_file(f, 0, &mut bytes), Ok(4));
+    assert_eq!(&bytes, b"kept");
+    j.remove(&mut d, "/data/moved/two/value", false).unwrap();
+    j.remove(&mut d, "/data/moved/two", true).unwrap();
+    j.remove(&mut d, "/data/moved", true).unwrap();
+    crash(&d);
+    let j = Journal::mount(&mut d, 1).unwrap();
+    assert_eq!(j.find("/data/moved"), Err(Errno::NotFound));
+}
+
+#[test]
 fn journal_roundtrip_zeroes_holes_and_truncation_and_preserves_window_sentinels() {
     let mut d = disk();
     let mut j = Journal::mount(&mut d, 1).unwrap();

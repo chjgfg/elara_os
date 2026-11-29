@@ -1,5 +1,7 @@
 use super::*;
 use std::{collections::BTreeMap, string::String};
+#[path = "dload_tests.rs"]
+mod dload_tests;
 #[path = "exec_tests.rs"]
 mod exec_tests;
 struct Files {

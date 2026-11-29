@@ -49,7 +49,7 @@ int el_main(el_u64 argc,char **argv,char **envp) {
     }
     trace("SDK_BEGIN\n");
     {unsigned a,b,c,d;__asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));avx=(c&0x18000000U)==0x18000000U;}
-    if(el_info(2)!=3||el_info(3)!=-EL_INVALID)return 110;
+    if(el_info(2)!=3||el_info(3)!=0||el_info(4)!=-EL_INVALID)return 110;
     char *p=el_calloc(8,1);if(!p||((el_u64)p&15))return 111;
     for(int i=0;i<8;i++)if(p[i])return 112;
     el_memcpy(p,"abcdefg",8);el_memmove(p+1,p,5);

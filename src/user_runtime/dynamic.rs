@@ -10,6 +10,9 @@ pub(super) struct Dynamic {
     pub strings: Option<(u64, usize)>,
     pub symbols: Option<(u64, usize)>,
     pub versions: Versions,
+    pub init: Option<u64>,
+    pub fini: Option<u64>,
+    pub arrays: [Option<(u64, usize)>; 3],
 }
 impl Dynamic {
     pub const EMPTY: Self = Self {
@@ -19,6 +22,9 @@ impl Dynamic {
         strings: None,
         symbols: None,
         versions: Versions::EMPTY,
+        init: None,
+        fini: None,
+        arrays: [None; 3],
     };
     pub fn parse(image: &Image<'_>, s: Special) -> Result<Self, ElfError> {
         if s.bytes == 0 || !s.bytes.is_multiple_of(16) || s.bytes > 2048 {
@@ -56,7 +62,7 @@ impl Dynamic {
                 VERSYM | VERDEF | VERDEFNUM | VERNEED | VERNEEDNUM => {}
                 30 if value & !0x18 == 0 => {}
                 0x6ffffffb if value & !0x08000001 == 0 => {}
-                12 | 13 | 25..=28 | 32 | 33 if value == 0 => {}
+                12 | 13 | 25..=28 | 32 | 33 => {}
                 _ => return Err(ElfError::Unsupported),
             }
             tags[n] = Some((tag, value));
@@ -77,6 +83,28 @@ impl Dynamic {
                 .checked_add(image.bias)
                 .ok_or(ElfError::Bounds)
         };
+        for (tag, slot) in [(12, &mut r.init), (13, &mut r.fini)] {
+            if get(tag).is_some_and(|v| v != 0) {
+                let address = pointer(tag)?;
+                if !image.executable(address) {
+                    return Err(ElfError::Permissions);
+                }
+                *slot = Some(address);
+            }
+        }
+        for (index, tag, size_tag) in [(0, 32, 33), (1, 25, 27), (2, 26, 28)] {
+            match (get(tag), get(size_tag)) {
+                (None | Some(0), None | Some(0)) => {}
+                (Some(_), Some(bytes)) if bytes > 0 && bytes.is_multiple_of(8) && bytes <= 256 => {
+                    let address = pointer(tag)?;
+                    if !image.contains(address, bytes as usize, false) {
+                        return Err(ElfError::Bounds);
+                    }
+                    r.arrays[index] = Some((address, bytes as usize / 8));
+                }
+                _ => return Err(ElfError::Bounds),
+            }
+        }
         if let Some(size) = get(10) {
             let size = usize::try_from(size).map_err(|_| ElfError::Bounds)?;
             let p = pointer(5)?;
@@ -164,12 +192,17 @@ impl Dynamic {
                 .symbol(image, self, index, word(bytes, 6, 2)? != 0)?,
         };
         if s.binding > 2
-            || ![0, 1, 2, 3, 6].contains(&s.kind)
+            || ![0, 1, 2, 3, 6, 10].contains(&s.kind)
             || (s.section >= 0xff00 && s.section != 0xfff1)
         {
             return Err(ElfError::Unsupported);
         }
         if s.section != 0 && s.section != 0xfff1 {
+            if s.kind == 10
+                && !image.executable(image.bias.checked_add(s.value).ok_or(ElfError::Bounds)?)
+            {
+                return Err(ElfError::Permissions);
+            }
             if s.kind == 6 {
                 let tls = image.tls.ok_or(ElfError::Bounds)?;
                 if s.value.checked_add(s.size).is_none_or(|e| e > tls.memory) {

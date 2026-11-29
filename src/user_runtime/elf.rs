@@ -66,6 +66,10 @@ impl<'a> Image<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, ElfError> {
         Self::parse_at(bytes, USER_BASE, false)
     }
+    /// Service-side metadata preflight; final spawn/exec still requires an entry.
+    pub(super) fn metadata(bytes: &'a [u8]) -> Result<Self, ElfError> {
+        Self::parse(bytes).or_else(|_| Self::parse_library(bytes, USER_BASE))
+    }
     pub fn parse_library(bytes: &'a [u8], bias: u64) -> Result<Self, ElfError> {
         let image = Self::parse_at(bytes, bias, true)?;
         if image.interpreter.is_some() {
@@ -244,7 +248,14 @@ impl<'a> Image<'a> {
             if memory == 0 {
                 continue;
             }
-            if start < USER_BASE || end_page > IMAGE_END {
+            if start < USER_BASE
+                || end_page
+                    > if base >= super::dload::DSO_BASE {
+                        super::dload::DSO_END
+                    } else {
+                        IMAGE_END
+                    }
+            {
                 return Err(ElfError::Bounds);
             }
             if image
@@ -324,6 +335,11 @@ impl<'a> Image<'a> {
     }
     pub fn segments(&self) -> impl Iterator<Item = &Segment> {
         self.segments.iter().flatten()
+    }
+    pub(super) fn executable(&self, address: u64) -> bool {
+        self.segments().any(|s| {
+            s.permissions.execute && address >= s.address && address < s.address + s.memory_bytes
+        })
     }
     pub fn data(&self, segment: &Segment) -> &[u8] {
         &self.bytes[segment.offset..segment.offset + segment.bytes]

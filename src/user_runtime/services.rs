@@ -27,6 +27,18 @@ pub const OPEN_EXCLUSIVE: u64 = 8;
 pub const OPEN_TRUNCATE: u64 = 16;
 pub const OPEN_APPEND: u64 = 32;
 pub const OPEN_CLOEXEC: u64 = 64;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileInfo {
+    pub kind: u64,
+    pub length: u64,
+    pub mode: u64,
+}
+#[derive(Clone, Copy)]
+pub struct DirectoryItem {
+    pub name: [u8; 256],
+    pub length: usize,
+    pub kind: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OpenOptions(pub u64);
@@ -58,6 +70,33 @@ impl OpenOptions {
 /// Defaults fail closed so a read/write-only device never acquires filesystem power.
 pub trait FileServices {
     fn key(&self) -> &ServiceKey;
+    fn stat(&mut self, _caller: Pid, _path: &str) -> Result<FileInfo, Errno> {
+        Err(Errno::NotImplemented)
+    }
+    fn directory(&mut self, caller: Pid, path: &str) -> Result<(), Errno> {
+        if self.stat(caller, path)?.kind == 2 {
+            Ok(())
+        } else {
+            Err(Errno::NotDirectory)
+        }
+    }
+    fn readdir(
+        &mut self,
+        _caller: Pid,
+        _path: &str,
+        _index: usize,
+    ) -> Result<Option<DirectoryItem>, Errno> {
+        Err(Errno::NotImplemented)
+    }
+    fn mkdir(&mut self, _caller: Pid, _path: &str) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
+    fn remove(&mut self, _caller: Pid, _path: &str, _directory: bool) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
+    fn rename(&mut self, _caller: Pid, _from: &str, _to: &str) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
     /// Worst-case external cost for a metadata operation (e.g. journal commit).
     fn reservation(&self, _number: u64, _object: Option<u64>) -> u64 {
         1

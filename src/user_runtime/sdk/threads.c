@@ -17,6 +17,25 @@ void el_runtime_init(void) {
     if(has_tls)el_memcpy(tls_template,(const void *)(tp-4096),8192);
     threads[0].id=next_id++;threads[0].tls=tp;threads[0].state=RUNNING;
 }
+int el_runtime_single(void) {
+    for(el_u64 i=1;i<8;i++)if(threads[i].state!=EMPTY)return 0;
+    return current==0;
+}
+void el_runtime_tls_refresh(void) {
+    el_u64 tp=(el_u64)el_info(1);if(!tp)return;
+    const el_u64 *live=(const el_u64 *)tp;
+    if(!has_tls){el_memcpy(tls_template,(const void *)(tp-4096),8192);has_tls=1;}
+    else {
+        el_u64 *copy=(el_u64 *)(tls_template+4096);
+        for(el_u64 m=7;m<=EL_TLS_MODULES;m++) {
+            el_u64 address=live[6+m*2];
+            el_u64 bytes=live[7+m*2];
+            if(address&&address<tp&&tp-address<=4096&&bytes<=tp-address)el_memcpy(tls_template+4096-(tp-address),(const void *)address,bytes);
+            copy[6+m*2]=address;
+            copy[7+m*2]=bytes;
+        }
+    }
+}
 void el_thread_yield(void) {
     el_u64 next=current;
     for(el_u64 n=1;n<=8;n++){el_u64 i=(current+n)%8;if(threads[i].state==READY){next=i;break;}}

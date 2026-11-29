@@ -1,4 +1,46 @@
 #include "elara.h"
+el_i64 el_open(const char *p,el_u64 n,el_u64 flags){char path[256];el_i64 size=el_path(p,n,path);if(size<0)return size;return el_call(11,(el_u64)path,(el_u64)size,flags);}
+el_i64 el_launch_call(el_u64 number,const el_launch *request){char path[256];el_i64 size=el_path(request->path.data,request->path.size,path);if(size<0)return size;el_launch copy=*request;copy.path=(el_string){path,(el_u64)size};return el_call(number,(el_u64)&copy,sizeof(copy),0);}
+static void loader_run(el_u64 phase) {
+    el_u64 result=0;
+    for(;;) {
+        el_i64 address=el_call(33,phase,result,0);
+        if(address<0)__builtin_trap();
+        if(!address)return;
+        result=((el_u64 (*)(void))(el_u64)address)();
+    }
+}
+void el_loader_init(void) {loader_run(0);}
+__attribute__((noreturn)) void el_exit(int status) {
+    el_i64 handle=el_info(3);
+    if(handle>0){el_call(36,(el_u64)handle,2,0);el_dlclose((el_u64)handle);}
+    loader_run(1);el_call(2,(el_u64)status,0,0);__builtin_trap();
+}
+static el_i64 dso_run(el_u64 handle,el_u64 phase) {
+    el_u64 result=0;
+    for(;;){el_i64 address=el_call(37,handle,phase,result);if(address<=0)return address;result=((el_u64 (*)(void))(el_u64)address)();}
+}
+el_i64 el_dlopen(const char *path) {
+    if(!el_runtime_single())return -EL_BUSY;
+    char resolved[256];el_i64 size=el_path(path,el_strlen(path),resolved);if(size<0)return size;
+    el_i64 h=el_call(34,(el_u64)resolved,(el_u64)size,0);if(h<0)return h;
+    el_runtime_tls_refresh();el_i64 status=dso_run((el_u64)h,0);if(status<0)return status;
+    return h;
+}
+void *el_dlsym(el_u64 handle,const char *name) {
+    el_i64 value=el_call(35,handle,(el_u64)name,el_strlen(name));if(value<0)return 0;
+    if((el_u64)value&(1UL<<62)){
+        el_u64 result=((el_u64 (*)(void))((el_u64)value&~(1UL<<62)))();
+        value=el_call(37,handle,2,result);if(value<0)return 0;
+    }
+    return (void *)(el_u64)value;
+}
+el_i64 el_dlclose(el_u64 handle) {
+    if(!el_runtime_single())return -EL_BUSY;
+    el_i64 r=el_call(36,handle,0,0);if(r<=0)return r;
+    r=dso_run(handle,1);if(r<0)return r;
+    r=el_call(36,handle,1,0);if(!r)el_runtime_tls_refresh();return r;
+}
 el_i64 el_write_all(el_u64 h,const void *p,el_u64 size) {
     const unsigned char *bytes=p;el_u64 done=0;
     while(done<size) {

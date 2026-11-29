@@ -11,12 +11,12 @@ _start:
     mov %rdx,%r14
     and $-16,%rsp
     call el_runtime_init
+    call el_loader_init
     mov %r12,%rdi
     mov %r13,%rsi
     mov %r14,%rdx
     call el_main
     mov %eax,%edi
-    mov $2,%eax
-    int $0x80
+    call el_exit
     ud2
 .section .note.GNU-stack,"",@progbits

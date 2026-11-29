@@ -46,14 +46,22 @@ type TestRuntime = Runtime<Ram, 128, 64, 128, 2>;
 mod archive_tests;
 #[path = "blocking_tests.rs"]
 mod blocking_tests;
+#[path = "environment_tests.rs"]
+mod environment_tests;
 #[path = "interpreter_tests.rs"]
 mod interpreter_tests;
+#[path = "ipc_tests.rs"]
+mod ipc_tests;
 #[path = "journal_tests.rs"]
 mod journal_tests;
+#[path = "lifecycle_tests.rs"]
+mod lifecycle_tests;
 #[path = "link_tests.rs"]
 mod link_tests;
 #[path = "service_tests.rs"]
 mod service_tests;
+#[path = "signal_tests.rs"]
+mod signal_tests;
 #[path = "thread_tests.rs"]
 mod thread_tests;
 #[path = "version_tests.rs"]

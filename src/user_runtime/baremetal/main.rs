@@ -83,12 +83,38 @@ impl Context {
 struct Stack([u8; 65536]);
 static mut STACKS: [Stack; 16] = [Stack([0; 65536]); 16];
 static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
+static mut SIGNAL_CONTEXTS: [Option<(TaskKey, memory::SpaceId, Context)>; 16] = [None; 16];
 struct Io {
     volume: user_runtime::archive::BootArchive<disk::Ata>,
     input: usize,
     reads: usize,
     writes: usize,
     pressure_mask: u16,
+    uart: [u8; 256],
+    uart_head: usize,
+    uart_len: usize,
+}
+impl Io {
+    fn poll_terminal(&mut self, runtime: &mut Processes) {
+        while self.uart_len < self.uart.len() {
+            let status: u8;
+            unsafe {
+                asm!("in al,dx",in("dx")0x3fdu16,out("al")status,options(nomem,nostack));
+            }
+            if status & 1 == 0 {
+                break;
+            }
+            let byte: u8;
+            unsafe {
+                asm!("in al,dx",in("dx")0x3f8u16,out("al")byte,options(nomem,nostack));
+            }
+            if runtime.terminal_input(byte).expect("terminal domain") {
+                continue;
+            }
+            self.uart[(self.uart_head + self.uart_len) % 256] = byte;
+            self.uart_len += 1;
+        }
+    }
 }
 impl DeviceIo for Io {
     fn reservation(&self, object: u64, input: bool, bytes: usize) -> u64 {
@@ -106,20 +132,12 @@ impl DeviceIo for Io {
             return self.volume.read(object, out);
         }
         if object == 3 {
-            let mut completed = 0;
-            for b in out.iter_mut() {
-                let status: u8;
-                unsafe {
-                    asm!("in al,dx",in("dx")0x3fdu16,out("al")status,options(nomem,nostack));
-                }
-                if status & 1 == 0 {
-                    break;
-                }
-                unsafe {
-                    asm!("in al,dx",in("dx")0x3f8u16,out("al")*b,options(nomem,nostack));
-                }
-                completed += 1;
+            let completed = out.len().min(self.uart_len);
+            for (i, b) in out[..completed].iter_mut().enumerate() {
+                *b = self.uart[(self.uart_head + i) % 256];
             }
+            self.uart_head = (self.uart_head + completed) % 256;
+            self.uart_len -= completed;
             return if completed > 0 || out.is_empty() {
                 IoResult::Complete(completed)
             } else {
@@ -308,6 +326,9 @@ fn context_for(k: &mut Kernel, next: Boot) -> usize {
     k.ran_cpus[i] |= 1 << smp::cpu();
     unsafe {
         if k.context_keys[i] != Some(next.task) || k.context_spaces[i] != Some(next.space) {
+            (*addr_of_mut!(SIGNAL_CONTEXTS)
+                .cast::<Option<(TaskKey, memory::SpaceId, Context)>>()
+                .add(i)) = None;
             addr_of_mut!(CONTEXTS)
                 .cast::<Context>()
                 .add(i)
@@ -326,7 +347,37 @@ fn context_for(k: &mut Kernel, next: Boot) -> usize {
                 .cast::<u8>()
                 .add(65536) as u64,
         );
-        addr_of_mut!(CONTEXTS).cast::<Context>().add(i) as usize
+        let address = addr_of_mut!(CONTEXTS).cast::<Context>().add(i) as usize;
+        deliver_signal(k, address)
+    }
+}
+fn deliver_signal(k: &mut Kernel, address: usize) -> usize {
+    let pid = k.runtime.current().expect("signal current");
+    let task = k.runtime.current_task().expect("signal task");
+    let context = unsafe { &mut *(address as *mut Context) };
+    match k.runtime.prepare_signal(pid, context.frame[20]) {
+        Ok(Some(signal)) => {
+            let space = k.context_spaces[task.slot()].expect("context space");
+            unsafe {
+                *addr_of_mut!(SIGNAL_CONTEXTS)
+                    .cast::<Option<(TaskKey, memory::SpaceId, Context)>>()
+                    .add(task.slot()) = Some((task, space, *context));
+            }
+            context.frame[17] = signal.handler;
+            context.frame[20] = signal.stack;
+            context.frame[8] = signal.number as u64;
+            address
+        }
+        Ok(None) => address,
+        Err(_) => {
+            k.runtime
+                .exit(pid, Exit::Signal(11))
+                .expect("signal stack failure");
+            match k.runtime.dispatch_on(smp::cpu()).unwrap() {
+                Some(next) => context_for(k, next),
+                None => 1,
+            }
+        }
     }
 }
 #[no_mangle]
@@ -438,6 +489,9 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
             reads: 0,
             writes: 0,
             pressure_mask: 0,
+            uart: [0; 256],
+            uart_head: 0,
+            uart_len: 0,
         },
         boots,
         ticks: [0; 16],
@@ -506,6 +560,7 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     let k = guard.kernel();
     let cpu = smp::cpu();
     k.runtime.enter_cpu(cpu).unwrap();
+    k.io.poll_terminal(&mut k.runtime);
     let pid = k.runtime.current().expect("user context");
     let task = k.runtime.current_task().unwrap();
     let i = task.slot();
@@ -537,7 +592,10 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
         // Keep the first exit/fault status and proceed to the common detach.
         smp::reschedule_others();
     } else if vector == 128 {
-        if context.frame[14] == 2 && (context.frame[3] == 2 || context.frame[3] == 9) {
+        if !k.stack_probe
+            && context.frame[14] == 2
+            && (context.frame[3] == 2 || context.frame[3] == 9)
+        {
             let peer = if context.frame[3] == 2 { 9 } else { 2 };
             assert!(
                 k.ticks[k.boots[peer].unwrap().task.slot()] > 0,
@@ -545,6 +603,7 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
             );
         }
         if !EXCEPTION_PROBES
+            && !k.stack_probe
             && context.frame[14] == 2
             && (context.frame[3] == 13 || context.frame[3] == 15)
         {
@@ -580,6 +639,19 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
         );
         context.frame[14] = result.abi() as u64;
         context.fs = k.runtime.tls(pid).unwrap();
+        if result == SysResult::SignalReturn {
+            let saved = unsafe {
+                (*addr_of_mut!(SIGNAL_CONTEXTS)
+                    .cast::<Option<(TaskKey, memory::SpaceId, Context)>>()
+                    .add(i))
+                .take()
+            };
+            let (key, space, original) = saved.expect("kernel signal context");
+            assert_eq!(key, task);
+            assert_eq!(Some(space), k.context_spaces[i]);
+            *context = original;
+            return resume(deliver_signal(k, context as *mut Context as usize));
+        }
         if let SysResult::Forked(boot) = result {
             let mut child = *context;
             child.frame[14] = 0;
@@ -604,7 +676,7 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
             smp::reschedule_others();
         }
         if !matches!(result, SysResult::Switch | SysResult::Exited) {
-            return resume(context as *mut Context as usize);
+            return resume(deliver_signal(k, context as *mut Context as usize));
         }
     } else {
         k.faults += 1;
@@ -1075,6 +1147,11 @@ fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
             .spawn_path(parent.pid, path, args, &[], &[], &mut k.io)
     }
     .expect("boot path launch");
+    if path == "/bin/shell" {
+        k.runtime
+            .bind_terminal(child.pid, 3)
+            .expect("shell terminal");
+    }
     k.runtime.exit(parent.pid, Exit::Code(0)).unwrap();
     k.runtime.flush_io(&mut k.io).unwrap();
     k.boots[0] = Some(child);
@@ -1097,6 +1174,7 @@ extern "C" fn process_idle_loop() -> ! {
             for _ in 0..PENDING_TICKS.swap(0, Ordering::Relaxed) {
                 k.runtime.tick().unwrap();
             }
+            k.io.poll_terminal(&mut k.runtime);
             k.runtime.poll_io(&mut k.io).unwrap();
             let next = k.runtime.dispatch_on(cpu).unwrap();
             k.runtime.flush_io(&mut k.io).unwrap();

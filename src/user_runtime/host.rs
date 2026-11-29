@@ -87,6 +87,96 @@ impl FileServices for HostFiles<'_> {
     fn key(&self) -> &super::ServiceKey {
         &self.key
     }
+    fn stat(&mut self, caller: Pid, path: &str) -> Result<super::FileInfo, Errno> {
+        let actor = self.actors.get(&caller.raw()).ok_or(Errno::Permission)?;
+        let info = self.root.inode_as(actor, path, false).map_err(error)?;
+        let kind = match info.kind {
+            crate::filesystem::ObjectKind::File => 1,
+            crate::filesystem::ObjectKind::Directory => 2,
+            crate::filesystem::ObjectKind::Symlink => 3,
+            _ => return Err(Errno::Permission),
+        };
+        let mode = match info.access {
+            crate::filesystem::InodeAccess::Managed { mode, .. } => mode.bits() as u64,
+            crate::filesystem::InodeAccess::ProtectedLayout
+            | crate::filesystem::InodeAccess::Unknown => 1 << 63,
+        };
+        Ok(super::FileInfo {
+            kind,
+            length: info.length,
+            mode,
+        })
+    }
+    fn directory(&mut self, caller: Pid, path: &str) -> Result<(), Errno> {
+        let actor = self.actors.get(&caller.raw()).ok_or(Errno::Permission)?;
+        self.root.validate_directory_as(actor, path).map_err(error)
+    }
+    fn readdir(
+        &mut self,
+        caller: Pid,
+        path: &str,
+        index: usize,
+    ) -> Result<Option<super::DirectoryItem>, Errno> {
+        let actor = self.actors.get(&caller.raw()).ok_or(Errno::Permission)?;
+        let mut directory = self.root.open_directory_as(actor, path).map_err(error)?;
+        if index >= directory.len() {
+            return Ok(None);
+        }
+        directory.seek(index).map_err(error)?;
+        let entries = directory.read(1).map_err(error)?;
+        let entry = entries.first().ok_or(Errno::Io)?;
+        let name = entry.name.to_str().ok_or(Errno::Invalid)?;
+        if name.len() > 255 {
+            return Err(Errno::TooBig);
+        }
+        let mut bytes = [0; 256];
+        bytes[..name.len()].copy_from_slice(name.as_bytes());
+        let kind = match entry.kind {
+            crate::filesystem::ObjectKind::File => 1,
+            crate::filesystem::ObjectKind::Directory => 2,
+            crate::filesystem::ObjectKind::Symlink => 3,
+            _ => 0,
+        };
+        Ok(Some(super::DirectoryItem {
+            name: bytes,
+            length: name.len(),
+            kind,
+        }))
+    }
+    fn mkdir(&mut self, caller: Pid, path: &str) -> Result<(), Errno> {
+        let actor = self.actors.get(&caller.raw()).ok_or(Errno::Permission)?;
+        self.root
+            .create_directory_as(actor, path, crate::filesystem::CreationOptions::default())
+            .map(|_| ())
+            .map_err(error)
+    }
+    fn remove(&mut self, caller: Pid, path: &str, directory: bool) -> Result<(), Errno> {
+        let actor = self.actors.get(&caller.raw()).ok_or(Errno::Permission)?;
+        if directory {
+            self.root
+                .remove_directory_as(actor, path)
+                .map(|_| ())
+                .map_err(error)
+        } else {
+            self.root.remove_file_as(actor, path).map_err(error)
+        }
+    }
+    fn rename(&mut self, caller: Pid, from: &str, to: &str) -> Result<(), Errno> {
+        let actor = self.actors.get(&caller.raw()).ok_or(Errno::Permission)?;
+        let directory = self.root.stat_as(actor, from).map_err(error)?.kind
+            == crate::filesystem::ObjectKind::Directory;
+        if directory {
+            self.root
+                .rename_directory_as(actor, from, to)
+                .map(|_| ())
+                .map_err(error)
+        } else {
+            self.root
+                .rename_file_as(actor, from, to)
+                .map(|_| ())
+                .map_err(error)
+        }
+    }
     fn open(&mut self, caller: Pid, path: &str, o: OpenOptions) -> Result<u64, Errno> {
         super::services::validate_path(path.as_bytes())?;
         let o = OpenOptions::new(o.0)?;
@@ -192,7 +282,7 @@ impl FileServices for HostFiles<'_> {
         let mut used = main.bytes().len();
         let mut count = 0;
         super::linker::dependencies(
-            &super::Image::parse(main.bytes()).map_err(|_| Errno::Invalid)?,
+            &super::Image::metadata(main.bytes()).map_err(|_| Errno::Invalid)?,
             &mut self.names,
             &mut count,
         )
@@ -224,7 +314,7 @@ impl FileServices for HostFiles<'_> {
             self.libraries[at] = Some(image);
             at += 1;
         }
-        let parsed = super::Image::parse(main.bytes()).map_err(|_| Errno::Invalid)?;
+        let parsed = super::Image::metadata(main.bytes()).map_err(|_| Errno::Invalid)?;
         if let Some(path) = parsed.interpreter {
             let remaining = limit
                 .checked_sub(used)

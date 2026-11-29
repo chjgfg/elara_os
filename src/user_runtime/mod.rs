@@ -3,18 +3,24 @@
 //! The host shell does not implicitly become a bare-metal userspace.
 pub mod archive;
 mod blocking;
+mod dload;
 mod dynamic;
 mod elf;
+mod environment;
 mod exec;
 mod file_calls;
 #[cfg(feature = "memory-host")]
 pub mod host;
+mod ipc;
 pub mod journal;
+mod lifecycle;
 mod linker;
 mod process;
 mod program;
 mod services;
+mod signals;
 mod syscall;
+pub use signals::SignalDelivery;
 mod threads;
 mod versions;
 pub use elf::{
@@ -25,8 +31,9 @@ pub use exec::ExecOutcome;
 pub use linker::{ExecutableSet, Interpreter, Library, INTERPRETER_BASE, LIBRARIES};
 pub use process::{Boot, Error, Exit, FaultAction, Pid, ProcessState, Runtime, Spawn, Wait};
 pub use services::{
-    FileServices, OpenOptions, ServiceKey, EXEC_BYTES, EXEC_SET_BYTES, OPEN_APPEND, OPEN_CLOEXEC,
-    OPEN_CREATE, OPEN_EXCLUSIVE, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE, PATH_BYTES,
+    DirectoryItem, FileInfo, FileServices, OpenOptions, ServiceKey, EXEC_BYTES, EXEC_SET_BYTES,
+    OPEN_APPEND, OPEN_CLOEXEC, OPEN_CREATE, OPEN_EXCLUSIVE, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE,
+    PATH_BYTES,
 };
 pub use syscall::{Call, DeviceIo, Errno, IoResult, SysResult};
 pub use threads::{ThreadStart, Tid, TrapDisposition, THREADS_PER_PROCESS};

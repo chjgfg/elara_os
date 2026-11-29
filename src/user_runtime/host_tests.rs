@@ -3,6 +3,120 @@ use crate::{
     filesystem::{DataRoot, VirtualMode},
     users,
 };
+fn namespace(
+    r: &mut TestRuntime,
+    f: &mut impl DeviceIo,
+    operation: u64,
+    path: &str,
+    second: &str,
+    out: u64,
+    capacity: u64,
+) -> SysResult {
+    let pid = r.current().unwrap();
+    let p = r.process(pid).unwrap();
+    let mut request = [0; 64];
+    for (i, n) in [
+        operation,
+        STACK_BASE + 512,
+        path.len() as u64,
+        STACK_BASE + 800,
+        second.len() as u64,
+        out,
+        capacity,
+        0,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        request[i * 8..i * 8 + 8].copy_from_slice(&n.to_le_bytes());
+    }
+    r.memory.write(p.space, STACK_BASE, &request).unwrap();
+    r.memory
+        .write(p.space, STACK_BASE + 512, path.as_bytes())
+        .unwrap();
+    r.memory
+        .write(p.space, STACK_BASE + 800, second.as_bytes())
+        .unwrap();
+    invoke(r, f, 48, [STACK_BASE, 64, 0])
+}
+#[test]
+fn host_namespace_permissions_cwd_rename_fork_and_usercopy_use_existing_authority() {
+    let directory = crate::test_support::marked_root("user-namespace");
+    let root = DataRoot::open(&directory).unwrap();
+    users::ensure_passwd(&root).unwrap();
+    let actor = users::lookup(&users::load(&root).unwrap(), "root")
+        .unwrap()
+        .clone();
+    let mut r = runtime();
+    let p = r.spawn(&elf(), Spawn::default()).unwrap();
+    r.dispatch().unwrap();
+    let mut f = crate::user_runtime::host::HostFiles::new(&root);
+    assert_eq!(f.mkdir(p.pid, "/home/work"), Err(Errno::Permission));
+    f.bind(p.pid, actor.clone()).unwrap();
+    assert_eq!(
+        namespace(&mut r, &mut f, 4, "/home/work", "", 0, 0),
+        SysResult::Return(0)
+    );
+    assert_eq!(
+        namespace(&mut r, &mut f, 1, "/home/work", "", 0, 0),
+        SysResult::Return(0)
+    );
+    assert_eq!(
+        namespace(&mut r, &mut f, 6, ".", "", 0, 0),
+        SysResult::Error(Errno::Busy)
+    );
+    let c = r.fork(p.pid, &mut f).unwrap();
+    assert_eq!(r.cwd[c.task.slot()].text(), "/home/work");
+    assert_eq!(
+        namespace(&mut r, &mut f, 7, "/home/work", "/home/moved", 0, 0),
+        SysResult::Return(0)
+    );
+    assert_eq!(r.cwd[p.task.slot()].text(), "/home/moved");
+    assert_eq!(r.cwd[c.task.slot()].text(), "/home/moved");
+    root.create_owned_file(
+        &actor,
+        "/home/moved/value",
+        b"bytes",
+        VirtualMode::new(0o600).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        namespace(&mut r, &mut f, 2, "value", "", USER_BASE, 24),
+        SysResult::Error(Errno::Fault)
+    );
+    assert_eq!(
+        namespace(&mut r, &mut f, 2, "value", "", STACK_BASE + 1024, 24),
+        SysResult::Return(0)
+    );
+    let mut info = [0; 24];
+    r.read_user(p.pid, STACK_BASE + 1024, &mut info).unwrap();
+    assert_eq!(u64::from_le_bytes(info[..8].try_into().unwrap()), 1);
+    assert_eq!(u64::from_le_bytes(info[8..16].try_into().unwrap()), 5);
+    assert_eq!(u64::from_le_bytes(info[16..].try_into().unwrap()), 0o600);
+    assert_eq!(
+        namespace(&mut r, &mut f, 3, ".", "", STACK_BASE + 1024, 272),
+        SysResult::Return(1)
+    );
+    let mut entry = [0; 272];
+    r.read_user(p.pid, STACK_BASE + 1024, &mut entry).unwrap();
+    assert_eq!(&entry[16..21], b"value");
+    r.exit(c.pid, Exit::Code(0)).unwrap();
+    r.dispatch().unwrap();
+    r.wait(p.pid, c.pid).unwrap();
+    assert_eq!(
+        namespace(&mut r, &mut f, 1, "/home", "", 0, 0),
+        SysResult::Return(0)
+    );
+    assert_eq!(
+        namespace(&mut r, &mut f, 5, "moved/value", "", 0, 0),
+        SysResult::Return(0)
+    );
+    assert_eq!(
+        namespace(&mut r, &mut f, 6, "moved", "", 0, 0),
+        SysResult::Return(0)
+    );
+    assert_eq!(f.stat(p.pid, "/home/moved"), Err(Errno::NotFound));
+}
 #[test]
 fn host_interpreter_execute_only_setid_budget_and_exec_use_the_original_actor() {
     use crate::user_runtime::tests::interpreter_tests::{interpreter, main_image};

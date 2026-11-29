@@ -9,13 +9,14 @@ pub(super) enum Pending {
     Io(Call),
     Sleep(u64),
     Child(Pid),
+    ChildEvent(Pid, u64),
     Thread(super::Tid),
 }
 
 impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     Runtime<B, F, V, M, C>
 {
-    fn block(&mut self, pid: Pid, pending: Pending) -> SysResult {
+    pub(super) fn block(&mut self, pid: Pid, pending: Pending) -> SysResult {
         let mut p = self.execution(pid).expect("blocking caller");
         if self.scheduler.sleep(p.task).is_err() {
             return SysResult::Error(Errno::Invalid);
@@ -63,7 +64,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             let Some(mut p) = self.threads[at] else {
                 continue;
             };
-            if p.state != ProcessState::Blocked || p.retry_at > now {
+            if p.suspended || p.state != ProcessState::Blocked || p.retry_at > now {
                 continue;
             }
             let result = match p.pending.expect("blocked request") {
@@ -71,6 +72,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 Pending::Sleep(deadline) if now >= deadline => SysResult::Return(0),
                 Pending::Sleep(_) => continue,
                 Pending::Child(_) => unreachable!("child waits use the lifecycle gate"),
+                Pending::ChildEvent(child, flags) => match self.child_event(p.pid, child, flags) {
+                    Ok(Some(status)) => SysResult::Return(status),
+                    Ok(None) => continue,
+                    Err(e) => SysResult::Error(e),
+                },
                 Pending::Thread(_) => unreachable!("thread joins use the lifecycle gate"),
             };
             p.retry_at = now.saturating_add(1);
@@ -108,6 +114,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 Ok(super::Wait::Pending) => SysResult::Switch,
                 Ok(super::Wait::Exited(exit)) => SysResult::Return(exit.status()),
                 Err(_) => SysResult::Error(Errno::NoChild),
+            },
+            Pending::ChildEvent(child, flags) => match self.child_event(pid, child, flags) {
+                Ok(Some(status)) => SysResult::Return(status),
+                Ok(None) => self.block(pid, pending),
+                Err(e) => SysResult::Error(e),
             },
             Pending::Thread(tid) => match self.join_thread(pid, tid) {
                 Ok(super::Wait::Pending) => SysResult::Switch,
@@ -175,9 +186,10 @@ pub(super) fn execute<
         }
         26 if b == 0 && c == 0 => r.restart_pending(pid, Pending::Sleep(a), io),
         27 if b == 0 && c == 0 => match a {
-            0 => SysResult::Return(p.heap_base as i64),
+            0 => SysResult::Return(p.heap_base.max(super::dload::DSO_END) as i64),
             1 => SysResult::Return(r.tls(pid).expect("current TLS") as i64),
             2 => SysResult::Return(3),
+            3 => SysResult::Return(r.dsos[p.task.slot()].map_or(0, |d| d.id) as i64),
             _ => SysResult::Error(Errno::Invalid),
         },
         _ => SysResult::Error(Errno::Invalid),
