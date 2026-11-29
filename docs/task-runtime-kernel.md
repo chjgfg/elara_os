@@ -1,6 +1,6 @@
 # 任务运行时与资源调度：单核内核后端
 
-接续：本文件保留旧整数任务镜像的范围与历史证据。新的[用户程序运行模块](user-runtime.md)复用共享策略和内存后端，另建统一 Ring3 ELF/IRQ/syscall 镜像并保存 x87/SSE；BSP 用户调度与 AP TLB 服务分列，两个异常投递探针未获硬件验收，不外推完整 SMP 或生产实时认证。
+接续：本文件保留旧整数任务镜像的范围与历史证据。[用户程序运行模块](user-runtime.md)已另验双核Ring3/IRQ/IPI与单核Bochs真实#XM/#AC；内核线程增量已通过[九阶段同源验收](user-runtime-kernel-threads-acceptance-2026-11-29.json)，继续复用共享策略。spawn_member保留唯一execution_owner/admission，成员在双CPU消耗同一C预算，继承阻塞消耗B；初始上下文退出后reservation仍存续。context_stopped仅证明单上下文off-CPU，不授物理回收权；stopped还证明全组停止，owner在成员reap之前不能复用。本内核后端旧回执不背书新源码，不外推生产硬实时认证。
 
 本轮六项已完成单核内核后端实现与冻结验收。宿主合作式入口仍由[任务生命周期账本](task-lifecycle.md)说明；本页负责独立内核后端的能力、成本和证据，不将两个执行环境混称。完整、可再导入的逐项证据见[正式验收回执](task-runtime-kernel-acceptance-2026-11-29.json)。
 

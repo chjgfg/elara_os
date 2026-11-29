@@ -1,6 +1,8 @@
 # ElaraOS · 星澜
 
-用户程序运行与系统调用 V3 位于独立模块 [src/user_runtime](src/user_runtime/mod.rs)：双核 Ring3、路径装载与 spawn/exec/fork、有界动态链接/RELRO/TLS、28调用 ABI、可取消阻塞 I/O/显式重启、内存运行库与 M:1 用户线程、有界持久 /data 和交互 Shell，含真实 Ring3 物理耗尽后的回收重试。历史九阶段结果见[V3正式回执](docs/user-runtime-completion-acceptance-2026-11-29.json)。
+当前“用户程序运行与系统调用”整体仍为 **in_progress**，内核调度用户线程增量已通过九阶段同源验收，见[线程正式回执](docs/user-runtime-kernel-threads-acceptance-2026-11-29.json)。动态链接扩展、多线程exec、Ring3 Shell管道/重定向/作业控制、通用信号/IPC及更完整用户文件环境继续按[单一清单](docs/user-runtime.md)推进。
+
+历史基础版本 V3 位于独立模块 [src/user_runtime](src/user_runtime/mod.rs)：双核 Ring3、路径装载与 spawn/exec/fork、有界动态链接/RELRO/TLS、28调用 ABI、可取消阻塞 I/O/显式重启、内存运行库与 M:1 用户线程、有界持久 /data 和交互 Shell，含真实 Ring3 物理耗尽后的回收重试。历史九阶段结果见[V3正式回执](docs/user-runtime-completion-acceptance-2026-11-29.json)。
 
 2026-11-29 异常投递补验已在 Bochs 的 SSE/AVX 两条路径实际观测 #XM(19/0) 与 #AC(17/0)，核对故障指令地址及操作码、异常后的正常进程和完整回收，并通过四项编译后反例；默认双核/NUMA路径的四次启动各16场景/exit33复验通过。能力与复现入口以[用户运行账本](docs/user-runtime.md)和[独立补充回执](docs/user-runtime-exception-acceptance-2026-11-29.json)为准；Bochs专项为单核32MiB，默认TCG仍保留后端未投递标记。M:1线程、有限链接器、有界数据卷与相邻模块边界保持明确。
 

@@ -49,6 +49,7 @@ impl Exit {
 pub enum ProcessState {
     Live,
     Waiting(Pid),
+    Joining(super::Tid),
     Blocked,
     Zombie { exit: Exit, released: bool },
 }
@@ -129,6 +130,7 @@ pub struct Boot {
     pub stack: u64,
     pub resume: Option<i64>,
     pub tls: u64,
+    pub argument: u64,
 }
 #[derive(Clone, Copy)]
 pub(super) struct Process {
@@ -146,16 +148,13 @@ pub(super) struct Process {
     pub limit: usize,
     pub priority: u8,
     pub bandwidth: Bandwidth,
-    pub pending: Option<super::blocking::Pending>,
-    pub interrupted: Option<super::blocking::Pending>,
-    pub resume: Option<i64>,
-    pub retry_at: u64,
 }
 /// One authority owns the actual scheduler and memory manager; no default side runtime.
 pub struct Runtime<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize> {
     pub(super) scheduler: Scheduler,
     pub(super) memory: MemoryManager<B, F, V, M, C>,
     pub(super) processes: [Option<Process>; TASKS],
+    pub(super) threads: [Option<super::threads::UserThread>; TASKS],
     pub(super) io: IoShaper,
     pub(super) closed: [Option<u64>; 128],
     pub(super) forgotten: [Option<Pid>; 16],
@@ -184,6 +183,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             scheduler: Scheduler::new(),
             memory,
             processes: array::from_fn(|_| None),
+            threads: [None; TASKS],
             io: IoShaper::new(bandwidth).map_err(|_| Error::State)?,
             closed: [None; 128],
             forgotten: [None; 16],
@@ -205,9 +205,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     }
     pub fn current_on(&self, cpu: usize) -> Option<Pid> {
         self.scheduler.current_on(cpu).and_then(|k| {
-            self.processes[k.slot()]
-                .filter(|p| p.task == k)
-                .map(|p| p.pid)
+            self.threads[k.slot()]
+                .filter(|t| t.task == k)
+                .map(|t| t.pid)
         })
     }
     /// Platform serializes Runtime and calls this on every CPU/trap entry.
@@ -252,7 +252,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 if matches!(p.state, ProcessState::Zombie { .. }) {
                     return Err(Error::Parent);
                 }
-                Some(p.task)
+                Some(self.execution(p.pid)?.task)
             }
             None => None,
         };
@@ -262,6 +262,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         if pid.raw() > i64::MAX as u64 {
             return Err(Error::Exhausted);
         }
+        let tid = super::Tid::allocate()?;
         let task = self
             .scheduler
             .spawn(config.priority, parent, config.realtime)
@@ -335,12 +336,8 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 super::linker::TLS_POINTER + crate::memory::PAGE_SIZE
             },
             managed: false,
-            pending: None,
-            interrupted: None,
-            resume: None,
-            retry_at: 0,
         });
-        Ok(Boot {
+        let boot = Boot {
             pid,
             task,
             space,
@@ -348,7 +345,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             stack: stack.pointer,
             resume: None,
             tls: image.tls(),
-        })
+            argument: 0,
+        };
+        self.threads[task.slot()] = Some(super::threads::UserThread::new(boot, tid));
+        Ok(boot)
     }
     pub fn exit(&mut self, pid: Pid, exit: Exit) -> Result<(), Error> {
         let p = self.process(pid)?;
@@ -356,13 +356,22 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             return Err(Error::State);
         }
         self.io.retire(p.task).expect("live task bandwidth");
-        self.scheduler
-            .stop(p.task, StopReason::Exited)
-            .map_err(|_| Error::Scheduler)?;
+        for at in 0..TASKS {
+            if let Some(mut t) = self.threads[at].filter(|t| t.pid == pid) {
+                self.scheduler
+                    .stop(t.task, StopReason::Exited)
+                    .map_err(|_| Error::Scheduler)?;
+                t.state = ProcessState::Zombie {
+                    exit,
+                    released: false,
+                };
+                t.pending = None;
+                t.interrupted = None;
+                t.resume = None;
+                self.threads[at] = Some(t);
+            }
+        }
         let row = self.processes[p.task.slot()].as_mut().expect("process");
-        row.pending = None;
-        row.interrupted = None;
-        row.resume = None;
         row.state = ProcessState::Zombie {
             exit,
             released: false,
@@ -394,7 +403,8 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         use super::{program::as_errno, Errno};
         self.flush_io(device)?;
         let p = self.process(parent).map_err(as_errno)?;
-        if self.current() != Some(parent) || p.state != ProcessState::Live {
+        let caller = self.execution(parent).map_err(as_errno)?;
+        if self.current() != Some(parent) || caller.state != ProcessState::Live {
             return Err(Errno::Permission);
         }
         let live = self
@@ -414,9 +424,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         if pid.raw() > i64::MAX as u64 {
             return Err(Errno::Again);
         }
+        let tid = super::Tid::allocate().map_err(as_errno)?;
         let task = self
             .scheduler
-            .spawn(p.priority, Some(p.task), None)
+            .spawn(p.priority, Some(caller.task), None)
             .map_err(|_| Errno::Again)?;
         if self.io.register(task, p.bandwidth).is_err() {
             self.scheduler
@@ -490,28 +501,36 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         child.parent = Some(parent);
         child.handles = handles;
         child.managed = managed;
-        child.pending = None;
-        child.interrupted = None;
-        child.resume = None;
+        child.state = ProcessState::Live;
+        child.tls = caller.tls;
         self.processes[task.slot()] = Some(child);
-        Ok(Boot {
+        let boot = Boot {
             pid,
             task,
             space,
             entry: p.entry,
             stack: p.stack,
             resume: None,
-            tls: p.tls,
-        })
+            tls: caller.tls,
+            argument: 0,
+        };
+        self.threads[task.slot()] = Some(super::threads::UserThread::new(boot, tid));
+        Ok(boot)
     }
     pub fn wait(&mut self, parent: Pid, child: Pid) -> Result<Wait, Error> {
         let caller = self.process(parent)?;
+        let mut thread = self.execution(parent)?;
         if matches!(caller.state, ProcessState::Zombie { .. }) {
             return Err(Error::State);
         }
         let child = self.process(child)?;
         if child.parent != Some(parent) {
             return Err(Error::Parent);
+        }
+        if self.threads.iter().flatten().any(|t| {
+            t.pid == parent && t.tid != thread.tid && t.state == ProcessState::Waiting(child.pid)
+        }) {
+            return Err(Error::State);
         }
         if let ProcessState::Zombie {
             exit,
@@ -522,19 +541,16 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 .reap(child.task)
                 .map_err(|_| Error::Scheduler)?;
             self.processes[child.task.slot()] = None;
-            self.processes[caller.task.slot()]
-                .as_mut()
-                .expect("parent")
-                .state = ProcessState::Live;
+            self.threads[child.task.slot()] = None;
+            thread.state = ProcessState::Live;
+            self.update_thread(thread);
             return Ok(Wait::Exited(exit));
         }
         self.scheduler
-            .sleep(caller.task)
+            .sleep(thread.task)
             .map_err(|_| Error::Scheduler)?;
-        self.processes[caller.task.slot()]
-            .as_mut()
-            .expect("parent")
-            .state = ProcessState::Waiting(child.pid);
+        thread.state = ProcessState::Waiting(child.pid);
+        self.update_thread(thread);
         Ok(Wait::Pending)
     }
     /// Root/orphan status collection is privileged; child status belongs to its parent.
@@ -550,6 +566,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         {
             self.scheduler.reap(p.task).map_err(|_| Error::Scheduler)?;
             self.processes[p.task.slot()] = None;
+            self.threads[p.task.slot()] = None;
             Ok(exit)
         } else {
             Err(Error::State)
@@ -562,6 +579,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         self.enter_cpu(cpu)?;
         self.memory.activate(None)?;
         self.scheduler.detach(cpu).map_err(|_| Error::Scheduler)?;
+        self.release_thread_contexts()?;
         for i in 0..TASKS {
             if let Some(p) = self.processes[i] {
                 if let ProcessState::Zombie {
@@ -569,9 +587,25 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                     released: false,
                 } = p.state
                 {
+                    if self.threads.iter().flatten().any(|t| {
+                        t.pid == p.pid
+                            && !matches!(t.state, ProcessState::Zombie { released: true, .. })
+                    }) {
+                        continue;
+                    }
                     match self.scheduler.stopped(p.task) {
                         Ok(proof) => match self.memory.destroy(proof) {
                             Ok(_) => {
+                                for at in 0..TASKS {
+                                    if let Some(t) = self.threads[at]
+                                        .filter(|t| t.pid == p.pid && t.task != p.task)
+                                    {
+                                        self.scheduler
+                                            .reap(t.task)
+                                            .map_err(|_| Error::Scheduler)?;
+                                        self.threads[at] = None;
+                                    }
+                                }
                                 self.processes[i].as_mut().expect("zombie").state =
                                     ProcessState::Zombie {
                                         exit,
@@ -587,19 +621,8 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 }
             }
         }
-        // A privileged caller may wait after the child has already stopped but
-        // before its space has been retired. Don't lose that completion wakeup.
-        for p in self.processes.iter().flatten() {
-            if let ProcessState::Waiting(child) = p.state {
-                if self
-                    .process(child)
-                    .is_ok_and(|c| matches!(c.state, ProcessState::Zombie { released: true, .. }))
-                    && self.scheduler.state(p.task) == Ok(State::Sleeping)
-                {
-                    self.scheduler.wake(p.task).map_err(|_| Error::Scheduler)?;
-                }
-            }
-        }
+        // Reclamation above can complete a child wait in this dispatch itself.
+        self.release_thread_contexts()?;
         let selected = self
             .scheduler
             .dispatch_on(cpu)
@@ -607,28 +630,39 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         match selected {
             Dispatch::Idle => Ok(None),
             Dispatch::Run(task) => {
-                let p = self.processes[task.slot()].expect("all tasks are processes");
-                let resume = if let ProcessState::Waiting(child) = p.state {
-                    match self.wait(p.pid, child)? {
-                        Wait::Exited(exit) => Some(exit.status()),
-                        Wait::Pending => return Err(Error::State),
-                    }
-                } else {
-                    self.processes[task.slot()]
+                let t = self.threads[task.slot()].expect("every selected task is a user thread");
+                let p = self.process(t.pid)?;
+                let resume = match t.state {
+                    ProcessState::Waiting(child) => match self.wait(p.pid, child) {
+                        Ok(Wait::Exited(exit)) => Some(exit.status()),
+                        Err(Error::Stale | Error::Parent) => {
+                            let mut row = t;
+                            row.state = ProcessState::Live;
+                            self.update_thread(row);
+                            Some(-(super::Errno::NoChild as i64))
+                        }
+                        _ => return Err(Error::State),
+                    },
+                    ProcessState::Joining(tid) => match self.join_thread(p.pid, tid) {
+                        Ok(Wait::Exited(exit)) => Some(exit.status()),
+                        _ => return Err(Error::State),
+                    },
+                    _ => self.threads[task.slot()]
                         .as_mut()
                         .expect("selected")
                         .resume
-                        .take()
+                        .take(),
                 };
                 self.memory.activate(Some(p.space))?;
                 Ok(Some(Boot {
                     pid: p.pid,
                     task,
                     space: p.space,
-                    entry: p.entry,
-                    stack: p.stack,
+                    entry: t.entry,
+                    stack: t.stack,
                     resume,
-                    tls: p.tls,
+                    tls: t.tls,
+                    argument: t.argument,
                 }))
             }
         }
@@ -638,10 +672,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .advance_tick()
             .map_err(|_| Error::Scheduler)?;
         for i in 0..TASKS {
-            if let Some(p) = self.processes[i] {
-                if let Ok(State::Stopped(reason)) = self.scheduler.state(p.task) {
-                    if !matches!(p.state, ProcessState::Zombie { .. }) {
-                        self.exit(p.pid, Exit::Stopped(reason))?;
+            if let Some(t) = self.threads[i] {
+                if let Ok(State::Stopped(reason)) = self.scheduler.state(t.task) {
+                    if !matches!(t.state, ProcessState::Zombie { .. }) {
+                        self.exit(t.pid, Exit::Stopped(reason))?;
                     }
                 }
             }
@@ -649,14 +683,15 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         Ok(())
     }
     pub fn tls(&self, pid: Pid) -> Result<u64, Error> {
-        Ok(self.process(pid)?.tls)
+        Ok(self.execution(pid)?.tls)
     }
     pub fn current_cpu(&self) -> usize {
         self.cpu
     }
     pub fn set_tls(&mut self, pid: Pid, address: u64) -> Result<(), super::Errno> {
         let p = self.process(pid).map_err(super::program::as_errno)?;
-        if self.current() != Some(pid) || p.state != ProcessState::Live {
+        let mut thread = self.execution(pid).map_err(super::program::as_errno)?;
+        if self.current() != Some(pid) || thread.state != ProcessState::Live {
             return Err(super::Errno::Permission);
         }
         if address != 0 {
@@ -669,10 +704,14 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 .check_access(p.space, address, 8, Access::Read)
                 .map_err(|_| super::Errno::Fault)?;
         }
-        self.processes[p.task.slot()]
-            .as_mut()
-            .expect("TLS process")
-            .tls = address;
+        thread.tls = address;
+        self.update_thread(thread);
+        if thread.task == p.task {
+            self.processes[p.task.slot()]
+                .as_mut()
+                .expect("TLS process")
+                .tls = address;
+        }
         Ok(())
     }
     pub fn fault(&mut self, pid: Pid, address: u64, access: Access) -> Result<(), Error> {

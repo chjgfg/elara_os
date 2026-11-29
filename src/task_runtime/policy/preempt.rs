@@ -77,6 +77,7 @@ struct Rank {
 struct Task {
     key: TaskKey,
     parent: Option<TaskKey>,
+    execution_owner: Option<TaskKey>,
     base: u8,
     rank: Rank,
     sponsor: Option<TaskKey>,
@@ -155,7 +156,8 @@ impl Scheduler {
         Ok(self.task(key)?.rank.priority)
     }
     pub fn remaining(&self, key: TaskKey) -> Result<u64, ScheduleError> {
-        Ok(self.task(key)?.remaining)
+        let task = self.task(key)?;
+        Ok(self.task(task.execution_owner.unwrap_or(key))?.remaining)
     }
     pub fn blocking_remaining(&self, key: TaskKey) -> Result<u64, ScheduleError> {
         Ok(self.task(key)?.blocking_remaining)
@@ -189,7 +191,12 @@ impl Scheduler {
             0
         };
         for t in self.tasks.iter().flatten() {
-            if !matches!(t.state, State::Stopped(_)) {
+            if !matches!(t.state, State::Stopped(_))
+                || self.tasks.iter().flatten().any(|member| {
+                    member.execution_owner == Some(t.key)
+                        && !matches!(member.state, State::Stopped(_))
+                })
+            {
                 if let Some(r) = t.reservation {
                     utilization += Self::utilization(r)?;
                 }
@@ -220,6 +227,7 @@ impl Scheduler {
         self.tasks[slot] = Some(Task {
             key,
             parent,
+            execution_owner: None,
             base: priority,
             rank: Rank { deadline, priority },
             sponsor: rt.map(|_| key),
@@ -233,6 +241,40 @@ impl Scheduler {
         self.recompute();
         Ok(key)
     }
+    /// A separately scheduled context in an existing execution-budget group.
+    /// The owner keeps the single admission reservation even after its initial
+    /// context exits. Each running CPU charges that same execution counter.
+    pub fn spawn_member(
+        &mut self,
+        owner: TaskKey,
+        caller: TaskKey,
+    ) -> Result<TaskKey, ScheduleError> {
+        let budget = *self.task(owner)?;
+        let source = *self.task(caller)?;
+        if budget.execution_owner.is_some()
+            || (caller != owner && source.execution_owner != Some(owner))
+        {
+            return Err(ScheduleError::Invalid);
+        }
+        let key = self.spawn(budget.base, Some(caller), None)?;
+        self.task_mut(key)?.execution_owner = Some(owner);
+        self.recompute();
+        Ok(key)
+    }
+    fn stop_execution_group(
+        &mut self,
+        owner: TaskKey,
+        reason: StopReason,
+    ) -> Result<(), ScheduleError> {
+        for at in 0..TASKS {
+            if let Some(t) = self.tasks[at] {
+                if t.key == owner || t.execution_owner == Some(owner) {
+                    self.stop(t.key, reason)?;
+                }
+            }
+        }
+        Ok(())
+    }
     fn recompute(&mut self) {
         for t in self.tasks.iter_mut().flatten() {
             let active = t.reservation.is_some() && t.remaining > 0;
@@ -241,6 +283,16 @@ impl Scheduler {
                 priority: t.base,
             };
             t.sponsor = if active { Some(t.key) } else { None };
+        }
+        let groups = self.tasks;
+        for t in self.tasks.iter_mut().flatten() {
+            if let Some(owner) = t.execution_owner {
+                let budget = groups[owner.slot()]
+                    .filter(|o| o.key == owner)
+                    .expect("live execution owner");
+                t.rank = budget.rank;
+                t.sponsor = budget.sponsor;
+            }
         }
         for _ in 0..TASKS {
             let snapshot = self.tasks;
@@ -276,6 +328,7 @@ impl Scheduler {
         for step in 1..=TASKS {
             if let Some(t) = self.tasks[(self.cursor + step) % TASKS] {
                 if t.state != State::Ready
+                    || self.current.contains(&Some(t.key))
                     || (t.reservation.is_some() && t.remaining == 0 && t.sponsor.is_none())
                 {
                     continue;
@@ -310,16 +363,17 @@ impl Scheduler {
         for key in self.current.into_iter().flatten() {
             if self.task(key).is_ok_and(|t| t.state == State::Running) {
                 if let Some(sponsor) = self.task(key)?.sponsor {
-                    let charged = self.task_mut(sponsor)?;
-                    if sponsor == key {
+                    if sponsor == key || self.task(key)?.execution_owner == Some(sponsor) {
+                        let charged = self.task_mut(sponsor)?;
                         charged.remaining = charged.remaining.saturating_sub(1);
                         if charged.remaining == 0 {
-                            self.stop(sponsor, StopReason::BudgetExceeded)?;
+                            self.stop_execution_group(sponsor, StopReason::BudgetExceeded)?;
                         }
                     } else {
+                        let charged = self.task_mut(sponsor)?;
                         charged.blocking_remaining = charged.blocking_remaining.saturating_sub(1);
                         if charged.blocking_remaining == 0 {
-                            self.stop(sponsor, StopReason::BlockingExceeded)?;
+                            self.stop_execution_group(sponsor, StopReason::BlockingExceeded)?;
                         }
                     }
                 }
@@ -328,11 +382,20 @@ impl Scheduler {
         for i in 0..TASKS {
             if let Some(t) = self.tasks[i] {
                 if matches!(t.state, State::Stopped(_)) {
+                    if t.reservation.is_some()
+                        && self.now >= t.deadline
+                        && self.tasks.iter().flatten().any(|member| {
+                            member.execution_owner == Some(t.key)
+                                && !matches!(member.state, State::Stopped(_))
+                        })
+                    {
+                        self.stop_execution_group(t.key, StopReason::DeadlineMiss)?;
+                    }
                     continue;
                 }
                 if t.reservation.is_some() && self.now >= t.deadline && t.state != State::PeriodWait
                 {
-                    self.stop(t.key, StopReason::DeadlineMiss)?;
+                    self.stop_execution_group(t.key, StopReason::DeadlineMiss)?;
                 } else if t.state == State::PeriodWait && self.now >= t.release {
                     let rt = t.reservation.expect("period wait is realtime");
                     let deadline = t
@@ -471,16 +534,38 @@ impl Scheduler {
         Ok(count)
     }
     pub fn reap(&mut self, key: TaskKey) -> Result<StoppedTask, ScheduleError> {
+        if self
+            .tasks
+            .iter()
+            .flatten()
+            .any(|t| t.execution_owner == Some(key))
+        {
+            return Err(ScheduleError::Busy);
+        }
         let proof = self.stopped(key)?;
         self.tasks[key.slot()] = None;
         Ok(proof)
     }
     /// Off-CPU proof without removing the observable terminal status.
     pub fn stopped(&self, key: TaskKey) -> Result<StoppedTask, ScheduleError> {
+        self.context_stopped(key)?;
+        for t in self
+            .tasks
+            .iter()
+            .flatten()
+            .filter(|t| t.execution_owner == Some(key))
+        {
+            self.context_stopped(t.key)?;
+        }
+        Ok(StoppedTask { key })
+    }
+    /// Only proves this context detached; it cannot authorize shared-space
+    /// destruction. stopped() additionally proves every group member stopped.
+    pub fn context_stopped(&self, key: TaskKey) -> Result<(), ScheduleError> {
         if self.current.contains(&Some(key)) || !matches!(self.task(key)?.state, State::Stopped(_))
         {
             return Err(ScheduleError::Busy);
         }
-        Ok(StoppedTask { key })
+        Ok(())
     }
 }

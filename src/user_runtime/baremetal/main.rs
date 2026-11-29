@@ -73,6 +73,7 @@ impl Context {
         c.frame[19] = 0x202;
         c.frame[20] = boot.stack;
         c.frame[21] = 0x23;
+        c.frame[8] = boot.argument;
         c.fs = boot.tls;
         c
     }
@@ -189,6 +190,8 @@ struct Kernel {
     link_probe: u8,
     shell_probe: bool,
     sdk_probe: bool,
+    thread_probe: bool,
+    thread_concurrent: bool,
     oom_probe: u8,
     oom_retries: usize,
 }
@@ -448,6 +451,8 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         link_probe: 0,
         shell_probe: false,
         sdk_probe: false,
+        thread_probe: false,
+        thread_concurrent: false,
         oom_probe: 0,
         oom_retries: 0,
     };
@@ -495,7 +500,7 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     let cpu = smp::cpu();
     k.runtime.enter_cpu(cpu).unwrap();
     let pid = k.runtime.current().expect("user context");
-    let task = k.runtime.task(pid).unwrap();
+    let task = k.runtime.current_task().unwrap();
     let i = task.slot();
     let context = unsafe { &mut *addr_of_mut!(CONTEXTS).cast::<Context>().add(i) };
     unsafe {
@@ -514,6 +519,16 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
         if k.runtime.current_on(0).is_some() && k.runtime.current_on(1).is_some() {
             k.concurrent = true;
         }
+        if k.thread_probe
+            && k.runtime.current_on(0) == Some(pid)
+            && k.runtime.current_on(1) == Some(pid)
+        {
+            k.thread_concurrent = true;
+        }
+    } else if k.runtime.trap_disposition().unwrap() == user_runtime::TrapDisposition::Reschedule {
+        // A remote sibling may stop this context before it acquires the lock.
+        // Keep the first exit/fault status and proceed to the common detach.
+        smp::reschedule_others();
     } else if vector == 128 {
         if context.frame[14] == 2 && (context.frame[3] == 2 || context.frame[3] == 9) {
             let peer = if context.frame[3] == 2 { 9 } else { 2 };
@@ -719,6 +734,34 @@ fn finish(k: &mut Kernel) -> usize {
         k.shell_probe = true;
         return launch_file(k, "/bin/shell", &[b"shell"]);
     }
+    if k.thread_probe {
+        assert_eq!(
+            k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
+            Exit::Code(75),
+            "kernel scheduled thread probe"
+        );
+        assert!(
+            k.thread_concurrent,
+            "no simultaneous threads in one address space"
+        );
+        assert!(
+            k.cpu_irqs[0] >= 2 && k.cpu_irqs[1] >= 2,
+            "kernel thread per-CPU IRQ preemption"
+        );
+        assert_eq!(k.io.volume.open_descriptions(), 0);
+        assert_eq!(k.io.volume.bound_processes(), 0);
+        assert_eq!(k.runtime.stats().physical.free, k.free);
+        pass("kernel_threads_shared_vm_irq_tls_group_reclaim");
+        k.thread_probe = false;
+        k.oom_probe = 1;
+        assert!(
+            k.free > 2 * 512 + 64 && k.free < 3 * 506,
+            "pressure VM memory must permit lows but require OOM for highs"
+        );
+        pressure_spawn(k, 0, 2, 200);
+        let next = k.runtime.dispatch_on(0).unwrap().unwrap();
+        return resume(context_for(k, next));
+    }
     if k.sdk_probe {
         assert_eq!(
             k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
@@ -729,14 +772,9 @@ fn finish(k: &mut Kernel) -> usize {
         pass("sdk_allocator_user_threads_interrupt_restart");
         pass("durable_data_volume");
         k.sdk_probe = false;
-        k.oom_probe = 1;
-        assert!(
-            k.free > 2 * 512 + 64 && k.free < 3 * 506,
-            "pressure VM memory must permit lows but require OOM for highs"
-        );
-        pressure_spawn(k, 0, 2, 200);
-        let next = k.runtime.dispatch_on(0).unwrap().unwrap();
-        return resume(context_for(k, next));
+        k.thread_probe = true;
+        k.cpu_irqs = [0; 2];
+        return launch_file(k, "/bin/kthreads", &[b"kthreads"]);
     }
     if k.link_probe != 0 {
         let result = k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap();
@@ -968,7 +1006,7 @@ fn pressure_spawn(k: &mut Kernel, start: usize, end: usize, priority: u8) {
 fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
     let parent = k.runtime.spawn(APP, Spawn::default()).unwrap();
     k.io.volume.bind(parent.pid).unwrap();
-    let child = if path == "/bin/shell" || path == "/bin/sdk" {
+    let child = if path == "/bin/shell" || path == "/bin/sdk" || path == "/bin/kthreads" {
         let input = k.runtime.grant(parent.pid, 3, true, false).unwrap();
         let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
         let env_in = format!("ELARA_STDIN={input}");

@@ -41,7 +41,7 @@ def execute():
         ("tls-module-offset","user_runtime/linker.rs","p.tls_offsets[i] = -(used as i64);","p.tls_offsets[i] = 0;","link_tests::eager_link_resolves_transitive_symbols_seals_relro_and_installs_private_tls"),
         ("archive-checksum","user_runtime/archive.rs","if octal(&header[148..156])? != sum {","if false {","archive_tests::boot_archive_bounds_checksum_paths_types_extent_duplicates_and_numeric_terminators_are_checked"),
         ("oom-victim-stop","user_runtime/process.rs","self.exit(victim.pid, Exit::Stopped(StopReason::OutOfMemory))?;","","service_tests::oom_stops_remote_victim_without_freeing_selected_or_unacknowledged_cr3_and_retries_after_detach"),
-        ("interrupt-parent-scope","user_runtime/blocking.rs","(target != caller && p.parent != Some(caller))","false","blocking_tests::cancellation_is_parent_scoped_and_restart_revalidates_handle"),
+        ("interrupt-parent-scope","user_runtime/blocking.rs","(target != caller && process.parent != Some(source.pid))","false","blocking_tests::cancellation_is_parent_scoped_and_restart_revalidates_handle"),
         ("partial-no-replay","user_runtime/blocking.rs","completed: 0,\n                external: 0,","completed: _,\n                external: _,","blocking_tests::partial_write_is_never_restarted_or_replayed"),
         ("restart-revalidate","user_runtime/blocking.rs","Some(pending) => r.restart_pending(pid, pending, io)","Some(_pending) => SysResult::Return(0)","blocking_tests::cancellation_is_parent_scoped_and_restart_revalidates_handle"),
         ("cow-read-pin","memory/virtual_memory.rs","self.pin_inner(id, address, access == Access::Read)","self.pin_inner(id, address, false)","blocking_tests::read_pin_cannot_be_upgraded_through_cow_or_forked_until_unpinned"),

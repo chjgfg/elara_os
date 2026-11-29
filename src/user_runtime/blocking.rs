@@ -9,20 +9,21 @@ pub(super) enum Pending {
     Io(Call),
     Sleep(u64),
     Child(Pid),
+    Thread(super::Tid),
 }
 
 impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     Runtime<B, F, V, M, C>
 {
     fn block(&mut self, pid: Pid, pending: Pending) -> SysResult {
-        let p = self.process(pid).expect("blocking caller");
+        let mut p = self.execution(pid).expect("blocking caller");
         if self.scheduler.sleep(p.task).is_err() {
             return SysResult::Error(Errno::Invalid);
         }
-        let row = self.processes[p.task.slot()].as_mut().expect("caller");
-        row.state = ProcessState::Blocked;
-        row.pending = Some(pending);
-        row.retry_at = self.scheduler.now().saturating_add(1);
+        p.state = ProcessState::Blocked;
+        p.pending = Some(pending);
+        p.retry_at = self.scheduler.now().saturating_add(1);
+        self.update_thread(p);
         SysResult::Switch
     }
 
@@ -30,21 +31,26 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     /// Already completed and partial operations are never put on the restart path.
     pub fn interrupt(&mut self, caller: Pid, target: Pid) -> Result<(), Errno> {
         let source = self.process(caller).map_err(|_| Errno::Permission)?;
-        let p = self.process(target).map_err(|_| Errno::NotFound)?;
-        if source.state != ProcessState::Live || (target != caller && p.parent != Some(caller)) {
+        let process = self.process(target).map_err(|_| Errno::NotFound)?;
+        let mut p = self.execution(target).map_err(|_| Errno::NotFound)?;
+        if self.execution(caller).map_err(|_| Errno::Permission)?.state != ProcessState::Live
+            || (target != caller && process.parent != Some(source.pid))
+        {
             return Err(Errno::Permission);
         }
         let pending = match p.state {
             ProcessState::Blocked => p.pending.ok_or(Errno::Invalid)?,
             ProcessState::Waiting(child) => Pending::Child(child),
+            ProcessState::Joining(tid) => Pending::Thread(tid),
             _ => return Err(Errno::Again),
         };
         self.scheduler.wake(p.task).map_err(|_| Errno::Invalid)?;
-        let row = self.processes[p.task.slot()].as_mut().expect("target");
-        row.state = ProcessState::Live;
-        row.pending = None;
-        row.interrupted = Some(pending);
-        row.resume = Some(-(Errno::Interrupted as i64));
+        self.abandon_join(p);
+        p.state = ProcessState::Live;
+        p.pending = None;
+        p.interrupted = Some(pending);
+        p.resume = Some(-(Errno::Interrupted as i64));
+        self.update_thread(p);
         Ok(())
     }
 
@@ -53,8 +59,8 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     pub fn poll_io(&mut self, io: &mut impl DeviceIo) -> Result<(), Errno> {
         self.flush_io(io)?;
         let now = self.now();
-        for at in 0..self.processes.len() {
-            let Some(p) = self.processes[at] else {
+        for at in 0..self.threads.len() {
+            let Some(mut p) = self.threads[at] else {
                 continue;
             };
             if p.state != ProcessState::Blocked || p.retry_at > now {
@@ -65,16 +71,18 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 Pending::Sleep(deadline) if now >= deadline => SysResult::Return(0),
                 Pending::Sleep(_) => continue,
                 Pending::Child(_) => unreachable!("child waits use the lifecycle gate"),
+                Pending::Thread(_) => unreachable!("thread joins use the lifecycle gate"),
             };
-            self.processes[at].as_mut().expect("blocked").retry_at = now.saturating_add(1);
+            p.retry_at = now.saturating_add(1);
             if retryable(result) {
+                self.update_thread(p);
                 continue;
             }
             self.scheduler.wake(p.task).map_err(|_| Errno::Invalid)?;
-            let row = self.processes[at].as_mut().expect("completed");
-            row.state = ProcessState::Live;
-            row.pending = None;
-            row.resume = Some(result.abi());
+            p.state = ProcessState::Live;
+            p.pending = None;
+            p.resume = Some(result.abi());
+            self.update_thread(p);
         }
         Ok(())
     }
@@ -100,6 +108,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 Ok(super::Wait::Pending) => SysResult::Switch,
                 Ok(super::Wait::Exited(exit)) => SysResult::Return(exit.status()),
                 Err(_) => SysResult::Error(Errno::NoChild),
+            },
+            Pending::Thread(tid) => match self.join_thread(pid, tid) {
+                Ok(super::Wait::Pending) => SysResult::Switch,
+                Ok(super::Wait::Exited(exit)) => SysResult::Return(exit.status()),
+                Err(e) => SysResult::Error(e),
             },
         }
     }
@@ -149,7 +162,8 @@ pub(super) fn execute<
             Err(e) => SysResult::Error(e),
         },
         25 if call.args == [0; 3] => {
-            let pending = r.processes[p.task.slot()]
+            let thread = r.execution(pid).expect("current thread");
+            let pending = r.threads[thread.task.slot()]
                 .as_mut()
                 .expect("caller")
                 .interrupted
@@ -162,7 +176,7 @@ pub(super) fn execute<
         26 if b == 0 && c == 0 => r.restart_pending(pid, Pending::Sleep(a), io),
         27 if b == 0 && c == 0 => match a {
             0 => SysResult::Return(p.heap_base as i64),
-            1 => SysResult::Return(p.tls as i64),
+            1 => SysResult::Return(r.tls(pid).expect("current TLS") as i64),
             2 => SysResult::Return(3),
             _ => SysResult::Error(Errno::Invalid),
         },

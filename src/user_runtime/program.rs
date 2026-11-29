@@ -94,7 +94,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     }
     pub(super) fn handle_capacity(&self, pid: Pid) -> Result<(), Errno> {
         let p = self.process(pid).map_err(as_errno)?;
-        if p.state != ProcessState::Live {
+        if matches!(p.state, ProcessState::Zombie { .. }) {
             return Err(Errno::Permission);
         }
         if p.handles.iter().all(Option::is_some) {
@@ -236,7 +236,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         self.flush_io(io)?;
         super::services::validate_path(path.as_bytes())?;
         let p = self.process(parent).map_err(as_errno)?;
-        if p.state != ProcessState::Live || inherited.len() > 8 {
+        if matches!(p.state, ProcessState::Zombie { .. }) || inherited.len() > 8 {
             return Err(Errno::Invalid);
         }
         let mut handles = [None; 8];
@@ -331,6 +331,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 .expect("inactive child");
             self.scheduler.reap(boot.task).expect("rollback child");
             self.processes[boot.task.slot()] = None;
+            self.threads[boot.task.slot()] = None;
             files.forget(boot.pid);
             self.flush_io(io)?;
             return Err(e);
@@ -348,8 +349,15 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         io: &mut impl DeviceIo,
     ) -> Result<Boot, Errno> {
         let p = self.process(pid).map_err(as_errno)?;
-        if p.state != ProcessState::Live {
+        if matches!(p.state, ProcessState::Zombie { .. })
+            || self.execution(pid).map_err(as_errno)?.state != ProcessState::Live
+        {
             return Err(Errno::Permission);
+        }
+        if self.thread_count(pid).map_err(as_errno)? != 1
+            || self.execution(pid).map_err(as_errno)?.task != p.task
+        {
+            return Err(Errno::Busy);
         }
         let staged = self.spawn_path(pid, path, args, env, &[], io)?;
         self.scheduler
@@ -367,6 +375,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 self.scheduler.reap(staged.task).expect("staged rollback");
                 self.io.retire(staged.task).expect("staged bandwidth");
                 self.processes[staged.task.slot()] = None;
+                self.threads[staged.task.slot()] = None;
                 io.files().expect("file service").forget(staged.pid);
                 if self.current() == Some(pid) {
                     self.memory.activate(Some(p.space)).expect("old image");
@@ -380,6 +389,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         self.scheduler.reap(staged.task).expect("staging task");
         self.io.retire(staged.task).expect("staging bandwidth");
         self.processes[staged.task.slot()] = None;
+        self.threads[staged.task.slot()] = None;
         io.files().expect("file service").forget(staged.pid);
         let heap_base = if staged.tls == 0 {
             super::IMAGE_END
@@ -394,9 +404,6 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         row.stack = staged.stack;
         row.tls = staged.tls;
         row.heap_base = heap_base;
-        row.pending = None;
-        row.interrupted = None;
-        row.resume = None;
         let mut closing = [None; 8];
         for (i, h) in row.handles.iter_mut().enumerate() {
             if h.is_some_and(|h| h.cloexec) {
@@ -410,7 +417,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         if self.current() == Some(pid) {
             self.memory.activate(Some(space)).expect("new image");
         }
-        Ok(Boot {
+        let boot = Boot {
             pid,
             task: p.task,
             space,
@@ -418,6 +425,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             stack: staged.stack,
             resume: None,
             tls: staged.tls,
-        })
+            argument: 0,
+        };
+        let tid = self.threads[p.task.slot()].expect("exec leader").tid;
+        self.threads[p.task.slot()] = Some(super::threads::UserThread::new(boot, tid));
+        Ok(boot)
     }
 }

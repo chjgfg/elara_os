@@ -1,5 +1,97 @@
 use super::*;
 use std::{assert, assert_eq, matches, vec, vec::Vec};
+#[test]
+fn waking_a_still_selected_context_cannot_publish_it_on_a_second_cpu() {
+    let mut s = Scheduler::new();
+    let key = spawn(&mut s, 10);
+    assert_eq!(s.dispatch_on(0), Ok(Dispatch::Run(key)));
+    s.sleep(key).unwrap();
+    s.wake(key).unwrap();
+    assert_eq!(s.dispatch_on(1), Ok(Dispatch::Idle));
+    s.detach(0).unwrap();
+    assert_eq!(s.dispatch_on(1), Ok(Dispatch::Run(key)));
+}
+#[test]
+fn execution_group_members_share_admission_and_two_cpu_execution_charge() {
+    let mut s = Scheduler::new();
+    let owner = s.spawn(10, None, Some(rt(4, 10))).unwrap();
+    let member = s.spawn_member(owner, owner).unwrap();
+    // Members add no independent 40% reservation. A second 40% owner fits.
+    s.spawn(20, None, Some(rt(4, 10))).unwrap();
+    assert_eq!(s.dispatch_on(0), Ok(Dispatch::Run(owner)));
+    assert_eq!(s.dispatch_on(1), Ok(Dispatch::Run(member)));
+    s.advance_tick().unwrap();
+    assert_eq!(s.remaining(owner), Ok(2));
+    assert_eq!(s.remaining(member), Ok(2));
+    s.advance_tick().unwrap();
+    assert_eq!(
+        s.state(owner),
+        Ok(State::Stopped(StopReason::BudgetExceeded))
+    );
+    assert_eq!(
+        s.state(member),
+        Ok(State::Stopped(StopReason::BudgetExceeded))
+    );
+}
+#[test]
+fn retired_initial_context_keeps_the_single_budget_until_last_member_stops() {
+    let mut s = Scheduler::new();
+    let owner = s.spawn(10, None, Some(rt(2, 10))).unwrap();
+    let member = s.spawn_member(owner, owner).unwrap();
+    s.stop(owner, StopReason::Exited).unwrap();
+    assert_eq!(
+        s.spawn(10, None, Some(rt(7, 10))),
+        Err(ScheduleError::Admission),
+        "a retired initial context must not remove its live group's reservation"
+    );
+    assert!(s.stopped(owner).is_err());
+    assert!(s.reap(owner).is_err());
+    assert_eq!(s.context_stopped(owner), Ok(()));
+    assert_eq!(s.dispatch(), Dispatch::Run(member));
+    s.advance_tick().unwrap();
+    assert_eq!(s.remaining(member), Ok(1));
+    s.advance_tick().unwrap();
+    assert_eq!(
+        s.state(member),
+        Ok(State::Stopped(StopReason::BudgetExceeded))
+    );
+    s.detach(0).unwrap();
+    assert!(s.stopped(owner).is_ok());
+    assert!(
+        s.reap(owner).is_err(),
+        "budget identity cannot be recycled before its members"
+    );
+    s.reap(member).unwrap();
+    s.reap(owner).unwrap();
+}
+#[test]
+fn group_deadline_survives_initial_context_exit_and_sleeping_member() {
+    let mut s = Scheduler::new();
+    let owner = s.spawn(10, None, Some(rt(1, 3))).unwrap();
+    let member = s.spawn_member(owner, owner).unwrap();
+    s.sleep(member).unwrap();
+    s.stop(owner, StopReason::Exited).unwrap();
+    for _ in 0..3 {
+        s.advance_tick().unwrap();
+    }
+    assert_eq!(
+        s.state(member),
+        Ok(State::Stopped(StopReason::DeadlineMiss))
+    );
+}
+#[test]
+fn group_creation_validates_owner_namespace_and_caller_membership_before_spawn() {
+    let mut s = Scheduler::new();
+    let owner = spawn(&mut s, 10);
+    let stranger = spawn(&mut s, 10);
+    assert_eq!(s.spawn_member(owner, stranger), Err(ScheduleError::Invalid));
+    let foreign = spawn(&mut Scheduler::new(), 10);
+    assert_eq!(s.spawn_member(foreign, owner), Err(ScheduleError::Stale));
+    let member = s.spawn_member(owner, owner).unwrap();
+    assert_eq!(s.spawn_member(member, member), Err(ScheduleError::Invalid));
+    let member2 = s.spawn_member(owner, member).unwrap();
+    assert_eq!(s.priority(member2), s.priority(owner));
+}
 fn spawn(s: &mut Scheduler, p: u8) -> TaskKey {
     s.spawn(p, None, None).unwrap()
 }

@@ -26,7 +26,7 @@ spec.loader.exec_module(base)
 capture,save,require,digest,test = base.capture,base.save,base.require,base.digest,base.test
 QEMU,ZIG = base.QEMU,base.ZIG
 KERNEL = ROOT/"src/user_runtime/baremetal"
-SCENARIOS = ["unified_boot_pool","static_elf_stack","ring3_syscalls","parent_wait_exit","wx_nx_supervisor_guard_iopl_ud","irq_gpr_fx_isolation","usercopy_capability_gate","offcpu_full_reclaim","noncanonical_stack_isolation","disk_path_spawn_wait_exec","smp_ring3_preemption_migration_reclaim","dynamic_pie_dependencies_relocations_relro_tls","sdk_allocator_user_threads_interrupt_restart","durable_data_volume","ring3_physical_exhaustion_oom_stop_offcpu_retry","interactive_user_shell_uart_cat_spawn_exec"]
+SCENARIOS = ["unified_boot_pool","static_elf_stack","ring3_syscalls","parent_wait_exit","wx_nx_supervisor_guard_iopl_ud","irq_gpr_fx_isolation","usercopy_capability_gate","offcpu_full_reclaim","noncanonical_stack_isolation","disk_path_spawn_wait_exec","smp_ring3_preemption_migration_reclaim","dynamic_pie_dependencies_relocations_relro_tls","sdk_allocator_user_threads_interrupt_restart","durable_data_volume","kernel_threads_shared_vm_irq_tls_group_reclaim","ring3_physical_exhaustion_oom_stop_offcpu_retry","interactive_user_shell_uart_cat_spawn_exec"]
 FILTERS = ["user_runtime::","memory::","task_runtime::"]
 
 def snapshot():
@@ -99,6 +99,7 @@ def build_users(root,output):
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"linked.c","-L"+str(destination),"-lsample","-lsecond","-o",destination/"linked"])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"shell.c","-o",destination/"shell"])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"sdk.c","-o",destination/"sdk"])
+    capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"kthreads.c","-o",destination/"kthreads"])
 
 def capture_vm(args,expected,on_line=None):
     args=list(map(str,args))
@@ -155,6 +156,7 @@ def baremetal(candidate=None,failure=None,cpu="max"):
         files=[("bin/prog",elf.read_bytes(),0o111),("home/input",b"disk-input!\n",0o444)]
         files += [("bin/linked",(binary.parent/"users/linked").read_bytes(),0o111)]
         files += [("bin/sdk",(binary.parent/"users/sdk").read_bytes(),0o111)]
+        files += [("bin/kthreads",(binary.parent/"users/kthreads").read_bytes(),0o111)]
         files += [("bin/shell",(binary.parent/"users/shell").read_bytes(),0o111)]
         files += [("lib/"+name,(binary.parent/"users"/name).read_bytes(),0o111) for name in ["libsample.so","libsecond.so"]]
         for name,payload,mode in files:

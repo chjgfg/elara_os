@@ -48,6 +48,20 @@ static inline el_i64 el_restart(void) {return el_call(25,0,0,0);}
 static inline el_i64 el_sleep_until(el_u64 deadline) {return el_call(26,deadline,0,0);}
 /* info: 0=first heap address, 1=current TLS pointer, 2=ABI version. */
 static inline el_i64 el_info(el_u64 selector) {return el_call(27,selector,0,0);}
+/* Kernel scheduled threads share process capabilities, VM and I/O limits.
+ * Supply a mapped writable stack with stack%16==8 and optional readable TLS.
+ * Entry receives argument in rdi and must call el_kthread_exit; it cannot return.
+ * Keep stack/TLS mappings until join succeeds. Syscall 2 exits the whole group.
+ * The older el_thread_* M:1 scheduler is a separate API; do not run its mutable
+ * scheduler concurrently from multiple kernel threads. */
+typedef struct { el_u64 entry,stack,tls,argument; } el_kthread_start;
+_Static_assert(sizeof(el_kthread_start)==32,"kernel thread start ABI");
+static inline el_i64 el_kthread_create(const el_kthread_start *r) {return el_call(28,(el_u64)r,sizeof(*r),0);}
+__attribute__((noreturn)) static inline void el_kthread_exit(int result) {el_call(29,(el_u64)result,0,0);__builtin_trap();}
+/* Join uses the same nonnegative tagged exit status as process wait. */
+static inline el_i64 el_kthread_join(el_u64 tid) {return el_call(30,tid,0,0);}
+static inline el_u64 el_gettid(void) {return (el_u64)el_call(31,0,0,0);}
+static inline el_i64 el_kthread_cancel(el_u64 tid) {return el_call(32,tid,0,0);}
 static inline el_u64 el_strlen(const char *p) {el_u64 n=0;while(p[n])n++;return n;}
 static inline int el_equal(const char *a,const char *b) {while(*a&&*a==*b){a++;b++;}return *a==*b;}
 /* Returns negative errno, or the exact number already written on a partial error. */

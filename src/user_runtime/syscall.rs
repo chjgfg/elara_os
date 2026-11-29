@@ -156,11 +156,14 @@ pub(super) fn execute<
     let Ok(p) = r.process(pid) else {
         return SysResult::Error(Errno::Permission);
     };
-    if p.state != ProcessState::Live {
+    if r.execution(pid)
+        .map_or(true, |t| t.state != ProcessState::Live)
+    {
         return SysResult::Error(Errno::Permission);
     }
     let [a, b, _c] = call.args;
     match call.number {
+        28..=32 => super::threads::execute(r, pid, call),
         0 | 1 => transfer(r, pid, call, io),
         22..=27 => super::blocking::execute(r, pid, call, io),
         2 => match r.exit(pid, Exit::Code(a as i32)) {

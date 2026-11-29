@@ -14,6 +14,7 @@ mod process;
 mod program;
 mod services;
 mod syscall;
+mod threads;
 pub use elf::{
     ElfError, Image, Segment, Stack, IMAGE_END, STACK_BASE, STACK_PAGES, USER_BASE, USER_END,
 };
@@ -24,5 +25,6 @@ pub use services::{
     OPEN_CREATE, OPEN_EXCLUSIVE, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE, PATH_BYTES,
 };
 pub use syscall::{Call, DeviceIo, Errno, IoResult, SysResult};
+pub use threads::{ThreadStart, Tid, TrapDisposition, THREADS_PER_PROCESS};
 #[cfg(test)]
 mod tests;

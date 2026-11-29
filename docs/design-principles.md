@@ -1,5 +1,7 @@
 # ElaraOS 设计原则：无垃圾与流畅
 
+2026-11-29 内核用户线程约束：上下文可以有多个TaskKey，但同进程地址空间/能力表/页额度/I/O桶及EDF admission归属保持唯一。双CPU实际执行扣同一C预算，锁继承扣B；初始上下文退出不能释放仍被成员使用的reservation。join必须等目标上下文实际off-CPU，共享空间destroy还必须证明整组停止、全CPU切离及CR3非活动。远端停止后迟到trap只能切离，不能重做I/O或覆盖首次退出状态；本线程增量已通过[九阶段同源验收](user-runtime-kernel-threads-acceptance-2026-11-29.json)，实现与未完成清单见[用户运行账本](user-runtime.md)。
+
 2026-11-29 异常验收约束：真实异常须核对vector/error、ELF故障指令地址与实际操作码，软件int不能替代。专项单核Bochs与默认双核TCG证据分列；正反例的宿主退出码相同也不能替代来宾断言。#XM/#AC已完成两种FPU能力路径及摘门对照，见[用户运行账本](user-runtime.md)。
 
 2026-11-29 用户态 V3：同一 Runtime 统一页/调度/I/O 权威；完整 copy-in 后才有外部效果；装载/继承失败回滚，exec staged 后经全核 CR3 非活动门交换，fork复用COW；退出须全CPU切离与TLB ACK后回收。重定位先验、RW装载后封W^X/RELRO，逐CPU trap栈与TLS隔离。阻塞等待不保留用户pin，显式restart重新授权且不重放已发生的外部进度；用户线程与分配器复用进程预算。宿主可写DataRoot、裸机只读启动卷和显式授权域共享的有界/data分别标明；数据提交先写payload并flush，再发布校验header并flush，不确定失败隔离，写放大计入原I/O桶。该卷不提供持久多用户UID/ACL，不将它替代文件系统的用户/应用归属治理；能力与验收见[用户运行账本](user-runtime.md)。

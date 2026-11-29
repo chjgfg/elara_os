@@ -2,9 +2,11 @@
 
 ## 状态与归属
 
-2026-11-29，本轮基线 037818ad197a6f6b9cfe1c6ffdeaaa857366694c，分支 codex/user-runtime-finalize。用户授权直接落盘、一个模块一个目录，验收后合 main 并同步双远端。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。
+2026-11-29，整个模块仍为 **in_progress**。内核用户线程增量基线为 3ef1dac31e463496c6aa9a04ced6d8199cbeaf8a，开发分支 codex/user-runtime-kernel-threads。用户授权直接落盘、一个模块一个目录，完成验收的里程碑按项目约定交付。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。
 
-当前有界 x86-64 Elara 用户环境已完成 V3 能力及本次异常投递补验：可取消阻塞 I/O、显式重启、基础内存运行库、M:1 用户线程、可写持久数据卷、真实 Ring3 物理耗尽后的回收重试，以及 Bochs 上实际 #XM/#AC 的隔离与回收。默认双核与单核异常专项是同源、分别记录的两种启动模式；当前 TCG 未投递不能再等同于整个模块这两项均未验。下方补充回执记录新源码，历史 V3 九阶段及[旧V2回执](user-runtime-extensions-acceptance-2026-11-29.json)、[旧V1回执](user-runtime-acceptance-2026-11-29.json)原样保留，只证明各自快照。“系统调用 ABI 与程序装载”是本模块子范围；进程生命周期、上下文、异常隔离和资源权限仍归本模块，不另建重复模块，也不外推为完整 Linux/POSIX 环境。
+历史有界 x86-64 Elara 用户环境已完成 V3 能力及异常投递补验：可取消阻塞 I/O、显式重启、基础内存运行库、M:1 用户线程、可写持久数据卷、真实 Ring3 物理耗尽后的回收重试，以及 Bochs 上实际 #XM/#AC 的隔离与回收。默认双核与单核异常专项是同源、分别记录的两种启动模式；当前 TCG 未投递不能再等同于整个模块这两项均未验。下方补充回执记录新源码，历史 V3 九阶段及[旧V2回执](user-runtime-extensions-acceptance-2026-11-29.json)、[旧V1回执](user-runtime-acceptance-2026-11-29.json)原样保留，只证明各自快照。“系统调用 ABI 与程序装载”是本模块子范围；进程生命周期、上下文、异常隔离和资源权限仍归本模块，不另建重复模块，也不外推为完整 Linux/POSIX 环境。
+
+剩余工作按以下清单判断，不能以历史 V3 或单项通过替代整个模块完成：多线程 exec 停兄弟并提交；PT_INTERP/版本符号/IFUNC/构造析构/dlopen；Ring3 Shell 管道、重定向与作业控制；通用信号与 IPC；复用文件系统权威的更完整用户文件环境。后续实现继续留在本模块，不新建旁路 Runtime、页池或文件协议。
 
 | 能力 | 实际实现与入口 |
 |---|---|
@@ -19,10 +21,30 @@
 | 回收与OOM | stop→全CPU detach→CR3非活动/TLB ACK→StoppedTask→destroy；Active/Busy/Pinned延后；FaultAction显式区分Resolved/RetryAfterStop/Rejected，平台reschedule后重试fault指令 |
 | 拷贝与预算 | [syscall.rs](../src/user_runtime/syscall.rs)：整个地址/VMA预检、fault/pin后I/O、结束unpin；同一全局/任务桶，失败/短写保留完整授权成本和外部进度 |
 | 等待与重启 | [blocking.rs](../src/user_runtime/blocking.rs)：无进度Again才阻塞，每tick至多重试一次，等待不保留用户pin；直接父进程取消；restart消费内核保存的原请求并重新校验权限/句柄/地址，部分完成不重放 |
-| SDK/Shell | [elara.h](../src/user_runtime/sdk/elara.h)、[runtime.c](../src/user_runtime/sdk/runtime.c)、[shell.c](../src/user_runtime/apps/shell.c)：C启动、28个int80调用、malloc/calloc/realloc/free及内存复制/移动/填充/比较；Ring3 help/echo/cat/put/append/run/exec/exit、有界引号转义，明确继承UART能力 |
-| 用户线程 | [threads.c](../src/user_runtime/sdk/threads.c)、[thread.S](../src/user_runtime/sdk/thread.S)：M:1合作式create/join/cancel/yield，独立栈/TLS、x87/SSE和显式能力分支AVX；代际单调ID、容量门和join依赖环检测；fork子进程仅保留调用线程 |
+| SDK/Shell | [elara.h](../src/user_runtime/sdk/elara.h)、[runtime.c](../src/user_runtime/sdk/runtime.c)、[shell.c](../src/user_runtime/apps/shell.c)：C启动、33个int80调用、malloc/calloc/realloc/free及内存复制/移动/填充/比较；Ring3 help/echo/cat/put/append/run/exec/exit、有界引号转义，明确继承UART能力 |
+| M:1用户线程 | [threads.c](../src/user_runtime/sdk/threads.c)、[thread.S](../src/user_runtime/sdk/thread.S)：M:1合作式create/join/cancel/yield，独立栈/TLS、x87/SSE和显式能力分支AVX；代际单调ID、容量门和join依赖环检测；fork子进程仅保留调用线程 |
+
+内核线程实现位于 [threads.rs](../src/user_runtime/threads.rs)，测试位于 [thread_tests.rs](../src/user_runtime/thread_tests.rs)，真实夹具为 [kthreads.c](../src/user_runtime/apps/kthreads.c)。独立 TaskKey/Tid、寄存器/栈/TLS、阻塞与恢复状态；同进程共享地址空间、能力表、页额度与原 I/O 桶。原上下文退出后，唯一 EDF reservation 仍有效，双 CPU 的实际执行均扣同一 C 预算，继承阻塞仍扣 B；StoppedTask 回收凭证必须覆盖所有成员。跨核停止后迟到的非 IRQ trap 通过 TrapDisposition::Reschedule 只切离，不再处理用户 I/O/缺页或改写已发布的退出状态。
 
 共享策略最多16 CPU current slot，本轮硬件实测2 CPU/2 NUMA/20MiB，不把容量当规模验收。Runtime同一锁串行，TLB IPI无需该锁。trap栈按CPU分配，避免迁移后两个CPU重叠使用旧任务栈；内核trap不可抢占，无生产WCET/硬实时延迟认证。
+
+## 内核调度用户线程验收（2026-11-29）
+
+本线程里程碑已通过九阶段同源验收，整个用户运行模块仍为 **in_progress**。[正式 JSON 回执](user-runtime-kernel-threads-acceptance-2026-11-29.json)绑定375份源码/测试/工具，原始字节快照 SHA-256 为 `afba278942c319e0c528e7de9825efd7168573a07dc037410670b553723d885d`；历史回执仅背书各自快照。
+
+| 入口/环境 | 实测结果 |
+|---|---|
+| 共享策略与no_std | 174通过、0失败、0忽略；独立rustc -D warnings成功 |
+| Windows / Linux库 | 各83用户运行+58内存+56任务运行时=197通过、0失败、0忽略；测试名逐项同身份同序；两平台全目标严格Clippy成功 |
+| Linux VM | 单boot_id `42fb86f1-a7ac-4a89-beb1-2c2cdc473b4e`；NoCloud种子/dev/vdb及hostname确认，正常关机exit0，基础镜像不变 |
+| 默认硬件矩阵 | 2CPU/2NUMA/20MiB；AVX首次16.688s/同盘重启19.625s，SSE首次13.859s/重启12.828s；四次各17场景、exit33 |
+| 线程与共同预算 | CPU/TLS/FPU隔离、独立睡眠、容量/cancel/join、整组退出四个标记齐全；Ring3真实OOM为1 victim/2 survivors/1 retry，completed=0x7、free1267 |
+| 必要性对照 | 10策略+2硬件=12项，均严格编译后命中指定断言；TLS清零与移除IRQ轮转均命中kernel scheduled thread probe、exit35，未用超时或其他panic充数 |
+| 异常回归 | 同源Bochs单核SSE/AVX两正例及四反例；实际#XM19/0、#AC17/0，核对RIP/opcode、后继正常进程及free4620；不外推双核Bochs |
+
+正式回执1169442字节，SHA-256为 `dc475bb97d5649c16b6064ef58aba269b9aa77eab82b4b1b80a2a9ee8bb77a94`，写后重新导入并核对完整对象。此轮未运行宿主CLI的37项，不借历史结果冒充当前证据。
+
+复现：`python -X utf8 -u tools/user_runtime/kernel_threads.py <phase>`，依次为 `policy`、`windows`、`build-kernel`、`baremetal`、`baremetal-sse`、`linux-build`、`linux`、`negative`、`exceptions`，最后 `report`。多线程exec仍返回Busy；旧M:1 SDK与malloc并发限制及后续链接/Shell/IPC/文件工作不因本线程里程碑通过而消失。
 
 ## ABI v3
 
@@ -31,7 +53,7 @@ int0x80：rax调用号，rdi/rsi/rdx参数，rax返回；负值仅errno。IF=1�
 | 号 | 调用 | 契约 |
 |---|---|---|
 | 0/1 | read/write | capability、用户地址、长度0..256；实际字节/EOF/errno，短传输保留进度 |
-| 2 | exit | i32状态位模式，停止切换 |
+| 2 | exit | i32状态位模式，停止整个线程组并切换；资源待全组off-CPU后回收 |
 | 3 | wait | 直接子PID，阻塞至可完成回收，一次消费tagged status |
 | 4 | ticks | 单调PIT tick（约100Hz），非UTC |
 | 5 | map | 对齐heap地址、1..256页，匿名RW |
@@ -49,8 +71,13 @@ int0x80：rax调用号，rdi/rsi/rdx参数，rax返回；负值仅errno。IF=1�
 | 25 | restart | 三参数须0；一次消费被中断请求，重新经过原授权门；sleep保持原绝对期限，wait保持原子PID |
 | 26 | sleep_until | 绝对PIT tick，后两参数须0；到期立即完成，否则可取消阻塞 |
 | 27 | info | selector 0=heap起址、1=当前TLS、2=ABI版本3；其他selector拒绝，后两参数须0 |
+| 28 | kthread_create | 32字节请求地址、32、0；四个LE u64为entry/stack/tls/argument，返回全局不复用Tid |
+| 29 | kthread_exit | i32状态、0、0；只退出调用线程，最后线程退出才终止进程 |
+| 30 | kthread_join | 同进程Tid、0、0；远端CPU实际切离后一次消费与wait相同的非负tagged status |
+| 31 | gettid | 三参数0；当前内核线程Tid |
+| 32 | kthread_cancel | 同进程Tid、0、0；目标以exit(-EINTR)退出，仍须join确认可释放其栈/TLS |
 
-0..21的编号、参数布局和返回约定不变；新增errno Interrupted=4、Busy=16。调度器在trap及idle派发前调用poll_io。没有可运行Ring3任务时idle仍恢复PIT，避免所有进程睡眠后永久HLT。用户线程阻塞系统调用会阻塞整个进程，不是独立内核线程。
+0..27的编号、参数布局和返回约定不变，info仍报告兼容ABI版本3；新增28..32扩展。新增errno Interrupted=4、Busy=16。调度器在trap及idle派发前调用poll_io。没有可运行Ring3任务时idle仍恢复PIT，避免所有进程睡眠后永久HLT。旧el_thread_*为M:1合作式API，阻塞会挂起承载它的内核线程；新增el_kthread_*分别阻塞，不会挂起同进程兄弟内核线程。
 
 spawn/exec请求是八个LE u64：path ptr/len、argv ptr/count、env ptr/count、handles ptr/count；字符串向量项为ptr/len。全部copy-in后才有外部效果。argv+env≤32、内容≤3072字节（单页初始栈的指针/auxv/终止符仍可能先到上限），句柄≤8且无重复。spawn只继承显式能力、fork全部继承、exec只关cloexec，exec请求handles count须为0。
 
@@ -60,7 +87,7 @@ wait高32位tag0=exit原i32位模式，tag1=fault vector，tag2=stop（0Exited/1
 
 ## 容量与边界
 
-- 最多16进程，每进程8能力；每ELF≤32程序头/8非空LOAD。装载/继承失败回滚页/空间/调度/I/O/服务引用。
+- 全局最多16调度上下文，每进程最多8线程上下文（含初始线程及未join上下文），每进程8个共享能力；每ELF≤32程序头/8非空LOAD。装载/继承失败回滚页/空间/调度/I/O/服务引用。
 - 用户窗口0x40000000..0x40800000，镜像低于0x40600000；ET_DYN主bias=0x40000000，依赖按1MiB递增且仍校验重叠。4页栈及下guard；初始栈顶部一页含argc/argv/envp/AT_PAGESZ/AT_ENTRY/AT_NULL。
 - 路径装载每映像≤16KiB、四库、整组≤81920字节；读取前从同一桶预留整组上限，失败不退授权额度。默认全局每tick/burst=1048576字节、每进程81920字节；元数据收费，超限Again。
 - SysV符号≤256、每类RELA≤256，支持NONE/64/PC32/GLOB_DAT/JUMP_SLOT/RELATIVE/32/32S/DTPMOD64/DTPOFF64/TPOFF64。TLS模板合计≤一页、align≤一页，TCB/DTV另占一页。
@@ -69,14 +96,15 @@ wait高32位tag0=exit原i32位模式，tag1=fault vector，tag2=stop（0Exited/1
 - /data最多8个单层文件，每个4096字节；不可执行。2个各73扇区的全快照，FNV校验payload和header，payload→flush→header→flush后才回报成功；写/flush失败后隔离至重新挂载。Recovery显式区分Empty/Committed/Previous；两份均损坏时失败关闭，不静默格式化。
 - 每次数据提交真实写37376字节，该写放大预留同一个IoShaper全局/任务桶；元数据修改也预留保守成本。DiskCost累计尝试的read/write/flush，不把授权成本冒充逻辑业务字节。150个提交前/后故障注入验证只能恢复完整旧/新快照。
 - ATA使用PIT channel 2校准的TSC实时时限，普通命令Ready/Data/Complete为5秒、Flush为15秒；不自动重发不确定写入/flush。QMP/blkdebug延迟验证见[ata_delay.py](../tools/user_runtime/ata_delay.py)，正常硬件验收发现ATA_ERROR即失败，不能把swap设备错误降级后的OOM结果计作完整通过；不承诺内核陷阱可抢占或磁盘实时延迟上界。 六秒暂停对照要求正式实现恢复后完成全部16场景；仅把Flush退回五秒的严格编译副本须在5000ms超时并命中指定SDK断言。该反例启动去掉debug-exit设备，以免暂停请求与QEMU退出排空互相等待；观察断言、释放请求后再QMP quit，宿主退出码0不冒充来宾成功。
-- SDK最多主线程加7用户线程，共用进程/调度/物理/I/O预算；栈/TLS分配走原map/unmap，分配元数据不驻留于被释放映射。TLS复制装载模板并重定位TCB/DTV，fork保留调用线程，归一为子进程初始线程，仍可再创建7线程；其entry返回以结果退出子进程，exec重新初始化运行库。
+- Raw内核线程的栈/TLS由调用者提供：entry须可执行，stack须处于用户区、可写且模16等于8，非零TLS须可读；入口以rdi接收argument，必须显式kthread_exit，不能直接返回。成功join前不得unmap栈/TLS。多线程或仍有未join上下文的exec返回Busy，并在文件I/O之前拒绝；fork只保留调用上下文及其TLS。旧M:1 SDK调度器和现有malloc元数据不支持多个内核线程并发使用，不承诺完整pthread/libc。
+- 旧M:1 SDK最多主线程加7用户线程，共用进程/调度/物理/I/O预算；栈/TLS分配走原map/unmap，分配元数据不驻留于被释放映射。TLS复制装载模板并重定位TCB/DTV，fork保留调用线程，归一为子进程初始线程，仍可再创建7线程；其entry返回以结果退出子进程，exec重新初始化运行库。
 - SDK分配器最多64个活跃分配，单次1..1048576字节，仍受用户窗口、VMA及原进程预算限制；每个分配单独页对齐映射。calloc检查乘法溢出；realloc失败保留原块；free拒绝内部/外来/重复指针，free(NULL)=0。接口为el_前缀的freestanding运行库，不提供完整libc兼容承诺。
-- 真Ring3物理耗尽：先运行2个低优先级、再运行1个高优先级进程，各映射并填充506页不可压缩xorshift数据；真实触发RetryAfterStop，停止受害者→切离CPU/CR3→回收→重试故障指令。实测victims=1、survivors=2、retries=1、completed=0x7、最终free1274页；未用内核保留大块物理内存冒充用户压力。
+- 真Ring3物理耗尽：先运行2个低优先级、再运行1个高优先级进程，各映射并填充506页不可压缩xorshift数据；真实触发RetryAfterStop，停止受害者→切离CPU/CR3→回收→重试故障指令。历史V3实测victims=1、survivors=2、retries=1、completed=0x7、最终free1274页；未用内核保留大块物理内存冒充用户压力。
 - #XM(mode13)/#AC(mode15)已在Bochs3.1单核32MiB的FXSAVE/SSE、XSAVE/AVX两个显式能力路径真实投递，分别核对vector/error=19/0、17/0及ELF故障指令地址。复用生产ELF装载、IDT/汇编trap、Runtime、CR3和回收路径；未使用软件int伪造异常。当前TCG仍不投递，在默认双核回归中继续保留UNVERIFIED标记，不能将该标记视为Bochs专项失败，也不能把单核Bochs证据写成双核Bochs通过。WHPX此前初始化失败，未修改宿主Hyper-V或重启配置。
 
 ## 异常投递补充验收（2026-11-29）
 
-当前371份源码/测试/工具快照SHA-256为 `43136db1d72d86a627a6009cfd5a919fb17abc7a6c781f9e4b7a4de85f302e68`。这是V3之后的独立增量；旧九阶段回执不变，不用于新源码背书。[异常补充正式JSON](user-runtime-exception-acceptance-2026-11-29.json)记录源码清单、构建、模拟器/固件摘要、真实输出和反例，写后重新导入并核对完整对象。
+历史异常补验的371份源码/测试/工具快照SHA-256为 `43136db1d72d86a627a6009cfd5a919fb17abc7a6c781f9e4b7a4de85f302e68`。这是V3之后的独立增量；旧九阶段回执不变，不用于新源码背书。[异常补充正式JSON](user-runtime-exception-acceptance-2026-11-29.json)记录源码清单、构建、模拟器/固件摘要、真实输出和反例，写后重新导入并核对完整对象。
 
 | 入口/范围 | 结果与判据 |
 |---|---|
