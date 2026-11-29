@@ -97,8 +97,8 @@ def build_users(root,output):
     sdk=root/"src/user_runtime/sdk"
     apps=root/"src/user_runtime/apps"
     flags=[ZIG,"cc","-target","x86_64-linux-musl","-nostdlib","-ffreestanding","-fno-stack-protector","-fno-unwind-tables","-fno-asynchronous-unwind-tables","-mno-red-zone","-O1","-g0","-Werror","-Wall","-Wextra","-fPIC","-Wl,--hash-style=sysv,-z,now,-z,relro,--build-id=none,-z,max-page-size=4096"]
-    capture([*flags,"-shared",apps/"second.c","-Wl,-soname,libsecond.so","-o",destination/"libsecond.so"])
-    capture([*flags,"-shared",apps/"library.c","-L"+str(destination),"-lsecond","-Wl,-soname,libsample.so","-o",destination/"libsample.so"])
+    capture([*flags,"-shared",apps/"second.c","-Wl,--version-script="+str(apps/"second-versions.ld"),"-Wl,-soname,libsecond.so","-o",destination/"libsecond.so"])
+    capture([*flags,"-shared",apps/"library.c","-L"+str(destination),"-lsecond","-Wl,--version-script="+str(apps/"library-versions.ld"),"-Wl,-soname,libsample.so","-o",destination/"libsample.so"])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"linked.c","-L"+str(destination),"-lsample","-lsecond","-o",destination/"linked"])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"shell.c","-o",destination/"shell"])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"sdk.c","-o",destination/"sdk"])

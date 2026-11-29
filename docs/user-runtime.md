@@ -6,13 +6,14 @@
 
 历史有界 x86-64 Elara 用户环境已完成 V3 能力及异常投递补验：可取消阻塞 I/O、显式重启、基础内存运行库、M:1 用户线程、可写持久数据卷、真实 Ring3 物理耗尽后的回收重试，以及 Bochs 上实际 #XM/#AC 的隔离与回收。默认双核与单核异常专项是同源、分别记录的两种启动模式；当前 TCG 未投递不能再等同于整个模块这两项均未验。下方补充回执记录新源码，历史 V3 九阶段及[旧V2回执](user-runtime-extensions-acceptance-2026-11-29.json)、[旧V1回执](user-runtime-acceptance-2026-11-29.json)原样保留，只证明各自快照。“系统调用 ABI 与程序装载”是本模块子范围；进程生命周期、上下文、异常隔离和资源权限仍归本模块，不另建重复模块，也不外推为完整 Linux/POSIX 环境。
 
-剩余工作按以下清单判断，不能以历史 V3 或单项通过替代整个模块完成：PT_INTERP/版本符号/IFUNC/构造析构/dlopen；Ring3 Shell 管道、重定向与作业控制；通用信号与 IPC；复用文件系统权威的更完整用户文件环境。后续实现继续留在本模块，不新建旁路 Runtime、页池或文件协议。
+剩余工作按以下清单判断，不能以历史 V3 或单项通过替代整个模块完成：ELF版本符号已独立验收，下一项为PT_INTERP，IFUNC/构造析构/dlopen仍未完成；Ring3 Shell 管道、重定向与作业控制；通用信号与 IPC；复用文件系统权威的更完整用户文件环境。后续实现继续留在本模块，不新建旁路 Runtime、页池或文件协议。
 
 | 能力 | 实际实现与入口 |
 |---|---|
 | 统一权威 | [process.rs](../src/user_runtime/process.rs)：同一 Runtime/Scheduler/MemoryManager/PhysicalMemory/IoShaper，无旁路运行时或页池 |
 | ELF/动态链接 | [elf.rs](../src/user_runtime/elf.rs)、[dynamic.rs](../src/user_runtime/dynamic.rs)、[linker.rs](../src/user_runtime/linker.rs)：ET_EXEC/ET_DYN、四库传递依赖 BFS、SysV hash/RELA、强弱/local/hidden/internal/protected；完整重定位先验再分配；RW装入后封 W^X/RELRO |
 | TLS | Variant II 静态 TLS、模块 DTV、FS.base；fork/COW隔离、exec重置；heap不能破坏装载器TLS |
+| 版本符号 | [versions.rs](../src/user_runtime/versions.rs)：DT_VERSYM/VERDEF/VERNEED，名称与ELF hash精确匹配、默认/隐藏版本、指定依赖的强版本预检；[version_tests.rs](../src/user_runtime/version_tests.rs)覆盖格式/容量/弱引用/TLS/回滚；已通过本页九阶段同源验收 |
 | 进程与exec | [program.rs](../src/user_runtime/program.rs)负责请求完整copy-in与明确继承spawn；[exec.rs](../src/user_runtime/exec.rs)负责替换：先装载/preflight，再冻结兄弟→全部current切离→全核CR3非活动/pin门→交换owner并销毁旧镜像；保留PID、调用TaskKey/Tid、原预算/父子关系，只关cloexec。fork复用COW，wait/孤儿回收由原生命周期处理 |
 | 文件服务 | [services.rs](../src/user_runtime/services.rs)、[file_calls.rs](../src/user_runtime/file_calls.rs)：不可Clone的ServiceKey绑定实例；owned capability/dup共享offset，退出延迟释放，原服务才可清理 |
 | 宿主接线 | [host.rs](../src/user_runtime/host.rs)：复用DataRoot::open_file_as/load_executable_as/OpenFile和Account，真实授权读写，拒绝setid，不回退ambient路径，不将ELF当宿主进程执行 |
@@ -27,6 +28,34 @@
 内核线程实现位于 [threads.rs](../src/user_runtime/threads.rs)，测试位于 [thread_tests.rs](../src/user_runtime/thread_tests.rs)，真实夹具为 [kthreads.c](../src/user_runtime/apps/kthreads.c)。独立 TaskKey/Tid、寄存器/栈/TLS、阻塞与恢复状态；同进程共享地址空间、能力表、页额度与原 I/O 桶。原上下文退出后，唯一 EDF reservation 仍有效，双 CPU 的实际执行均扣同一 C 预算，继承阻塞仍扣 B；StoppedTask 回收凭证必须覆盖所有成员。跨核停止后迟到的非 IRQ trap 通过 TrapDisposition::Reschedule 只切离，不再处理用户 I/O/缺页或改写已发布的退出状态。
 
 共享策略最多16 CPU current slot，本轮硬件实测2 CPU/2 NUMA/20MiB，不把容量当规模验收。Runtime同一锁串行，TLB IPI无需该锁。trap栈按CPU分配，避免迁移后两个CPU重叠使用旧任务栈；内核trap不可抢占，无生产WCET/硬实时延迟认证。
+
+## ELF版本符号（2026-11-29，complete）
+
+本轮入口为[versions.rs](../src/user_runtime/versions.rs)，通过既有[dynamic.rs](../src/user_runtime/dynamic.rs)与[linker.rs](../src/user_runtime/linker.rs)装载。每镜像最多32个定义/需求索引、64个辅助记录；链条偏移必须前进、对齐，记录计数与末项终止必须一致；解析时校验所有实际头/aux/versym占用span不重叠，支持LLD将多个头集中排列、辅助记录另放的合法布局，不强求每组占用连续区间。所有元数据须落在已有file-backed LOAD。拒绝缺半个动态标签对、重复索引、未知版本结构/flags、无对应记录的索引、定义/需求所有权不符、坏hash及越界。索引0只在本镜像使用，索引1为未版本化；高位隐藏版本仅供显式版本请求。
+
+强版本需求即使没有重定位也要在分配进程前校验指定DT_NEEDED库的定义，库快照仍来自原已授权服务和同一I/O预算。弱版本允许缺失，但不把强符号变成弱符号；未定义弱符号仍可归零。显式版本必须同时匹配名称和ELF hash，且保持原强弱/可见性/TLS规则；不回退到未版本化库，不把继承版本名当作精确版本定义。
+
+真实夹具[library.c](../src/user_runtime/apps/library.c)用.symver分别导出library_step@ELARA_1与library_step@@ELARA_2，两者代码地址不同；[library-versions.ld](../src/user_runtime/apps/library-versions.ld)与[second-versions.ld](../src/user_runtime/apps/second-versions.ld)由工具链生成实际版本表。Ring3 [linked.c](../src/user_runtime/apps/linked.c)同时调用旧版/默认新版，并使用版本化数据、TLS与传递库；继续验证fork/IRQ/TLS和RELRO。
+
+复现入口：[symbol_versions.py](../tools/user_runtime/symbol_versions.py)；命令为python -X utf8 -B -u tools/user_runtime/symbol_versions.py <phase>，phase依次为policy、windows、build-kernel、baremetal、baremetal-sse、linux-build、linux、negative，最后report。build-kernel另以独立文件偏移解析器核验真实ELF定义/需求/隐藏位及两个函数地址，生成独立toolchain阶段；所有临时构建/副本/VM保存在target/user-runtime-symbol-versions/。report拒绝覆盖已有正式回执，重跑阶段不会改写历史JSON。
+
+本里程碑已通过九阶段同源验收，[正式JSON回执](user-runtime-symbol-versions-acceptance-2026-11-29.json)绑定384份源码/测试/工具，原始字节SHA-256为09b8de1e59752a4dee48ae19613d3364f4129f5aca89148f843158ceb21f3475。回执964187字节，SHA-256为e62e7213aad08be667f1da69cc5a8c0602f9cf6d8d3c16e258bc83d0f4eb1e05；写后重新导入并核对完整JSON对象往返相等。
+
+| 验收项 | 本轮实际结果 |
+|---|---|
+| 共享策略 | 196 passed / 0 failed / 0 ignored；rustc -D warnings测试构建及独立no_std通过，含15项新增版本测试 |
+| Windows | user_runtime 105、memory 58、task_runtime 56，共219/0/0；严格全目标Clippy通过 |
+| Linux VM | 同三组219/0/0，测试身份及顺序与Windows逐项相同；严格全目标Clippy 51.562s通过，来宾ELF摘要核对一致 |
+| 真实工具链 | 主镜像13920 B、两库3904 B/2136 B，均低于原16 KiB门；独立解析实际版本表、hidden/default、不同函数地址、数据/TLS及传递需求 |
+| 默认双核AVX | 2 CPU/2 NUMA/20 MiB；初启37.047s、同盘重启32.453s，各18场景/exit33/free1262，新版本标记各一次 |
+| 默认双核SSE | 相同配置；初启25.203s、同盘重启23.531s，各18场景/exit33/free1262，新版本标记各一次 |
+| 必要性对照 | 8策略及1硬件，共9项；均先严格编译成功再命中指定断言；错误硬件版本选择以Code(92)而非期望47触发exit35 |
+
+Linux boot_id为362a218f-5ba1-411a-b0bd-0c016bc6ad85，VM正常关机exit0，基础镜像不变。九项摘门分别覆盖精确版本、默认/隐藏、指定provider强需求、hash碰撞、DT_NEEDED授权、链终止、索引重复、记录重叠和真实机器版本选择；反例仅改target副本，超时或编译失败不计通过。本轮没有重跑Bochs异常专项、宿主CLI37项或全部旧摘门，旧回执仅背书各自原快照。
+
+修订记录：首候选因新增诊断误用print宏而编译失败，改用既有machine::print；第二候选在真实LLD布局返回Bounds，改为实际span而非整组连续区间校验，并新增合法分离布局与alias摘门。最终同源码首次硬件曾在既有SMP迁移断言失败一次，未降低判据、未计通过；随后完整初启/重启四次均通过并观测到真实迁移，不宣称首遍全绿。
+
+结构及指定provider版本检查参考2026-11-29实际读取的[glibc上游dl-version.c](https://github.com/bminor/glibc/blob/master/elf/dl-version.c)；Elara为有界自有ABI，明确拒绝glibc允许的未版本化兼容回退。LSB在线页返回挑战页，未作为已读规范引用。
 
 ## 多线程exec验收（2026-11-29，complete）
 
@@ -117,7 +146,7 @@ wait高32位tag0=exit原i32位模式，tag1=fault vector，tag2=stop（0Exited/1
 - 用户窗口0x40000000..0x40800000，镜像低于0x40600000；ET_DYN主bias=0x40000000，依赖按1MiB递增且仍校验重叠。4页栈及下guard；初始栈顶部一页含argc/argv/envp/AT_PAGESZ/AT_ENTRY/AT_NULL。
 - 路径装载每映像≤16KiB、四库、整组≤81920字节；读取前从同一桶预留整组上限，失败不退授权额度。默认全局每tick/burst=1048576字节、每进程81920字节；元数据收费，超限Again。
 - SysV符号≤256、每类RELA≤256，支持NONE/64/PC32/GLOB_DAT/JUMP_SLOT/RELATIVE/32/32S/DTPMOD64/DTPOFF64/TPOFF64。TLS模板合计≤一页、align≤一页，TCB/DTV另占一页。
-- 未支持PT_INTERP、GNU-only hash、版本符号、IFUNC、构造析构、lazy/dlopen，遇到即拒绝；不是Linux/POSIX兼容。
+- 未支持PT_INTERP、GNU-only hash、IFUNC、构造析构、lazy/dlopen，遇到即拒绝；版本符号实现及验收状态见本页独立章节，不是Linux/POSIX兼容。
 - HostFiles接可写DataRoot；裸机USTAR仍只读，/data为独立有界可写卷，只有显式绑定的服务actor域可访问，域内共享文件；不提供持久多用户UID/ACL，不是通用磁盘VFS/驱动。宿主Shell独立；Ring3 Shell没有pipeline/重定向/job-control；通用IPC/信号/驱动属相邻模块。
 - /data最多8个单层文件，每个4096字节；不可执行。2个各73扇区的全快照，FNV校验payload和header，payload→flush→header→flush后才回报成功；写/flush失败后隔离至重新挂载。Recovery显式区分Empty/Committed/Previous；两份均损坏时失败关闭，不静默格式化。
 - 每次数据提交真实写37376字节，该写放大预留同一个IoShaper全局/任务桶；元数据修改也预留保守成本。DiskCost累计尝试的read/write/flush，不把授权成本冒充逻辑业务字节。150个提交前/后故障注入验证只能恢复完整旧/新快照。

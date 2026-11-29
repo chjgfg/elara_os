@@ -1,5 +1,7 @@
 # ElaraOS 设计原则：无垃圾与流畅
 
+2026-11-29 ELF版本符号约束：所有版本表在既有file-backed LOAD内有界解析，32个定义/需求索引、64个aux记录；按实际记录span校验不重叠，支持LLD连续头与分离aux。显式版本同时匹配名称与ELF hash，隐藏旧版不能泄漏给默认查找；强需求先核对指定已授权DT_NEEDED库，不能以其他库、同hash异名或未版本化回退绕过。失败仍由原装载器回滚，TLS与I/O预算复用原权威。九阶段同源结果见[版本符号正式回执](user-runtime-symbol-versions-acceptance-2026-11-29.json)，整个模块剩余项见[用户运行账本](user-runtime.md)。
+
 2026-11-29 多线程exec约束：装载/preflight失败保留旧线程；冻结成功后不在Runtime锁内等待CPU，由dispatch同时核对scheduler current与后端CR3再提交。调用TaskKey/Tid和原预算owner保持不变，已退休owner不能复活；staging OOM先回溯原进程，退出/deadline中止必须释放暂存；硬件按TaskKey+SpaceId重建机器上下文。十阶段同源实测见[exec正式回执](user-runtime-multithread-exec-acceptance-2026-11-29.json)，能力边界见[用户运行账本](user-runtime.md)。
 
 2026-11-29 内核用户线程约束：上下文可以有多个TaskKey，但同进程地址空间/能力表/页额度/I/O桶及EDF admission归属保持唯一。双CPU实际执行扣同一C预算，锁继承扣B；初始上下文退出不能释放仍被成员使用的reservation。join必须等目标上下文实际off-CPU，共享空间destroy还必须证明整组停止、全CPU切离及CR3非活动。远端停止后迟到trap只能切离，不能重做I/O或覆盖首次退出状态；本线程增量已通过[九阶段同源验收](user-runtime-kernel-threads-acceptance-2026-11-29.json)，实现与未完成清单见[用户运行账本](user-runtime.md)。

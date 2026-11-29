@@ -1,5 +1,6 @@
 //! Bounded, eager SysV ELF64 linker. No interpreter or ambient library search.
 use super::elf::{word, IMAGE_END, USER_BASE};
+use super::versions::Version;
 use super::{ElfError, Image};
 use crate::memory::{Backend, MemoryManager, Permissions, Source, SpaceId, PAGE_SIZE};
 use core::array;
@@ -116,6 +117,34 @@ impl<'a> LinkPlan<'a> {
         if set.libraries.iter().flatten().count() != count {
             return Err(ElfError::Unsupported);
         }
+        // Check every declared strong version, including ones without relocations,
+        // against its named authorized dependency before allocating anything.
+        for image in p.images.iter().flatten() {
+            image
+                .dynamic
+                .versions
+                .records(image, &image.dynamic, |requirement| {
+                    let Some(file) = requirement.file else {
+                        return Ok(());
+                    };
+                    let owner = names[..count]
+                        .iter()
+                        .position(|n| n.as_str() == file)
+                        .ok_or(ElfError::Unsupported)?
+                        + 1;
+                    let provider = p.image(owner);
+                    if !requirement.weak
+                        && !provider.dynamic.versions.defines(
+                            provider,
+                            requirement.name,
+                            requirement.hash,
+                        )?
+                    {
+                        return Err(ElfError::Unsupported);
+                    }
+                    Ok(())
+                })?;
+        }
         let mut used = 0u64;
         for i in 0..=count {
             let image = p.image(i);
@@ -165,7 +194,10 @@ impl<'a> LinkPlan<'a> {
     ) -> Result<(usize, super::dynamic::Symbol<'a>), ElfError> {
         let image = self.image(from);
         let requested = image.dynamic.symbol(image, index)?;
-        if requested.binding == 0 || requested.visibility != 0 {
+        if requested.binding == 0
+            || requested.visibility != 0
+            || requested.version == Version::Local
+        {
             return if requested.section != 0 {
                 Ok((from, requested))
             } else {
@@ -186,6 +218,7 @@ impl<'a> LinkPlan<'a> {
                     && s.section != 0
                     && s.binding != 0
                     && (s.visibility == 0 || s.visibility == 3)
+                    && requested.version.accepts(s.version)
                 {
                     if s.kind != requested.kind && requested.kind != 0 {
                         return Err(ElfError::Unsupported);
@@ -262,6 +295,7 @@ impl<'a> LinkPlan<'a> {
                                 section: 1,
                                 value: 0,
                                 size: 0,
+                                version: Version::Global,
                             },
                         )
                     } else {

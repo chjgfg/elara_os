@@ -1,5 +1,6 @@
 //! Eager ELF64 RELA linking. Unsupported formats fail before process publication.
 use super::elf::{word, Special};
+use super::versions::{Version, Versions, VERDEF, VERDEFNUM, VERNEED, VERNEEDNUM, VERSYM};
 use super::{ElfError, Image};
 #[derive(Clone, Copy)]
 pub(super) struct Dynamic {
@@ -8,6 +9,7 @@ pub(super) struct Dynamic {
     pub plt: Option<(u64, usize)>,
     pub strings: Option<(u64, usize)>,
     pub symbols: Option<(u64, usize)>,
+    pub versions: Versions,
 }
 impl Dynamic {
     pub const EMPTY: Self = Self {
@@ -16,6 +18,7 @@ impl Dynamic {
         plt: None,
         strings: None,
         symbols: None,
+        versions: Versions::EMPTY,
     };
     pub fn parse(image: &Image<'_>, s: Special) -> Result<Self, ElfError> {
         if s.bytes == 0 || !s.bytes.is_multiple_of(16) || s.bytes > 2048 {
@@ -50,6 +53,7 @@ impl Dynamic {
             }
             match tag {
                 2..=11 | 14 | 20 | 21 | 23 | 24 | 0x6ffffef5 | 0x6ffffff9 => {}
+                VERSYM | VERDEF | VERDEFNUM | VERNEED | VERNEEDNUM => {}
                 30 if value & !0x18 == 0 => {}
                 0x6ffffffb if value & !0x08000001 == 0 => {}
                 12 | 13 | 25..=28 | 32 | 33 if value == 0 => {}
@@ -123,6 +127,7 @@ impl Dynamic {
                 return Err(ElfError::Unsupported);
             }
         }
+        r.versions = Versions::parse(image, &r, get)?;
         if let Some((_, count)) = r.symbols {
             for i in 0..count {
                 r.symbol(image, i)?;
@@ -154,6 +159,9 @@ impl Dynamic {
             section: word(bytes, 6, 2)? as u16,
             value: word(bytes, 8, 8)?,
             size: word(bytes, 16, 8)?,
+            version: self
+                .versions
+                .symbol(image, self, index, word(bytes, 6, 2)? != 0)?,
         };
         if s.binding > 2
             || ![0, 1, 2, 3, 6].contains(&s.kind)
@@ -186,4 +194,5 @@ pub(super) struct Symbol<'a> {
     pub section: u16,
     pub value: u64,
     pub size: u64,
+    pub version: Version<'a>,
 }

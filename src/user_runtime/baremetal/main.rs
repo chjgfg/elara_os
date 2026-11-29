@@ -808,6 +808,7 @@ fn finish(k: &mut Kernel) -> usize {
         let result = k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap();
         if k.link_probe == 1 {
             assert_eq!(result, Exit::Code(47), "dynamic ELF TLS fork/IRQ");
+            machine::print(format_args!("SYMBOL_VERSIONS_DEFAULT_LEGACY_TLS_OK\n"));
             k.link_probe = 2;
             return launch_file(k, "/bin/linked", &[b"linked", b"relro"]);
         }

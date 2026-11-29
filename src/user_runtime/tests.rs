@@ -54,6 +54,8 @@ mod link_tests;
 mod service_tests;
 #[path = "thread_tests.rs"]
 mod thread_tests;
+#[path = "version_tests.rs"]
+mod version_tests;
 #[test]
 fn wait_status_cannot_alias_negative_errno() {
     use crate::task_runtime::policy::StopReason;
