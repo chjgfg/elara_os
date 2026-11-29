@@ -58,6 +58,10 @@ impl OpenOptions {
 /// Defaults fail closed so a read/write-only device never acquires filesystem power.
 pub trait FileServices {
     fn key(&self) -> &ServiceKey;
+    /// Worst-case external cost for a metadata operation (e.g. journal commit).
+    fn reservation(&self, _number: u64, _object: Option<u64>) -> u64 {
+        1
+    }
     fn open(&mut self, _caller: Pid, _path: &str, _options: OpenOptions) -> Result<u64, Errno> {
         Err(Errno::NotImplemented)
     }

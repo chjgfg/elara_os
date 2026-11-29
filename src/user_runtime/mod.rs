@@ -2,11 +2,13 @@
 //! Owns the single scheduler, memory and I/O authority.
 //! The host shell does not implicitly become a bare-metal userspace.
 pub mod archive;
+mod blocking;
 mod dynamic;
 mod elf;
 mod file_calls;
 #[cfg(feature = "memory-host")]
 pub mod host;
+pub mod journal;
 mod linker;
 mod process;
 mod program;

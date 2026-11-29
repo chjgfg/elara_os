@@ -2,9 +2,9 @@
 
 ## 状态与归属
 
-2026-11-29，扩展基线 fc19bf71c65461adac96a9209669f1aefeecc7d3，分支 codex/user-runtime-complete。用户授权直接落盘、一个模块一个目录，验收后合 main 并同步双远端。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。
+2026-11-29，本轮基线 037818ad197a6f6b9cfe1c6ffdeaaa857366694c，分支 codex/user-runtime-finalize。用户授权直接落盘、一个模块一个目录，验收后合 main 并同步双远端。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。
 
-本轮为有界 x86-64 Elara 用户环境 V2，八阶段最终同源验收已完成；[V2正式回执](user-runtime-extensions-acceptance-2026-11-29.json)写后重导入逐值等价。[旧V1回执](user-runtime-acceptance-2026-11-29.json)原样保留，只证明旧 BSP 静态快照。“系统调用 ABI 与程序装载”是本模块的子范围；本模块还负责进程生命周期、上下文、异常隔离和资源权限，不另建重复模块。
+本轮补齐有界 x86-64 Elara 用户环境 V3：可取消阻塞 I/O、显式重启、基础内存运行库、M:1 用户线程、可写持久数据卷，以及真实 Ring3 物理耗尽后的回收重试。AVX/SSE 两种能力路径已分别完成首次启动和同盘独立重启；九阶段同源冻结验收已通过，结果见下方V3验收及正式JSON。#XM/#AC 真实异常投递仍未获验收，不能据此声称整个模块毫无缺项。[旧V2回执](user-runtime-extensions-acceptance-2026-11-29.json)和[旧V1回执](user-runtime-acceptance-2026-11-29.json)原样保留，只证明各自旧快照。“系统调用 ABI 与程序装载”是本模块的子范围；本模块还负责进程生命周期、上下文、异常隔离和资源权限，不另建重复模块。
 
 | 能力 | 实际实现与入口 |
 |---|---|
@@ -14,15 +14,17 @@
 | 进程与exec | [program.rs](../src/user_runtime/program.rs)：完整copy-in、明确继承spawn、COW fork、父子wait/孤儿回收；exec完整staging→停止staging→切离CR3→全核非活动/pin门→交换owner→stopped proof销毁旧镜像；保留PID/TaskKey/预算/父子关系、只关cloexec |
 | 文件服务 | [services.rs](../src/user_runtime/services.rs)、[file_calls.rs](../src/user_runtime/file_calls.rs)：不可Clone的ServiceKey绑定实例；owned capability/dup共享offset，退出延迟释放，原服务才可清理 |
 | 宿主接线 | [host.rs](../src/user_runtime/host.rs)：复用DataRoot::open_file_as/load_executable_as/OpenFile和Account，真实授权读写，拒绝setid，不回退ambient路径，不将ELF当宿主进程执行 |
-| 裸机磁盘 | [archive.rs](../src/user_runtime/archive.rs)：ATA磁盘1MiB..2MiB只读USTAR，与盘头swap不重叠；检查checksum/路径/type/extent/重复/setid，拒绝链接；接open/read/seek/length和executable_set |
+| 裸机磁盘 | [archive.rs](../src/user_runtime/archive.rs)、[journal.rs](../src/user_runtime/journal.rs)：1MiB..2MiB只读USTAR与2MiB起的独立/data双快照，均与盘头swap不重叠；启动文件检查checksum/路径/type/extent/重复/setid；数据卷支持create/read/write/seek/length/truncate/sync，禁止执行 |
 | SMP上下文 | [context.S](../src/user_runtime/baremetal/context.S)、[cpu.rs](../src/user_runtime/baremetal/cpu.rs)：双核真实Ring3，逐CPU GDT/TSS.rsp0/trap/idle栈、IRQ/IPI迁移；15GPR/RIP/RSP/RFLAGS、x87/SSE及能力分支AVX/YMM |
 | 回收与OOM | stop→全CPU detach→CR3非活动/TLB ACK→StoppedTask→destroy；Active/Busy/Pinned延后；FaultAction显式区分Resolved/RetryAfterStop/Rejected，平台reschedule后重试fault指令 |
 | 拷贝与预算 | [syscall.rs](../src/user_runtime/syscall.rs)：整个地址/VMA预检、fault/pin后I/O、结束unpin；同一全局/任务桶，失败/短写保留完整授权成本和外部进度 |
-| SDK/Shell | [elara.h](../src/user_runtime/sdk/elara.h)、[runtime.c](../src/user_runtime/sdk/runtime.c)、[shell.c](../src/user_runtime/apps/shell.c)：C启动、22个int80 wrapper、短写/TLS运行库；Ring3 help/echo/cat/run/exec/exit、有界引号转义，明确继承UART能力 |
+| 等待与重启 | [blocking.rs](../src/user_runtime/blocking.rs)：无进度Again才阻塞，每tick至多重试一次，等待不保留用户pin；直接父进程取消；restart消费内核保存的原请求并重新校验权限/句柄/地址，部分完成不重放 |
+| SDK/Shell | [elara.h](../src/user_runtime/sdk/elara.h)、[runtime.c](../src/user_runtime/sdk/runtime.c)、[shell.c](../src/user_runtime/apps/shell.c)：C启动、28个int80调用、malloc/calloc/realloc/free及内存复制/移动/填充/比较；Ring3 help/echo/cat/put/append/run/exec/exit、有界引号转义，明确继承UART能力 |
+| 用户线程 | [threads.c](../src/user_runtime/sdk/threads.c)、[thread.S](../src/user_runtime/sdk/thread.S)：M:1合作式create/join/cancel/yield，独立栈/TLS、x87/SSE和显式能力分支AVX；代际单调ID、容量门和join依赖环检测；fork子进程仅保留调用线程 |
 
-共享策略最多16 CPU current slot，本轮硬件实测2 CPU/2 NUMA/64MiB，不把容量当规模验收。Runtime同一锁串行，TLB IPI无需该锁。trap栈按CPU分配，避免迁移后两个CPU重叠使用旧任务栈；内核trap不可抢占，无生产WCET/硬实时延迟认证。
+共享策略最多16 CPU current slot，本轮硬件实测2 CPU/2 NUMA/20MiB，不把容量当规模验收。Runtime同一锁串行，TLB IPI无需该锁。trap栈按CPU分配，避免迁移后两个CPU重叠使用旧任务栈；内核trap不可抢占，无生产WCET/硬实时延迟认证。
 
-## ABI v2
+## ABI v3
 
 int0x80：rax调用号，rdi/rsi/rdx参数，rax返回；负值仅errno。IF=1、IOPL=0，FS.base独立保存，内核Rust使用FS.base=0与清洁FPU。CPUID/XCR0显式分支x87/SSE或AVX，其他扩展禁用。正常入口为ELF entry与初始栈。
 
@@ -42,6 +44,13 @@ int0x80：rax调用号，rdi/rsi/rdx参数，rax返回；负值仅errno。IF=1�
 | 17/18 | spawn/exec | 64字节请求地址、64、0；spawn返回子PID，exec成功替换不返回旧程序 |
 | 19 | fork | 父返回子PID，子返回0；复制中断后GPR/FPU |
 | 20/21 | set_tls/getcpu | 0清空或用户可读映射的FS.base / 当前CPU索引 |
+| 22/23 | read_wait/write_wait | 参数与read/write相同；仅无外部进度的Again进入阻塞；返回部分完成即结束本次操作 |
+| 24 | interrupt | 本进程或其直接子PID，后两参数须0；仅取消已等待请求，返回Interrupted，保留原请求供一次显式重启 |
+| 25 | restart | 三参数须0；一次消费被中断请求，重新经过原授权门；sleep保持原绝对期限，wait保持原子PID |
+| 26 | sleep_until | 绝对PIT tick，后两参数须0；到期立即完成，否则可取消阻塞 |
+| 27 | info | selector 0=heap起址、1=当前TLS、2=ABI版本3；其他selector拒绝，后两参数须0 |
+
+0..21的编号、参数布局和返回约定不变；新增errno Interrupted=4、Busy=16。调度器在trap及idle派发前调用poll_io。没有可运行Ring3任务时idle仍恢复PIT，避免所有进程睡眠后永久HLT。用户线程阻塞系统调用会阻塞整个进程，不是独立内核线程。
 
 spawn/exec请求是八个LE u64：path ptr/len、argv ptr/count、env ptr/count、handles ptr/count；字符串向量项为ptr/len。全部copy-in后才有外部效果。argv+env≤32、内容≤3072字节（单页初始栈的指针/auxv/终止符仍可能先到上限），句柄≤8且无重复。spawn只继承显式能力、fork全部继承、exec只关cloexec，exec请求handles count须为0。
 
@@ -56,11 +65,37 @@ wait高32位tag0=exit原i32位模式，tag1=fault vector，tag2=stop（0Exited/1
 - 路径装载每映像≤16KiB、四库、整组≤81920字节；读取前从同一桶预留整组上限，失败不退授权额度。默认全局每tick/burst=1048576字节、每进程81920字节；元数据收费，超限Again。
 - SysV符号≤256、每类RELA≤256，支持NONE/64/PC32/GLOB_DAT/JUMP_SLOT/RELATIVE/32/32S/DTPMOD64/DTPOFF64/TPOFF64。TLS模板合计≤一页、align≤一页，TCB/DTV另占一页。
 - 未支持PT_INTERP、GNU-only hash、版本符号、IFUNC、构造析构、lazy/dlopen，遇到即拒绝；不是Linux/POSIX兼容。
-- HostFiles接可写DataRoot；裸机USTAR只读，拒绝写/截断，不冒充通用可写裸机VFS/驱动。宿主Shell独立；Ring3 Shell没有pipeline/重定向/job-control。
-- OOM stop/offcpu/CR3 ACK/retry有确定性共享守卫，尚无Ring3真实耗尽物理内存的端到端硬件证明。IPC/信号/通用驱动属相邻模块。
-- #XM(mode13)/#AC(mode15)入口已安装，当前TCG未真实投递，保留UNVERIFIED、不计通过；其他已验异常核对真实vector/error。
+- HostFiles接可写DataRoot；裸机USTAR仍只读，/data为独立有界可写卷，只有显式绑定的服务actor域可访问，域内共享文件；不提供持久多用户UID/ACL，不是通用磁盘VFS/驱动。宿主Shell独立；Ring3 Shell没有pipeline/重定向/job-control；通用IPC/信号/驱动属相邻模块。
+- /data最多8个单层文件，每个4096字节；不可执行。2个各73扇区的全快照，FNV校验payload和header，payload→flush→header→flush后才回报成功；写/flush失败后隔离至重新挂载。Recovery显式区分Empty/Committed/Previous；两份均损坏时失败关闭，不静默格式化。
+- 每次数据提交真实写37376字节，该写放大预留同一个IoShaper全局/任务桶；元数据修改也预留保守成本。DiskCost累计尝试的read/write/flush，不把授权成本冒充逻辑业务字节。150个提交前/后故障注入验证只能恢复完整旧/新快照。
+- ATA使用PIT channel 2校准的TSC实时时限，普通命令Ready/Data/Complete为5秒、Flush为15秒；不自动重发不确定写入/flush。QMP/blkdebug延迟验证见[ata_delay.py](../tools/user_runtime/ata_delay.py)，正常硬件验收发现ATA_ERROR即失败，不能把swap设备错误降级后的OOM结果计作完整通过；不承诺内核陷阱可抢占或磁盘实时延迟上界。 六秒暂停对照要求正式实现恢复后完成全部16场景；仅把Flush退回五秒的严格编译副本须在5000ms超时并命中指定SDK断言。该反例启动去掉debug-exit设备，以免暂停请求与QEMU退出排空互相等待；观察断言、释放请求后再QMP quit，宿主退出码0不冒充来宾成功。
+- SDK最多主线程加7用户线程，共用进程/调度/物理/I/O预算；栈/TLS分配走原map/unmap，分配元数据不驻留于被释放映射。TLS复制装载模板并重定位TCB/DTV，fork保留调用线程，归一为子进程初始线程，仍可再创建7线程；其entry返回以结果退出子进程，exec重新初始化运行库。
+- SDK分配器最多64个活跃分配，单次1..1048576字节，仍受用户窗口、VMA及原进程预算限制；每个分配单独页对齐映射。calloc检查乘法溢出；realloc失败保留原块；free拒绝内部/外来/重复指针，free(NULL)=0。接口为el_前缀的freestanding运行库，不提供完整libc兼容承诺。
+- 真Ring3物理耗尽：先运行2个低优先级、再运行1个高优先级进程，各映射并填充506页不可压缩xorshift数据；真实触发RetryAfterStop，停止受害者→切离CPU/CR3→回收→重试故障指令。实测victims=1、survivors=2、retries=1、completed=0x7、最终free1274页；未用内核保留大块物理内存冒充用户压力。
+- #XM(mode13)/#AC(mode15)入口已安装，当前TCG未真实投递，保留UNVERIFIED、不计通过；其他已验异常核对真实vector/error。 本机WHPX初始化实读No accelerator found，未改宿主Hyper-V或重启配置。后续必须在能真实投递的后端核对vector/error，软件int不能替代硬件异常。
 
-## 冻结验收
+## V3冻结验收（2026-11-29）
+
+九阶段绑定同一份369文件快照，SHA-256：`585a4938d9a52934efde239746ea9fcd128696cd8a612c736c7edeaca2942551`。策略及双平台正例均0失败、0忽略；Windows/Linux逐项测试身份及顺序相同。本轮是上述有界Elara用户环境的里程碑，不宣称完整Linux/POSIX兼容或全部通用OS模块完成。
+
+| 实跑入口/范围 | 冻结结果 |
+|---|---|
+| policy / no_std | 156项通过；独立no_std编译及-D warnings通过 |
+| windows三组lib | 用户运行70 + 内存58 + 调度51 = 179项通过；全目标严格Clippy及默认build通过 |
+| Windows宿主集成 | fd_cli 5 + execution_cli 26 + task_runtime 6 = 37项通过，独立于Linux证据 |
+| linux-build / linux | Linux严格全目标Clippy、交叉构建及来宾ELF摘要核验；179项逐项同身份同序，单boot_id、正常关机exit0、基础镜像未变 |
+| baremetal / AVX | 首次启动12.313s、同盘独立重启12.422s；各16场景、exit33，DATA_CREATED→DATA_RETAINED |
+| baremetal-sse / SSE回退 | 首次启动9.782s、同盘独立重启9.203s；各16场景、exit33，DATA_CREATED→DATA_RETAINED |
+| negative | 40项：30共享策略 + 10真实硬件；副本先编译成功，再命中指定业务断言 |
+| ata-delay | 另以blkdebug真实暂停flush六秒；正式十五秒期限恢复后完成16场景/exit33；退回五秒的严格编译副本在5000ms命中指定SDK断言 |
+
+四次标准独立启动均为2 CPU/2 NUMA/20MiB，均无ATA_ERROR；真实Ring3 OOM为victims=1、survivors=2、retries=1、completed=0x7、free1274。延迟正反对照另计，不混入四次标准启动；反例释放请求后QMP quit的退出码0只表示测试器正常收束，不表示来宾测试成功。
+
+Linux boot_id为`f76cfd85-5cd9-40d9-b6a8-0f906142c223`。40项摘门反例与独立flush期限反例均只改target副本；编译失败、超时或错中其他断言不计通过。#XM(mode13)/#AC(mode15)真实异常投递仍为UNVERIFIED，未计入通过项；本机WHPX未能初始化，Bochs Windows后端实读不支持当前双核配置，均无成功硬件回执。
+
+[V3正式JSON](user-runtime-completion-acceptance-2026-11-29.json)：1039185字节，SHA-256 `f1a63cdbe96e8e291434873224b89d425363b140f44c398304a14dcd97a6d96d`；写入后重新导入及完整对象往返核验相等，包含九阶段原始命令/输出、完整源码清单和旧基线身份。旧V1/V2回执保持原样，不用于本轮源码背书。
+
+## 历史V2冻结验收
 
 2026-11-29，八阶段绑定同一份361文件快照，SHA-256：`811036360631fb55efa0b198303f9433250e88a053f958c740c79e2204bb6b38`。全部测试0失败、0忽略；两项未投递异常明确列为UNVERIFIED，不计通过。
 
@@ -88,6 +123,7 @@ python -X utf8 -u tools/user_runtime/acceptance.py windows
 python -X utf8 -u tools/user_runtime/acceptance.py build-kernel
 python -X utf8 -u tools/user_runtime/acceptance.py baremetal
 python -X utf8 -u tools/user_runtime/acceptance.py baremetal-sse
+python -X utf8 -u tools/user_runtime/acceptance.py ata-delay
 python -X utf8 -u tools/user_runtime/acceptance.py linux-build
 python -X utf8 -u tools/user_runtime/acceptance.py linux
 python -X utf8 -u tools/user_runtime/acceptance.py negative
@@ -97,3 +133,5 @@ python -X utf8 -u tools/user_runtime/acceptance.py report
 UART使用127.0.0.1临时TCP字符设备，观察提示符后发命令并核对hello shell/磁盘正文/NotFound/子状态47。退出连接reset仍须完整场景和QEMU exit33，不单独计通过。
 
 修订：旧V1“仅BSP/无动态链接TLS/open/exec”由本轮取代，旧回执仅作历史。迁移竞态改逐CPU trap栈；protected外部导出先隔离复现失败再补hidden/internal对照；服务身份反例初误中夹具unwrap，改两个实例同object ID后直接断言。OOM夹具原把映射自有pin当外部DMA pin，读destroy契约后改用remote-active CR3/ACK门，未改阈值。旧快照不为新代码背书。旧VM种子未挂载问题沿用已修正virtio只读cidata/hostname门，失败痕迹留target，不计本轮通过。
+
+本轮修订：SDK线程上下文按CPUID/XCR0选择XSAVE/FXSAVE，覆盖YMM上半部；工作线程fork的子进程归一初始slot并验证仍可再建7线程，entry返回以结果退出。共享COW读pin与写升级门分别用必要性对照钉住。旧“统一五秒ATA等待已足够”被真实0xe7超时推翻，改为独立flush期限并以六秒真实暂停证明；普通验收任何ATA_ERROR都拒绝，避免swap失败后仍达到OOM目标造成假绿。延迟反例的QEMU退出排空死锁单独修复，超时整轮不计通过，保留真实panic与QMP退出的不同含义。

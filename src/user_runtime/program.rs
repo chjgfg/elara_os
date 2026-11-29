@@ -394,6 +394,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         row.stack = staged.stack;
         row.tls = staged.tls;
         row.heap_base = heap_base;
+        row.pending = None;
+        row.interrupted = None;
+        row.resume = None;
         let mut closing = [None; 8];
         for (i, h) in row.handles.iter_mut().enumerate() {
             if h.is_some_and(|h| h.cloexec) {

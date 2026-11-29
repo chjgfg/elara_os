@@ -8,6 +8,8 @@ use core::{
 #[repr(i64)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Errno {
+    Interrupted = 4,
+    Busy = 16,
     Invalid = 22,
     Fault = 14,
     BadHandle = 9,
@@ -29,6 +31,11 @@ pub enum IoResult {
 }
 /// Device methods report actual external progress even when the call fails.
 pub trait DeviceIo {
+    /// Upper bound on external bytes, including backend write amplification.
+    /// Admission is charged even on failure; this must have no external effects.
+    fn reservation(&self, _object: u64, _input: bool, bytes: usize) -> u64 {
+        bytes as u64
+    }
     fn read(&mut self, object: u64, out: &mut [u8]) -> IoResult;
     fn write(&mut self, object: u64, data: &[u8]) -> IoResult;
     fn files(&mut self) -> Option<&mut dyn super::FileServices> {
@@ -73,6 +80,7 @@ impl SysResult {
 /// int 0x80: rax=number, rdi/rsi/rdx=args. All pointers are userspace addresses.
 /// 0 read,1 write,2 exit,3 wait(pid)->status,4 ticks,5 map,6 unmap,7 protect,
 /// 8 close,9 yield,10 getpid. read/write are bounded short transfers (<=256).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Call {
     pub number: u64,
     pub args: [u64; 3],
@@ -151,100 +159,10 @@ pub(super) fn execute<
     if p.state != ProcessState::Live {
         return SysResult::Error(Errno::Permission);
     }
-    let [a, b, c] = call.args;
+    let [a, b, _c] = call.args;
     match call.number {
-        0 | 1 => {
-            let Some(h) = p.handles.iter().flatten().find(|h| h.token == a) else {
-                return SysResult::Error(Errno::BadHandle);
-            };
-            let input = call.number == 0;
-            if if input { !h.read } else { !h.write } {
-                return SysResult::Error(Errno::Permission);
-            }
-            if c > 256 {
-                return SysResult::Error(Errno::Invalid);
-            }
-            let count = c as usize;
-            if b < USER_BASE || b.checked_add(c).is_none_or(|end| end > USER_END) {
-                return SysResult::Error(Errno::Fault);
-            }
-            let access = if input { Access::Write } else { Access::Read };
-            if let Err(e) = r.memory.check_access(p.space, b, count, access) {
-                return SysResult::Error(errno(e));
-            }
-            if count == 0 {
-                return SysResult::Return(0);
-            }
-            let first = b & !(PAGE_SIZE - 1);
-            let last = (b + c - 1) & !(PAGE_SIZE - 1);
-            let mut pinned = 0;
-            for page in [first, last]
-                .into_iter()
-                .take(if first == last { 1 } else { 2 })
-            {
-                let result = r
-                    .memory
-                    .fault(p.space, page, access)
-                    .and_then(|_| r.memory.pin(p.space, page));
-                if let Err(e) = result {
-                    if pinned > 0 {
-                        r.memory.unpin(p.space, first).expect("owned pin");
-                    }
-                    return SysResult::Error(errno(e));
-                }
-                pinned += 1;
-            }
-            let mut buffer = [0; 256];
-            let result = (|| {
-                if !input {
-                    if let Err(e) = r.memory.read(p.space, b, &mut buffer[..count]) {
-                        return SysResult::Partial {
-                            completed: 0,
-                            external: 0,
-                            error: errno(e.error),
-                        };
-                    }
-                }
-                let permit = match r.io.admit(p.task, count as u64, r.scheduler.now()) {
-                    IoAdmission::Permit(p) => p,
-                    IoAdmission::Wait { .. } => return SysResult::Error(Errno::Again),
-                    IoAdmission::Denied(_) => return SysResult::Error(Errno::Invalid),
-                };
-                let progress = if input {
-                    io.read(h.object, &mut buffer[..count])
-                } else {
-                    io.write(h.object, &buffer[..count])
-                };
-                let (done, error) = match progress {
-                    IoResult::Complete(n) => (n, None),
-                    IoResult::Failed { completed, error } => (completed, Some(error)),
-                };
-                assert!(done <= count, "device exceeded authorized buffer");
-                r.io.complete(permit, done as u64)
-                    .expect("owned I/O permit");
-                if input {
-                    if let Err(e) = r.memory.write(p.space, b, &buffer[..done]) {
-                        return SysResult::Partial {
-                            completed: e.completed,
-                            external: done,
-                            error: errno(e.error),
-                        };
-                    }
-                }
-                match error {
-                    Some(error) => SysResult::Partial {
-                        completed: done,
-                        external: done,
-                        error,
-                    },
-                    None => SysResult::Return(done as i64),
-                }
-            })();
-            for page in [first, last].into_iter().take(pinned) {
-                r.memory.unpin(p.space, page).expect("owned pin");
-            }
-            result
-        }
+        0 | 1 => transfer(r, pid, call, io),
+        22..=27 => super::blocking::execute(r, pid, call, io),
         2 => match r.exit(pid, Exit::Code(a as i32)) {
             Ok(()) => SysResult::Exited,
             Err(_) => SysResult::Error(Errno::Invalid),
@@ -329,4 +247,114 @@ pub(super) fn execute<
         21 => SysResult::Return(r.current_cpu() as i64),
         _ => SysResult::Error(Errno::NotImplemented),
     }
+}
+
+/// One short transfer, also used when a sleeping call is retried. No pins survive it.
+pub(super) fn transfer<
+    B: Backend,
+    const F: usize,
+    const V: usize,
+    const M: usize,
+    const C: usize,
+>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    call: Call,
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    let Ok(p) = r.process(pid) else {
+        return SysResult::Error(Errno::BadHandle);
+    };
+    let [a, b, c] = call.args;
+    let Some(h) = p.handles.iter().flatten().find(|h| h.token == a) else {
+        return SysResult::Error(Errno::BadHandle);
+    };
+    let input = call.number == 0;
+    if if input { !h.read } else { !h.write } {
+        return SysResult::Error(Errno::Permission);
+    }
+    if c > 256 {
+        return SysResult::Error(Errno::Invalid);
+    }
+    let count = c as usize;
+    if b < USER_BASE || b.checked_add(c).is_none_or(|end| end > USER_END) {
+        return SysResult::Error(Errno::Fault);
+    }
+    let access = if input { Access::Write } else { Access::Read };
+    if let Err(e) = r.memory.check_access(p.space, b, count, access) {
+        return SysResult::Error(errno(e));
+    }
+    if count == 0 {
+        return SysResult::Return(0);
+    }
+    let first = b & !(PAGE_SIZE - 1);
+    let last = (b + c - 1) & !(PAGE_SIZE - 1);
+    let mut pinned = 0;
+    for page in [first, last]
+        .into_iter()
+        .take(if first == last { 1 } else { 2 })
+    {
+        let result = r.memory.pin_access(p.space, page, access);
+        if let Err(e) = result {
+            if pinned > 0 {
+                r.memory.unpin(p.space, first).expect("owned pin");
+            }
+            return SysResult::Error(errno(e));
+        }
+        pinned += 1;
+    }
+    let mut buffer = [0; 256];
+    let result = (|| {
+        if !input {
+            if let Err(e) = r.memory.read(p.space, b, &mut buffer[..count]) {
+                return SysResult::Partial {
+                    completed: 0,
+                    external: 0,
+                    error: errno(e.error),
+                };
+            }
+        }
+        let reservation = io.reservation(h.object, input, count);
+        if reservation < count as u64 {
+            return SysResult::Error(Errno::Invalid);
+        }
+        let permit = match r.io.admit(p.task, reservation, r.scheduler.now()) {
+            IoAdmission::Permit(p) => p,
+            IoAdmission::Wait { .. } => return SysResult::Error(Errno::Again),
+            IoAdmission::Denied(_) => return SysResult::Error(Errno::Invalid),
+        };
+        let progress = if input {
+            io.read(h.object, &mut buffer[..count])
+        } else {
+            io.write(h.object, &buffer[..count])
+        };
+        let (done, error) = match progress {
+            IoResult::Complete(n) => (n, None),
+            IoResult::Failed { completed, error } => (completed, Some(error)),
+        };
+        assert!(done <= count, "device exceeded authorized buffer");
+        r.io.complete(permit, done as u64)
+            .expect("owned I/O permit");
+        if input {
+            if let Err(e) = r.memory.write(p.space, b, &buffer[..done]) {
+                return SysResult::Partial {
+                    completed: e.completed,
+                    external: done,
+                    error: errno(e.error),
+                };
+            }
+        }
+        match error {
+            Some(error) => SysResult::Partial {
+                completed: done,
+                external: done,
+                error,
+            },
+            None => SysResult::Return(done as i64),
+        }
+    })();
+    for page in [first, last].into_iter().take(pinned) {
+        r.memory.unpin(p.space, page).expect("owned pin");
+    }
+    result
 }

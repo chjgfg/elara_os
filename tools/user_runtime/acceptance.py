@@ -16,6 +16,7 @@ import threading
 import time
 import socket
 sys.dont_write_bytecode = True
+os.environ["CARGO_INCREMENTAL"]="0"
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "target/user-runtime"
 OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -25,7 +26,7 @@ spec.loader.exec_module(base)
 capture,save,require,digest,test = base.capture,base.save,base.require,base.digest,base.test
 QEMU,ZIG = base.QEMU,base.ZIG
 KERNEL = ROOT/"src/user_runtime/baremetal"
-SCENARIOS = ["unified_boot_pool","static_elf_stack","ring3_syscalls","parent_wait_exit","wx_nx_supervisor_guard_iopl_ud","irq_gpr_fx_isolation","usercopy_capability_gate","offcpu_full_reclaim","noncanonical_stack_isolation","disk_path_spawn_wait_exec","smp_ring3_preemption_migration_reclaim","dynamic_pie_dependencies_relocations_relro_tls","interactive_user_shell_uart_cat_spawn_exec"]
+SCENARIOS = ["unified_boot_pool","static_elf_stack","ring3_syscalls","parent_wait_exit","wx_nx_supervisor_guard_iopl_ud","irq_gpr_fx_isolation","usercopy_capability_gate","offcpu_full_reclaim","noncanonical_stack_isolation","disk_path_spawn_wait_exec","smp_ring3_preemption_migration_reclaim","dynamic_pie_dependencies_relocations_relro_tls","sdk_allocator_user_threads_interrupt_restart","durable_data_volume","ring3_physical_exhaustion_oom_stop_offcpu_retry","interactive_user_shell_uart_cat_spawn_exec"]
 FILTERS = ["user_runtime::","memory::","task_runtime::"]
 
 def snapshot():
@@ -94,17 +95,18 @@ def build_users(root,output):
     flags=[ZIG,"cc","-target","x86_64-linux-musl","-nostdlib","-ffreestanding","-fno-stack-protector","-fno-unwind-tables","-fno-asynchronous-unwind-tables","-mno-red-zone","-O1","-g0","-Werror","-Wall","-Wextra","-fPIC","-Wl,--hash-style=sysv,-z,now,-z,relro,--build-id=none,-z,max-page-size=4096"]
     capture([*flags,"-shared",apps/"second.c","-Wl,-soname,libsecond.so","-o",destination/"libsecond.so"])
     capture([*flags,"-shared",apps/"library.c","-L"+str(destination),"-lsecond","-Wl,-soname,libsample.so","-o",destination/"libsample.so"])
-    capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",apps/"linked.c","-L"+str(destination),"-lsample","-lsecond","-o",destination/"linked"])
-    capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",apps/"shell.c","-o",destination/"shell"])
+    capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"linked.c","-L"+str(destination),"-lsample","-lsecond","-o",destination/"linked"])
+    capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"shell.c","-o",destination/"shell"])
+    capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"sdk.c","-o",destination/"sdk"])
 
-def capture_vm(args,expected):
+def capture_vm(args,expected,on_line=None):
     args=list(map(str,args))
     listener=socket.socket();listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(30)
     args[args.index("-serial")+1]="chardev:uart"
     args += ["-chardev",f"socket,id=uart,host=127.0.0.1,port={listener.getsockname()[1]}"]
     print("COMMAND",subprocess.list2cmdline(args),flush=True)
     start=time.monotonic();lines=[];sent=[]
-    commands=['echo "hello shell"','cat /home/input','cat /missing','run /bin/linked','exec /bin/linked']
+    commands=['echo "hello shell"','cat /home/input','cat /missing','put /data/shell "hello data"','append /data/shell again','cat /data/shell','run /bin/linked','exec /bin/linked']
     child=subprocess.Popen(args,cwd=ROOT,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
     expired=threading.Event()
     def stop():
@@ -118,6 +120,7 @@ def capture_vm(args,expected):
             except ConnectionResetError:break
             if not line:break
             print(line,end="",flush=True);lines.append(line)
+            if on_line is not None:on_line(line)
             if line.strip()=="shell>" and len(sent)<len(commands):
                 command=commands[len(sent)];connection.sendall((command+"\n").encode());sent.append(command)
         code=child.wait()
@@ -133,7 +136,7 @@ def capture_vm(args,expected):
     require(not expired.is_set(),"VM timeout");require(code==expected,"unexpected VM exit")
     if expected==33:
         require(sent==commands,"interactive commands not consumed")
-        for value in ["hello shell","disk-input!","error=2","status=47"]:require(value in result["stdout"],"missing shell response: "+value)
+        for value in ["hello shell","disk-input!","error=2","hello data\nagain","status=47"]:require(value in result["stdout"],"missing shell response: "+value)
     return result
 
 def baremetal(candidate=None,failure=None,cpu="max"):
@@ -150,6 +153,7 @@ def baremetal(candidate=None,failure=None,cpu="max"):
     with tarfile.open(fileobj=stream,mode="w",format=tarfile.USTAR_FORMAT) as archive:
         files=[("bin/prog",elf.read_bytes(),0o111),("home/input",b"disk-input!\n",0o444)]
         files += [("bin/linked",(binary.parent/"users/linked").read_bytes(),0o111)]
+        files += [("bin/sdk",(binary.parent/"users/sdk").read_bytes(),0o111)]
         files += [("bin/shell",(binary.parent/"users/shell").read_bytes(),0o111)]
         files += [("lib/"+name,(binary.parent/"users"/name).read_bytes(),0o111) for name in ["libsample.so","libsecond.so"]]
         for name,payload,mode in files:
@@ -159,11 +163,13 @@ def baremetal(candidate=None,failure=None,cpu="max"):
     require(len(volume)<=1024*1024,"boot archive too large")
     with disk.open("wb")as f:
         f.truncate(16*1024*1024);f.seek(1024*1024);f.write(volume)
-    result=capture_vm([QEMU,"-machine","pc","-accel","tcg","-cpu",cpu,"-smp","2","-m","64M",
-        "-object","memory-backend-ram,id=mem0,size=32M","-object","memory-backend-ram,id=mem1,size=32M",
+    vm_args=[QEMU,"-machine","pc","-accel","tcg","-cpu",cpu,"-smp","2","-m","20M",
+        "-object","memory-backend-ram,id=mem0,size=10M","-object","memory-backend-ram,id=mem1,size=10M",
         "-numa","node,nodeid=0,cpus=0,memdev=mem0","-numa","node,nodeid=1,cpus=1,memdev=mem1","-numa","dist,src=0,dst=1,val=21",
         "-drive",f"file={disk},format=raw,if=ide,index=0,cache=writeback","-display","none","-serial","stdio","-monitor","none","-no-reboot","-net","none",
-        "-device","isa-debug-exit,iobase=0xf4,iosize=0x04","-kernel",binary],expected=35 if failure else 33)
+        "-device","isa-debug-exit,iobase=0xf4,iosize=0x04","-kernel",binary]
+    result=capture_vm(vm_args,expected=35 if failure else 33)
+    require("ATA_ERROR" not in result["stdout"],"ATA error cannot count as hardware acceptance")
     if failure:require(failure in result["stdout"],"hardware negative missed assertion")
     else:
         with disk.open("rb") as f:
@@ -171,9 +177,18 @@ def baremetal(candidate=None,failure=None,cpu="max"):
         require(re.findall(r"^PASS (\S+)",result["stdout"],re.M)==SCENARIOS,"hardware scenarios mismatch")
         require("USER_ACCEPTANCE_OK"in result["stdout"] and "FAIL"not in result["stdout"],"hardware incomplete")
         require(snapshot()==before,"source changed")
+        require("DATA_CREATED" in result["stdout"],"fresh volume not initialized by Ring3")
+        reboot=capture_vm(vm_args,expected=33)
+        require("ATA_ERROR" not in reboot["stdout"],"ATA error cannot count as reboot acceptance")
+        require("DATA_RETAINED" in reboot["stdout"] and "DATA_CREATED" not in reboot["stdout"],"Ring3 reboot persistence failed")
+        require(re.findall(r"^PASS (\S+)",reboot["stdout"],re.M)==SCENARIOS,"reboot hardware scenarios mismatch")
+        with disk.open("rb") as f:
+            f.seek(1024*1024);require(f.read(len(volume))==volume,"boot volume modified on reboot")
+        require("USER_ACCEPTANCE_OK" in reboot["stdout"] and "FAIL" not in reboot["stdout"],"reboot incomplete")
+        require(snapshot()==before,"source changed during reboot")
         mode="xsave-avx" if cpu=="max" else "fxsave-sse"
         require("CONTEXT_MODE "+mode in result["stdout"],"wrong context capability path")
-        save(OUTPUT/("baremetal.json" if cpu=="max" else "baremetal-sse.json"),{"source":before,"cpu":cpu,"context":mode,"result":result,"scenarios":SCENARIOS,"image_sha256":digest(binary),"disk_elf_sha256":digest(elf),"boot_volume_sha256":hashlib.sha256(volume).hexdigest(),"boot_volume_unchanged":True})
+        save(OUTPUT/("baremetal.json" if cpu=="max" else "baremetal-sse.json"),{"source":before,"cpu":cpu,"context":mode,"result":result,"reboot":reboot,"scenarios":SCENARIOS,"image_sha256":digest(binary),"disk_elf_sha256":digest(elf),"boot_volume_sha256":hashlib.sha256(volume).hexdigest(),"boot_volume_unchanged":True})
     return result
 
 def linux(phase):
@@ -183,9 +198,11 @@ def linux(phase):
     m.build() if phase=="linux-build" else m.execute(filters=FILTERS)
 
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("phase",choices=["policy","windows","build-kernel","baremetal","baremetal-sse","linux-build","linux","negative","report"]);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("phase",choices=["policy","windows","build-kernel","baremetal","baremetal-sse","ata-delay","linux-build","linux","negative","report"]);a=p.parse_args()
     if a.phase in ["policy","windows","build-kernel","baremetal"]:globals()[a.phase.replace("-","_")]()
     elif a.phase=="baremetal-sse":baremetal(cpu="qemu64")
+    elif a.phase=="ata-delay":
+        import ata_delay;ata_delay.execute()
     elif a.phase.startswith("linux"):linux(a.phase)
     elif a.phase=="negative":
         import negative

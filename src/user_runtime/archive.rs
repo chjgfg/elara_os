@@ -1,4 +1,4 @@
-//! Read-only USTAR boot volume on an explicitly bounded sector window.
+//! Read-only USTAR boot image and optional durable no-execute /data volume.
 //! This is a boot-filesystem adapter, not a replacement for the host VFS.
 use super::{DeviceIo, Errno, FileServices, IoResult, OpenOptions, Pid, ServiceKey, EXEC_BYTES};
 use crate::memory::SectorDevice;
@@ -17,10 +17,12 @@ struct Description {
     entry: usize,
     position: u64,
     references: usize,
+    options: OpenOptions,
 }
 pub struct BootArchive<D: SectorDevice> {
     key: ServiceKey,
     disk: D,
+    data: Option<super::journal::Journal>,
     first: u64,
     sectors: u64,
     entries: [Option<Entry>; 32],
@@ -71,6 +73,7 @@ impl<D: SectorDevice> BootArchive<D> {
         let mut r = Self {
             key: ServiceKey::new()?,
             disk,
+            data: None,
             first,
             sectors,
             entries: array::from_fn(|_| None),
@@ -174,6 +177,42 @@ impl<D: SectorDevice> BootArchive<D> {
             at = end;
         }
     }
+    /// Attach a distinct explicitly bounded data window; never overwrite the boot archive.
+    pub fn mount_writable(
+        disk: D,
+        first: u64,
+        sectors: u64,
+        data_first: u64,
+    ) -> Result<Self, Errno> {
+        let data_end = data_first
+            .checked_add(super::journal::DATA_SECTORS)
+            .ok_or(Errno::Invalid)?;
+        let boot_end = first.checked_add(sectors).ok_or(Errno::Invalid)?;
+        if data_first < boot_end && first < data_end {
+            return Err(Errno::Invalid);
+        }
+        let mut r = Self::mount(disk, first, sectors)?;
+        r.data = Some(super::journal::Journal::mount(&mut r.disk, data_first)?);
+        Ok(r)
+    }
+    pub fn data_recovery(&self) -> Option<super::journal::Recovery> {
+        self.data.as_ref().map(|d| d.recovery)
+    }
+    pub fn disk_cost(&self) -> super::journal::DiskCost {
+        self.data
+            .as_ref()
+            .map_or(super::journal::DiskCost::default(), |d| d.cost)
+    }
+    fn entry_length(&self, entry: usize) -> Result<u64, Errno> {
+        if entry < 32 {
+            Ok(self.entries[entry].ok_or(Errno::BadHandle)?.bytes)
+        } else {
+            self.data
+                .as_ref()
+                .ok_or(Errno::BadHandle)?
+                .length(entry - 32)
+        }
+    }
     fn sector(&mut self, sector: u64, data: &mut [u8; 512]) -> Result<(), Errno> {
         if sector >= self.sectors {
             return Err(Errno::Invalid);
@@ -240,13 +279,17 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
     fn key(&self) -> &ServiceKey {
         &self.key
     }
+    fn reservation(&self, number: u64, _object: Option<u64>) -> u64 {
+        if self.data.is_some() && (number == 11 || number == 14 || number == 15) {
+            super::journal::COMMIT_BYTES
+        } else {
+            1
+        }
+    }
     fn open(&mut self, pid: Pid, path: &str, o: OpenOptions) -> Result<u64, Errno> {
         let o = OpenOptions::new(o.0)?;
-        if o.write() {
-            return Err(Errno::Permission);
-        }
-        let entry = self.find(pid, path)?;
-        if self.entries[entry].expect("entry").mode & 0o444 == 0 {
+        super::services::validate_path(path.as_bytes())?;
+        if !self.actors.contains(&Some(pid)) {
             return Err(Errno::Permission);
         }
         let at = self
@@ -254,6 +297,33 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
             .iter()
             .position(Option::is_none)
             .ok_or(Errno::TooManyFiles)?;
+        if self.next >= i64::MAX as u64 {
+            return Err(Errno::TooManyFiles);
+        }
+        let entry = if path.starts_with("/data/") {
+            let data = self.data.as_mut().ok_or(Errno::NotFound)?;
+            let index = match data.find(path) {
+                Ok(_) if o.0 & super::OPEN_EXCLUSIVE != 0 => return Err(Errno::Exists),
+                Ok(i) => i,
+                Err(Errno::NotFound) if o.0 & super::OPEN_CREATE != 0 => {
+                    data.create(&mut self.disk, path)?
+                }
+                Err(e) => return Err(e),
+            };
+            if o.0 & super::OPEN_TRUNCATE != 0 {
+                data.truncate(&mut self.disk, index, 0)?;
+            }
+            32 + index
+        } else {
+            if o.write() {
+                return Err(Errno::Permission);
+            }
+            let index = self.find(pid, path)?;
+            if self.entries[index].expect("entry").mode & 0o444 == 0 {
+                return Err(Errno::Permission);
+            }
+            index
+        };
         let id = self.next;
         self.next = self
             .next
@@ -265,6 +335,7 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
             entry,
             position: 0,
             references: 1,
+            options: o,
         });
         Ok(id)
     }
@@ -284,30 +355,48 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
     }
     fn seek(&mut self, id: u64, offset: i64, whence: u64) -> Result<u64, Errno> {
         let at = self.description(id)?;
-        let d = self.descriptions[at].as_mut().expect("description");
+        let d = self.descriptions[at].expect("description");
         let base = match whence {
             0 => 0,
             1 => d.position,
-            2 => self.entries[d.entry].expect("entry").bytes,
+            2 => self.entry_length(d.entry)?,
             _ => return Err(Errno::Invalid),
         };
         let value = (base as i128) + (offset as i128);
         if !(0..=i64::MAX as i128).contains(&value) {
             return Err(Errno::Invalid);
         }
-        d.position = value as u64;
-        Ok(d.position)
+        self.descriptions[at]
+            .as_mut()
+            .expect("description")
+            .position = value as u64;
+        Ok(value as u64)
     }
     fn length(&mut self, id: u64) -> Result<u64, Errno> {
         let at = self.description(id)?;
-        Ok(
-            self.entries[self.descriptions[at].expect("description").entry]
-                .expect("entry")
-                .bytes,
-        )
+        self.entry_length(self.descriptions[at].expect("description").entry)
+    }
+    fn truncate(&mut self, id: u64, length: u64) -> Result<(), Errno> {
+        let at = self.description(id)?;
+        let d = self.descriptions[at].expect("description");
+        if !d.options.write() || d.entry < 32 {
+            return Err(Errno::Permission);
+        }
+        self.data
+            .as_mut()
+            .ok_or(Errno::BadHandle)?
+            .truncate(&mut self.disk, d.entry - 32, length)
     }
     fn sync(&mut self, id: u64) -> Result<(), Errno> {
-        self.description(id).map(|_| ())
+        let at = self.description(id)?;
+        let d = self.descriptions[at].expect("description");
+        if d.entry < 32 {
+            return Ok(());
+        }
+        self.data
+            .as_mut()
+            .ok_or(Errno::BadHandle)?
+            .sync(&mut self.disk)
     }
     fn executable(&mut self, pid: Pid, path: &str, limit: usize) -> Result<&[u8], Errno> {
         let at = self.find(pid, path)?;
@@ -405,6 +494,19 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
     }
 }
 impl<D: SectorDevice> DeviceIo for BootArchive<D> {
+    fn reservation(&self, id: u64, input: bool, bytes: usize) -> u64 {
+        if !input
+            && self
+                .description(id)
+                .is_ok_and(|at| self.descriptions[at].is_some_and(|d| d.entry >= 32))
+        {
+            super::journal::COMMIT_BYTES
+        } else if input {
+            (bytes as u64).div_ceil(512).saturating_add(1) * 512
+        } else {
+            bytes as u64
+        }
+    }
     fn files(&mut self) -> Option<&mut dyn FileServices> {
         Some(self)
     }
@@ -419,7 +521,28 @@ impl<D: SectorDevice> DeviceIo for BootArchive<D> {
             }
         };
         let d = self.descriptions[at].expect("description");
-        let result = self.read_entry(self.entries[d.entry].expect("entry"), d.position, out);
+        if !d.options.read() {
+            return IoResult::Failed {
+                completed: 0,
+                error: Errno::Permission,
+            };
+        }
+        let result = if d.entry < 32 {
+            self.read_entry(self.entries[d.entry].expect("entry"), d.position, out)
+        } else {
+            match self
+                .data
+                .as_ref()
+                .ok_or(Errno::BadHandle)
+                .and_then(|data| data.read_file(d.entry - 32, d.position, out))
+            {
+                Ok(n) => IoResult::Complete(n),
+                Err(error) => IoResult::Failed {
+                    completed: 0,
+                    error,
+                },
+            }
+        };
         let n = match result {
             IoResult::Complete(n) | IoResult::Failed { completed: n, .. } => n,
         };
@@ -429,10 +552,32 @@ impl<D: SectorDevice> DeviceIo for BootArchive<D> {
             .position += n as u64;
         result
     }
-    fn write(&mut self, _: u64, _: &[u8]) -> IoResult {
-        IoResult::Failed {
-            completed: 0,
-            error: Errno::Permission,
+    fn write(&mut self, id: u64, bytes: &[u8]) -> IoResult {
+        let result = (|| {
+            let at = self.description(id)?;
+            let d = self.descriptions[at].expect("description");
+            if !d.options.write() || d.entry < 32 {
+                return Err(Errno::Permission);
+            }
+            let data = self.data.as_mut().ok_or(Errno::BadHandle)?;
+            let position = if d.options.0 & super::OPEN_APPEND != 0 {
+                data.length(d.entry - 32)?
+            } else {
+                d.position
+            };
+            let n = data.write_file(&mut self.disk, d.entry - 32, position, bytes)?;
+            self.descriptions[at]
+                .as_mut()
+                .expect("description")
+                .position = position + n as u64;
+            Ok(n)
+        })();
+        match result {
+            Ok(n) => IoResult::Complete(n),
+            Err(error) => IoResult::Failed {
+                completed: 0,
+                error,
+            },
         }
     }
 }

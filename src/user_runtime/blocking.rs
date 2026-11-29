@@ -1,0 +1,171 @@
+//! Interruptible short I/O and absolute sleeps. A wait never retains a user pin.
+//! Interrupted requests live in the kernel and restart only after full revalidation.
+use super::{Call, DeviceIo, Errno, Pid, ProcessState, Runtime, SysResult};
+use crate::memory::Backend;
+use core::matches;
+
+#[derive(Clone, Copy)]
+pub(super) enum Pending {
+    Io(Call),
+    Sleep(u64),
+    Child(Pid),
+}
+
+impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
+    Runtime<B, F, V, M, C>
+{
+    fn block(&mut self, pid: Pid, pending: Pending) -> SysResult {
+        let p = self.process(pid).expect("blocking caller");
+        if self.scheduler.sleep(p.task).is_err() {
+            return SysResult::Error(Errno::Invalid);
+        }
+        let row = self.processes[p.task.slot()].as_mut().expect("caller");
+        row.state = ProcessState::Blocked;
+        row.pending = Some(pending);
+        row.retry_at = self.scheduler.now().saturating_add(1);
+        SysResult::Switch
+    }
+
+    /// Only the process itself or its direct parent can interrupt its pending call.
+    /// Already completed and partial operations are never put on the restart path.
+    pub fn interrupt(&mut self, caller: Pid, target: Pid) -> Result<(), Errno> {
+        let source = self.process(caller).map_err(|_| Errno::Permission)?;
+        let p = self.process(target).map_err(|_| Errno::NotFound)?;
+        if source.state != ProcessState::Live || (target != caller && p.parent != Some(caller)) {
+            return Err(Errno::Permission);
+        }
+        let pending = match p.state {
+            ProcessState::Blocked => p.pending.ok_or(Errno::Invalid)?,
+            ProcessState::Waiting(child) => Pending::Child(child),
+            _ => return Err(Errno::Again),
+        };
+        self.scheduler.wake(p.task).map_err(|_| Errno::Invalid)?;
+        let row = self.processes[p.task.slot()].as_mut().expect("target");
+        row.state = ProcessState::Live;
+        row.pending = None;
+        row.interrupted = Some(pending);
+        row.resume = Some(-(Errno::Interrupted as i64));
+        Ok(())
+    }
+
+    /// Called under the Runtime serialization lock before dispatch, including idle.
+    /// At most one retry per tick; successful external progress is consumed once.
+    pub fn poll_io(&mut self, io: &mut impl DeviceIo) -> Result<(), Errno> {
+        self.flush_io(io)?;
+        let now = self.now();
+        for at in 0..self.processes.len() {
+            let Some(p) = self.processes[at] else {
+                continue;
+            };
+            if p.state != ProcessState::Blocked || p.retry_at > now {
+                continue;
+            }
+            let result = match p.pending.expect("blocked request") {
+                Pending::Io(call) => super::syscall::transfer(self, p.pid, call, io),
+                Pending::Sleep(deadline) if now >= deadline => SysResult::Return(0),
+                Pending::Sleep(_) => continue,
+                Pending::Child(_) => unreachable!("child waits use the lifecycle gate"),
+            };
+            self.processes[at].as_mut().expect("blocked").retry_at = now.saturating_add(1);
+            if retryable(result) {
+                continue;
+            }
+            self.scheduler.wake(p.task).map_err(|_| Errno::Invalid)?;
+            let row = self.processes[at].as_mut().expect("completed");
+            row.state = ProcessState::Live;
+            row.pending = None;
+            row.resume = Some(result.abi());
+        }
+        Ok(())
+    }
+
+    fn restart_pending(&mut self, pid: Pid, pending: Pending, io: &mut impl DeviceIo) -> SysResult {
+        match pending {
+            Pending::Io(call) => {
+                let result = super::syscall::transfer(self, pid, call, io);
+                if retryable(result) {
+                    self.block(pid, pending)
+                } else {
+                    result
+                }
+            }
+            Pending::Sleep(deadline) => {
+                if self.now() >= deadline {
+                    SysResult::Return(0)
+                } else {
+                    self.block(pid, pending)
+                }
+            }
+            Pending::Child(child) => match self.wait(pid, child) {
+                Ok(super::Wait::Pending) => SysResult::Switch,
+                Ok(super::Wait::Exited(exit)) => SysResult::Return(exit.status()),
+                Err(_) => SysResult::Error(Errno::NoChild),
+            },
+        }
+    }
+}
+
+fn retryable(result: SysResult) -> bool {
+    matches!(
+        result,
+        SysResult::Error(Errno::Again)
+            | SysResult::Partial {
+                completed: 0,
+                external: 0,
+                error: Errno::Again
+            }
+    )
+}
+
+pub(super) fn execute<
+    B: Backend,
+    const F: usize,
+    const V: usize,
+    const M: usize,
+    const C: usize,
+>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    call: Call,
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    let [a, b, c] = call.args;
+    let p = r.process(pid).expect("current process");
+    match call.number {
+        22 | 23 => r.restart_pending(
+            pid,
+            Pending::Io(Call {
+                number: call.number - 22,
+                args: call.args,
+            }),
+            io,
+        ),
+        24 if b == 0 && c == 0 => match r
+            .lookup(a)
+            .map_err(|_| Errno::NotFound)
+            .and_then(|target| r.interrupt(pid, target))
+        {
+            Ok(()) => SysResult::Return(0),
+            Err(e) => SysResult::Error(e),
+        },
+        25 if call.args == [0; 3] => {
+            let pending = r.processes[p.task.slot()]
+                .as_mut()
+                .expect("caller")
+                .interrupted
+                .take();
+            match pending {
+                Some(pending) => r.restart_pending(pid, pending, io),
+                None => SysResult::Error(Errno::Invalid),
+            }
+        }
+        26 if b == 0 && c == 0 => r.restart_pending(pid, Pending::Sleep(a), io),
+        27 if b == 0 && c == 0 => match a {
+            0 => SysResult::Return(p.heap_base as i64),
+            1 => SysResult::Return(p.tls as i64),
+            2 => SysResult::Return(3),
+            _ => SysResult::Error(Errno::Invalid),
+        },
+        _ => SysResult::Error(Errno::Invalid),
+    }
+}

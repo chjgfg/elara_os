@@ -41,6 +41,8 @@ cmp dword ptr [rax], 0x63657865
 je disk_exec
 cmp r12, 17
 je disk_shell
+cmp r12, 21
+jae pressure
 cmp r12, 3
 je bad_write
 cmp r12, 4
@@ -259,6 +261,60 @@ backend_gap:
 // Capability probe, explicitly excluded from the passed fault-delivery gates.
 mov edi, 90
 jmp exit
+pressure:
+mov eax, 5
+mov edi, 0x40600000
+mov esi, 256
+int 0x80
+test rax, rax
+js failed
+mov eax, 5
+mov edi, 0x40700000
+mov esi, 250
+int 0x80
+test rax, rax
+js failed
+mov ebx, 0x40600000
+movabs rbp, 0x6a09e667f3bcc909
+xor rbp, r13
+xor r14, r14
+pressure_fill:
+mov rax, rbp
+shl rax, 13
+xor rbp, rax
+mov rax, rbp
+shr rax, 7
+xor rbp, rax
+mov rax, rbp
+shl rax, 17
+xor rbp, rax
+mov [rbx], rbp
+xor r14, rbp
+add rbx, 8
+cmp rbx, 0x407fa000
+jb pressure_fill
+mov ebx, 0x40600000
+xor rbp, rbp
+pressure_check:
+xor rbp, [rbx]
+add rbx, 8
+cmp rbx, 0x407fa000
+jb pressure_check
+cmp rbp, r14
+jne failed
+mov eax, 1
+mov rdi, r13
+lea rsi, [rip+one]
+mov edx, 1
+int 0x80
+cmp rax, 1
+jne failed
+mov eax, 26
+mov rdi, -1
+xor esi, esi
+xor edx, edx
+int 0x80
+jmp failed
 disk_child:
 mov edi, 37
 jmp exit

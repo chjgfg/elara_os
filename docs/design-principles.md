@@ -1,6 +1,6 @@
 # ElaraOS 设计原则：无垃圾与流畅
 
-2026-11-29 用户态 V2：同一 Runtime 统一页/调度/I/O 权威；完整 copy-in 后才有外部效果；装载/继承失败回滚，exec staged 后经全核 CR3 非活动门交换，fork复用COW；退出须全CPU切离与TLB ACK后回收。重定位先验、RW装载后封W^X/RELRO，逐CPU trap栈与TLS隔离。宿主可写DataRoot与裸机只读启动卷分别标明；验收见[用户运行账本](user-runtime.md)。
+2026-11-29 用户态 V3：同一 Runtime 统一页/调度/I/O 权威；完整 copy-in 后才有外部效果；装载/继承失败回滚，exec staged 后经全核 CR3 非活动门交换，fork复用COW；退出须全CPU切离与TLB ACK后回收。重定位先验、RW装载后封W^X/RELRO，逐CPU trap栈与TLS隔离。阻塞等待不保留用户pin，显式restart重新授权且不重放已发生的外部进度；用户线程与分配器复用进程预算。宿主可写DataRoot、裸机只读启动卷和显式授权域共享的有界/data分别标明；数据提交先写payload并flush，再发布校验header并flush，不确定失败隔离，写放大计入原I/O桶。该卷不提供持久多用户UID/ACL，不将它替代文件系统的用户/应用归属治理；能力与验收见[用户运行账本](user-runtime.md)。
 
 2026-11-28实现增量：缓存空间回收必须显式授权并报告已付出的删除成本；Store工作集预留不冒充OS内存总量；跨根归档认证验证先于创建，新域重加密，失败不擅自清理。数值网络端点必须显式选择且保留默认loopback，细节见[文件系统当前账本](filesystem.md#filesystem-pressure-portable-2026-11-28)。任务销毁、身份切换、wait与terminate回收自有timer线程，避免只撤观察行而遗留worker，范围与验收见[任务生命周期](task-lifecycle.md)。
 

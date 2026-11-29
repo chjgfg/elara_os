@@ -49,6 +49,7 @@ impl Exit {
 pub enum ProcessState {
     Live,
     Waiting(Pid),
+    Blocked,
     Zombie { exit: Exit, released: bool },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +146,10 @@ pub(super) struct Process {
     pub limit: usize,
     pub priority: u8,
     pub bandwidth: Bandwidth,
+    pub pending: Option<super::blocking::Pending>,
+    pub interrupted: Option<super::blocking::Pending>,
+    pub resume: Option<i64>,
+    pub retry_at: u64,
 }
 /// One authority owns the actual scheduler and memory manager; no default side runtime.
 pub struct Runtime<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize> {
@@ -330,6 +335,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 super::linker::TLS_POINTER + crate::memory::PAGE_SIZE
             },
             managed: false,
+            pending: None,
+            interrupted: None,
+            resume: None,
+            retry_at: 0,
         });
         Ok(Boot {
             pid,
@@ -351,6 +360,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .stop(p.task, StopReason::Exited)
             .map_err(|_| Error::Scheduler)?;
         let row = self.processes[p.task.slot()].as_mut().expect("process");
+        row.pending = None;
+        row.interrupted = None;
+        row.resume = None;
         row.state = ProcessState::Zombie {
             exit,
             released: false,
@@ -478,6 +490,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         child.parent = Some(parent);
         child.handles = handles;
         child.managed = managed;
+        child.pending = None;
+        child.interrupted = None;
+        child.resume = None;
         self.processes[task.slot()] = Some(child);
         Ok(Boot {
             pid,
@@ -599,7 +614,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                         Wait::Pending => return Err(Error::State),
                     }
                 } else {
-                    None
+                    self.processes[task.slot()]
+                        .as_mut()
+                        .expect("selected")
+                        .resume
+                        .take()
                 };
                 self.memory.activate(Some(p.space))?;
                 Ok(Some(Boot {

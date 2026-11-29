@@ -1,0 +1,293 @@
+use super::*;
+use crate::user_runtime::journal::{Journal, Recovery, DATA_SECTORS};
+use std::{cell::RefCell, rc::Rc};
+#[derive(Clone)]
+struct Disk(Rc<RefCell<Media>>);
+#[derive(Clone)]
+struct Media {
+    durable: Vec<[u8; 512]>,
+    pending: Vec<[u8; 512]>,
+    fail: Option<(usize, bool)>,
+    operations: usize,
+}
+impl SectorDevice for Disk {
+    fn sectors(&self) -> u64 {
+        self.0.borrow().pending.len() as u64
+    }
+    fn read_sector(&mut self, at: u64, out: &mut [u8; 512]) -> Result<(), BackendError> {
+        out.copy_from_slice(
+            self.0
+                .borrow()
+                .pending
+                .get(at as usize)
+                .ok_or(BackendError::Io)?,
+        );
+        Ok(())
+    }
+    fn write_sector(&mut self, at: u64, bytes: &[u8; 512]) -> Result<(), BackendError> {
+        let mut d = self.0.borrow_mut();
+        d.operations += 1;
+        let fail = d.fail.filter(|f| f.0 == d.operations);
+        if fail == Some((d.operations, false)) {
+            return Err(BackendError::Io);
+        }
+        *d.pending.get_mut(at as usize).ok_or(BackendError::Io)? = *bytes;
+        if fail.is_some() {
+            Err(BackendError::Io)
+        } else {
+            Ok(())
+        }
+    }
+    fn flush(&mut self) -> Result<(), BackendError> {
+        let mut d = self.0.borrow_mut();
+        d.operations += 1;
+        let fail = d.fail.filter(|f| f.0 == d.operations);
+        if fail == Some((d.operations, false)) {
+            return Err(BackendError::Io);
+        }
+        d.durable = d.pending.clone();
+        if fail.is_some() {
+            Err(BackendError::Io)
+        } else {
+            Ok(())
+        }
+    }
+}
+fn disk() -> Disk {
+    let mut data = vec![[0; 512]; DATA_SECTORS as usize + 2];
+    data[0] = [71; 512];
+    *data.last_mut().unwrap() = [93; 512];
+    Disk(Rc::new(RefCell::new(Media {
+        durable: data.clone(),
+        pending: data,
+        fail: None,
+        operations: 0,
+    })))
+}
+fn crash(d: &Disk) {
+    let mut m = d.0.borrow_mut();
+    m.pending = m.durable.clone();
+    m.fail = None;
+    m.operations = 0;
+}
+
+#[test]
+fn journal_roundtrip_zeroes_holes_and_truncation_and_preserves_window_sentinels() {
+    let mut d = disk();
+    let mut j = Journal::mount(&mut d, 1).unwrap();
+    assert_eq!(j.recovery, Recovery::Empty);
+    let i = j.create(&mut d, "/data/value").unwrap();
+    j.write_file(&mut d, i, 3, b"abc").unwrap();
+    let mut bytes = [9; 8];
+    assert_eq!(j.read_file(i, 0, &mut bytes), Ok(6));
+    assert_eq!(&bytes[..6], b"\0\0\0abc");
+    j.truncate(&mut d, i, 4).unwrap();
+    j.truncate(&mut d, i, 8).unwrap();
+    j.sync(&mut d).unwrap();
+    crash(&d);
+    let j = Journal::mount(&mut d, 1).unwrap();
+    let i = j.find("/data/value").unwrap();
+    assert_eq!(j.read_file(i, 0, &mut bytes), Ok(8));
+    assert_eq!(&bytes, b"\0\0\0a\0\0\0\0");
+    assert_eq!(j.length(i), Ok(8));
+    let m = d.0.borrow();
+    assert_eq!(m.durable[0], [71; 512]);
+    assert_eq!(*m.durable.last().unwrap(), [93; 512]);
+}
+
+#[test]
+fn every_commit_write_and_flush_failure_is_quarantined_and_recovers_one_whole_snapshot() {
+    let mut d = disk();
+    let mut j = Journal::mount(&mut d, 1).unwrap();
+    let i = j.create(&mut d, "/data/value").unwrap();
+    j.write_file(&mut d, i, 0, b"OLD!").unwrap();
+    let baseline = d.0.borrow().clone();
+    // 72 payload sectors + payload flush + header + commit flush. Fail both
+    // before and after each operation; after-final-flush is an uncertain commit.
+    for after in [false, true] {
+        for operation in 1..=75 {
+            *d.0.borrow_mut() = baseline.clone();
+            let mut j = Journal::mount(&mut d, 1).unwrap();
+            {
+                let mut m = d.0.borrow_mut();
+                m.operations = 0;
+                m.fail = Some((operation, after));
+            }
+            assert_eq!(j.write_file(&mut d, i, 0, b"NEW!"), Err(Errno::Io));
+            assert_eq!(
+                j.write_file(&mut d, i, 0, b"more"),
+                Err(Errno::Io),
+                "uncertain commit reused"
+            );
+            assert_eq!(j.length(i), Err(Errno::Io));
+            assert!(j.cost.writes > 0);
+            crash(&d);
+            let j = Journal::mount(&mut d, 1).unwrap();
+            let mut b = [0; 4];
+            assert_eq!(j.read_file(i, 0, &mut b), Ok(4));
+            assert_eq!(
+                &b,
+                if after && operation == 75 {
+                    b"NEW!"
+                } else {
+                    b"OLD!"
+                },
+                "operation {operation} after {after}"
+            );
+        }
+    }
+}
+
+#[test]
+fn corrupted_newest_snapshot_returns_typed_previous_recovery_and_no_valid_bank_fails_closed() {
+    let mut d = disk();
+    let mut j = Journal::mount(&mut d, 1).unwrap();
+    let i = j.create(&mut d, "/data/value").unwrap();
+    j.write_file(&mut d, i, 0, b"old").unwrap();
+    j.write_file(&mut d, i, 0, b"new").unwrap();
+    {
+        let mut m = d.0.borrow_mut();
+        m.durable[3][0] ^= 1;
+    }
+    crash(&d);
+    let j = Journal::mount(&mut d, 1).unwrap();
+    assert_eq!(
+        j.recovery,
+        Recovery::Previous {
+            sequence: 2,
+            discarded_bank: 0
+        }
+    );
+    let mut b = [0; 3];
+    j.read_file(i, 0, &mut b).unwrap();
+    assert_eq!(&b, b"old");
+    {
+        let mut m = d.0.borrow_mut();
+        m.durable[75][16] ^= 1;
+    }
+    crash(&d);
+    assert!(
+        Journal::mount(&mut d, 1).is_err(),
+        "corrupt volume silently formatted"
+    );
+}
+
+#[test]
+fn journal_capacity_paths_bounds_and_oversized_writes_fail_without_committing() {
+    let mut d = disk();
+    assert!(Journal::mount(&mut d, u64::MAX).is_err());
+    assert!(Journal::mount(&mut d, 3).is_err());
+    let mut j = Journal::mount(&mut d, 1).unwrap();
+    for path in ["/bin/prog", "/data/a/b", "/data/../bad", "/data/"] {
+        assert!(j.create(&mut d, path).is_err());
+    }
+    for n in 0..8 {
+        j.create(&mut d, &std::format!("/data/{n}")).unwrap();
+    }
+    assert_eq!(j.create(&mut d, "/data/full"), Err(Errno::TooManyFiles));
+    let before = j.cost;
+    assert_eq!(
+        j.write_file(&mut d, 0, u64::MAX, b"bad"),
+        Err(Errno::TooBig)
+    );
+    assert_eq!(j.truncate(&mut d, 0, 4097), Err(Errno::TooBig));
+    assert_eq!(j.cost, before);
+}
+
+#[test]
+fn writable_volume_capabilities_and_physical_amplification_use_existing_runtime_budget() {
+    use crate::user_runtime::{archive::BootArchive, journal::COMMIT_BYTES};
+    let d = disk();
+    {
+        let mut m = d.0.borrow_mut();
+        m.durable = vec![[0; 512]; DATA_SECTORS as usize + 9];
+        m.pending = m.durable.clone();
+    }
+    assert!(
+        BootArchive::mount_writable(d.clone(), 1, 2, 2).is_err(),
+        "overlapping volumes accepted"
+    );
+    let mut files = BootArchive::mount_writable(d.clone(), 1, 2, 4).unwrap();
+    let mut r = runtime();
+    let p = r.spawn(&elf(), Spawn::default()).unwrap();
+    assert_eq!(
+        files.open(p.pid, "/data/test", OpenOptions(6)),
+        Err(Errno::Permission)
+    );
+    assert_eq!(
+        files.disk_cost().writes,
+        0,
+        "unauthorized create wrote disk"
+    );
+    files.bind(p.pid).unwrap();
+    r.dispatch().unwrap();
+    let address = USER_END - 128;
+    r.memory.write(p.space, address, b"/data/test").unwrap();
+    let fd = r
+        .syscall(
+            Call {
+                number: 11,
+                args: [address, 10, 6],
+            },
+            &mut files,
+        )
+        .abi();
+    assert!(fd > 0);
+    assert_eq!(
+        r.syscall(
+            Call {
+                number: 1,
+                args: [fd as u64, address, 3]
+            },
+            &mut files
+        ),
+        SysResult::Return(3)
+    );
+    assert_eq!(
+        r.io_totals().0,
+        2 * COMMIT_BYTES,
+        "journal amplification escaped I/O admission"
+    );
+    let before = files.disk_cost();
+    assert_eq!(
+        r.syscall(
+            Call {
+                number: 1,
+                args: [fd as u64, address, 3]
+            },
+            &mut files
+        ),
+        SysResult::Error(Errno::Again)
+    );
+    assert_eq!(files.disk_cost(), before, "write ran before admission");
+    assert_eq!(
+        r.syscall(
+            Call {
+                number: 0,
+                args: [fd as u64, address, 3]
+            },
+            &mut files
+        ),
+        SysResult::Error(Errno::Permission)
+    );
+    assert_eq!(
+        r.syscall(
+            Call {
+                number: 23,
+                args: [fd as u64, address, 3]
+            },
+            &mut files
+        ),
+        SysResult::Switch
+    );
+    r.dispatch().unwrap();
+    r.tick().unwrap();
+    r.poll_io(&mut files).unwrap();
+    assert_eq!(r.dispatch().unwrap().unwrap().resume, Some(3));
+    assert_eq!(r.io_totals().0, 3 * COMMIT_BYTES);
+    r.exit(p.pid, Exit::Code(0)).unwrap();
+    r.dispatch().unwrap();
+    r.flush_io(&mut files).unwrap();
+    assert_eq!(files.open_descriptions(), 0);
+    assert_eq!(files.bound_processes(), 0);
+}

@@ -687,6 +687,14 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 return Ok(Fault::Restored);
             }
             if access == Access::Write && self.mappings[at].as_ref().expect("mapping").cow {
+                if self.mappings[at]
+                    .as_ref()
+                    .expect("mapping")
+                    .locked
+                    .is_some()
+                {
+                    return Err(VmError::Pinned);
+                }
                 let old = match &self.mappings[at].as_ref().expect("mapping").backing {
                     Backing::Resident(p) => p,
                     _ => unreachable!(),
@@ -967,12 +975,24 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         Ok(child)
     }
     pub fn pin(&mut self, id: SpaceId, address: u64) -> Result<(), VmError> {
+        self.pin_inner(id, address, false)
+    }
+    /// User-copy pin: resolve writes through COW, but a read may safely retain
+    /// a shared private frame. Fork/protect/unmap still reject the locked mapping.
+    pub fn pin_access(&mut self, id: SpaceId, address: u64, access: Access) -> Result<(), VmError> {
+        if access == Access::Execute {
+            return Err(VmError::Permission);
+        }
+        self.fault(id, address, access)?;
+        self.pin_inner(id, address, access == Access::Read)
+    }
+    fn pin_inner(&mut self, id: SpaceId, address: u64, read_only: bool) -> Result<(), VmError> {
         self.space(id)?;
         let at = self
             .mapped(id, address & !(PAGE_SIZE - 1))
             .ok_or(VmError::Missing)?;
         let m = self.mappings[at].as_mut().expect("mapping");
-        if m.locked.is_some() || m.cow {
+        if m.locked.is_some() || (m.cow && !read_only) {
             return Err(VmError::Busy);
         }
         match &m.backing {

@@ -42,7 +42,7 @@ use user_runtime::{
 global_asm!(include_str!("context.S"));
 #[global_allocator]
 static ALLOCATOR: allocator::KernelAllocator = allocator::KernelAllocator::new();
-type Processes = Runtime<Swapping<paging::Paging, disk::Ata, 16>, 32768, 128, 1024, 8>;
+type Processes = Runtime<Swapping<paging::Paging, disk::Ata, 16>, 32768, 128, 2048, 8>;
 const APP: &[u8] = include_bytes!(env!("ELARA_USER_ELF"));
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
@@ -86,8 +86,16 @@ struct Io {
     input: usize,
     reads: usize,
     writes: usize,
+    pressure_mask: u16,
 }
 impl DeviceIo for Io {
+    fn reservation(&self, object: u64, input: bool, bytes: usize) -> u64 {
+        if object >= 1024 {
+            DeviceIo::reservation(&self.volume, object, input, bytes)
+        } else {
+            bytes as u64
+        }
+    }
     fn files(&mut self) -> Option<&mut dyn FileServices> {
         Some(&mut self.volume)
     }
@@ -130,6 +138,10 @@ impl DeviceIo for Io {
     fn write(&mut self, object: u64, bytes: &[u8]) -> IoResult {
         if object >= 1024 {
             return self.volume.write(object, bytes);
+        }
+        if (100..116).contains(&object) {
+            self.pressure_mask |= 1 << (object - 100);
+            return IoResult::Complete(bytes.len());
         }
         assert_eq!(object, 1);
         self.writes += 1;
@@ -175,6 +187,9 @@ struct Kernel {
     concurrent: bool,
     link_probe: u8,
     shell_probe: bool,
+    sdk_probe: bool,
+    oom_probe: u8,
+    oom_retries: usize,
 }
 struct Global(UnsafeCell<Option<Kernel>>);
 unsafe impl Sync for Global {}
@@ -342,9 +357,14 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     }
     assert_eq!(ALLOCATOR.allocated(), 0);
     let free = memory.stats().physical.free;
-    let volume =
-        user_runtime::archive::BootArchive::mount(disk::Ata::identify().unwrap(), 2048, 2048)
-            .expect("USTAR boot volume");
+    let volume = user_runtime::archive::BootArchive::mount_writable(
+        disk::Ata::identify().unwrap(),
+        2048,
+        2048,
+        4096,
+    )
+    .expect("USTAR boot volume");
+    machine::print(format_args!("DATA_RECOVERY {:?}\n", volume.data_recovery()));
     let mut r = Processes::new(memory);
     pass("unified_boot_pool");
     let mut boots = [None; 16];
@@ -389,6 +409,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
             input: 0,
             reads: 0,
             writes: 0,
+            pressure_mask: 0,
         },
         boots,
         ticks: [0; 16],
@@ -406,6 +427,9 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         concurrent: false,
         link_probe: 0,
         shell_probe: false,
+        sdk_probe: false,
+        oom_probe: 0,
+        oom_retries: 0,
     };
     let next = k.runtime.dispatch().unwrap().unwrap();
     let context = context_for(&mut k, next);
@@ -554,6 +578,7 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
                     return resume(context as *mut Context as usize)
                 }
                 user_runtime::FaultAction::RetryAfterStop { .. } => {
+                    k.oom_retries += 1;
                     smp::reschedule_others();
                     true
                 }
@@ -571,6 +596,27 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
             k.runtime.exit(pid, Exit::Fault { address, code }).unwrap();
         }
     }
+    if k.oom_probe == 1 && k.io.pressure_mask & 0x3 == 0x3 {
+        k.oom_probe = 2;
+        pressure_spawn(k, 2, 3, 1);
+    }
+    if k.oom_probe == 2 && k.io.pressure_mask & 0x4 == 0x4 {
+        assert!(
+            k.oom_retries > 0,
+            "Ring3 pressure never entered OOM stop/retry"
+        );
+        for i in 0..3 {
+            let pid = k.boots[i].unwrap().pid;
+            if !matches!(
+                k.runtime.state(pid).unwrap(),
+                user_runtime::ProcessState::Zombie { .. }
+            ) {
+                k.runtime.exit(pid, Exit::Code(67)).unwrap();
+            }
+        }
+        smp::reschedule_others();
+    }
+    k.runtime.poll_io(&mut k.io).unwrap();
     k.runtime.flush_io(&mut k.io).unwrap();
     if let Some(next) = k.runtime.dispatch_on(cpu).unwrap() {
         return resume(context_for(k, next));
@@ -601,6 +647,46 @@ fn finish(k: &mut Kernel) -> usize {
         machine::print(format_args!("USER_ACCEPTANCE_OK ticks={} switches={} faults={} free={} cpu-irqs={:?} migrations={}\n",k.runtime.now(),k.switches,k.faults,k.free,k.cpu_irqs,k.ran_cpus.iter().filter(|m|**m==3).count()));
         machine::exit(true)
     }
+    if k.oom_probe != 0 {
+        let mut victims = 0;
+        let mut survivors = 0;
+        for i in 0..3 {
+            match k.runtime.reap_root(k.boots[i].unwrap().pid).unwrap() {
+                Exit::Code(67) => survivors += 1,
+                Exit::Stopped(runtime_policy::StopReason::OutOfMemory) => victims += 1,
+                other => panic!("unexpected pressure exit {:?}", other),
+            }
+        }
+        assert!(victims > 0 && survivors >= 1, "Ring3 OOM outcomes");
+        assert_eq!(k.runtime.stats().physical.free, k.free);
+        machine::print(format_args!(
+            "RING3_OOM victims={} survivors={} retries={} completed={:#x} free={}\n",
+            victims, survivors, k.oom_retries, k.io.pressure_mask, k.free
+        ));
+        pass("ring3_physical_exhaustion_oom_stop_offcpu_retry");
+        k.oom_probe = 0;
+        k.shell_probe = true;
+        return launch_file(k, "/bin/shell", &[b"shell"]);
+    }
+    if k.sdk_probe {
+        assert_eq!(
+            k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
+            Exit::Code(61),
+            "SDK allocation/thread/cancel/data probe"
+        );
+        assert_eq!(k.runtime.stats().physical.free, k.free);
+        pass("sdk_allocator_user_threads_interrupt_restart");
+        pass("durable_data_volume");
+        k.sdk_probe = false;
+        k.oom_probe = 1;
+        assert!(
+            k.free > 2 * 512 + 64 && k.free < 3 * 506,
+            "pressure VM memory must permit lows but require OOM for highs"
+        );
+        pressure_spawn(k, 0, 2, 200);
+        let next = k.runtime.dispatch_on(0).unwrap().unwrap();
+        return resume(context_for(k, next));
+    }
     if k.link_probe != 0 {
         let result = k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap();
         if k.link_probe == 1 {
@@ -616,8 +702,8 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.io.volume.bound_processes(), 0);
         assert_eq!(k.runtime.stats().physical.free, k.free);
         pass("dynamic_pie_dependencies_relocations_relro_tls");
-        k.shell_probe = true;
-        return launch_file(k, "/bin/shell", &[b"shell"]);
+        k.sdk_probe = true;
+        return launch_file(k, "/bin/sdk", &[b"sdk"]);
     }
     if k.smp_probe {
         for i in 0..3 {
@@ -799,10 +885,39 @@ fn finish(k: &mut Kernel) -> usize {
     let next = k.runtime.dispatch().unwrap().unwrap();
     resume(context_for(k, next))
 }
+fn pressure_spawn(k: &mut Kernel, start: usize, end: usize, priority: u8) {
+    for i in start..end {
+        let boot = k
+            .runtime
+            .spawn(
+                APP,
+                Spawn {
+                    priority,
+                    pages: 600,
+                    args: &[b"prog", b"argument"],
+                    env: &[b"K=V"],
+                    ..Spawn::default()
+                },
+            )
+            .unwrap();
+        let output = k
+            .runtime
+            .grant(boot.pid, 100 + boot.task.slot() as u64, false, true)
+            .unwrap();
+        unsafe {
+            addr_of_mut!(CONTEXTS)
+                .cast::<Context>()
+                .add(boot.task.slot())
+                .write(Context::user(boot, 21, output, 0, 0));
+        }
+        k.context_keys[boot.task.slot()] = Some(boot.task);
+        k.boots[i] = Some(boot);
+    }
+}
 fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
     let parent = k.runtime.spawn(APP, Spawn::default()).unwrap();
     k.io.volume.bind(parent.pid).unwrap();
-    let child = if path == "/bin/shell" {
+    let child = if path == "/bin/shell" || path == "/bin/sdk" {
         let input = k.runtime.grant(parent.pid, 3, true, false).unwrap();
         let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
         let env_in = format!("ELARA_STDIN={input}");
@@ -842,6 +957,7 @@ extern "C" fn process_idle_loop() -> ! {
             for _ in 0..PENDING_TICKS.swap(0, Ordering::Relaxed) {
                 k.runtime.tick().unwrap();
             }
+            k.runtime.poll_io(&mut k.io).unwrap();
             let next = k.runtime.dispatch_on(cpu).unwrap();
             k.runtime.flush_io(&mut k.io).unwrap();
             match next {
@@ -854,6 +970,9 @@ extern "C" fn process_idle_loop() -> ! {
             resume(context);
             unsafe { process_enter(context) }
         }
+        // A blocking syscall can leave every CPU idle. The trap masks PIT on
+        // entry; it must be re-enabled even when there is no Ring3 return yet.
+        machine::out8(0x21, 0xfe);
         unsafe {
             asm!("sti", "hlt", "cli", options(nostack));
         }

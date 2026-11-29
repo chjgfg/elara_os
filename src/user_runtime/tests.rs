@@ -44,6 +44,10 @@ impl Backend for Ram {
 type TestRuntime = Runtime<Ram, 128, 64, 128, 2>;
 #[path = "archive_tests.rs"]
 mod archive_tests;
+#[path = "blocking_tests.rs"]
+mod blocking_tests;
+#[path = "journal_tests.rs"]
+mod journal_tests;
 #[path = "link_tests.rs"]
 mod link_tests;
 #[path = "service_tests.rs"]

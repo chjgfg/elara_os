@@ -50,6 +50,10 @@
 
 COW 旧引用在新页写好并安装/失效 TLB 后释放。fork 的后端准备先于父页降权；锁定页、压缩页或换出页返回 Busy，显式 unpin/恢复后再 fork。protect/unmap 以完整 VMA 为单位；pin 阻止在线撤销；任务停止并切离 CR3 后 destroy 可撤销其 pin 和私有页。共享对象不因一个任务退出而丢失。
 
+2026-11-29 用户运行 V3 接线修订：原严格 pin() 保持拒绝 COW；用户拷贝使用 pin_access(id,address,Access)，读允许固定共享 COW 帧，写先正常完成 COW。读 pin 存续时禁止写升级、fork 和撤销，即使另一所有者退出、引用只剩1也不能绕过。父子在世/回收后均可从只读 COW 缓冲区执行 write syscall；新增必要性反例与当前快照证据归[用户运行账本](user-runtime.md)，不改本文件历史内存回执。
+
+同轮裸机/data持久卷暴露 ATA 固定轮询次数提前超时；后续诊断又实测FLUSH CACHE（0xe7）忙碌超过5秒，撤回“统一五秒足够”的判断。共享 ATA PIO 后端通过独立 PIT channel 2 校准 TSC，Phase明确区分普通Ready/Data/Complete的5秒及Flush的15秒期限；恢复speaker/gate状态，不依赖被trap屏蔽的调度tick。独立flush首档参考已读取的Linux v6.12 drivers/ata/libata-eh.c:102–108，不将其称为ATA规范强制时限。真实错误即时返回并打印phase/状态/耗时，期限耗尽仍失败，不自动重发不确定flush；未改系统配置。六秒真实flush暂停与退回五秒的编译后对照、当前快照证据归[用户运行账本](user-runtime.md)，不把旧内存回执说成已重新执行。
+
 GlobalAlloc 的 256 KiB arena 通过 kernel_allocate 获得 64 个连续帧，生命周期内持有 PageRun；1024 extent、512 分配记录也是有界保留成本。元数据耗尽与 arena 容量/碎片不足分型，不向宿主或第二个默认池回退。分配、释放和统计通过跨 CPU 锁串行化；本 CPU 重入与其他 CPU 争用区分，争用期间允许服务 IPI，不能误报成 OOM。
 
 TransferError.completed 是已复制字节数，不能把跨页失败当作整次无效果。SyncError.completed_pages 保留已完成页数；失败页保持 dirty，下次只重试剩余 dirty 页。close_object 不是事务：可能先完成部分回写/释放再失败；对象仍登记，未完成 dirty 页保留，可查询统计再重试。

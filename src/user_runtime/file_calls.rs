@@ -82,7 +82,10 @@ pub(super) fn execute<
         }
         let files = io.files().ok_or(Errno::NotImplemented)?;
         // Namespace/descriptor operations also consume the caller's existing bucket.
-        let permit = match r.io.admit(p.task, 1, r.now()) {
+        let cost = files
+            .reservation(call.number, handle.map(|h| h.object))
+            .max(1);
+        let permit = match r.io.admit(p.task, cost, r.now()) {
             IoAdmission::Permit(p) => p,
             IoAdmission::Wait { .. } => return Err(Errno::Again),
             _ => return Err(Errno::Invalid),

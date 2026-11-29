@@ -48,12 +48,23 @@ static el_i64 cat(const char *path) {
     el_i64 fd=el_open(path,el_strlen(path),EL_READ);if(fd<0)return fd;
     char bytes[256];el_i64 result=0;
     for(;;) {
-        el_i64 n=el_read((el_u64)fd,bytes,sizeof(bytes));
+        el_i64 n=el_read_wait((el_u64)fd,bytes,sizeof(bytes));
         if(n==-EL_AGAIN){el_yield();continue;}
         if(n<=0){result=n;break;}
         el_i64 out=el_write_all(output_handle,bytes,(el_u64)n);if(out!=n){result=out<0?out:-5;break;}
     }
     el_close((el_u64)fd);return result;
+}
+static el_i64 put(const char *path,const char *value,int append) {
+    el_i64 fd;
+    do {fd=el_open(path,el_strlen(path),EL_WRITE|EL_CREATE|(append?EL_APPEND:EL_TRUNCATE));
+        if(fd==-EL_AGAIN)el_sleep_until(el_ticks()+1);
+    }while(fd==-EL_AGAIN);
+    if(fd<0)return fd;
+    el_u64 size=el_strlen(value);el_i64 n=el_write_all((el_u64)fd,value,size),status=0;
+    if(n!=(el_i64)size)status=n<0?n:-5;
+    if(!status&&el_write_all((el_u64)fd,"\n",1)!=1)status=-5;
+    el_close((el_u64)fd);return status;
 }
 int el_main(el_u64 argc,char **argv,char **envp) {
     (void)argc;(void)argv;int got_in=0,got_out=0;environment=envp;
@@ -69,7 +80,7 @@ int el_main(el_u64 argc,char **argv,char **envp) {
     for(;;) {
         say("shell>\n");char line[512];el_u64 n=0;int overflow=0;
         for(;;) {
-            char c;el_i64 r=el_read(input_handle,&c,1);
+            char c;el_i64 r=el_read_wait(input_handle,&c,1);
             if(r==-EL_AGAIN){el_yield();continue;}
             if(r<=0)return r<0?83:0;
             if(c=='\r')continue;if(c=='\n')break;
@@ -81,10 +92,12 @@ int el_main(el_u64 argc,char **argv,char **envp) {
         if(count<0){say("syntax error\n");continue;}if(!count)continue;
         el_i64 result=0;
         if(el_equal(words_argv[0],"exit"))return 0;
-        if(el_equal(words_argv[0],"help"))say("help echo cat run exec exit\n");
+        if(el_equal(words_argv[0],"help"))say("help echo cat put append run exec exit\n");
         else if(el_equal(words_argv[0],"echo")){
             for(int i=1;i<count;i++){if(i>1)say(" ");say(words_argv[i]);}say("\n");
         }else if(el_equal(words_argv[0],"cat")&&count==2)result=cat(words_argv[1]);
+        else if((el_equal(words_argv[0],"put")||el_equal(words_argv[0],"append"))&&count==3)
+            result=put(words_argv[1],words_argv[2],el_equal(words_argv[0],"append"));
         else if((el_equal(words_argv[0],"run")||el_equal(words_argv[0],"exec"))&&count>1){
             result=launch(el_equal(words_argv[0],"exec"),count-1,words_argv+1);
             if(result>=0)number("status=",result);
