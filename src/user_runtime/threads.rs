@@ -131,6 +131,15 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         let key = self
             .current_task()
             .filter(|key| self.threads[key.slot()].is_some_and(|t| t.pid == pid && t.task == *key))
+            .or_else(|| {
+                self.threads
+                    .iter()
+                    .flatten()
+                    .find(|t| {
+                        t.pid == pid && !t.joined && !matches!(t.state, ProcessState::Zombie { .. })
+                    })
+                    .map(|t| t.task)
+            })
             .unwrap_or(p.task);
         self.threads[key.slot()]
             .filter(|t| t.pid == pid && t.task == key)
@@ -138,7 +147,12 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     }
     pub(super) fn update_thread(&mut self, thread: UserThread) {
         let p = self.process(thread.pid).expect("thread process");
-        if p.task == thread.task && !matches!(p.state, ProcessState::Zombie { .. }) {
+        if p.task == thread.task
+            && !matches!(
+                p.state,
+                ProcessState::Zombie { .. } | ProcessState::Executing
+            )
+        {
             // Keep the legacy single-thread state query useful. A retired leader
             // is still the group's budget owner while its siblings are alive.
             self.processes[p.task.slot()]

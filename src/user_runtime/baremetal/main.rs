@@ -183,6 +183,7 @@ struct Kernel {
     stack_probe: bool,
     service_probe: bool,
     context_keys: [Option<TaskKey>; 16],
+    context_spaces: [Option<memory::SpaceId>; 16],
     smp_probe: bool,
     ran_cpus: [u64; 16],
     cpu_irqs: [usize; 2],
@@ -191,6 +192,7 @@ struct Kernel {
     shell_probe: bool,
     sdk_probe: bool,
     thread_probe: bool,
+    exec_probe: bool,
     thread_concurrent: bool,
     oom_probe: u8,
     oom_retries: usize,
@@ -305,12 +307,13 @@ fn context_for(k: &mut Kernel, next: Boot) -> usize {
     let i = next.task.slot();
     k.ran_cpus[i] |= 1 << smp::cpu();
     unsafe {
-        if k.context_keys[i] != Some(next.task) {
+        if k.context_keys[i] != Some(next.task) || k.context_spaces[i] != Some(next.space) {
             addr_of_mut!(CONTEXTS)
                 .cast::<Context>()
                 .add(i)
                 .write(Context::user(next, 0, 0, 0, 0));
             k.context_keys[i] = Some(next.task);
+            k.context_spaces[i] = Some(next.space);
         }
         if let Some(result) = next.resume {
             (*addr_of_mut!(CONTEXTS).cast::<Context>().add(i)).frame[14] = result as u64;
@@ -422,8 +425,10 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     }
     pass("static_elf_stack");
     let mut context_keys = [None; 16];
+    let mut context_spaces = [None; 16];
     for boot in boots.iter().flatten() {
         context_keys[boot.task.slot()] = Some(boot.task);
+        context_spaces[boot.task.slot()] = Some(boot.space);
     }
     let mut k = Kernel {
         runtime: r,
@@ -444,6 +449,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         stack_probe: false,
         service_probe: false,
         context_keys,
+        context_spaces,
         smp_probe: false,
         ran_cpus: [0; 16],
         cpu_irqs: [0; 2],
@@ -452,6 +458,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         shell_probe: false,
         sdk_probe: false,
         thread_probe: false,
+        exec_probe: false,
         thread_concurrent: false,
         oom_probe: 0,
         oom_retries: 0,
@@ -583,11 +590,18 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
                     .write(child);
             }
             k.context_keys[boot.task.slot()] = Some(boot.task);
+            k.context_spaces[boot.task.slot()] = Some(boot.space);
             return resume(context as *mut Context as usize);
         }
         if let SysResult::Replaced(boot) = result {
             *context = Context::user(boot, 0, 0, 0, 0);
+            k.context_spaces[boot.task.slot()] = Some(boot.space);
             return resume(context as *mut Context as usize);
+        }
+        if result == SysResult::Switch
+            && k.runtime.state(pid).unwrap() == user_runtime::ProcessState::Executing
+        {
+            smp::reschedule_others();
         }
         if !matches!(result, SysResult::Switch | SysResult::Exited) {
             return resume(context as *mut Context as usize);
@@ -753,6 +767,20 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.runtime.stats().physical.free, k.free);
         pass("kernel_threads_shared_vm_irq_tls_group_reclaim");
         k.thread_probe = false;
+        k.exec_probe = true;
+        return launch_file(k, "/bin/exec_threads", &[b"exec_threads"]);
+    }
+    if k.exec_probe {
+        assert_eq!(
+            k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
+            Exit::Code(76),
+            "multithread exec probe"
+        );
+        assert_eq!(k.io.volume.open_descriptions(), 0);
+        assert_eq!(k.io.volume.bound_processes(), 0);
+        assert_eq!(k.runtime.stats().physical.free, k.free);
+        pass("multithread_exec_offcpu_commit_tid_budget_cloexec");
+        k.exec_probe = false;
         k.oom_probe = 1;
         assert!(
             k.free > 2 * 512 + 64 && k.free < 3 * 506,
@@ -849,6 +877,7 @@ fn finish(k: &mut Kernel) -> usize {
                     .write(Context::user(boot, 18 + i as u64, 0, 0, 0));
             }
             k.context_keys[boot.task.slot()] = Some(boot.task);
+            k.context_spaces[boot.task.slot()] = Some(boot.space);
             k.boots[i] = Some(boot);
         }
         SMP_USER.store(true, Ordering::Release);
@@ -885,6 +914,7 @@ fn finish(k: &mut Kernel) -> usize {
                 .write(Context::user(boot, 17, 0, 0, 0));
         }
         k.context_keys[boot.task.slot()] = Some(boot.task);
+        k.context_spaces[boot.task.slot()] = Some(boot.space);
         k.boots[0] = Some(boot);
         let next = k.runtime.dispatch().unwrap().unwrap();
         return resume(context_for(k, next));
@@ -971,6 +1001,7 @@ fn finish(k: &mut Kernel) -> usize {
     }
     k.boots[0] = Some(boot);
     k.context_keys[boot.task.slot()] = Some(boot.task);
+    k.context_spaces[boot.task.slot()] = Some(boot.space);
     let next = k.runtime.dispatch().unwrap().unwrap();
     resume(context_for(k, next))
 }
@@ -1000,13 +1031,17 @@ fn pressure_spawn(k: &mut Kernel, start: usize, end: usize, priority: u8) {
                 .write(Context::user(boot, 21, output, 0, 0));
         }
         k.context_keys[boot.task.slot()] = Some(boot.task);
+        k.context_spaces[boot.task.slot()] = Some(boot.space);
         k.boots[i] = Some(boot);
     }
 }
 fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
     let parent = k.runtime.spawn(APP, Spawn::default()).unwrap();
     k.io.volume.bind(parent.pid).unwrap();
-    let child = if path == "/bin/shell" || path == "/bin/sdk" || path == "/bin/kthreads" {
+    let child = if matches!(
+        path,
+        "/bin/shell" | "/bin/sdk" | "/bin/kthreads" | "/bin/exec_threads"
+    ) {
         let input = k.runtime.grant(parent.pid, 3, true, false).unwrap();
         let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
         let env_in = format!("ELARA_STDIN={input}");

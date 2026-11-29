@@ -37,6 +37,9 @@ static inline el_i64 el_truncate(el_u64 h,el_u64 n) {return el_call(14,h,n,0);}
 static inline el_i64 el_sync(el_u64 h) {return el_call(15,h,0,0);}
 static inline el_i64 el_dup(el_u64 h,int cloexec) {return el_call(16,h,cloexec,0);}
 static inline el_i64 el_spawn(const el_launch *r) {return el_call(17,(el_u64)r,sizeof(*r),0);}
+/* exec validates/loads before retiring siblings, then waits for all old CPUs
+ * to detach. Success keeps this kernel thread identity and never returns;
+ * -EL_AGAIN leaves all old contexts running and may be retried later. */
 static inline el_i64 el_exec(const el_launch *r) {return el_call(18,(el_u64)r,sizeof(*r),0);}
 el_i64 el_fork(void);
 static inline el_i64 el_set_tls(el_u64 address) {return el_call(20,address,0,0);}

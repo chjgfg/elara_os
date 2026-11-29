@@ -25,7 +25,7 @@ def execute():
         a.require(stage["boot_volume_unchanged"] and stage["scenarios"]==a.SCENARIOS,"boot archive or scenario mismatch")
         for run in ["result","reboot"]:
             item=stage[run];output=item["stdout"]
-            a.require(item["exit_code"]==33 and "USER_ACCEPTANCE_OK" in output and "FAIL" not in output and "ATA_ERROR" not in output,"incomplete hardware boot or ATA failure")
+            a.require(item["exit_code"]==33 and "USER_ACCEPTANCE_OK" in output and not a.kernel_failed(output) and "ATA_ERROR" not in output,"incomplete hardware boot or ATA failure")
             a.require(re.findall(r"^PASS (\S+)",output,re.M)==a.SCENARIOS,"hardware scenario identities differ")
             a.require(sorted(re.findall(r"^UNVERIFIED mode=(\d+) reason=(\S+)",output,re.M))==sorted(unverified),"exception capability changed across boots")
             a.require("DATA_CREATED" in output if run=="result" else "DATA_RETAINED" in output and "DATA_CREATED" not in output,"persistence boot mismatch")

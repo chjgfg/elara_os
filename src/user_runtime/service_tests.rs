@@ -1,5 +1,7 @@
 use super::*;
 use std::{collections::BTreeMap, string::String};
+#[path = "exec_tests.rs"]
+mod exec_tests;
 struct Files {
     key: ServiceKey,
     data: Vec<u8>,
@@ -327,6 +329,9 @@ fn exec_commit_preserves_pid_task_budgets_and_closes_only_cloexec_handles() {
     let new = r
         .exec_path(p.pid, "/bin/prog", &[b"replacement"], &[], &mut f)
         .unwrap();
+    let ExecOutcome::Replaced(new) = new else {
+        panic!("single-context exec deferred")
+    };
     assert_eq!(new.pid, p.pid);
     assert_eq!(new.task, p.task);
     assert_eq!(new.tls, 0, "exec retained old TLS pointer");

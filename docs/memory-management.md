@@ -1,5 +1,7 @@
 # 内存管理能力与验收账本
 
+2026-11-29 exec预检与交换：check_image_replacement只检查身份/quota/pin，不能授权回收；replace_image重复上述校验并额外守所有CPU的CR3活动门。事务晚到pin只延后提交，暂存/旧镜像都计入原PhysicalMemory。全CPU切离、晚到pin、hidden staging OOM及最终回收已通过[exec十阶段验收](user-runtime-multithread-exec-acceptance-2026-11-29.json)，范围见[用户运行账本](user-runtime.md)。
+
 2026-11-29 内核用户线程接线：同进程多个上下文共享原SpaceId和页额度，不新增PhysicalMemory。join只许可调用者在目标off-CPU后释放其自有栈/TLS；共享地址空间仍须整组停止、全CPU切离及CR3非活动才能destroy。具体新验收与剩余范围归[用户运行账本](user-runtime.md)，本页历史内存回执不改。 内核线程共享空间与整组回收已通过[九阶段同源验收](user-runtime-kernel-threads-acceptance-2026-11-29.json)，整体用户运行模块仍在推进。
 
 2026-11-29 用户异常补验：共享xAPIC入口仅提取BSP初始化；默认SMP仍保留至少双核门。用户专项在Bochs单核复用原PhysicalMemory/CR3/停止后回收，实际#XM/#AC后空闲页恢复；同源双核OOM等回归与原内存历史回执分列，见[用户运行账本](user-runtime.md)。

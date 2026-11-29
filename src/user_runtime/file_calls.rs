@@ -30,7 +30,8 @@ pub(super) fn execute<
                 return SysResult::Error(Errno::Invalid);
             }
             return match r.exec_path(pid, req.path(), &args[..argc], &env[..envc], io) {
-                Ok(boot) => SysResult::Replaced(boot),
+                Ok(super::ExecOutcome::Replaced(boot)) => SysResult::Replaced(boot),
+                Ok(super::ExecOutcome::Pending) => SysResult::Switch,
                 Err(e) => SysResult::Error(e),
             };
         }

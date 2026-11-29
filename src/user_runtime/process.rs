@@ -51,7 +51,12 @@ pub enum ProcessState {
     Waiting(Pid),
     Joining(super::Tid),
     Blocked,
-    Zombie { exit: Exit, released: bool },
+    /// The replacement is loaded; old contexts must detach before commit.
+    Executing,
+    Zombie {
+        exit: Exit,
+        released: bool,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wait {
@@ -155,6 +160,7 @@ pub struct Runtime<B: Backend, const F: usize, const V: usize, const M: usize, c
     pub(super) memory: MemoryManager<B, F, V, M, C>,
     pub(super) processes: [Option<Process>; TASKS],
     pub(super) threads: [Option<super::threads::UserThread>; TASKS],
+    pub(super) execs: [Option<super::exec::PendingExec>; TASKS],
     pub(super) io: IoShaper,
     pub(super) closed: [Option<u64>; 128],
     pub(super) forgotten: [Option<Pid>; 16],
@@ -184,6 +190,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             memory,
             processes: array::from_fn(|_| None),
             threads: [None; TASKS],
+            execs: [None; TASKS],
             io: IoShaper::new(bandwidth).map_err(|_| Error::State)?,
             closed: [None; 128],
             forgotten: [None; 16],
@@ -355,6 +362,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         if matches!(p.state, ProcessState::Zombie { .. }) {
             return Err(Error::State);
         }
+        self.abort_exec(pid)?;
         self.io.retire(p.task).expect("live task bandwidth");
         for at in 0..TASKS {
             if let Some(mut t) = self.threads[at].filter(|t| t.pid == pid) {
@@ -579,6 +587,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         self.enter_cpu(cpu)?;
         self.memory.activate(None)?;
         self.scheduler.detach(cpu).map_err(|_| Error::Scheduler)?;
+        self.complete_execs()?;
         self.release_thread_contexts()?;
         for i in 0..TASKS {
             if let Some(p) = self.processes[i] {
@@ -741,6 +750,13 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                         .get(victim.slot())
                         .and_then(|p| *p)
                         .filter(|p| p.task == victim)
+                        .or_else(|| {
+                            self.execs
+                                .iter()
+                                .flatten()
+                                .find(|e| e.staged.task == victim)
+                                .and_then(|e| self.process(e.pid).ok())
+                        })
                         .ok_or(Error::Stale)?;
                     if !matches!(victim.state, ProcessState::Zombie { .. }) {
                         self.exit(victim.pid, Exit::Stopped(StopReason::OutOfMemory))?;

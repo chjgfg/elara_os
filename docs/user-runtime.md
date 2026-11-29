@@ -2,18 +2,18 @@
 
 ## 状态与归属
 
-2026-11-29，整个模块仍为 **in_progress**。内核用户线程增量基线为 3ef1dac31e463496c6aa9a04ced6d8199cbeaf8a，开发分支 codex/user-runtime-kernel-threads。用户授权直接落盘、一个模块一个目录，完成验收的里程碑按项目约定交付。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。
+2026-11-29，整个模块仍为 **in_progress**。内核线程里程碑36b827b31dd0e339fb6ed0cb3af6eb45b574a26f已合main并经双远端读回；多线程exec也已通过下方十阶段同源验收。用户授权直接落盘、一个模块一个目录，完成验收的里程碑按项目约定交付。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。
 
 历史有界 x86-64 Elara 用户环境已完成 V3 能力及异常投递补验：可取消阻塞 I/O、显式重启、基础内存运行库、M:1 用户线程、可写持久数据卷、真实 Ring3 物理耗尽后的回收重试，以及 Bochs 上实际 #XM/#AC 的隔离与回收。默认双核与单核异常专项是同源、分别记录的两种启动模式；当前 TCG 未投递不能再等同于整个模块这两项均未验。下方补充回执记录新源码，历史 V3 九阶段及[旧V2回执](user-runtime-extensions-acceptance-2026-11-29.json)、[旧V1回执](user-runtime-acceptance-2026-11-29.json)原样保留，只证明各自快照。“系统调用 ABI 与程序装载”是本模块子范围；进程生命周期、上下文、异常隔离和资源权限仍归本模块，不另建重复模块，也不外推为完整 Linux/POSIX 环境。
 
-剩余工作按以下清单判断，不能以历史 V3 或单项通过替代整个模块完成：多线程 exec 停兄弟并提交；PT_INTERP/版本符号/IFUNC/构造析构/dlopen；Ring3 Shell 管道、重定向与作业控制；通用信号与 IPC；复用文件系统权威的更完整用户文件环境。后续实现继续留在本模块，不新建旁路 Runtime、页池或文件协议。
+剩余工作按以下清单判断，不能以历史 V3 或单项通过替代整个模块完成：PT_INTERP/版本符号/IFUNC/构造析构/dlopen；Ring3 Shell 管道、重定向与作业控制；通用信号与 IPC；复用文件系统权威的更完整用户文件环境。后续实现继续留在本模块，不新建旁路 Runtime、页池或文件协议。
 
 | 能力 | 实际实现与入口 |
 |---|---|
 | 统一权威 | [process.rs](../src/user_runtime/process.rs)：同一 Runtime/Scheduler/MemoryManager/PhysicalMemory/IoShaper，无旁路运行时或页池 |
 | ELF/动态链接 | [elf.rs](../src/user_runtime/elf.rs)、[dynamic.rs](../src/user_runtime/dynamic.rs)、[linker.rs](../src/user_runtime/linker.rs)：ET_EXEC/ET_DYN、四库传递依赖 BFS、SysV hash/RELA、强弱/local/hidden/internal/protected；完整重定位先验再分配；RW装入后封 W^X/RELRO |
 | TLS | Variant II 静态 TLS、模块 DTV、FS.base；fork/COW隔离、exec重置；heap不能破坏装载器TLS |
-| 进程与exec | [program.rs](../src/user_runtime/program.rs)：完整copy-in、明确继承spawn、COW fork、父子wait/孤儿回收；exec完整staging→停止staging→切离CR3→全核非活动/pin门→交换owner→stopped proof销毁旧镜像；保留PID/TaskKey/预算/父子关系、只关cloexec |
+| 进程与exec | [program.rs](../src/user_runtime/program.rs)负责请求完整copy-in与明确继承spawn；[exec.rs](../src/user_runtime/exec.rs)负责替换：先装载/preflight，再冻结兄弟→全部current切离→全核CR3非活动/pin门→交换owner并销毁旧镜像；保留PID、调用TaskKey/Tid、原预算/父子关系，只关cloexec。fork复用COW，wait/孤儿回收由原生命周期处理 |
 | 文件服务 | [services.rs](../src/user_runtime/services.rs)、[file_calls.rs](../src/user_runtime/file_calls.rs)：不可Clone的ServiceKey绑定实例；owned capability/dup共享offset，退出延迟释放，原服务才可清理 |
 | 宿主接线 | [host.rs](../src/user_runtime/host.rs)：复用DataRoot::open_file_as/load_executable_as/OpenFile和Account，真实授权读写，拒绝setid，不回退ambient路径，不将ELF当宿主进程执行 |
 | 裸机磁盘 | [archive.rs](../src/user_runtime/archive.rs)、[journal.rs](../src/user_runtime/journal.rs)：1MiB..2MiB只读USTAR与2MiB起的独立/data双快照，均与盘头swap不重叠；启动文件检查checksum/路径/type/extent/重复/setid；数据卷支持create/read/write/seek/length/truncate/sync，禁止执行 |
@@ -27,6 +27,32 @@
 内核线程实现位于 [threads.rs](../src/user_runtime/threads.rs)，测试位于 [thread_tests.rs](../src/user_runtime/thread_tests.rs)，真实夹具为 [kthreads.c](../src/user_runtime/apps/kthreads.c)。独立 TaskKey/Tid、寄存器/栈/TLS、阻塞与恢复状态；同进程共享地址空间、能力表、页额度与原 I/O 桶。原上下文退出后，唯一 EDF reservation 仍有效，双 CPU 的实际执行均扣同一 C 预算，继承阻塞仍扣 B；StoppedTask 回收凭证必须覆盖所有成员。跨核停止后迟到的非 IRQ trap 通过 TrapDisposition::Reschedule 只切离，不再处理用户 I/O/缺页或改写已发布的退出状态。
 
 共享策略最多16 CPU current slot，本轮硬件实测2 CPU/2 NUMA/20MiB，不把容量当规模验收。Runtime同一锁串行，TLB IPI无需该锁。trap栈按CPU分配，避免迁移后两个CPU重叠使用旧任务栈；内核trap不可抢占，无生产WCET/硬实时延迟认证。
+
+## 多线程exec验收（2026-11-29，complete）
+
+实现入口为[exec.rs](../src/user_runtime/exec.rs)，策略回归为[exec_tests.rs](../src/user_runtime/exec_tests.rs)，Ring3夹具为[exec_threads.c](../src/user_runtime/apps/exec_threads.c)，复现入口为[multithread_exec.py](../tools/user_runtime/multithread_exec.py)。先完成原ABI请求copy-in、执行授权、真实I/O扣费和新镜像装载，quota/pin预检失败不停止旧线程。超过一个未回收上下文时返回ExecOutcome::Pending；正在执行的调用者sleep，兄弟stop，迟到trap只能切离，不能重复提交或执行I/O。
+
+Runtime锁内不等待远端CPU。dispatch在本CPU进入kernel CR3并detach后，检查所有current与真实后端CR3，再重复quota/pin检查并交换镜像；晚到pin或尚未切离的CR3继续延后。提交保留PID、父子关系、调用线程TaskKey/Tid与原调度/页/I/O归属，只关闭cloexec；其他描述符/offset继续共享。旧owner若已退休则保留唯一预算身份，不能复活旧StoppedTask所指上下文。硬件按TaskKey和SpaceId一起辨别新镜像，重新初始化RIP/RSP/FS/FPU。
+
+暂存镜像始终计入原PhysicalMemory，需要可用调度/地址空间槽和同时容纳旧/新镜像的全局物理空间；其临时进程服务身份及I/O桶在冻结前退休，余下私有暂存页由事务持有。OOM若选中隐藏暂存TaskKey，先回溯发起进程再停止整组；整组退出或deadline中止清理暂存一次，旧空间仍等远端切离。冻结后不恢复兄弟程序；外部pin可延后提交，调用者不能以exec重置实时deadline或I/O桶，Again应在后续tick重试。
+
+本exec里程碑已通过十阶段同源验收。[正式JSON回执](user-runtime-multithread-exec-acceptance-2026-11-29.json)绑定379份源码/测试/工具，原始字节SHA-256为 057b49ce64cd4c71f114096d634cbf76fc95335e14992dfe4587493d2d34aa2f；所有阶段逐项比对同一文件清单。内存管理只增加纯预检，正式交换仍重复校验并守全CPU活动门。整个用户运行模块仍未完成。
+
+| 入口/环境 | 实测结果 |
+|---|---|
+| 共享策略/no_std | 181通过、0失败、0忽略；独立rustc -D warnings与无std库构建成功 |
+| Windows / Linux库 | 各90用户运行+58内存+56任务运行时=204通过、0失败、0忽略；204项测试名同身份同序；两平台全目标严格Clippy成功 |
+| Linux VM | 单boot_id 0e4912d9-22a3-4843-8059-511138174132；来宾ELF SHA复核、NoCloud /dev/vdb及hostname确认，正常关机exit0，基础镜像不变 |
+| 默认硬件 | 2CPU/2NUMA/20MiB；AVX首次19.671s/同盘重启20.266s，SSE首次17.313s/重启15.313s；四次各18场景exit33/free1265 |
+| exec真实链 | 主线程与非leader替换、原PID/Tid、TLS清零/MXCSR重置、cloexec、非leader二次exec及重新创建7线程满容量与join、父子状态；五条MEXEC标记齐全 |
+| 必要性对照 | 既有线程12项+新exec8项=20项，17策略均严格编译后精确0通过/1失败exit101；3硬件均严格构建/Clippy后命中指定断言exit35，非超时或无关panic |
+| 异常回归 | 同源Bochs单核SSE/AVX两正例及四反例；真实#XM19/0、#AC17/0及精确RIP/opcode、后继正常进程、free4619；不外推双核Bochs |
+
+正式回执1285685字节，SHA-256为 16454299d89e7f67cc228c7940f64b52eb4bad41d88803b40e7102993e007c4e，写后重新导入及完整对象往返相等。五份历史正式回执原样保留，只证明各自旧快照；本轮未运行宿主CLI37项或ATA-delay专项，不以旧回执充当前源码实测。
+
+复现：python -X utf8 -B -u tools/user_runtime/multithread_exec.py <phase>；依次运行policy、windows、build-kernel、baremetal、baremetal-sse、linux-build、linux、thread-negative、negative、exceptions，最后report。所有暂存构建和VM均在target/。
+
+验收器修订：旧d3aac709候选因正常MEXEC_FAILED_LOAD标记被全串FAIL判据误拒绝而撤回；首次/重启及其他硬件消费者已统一识别行首FAIL协议，并分别验证正常标记不报错与真实panic必须报错。以上十阶段全部在最终057b49ce快照重新实跑，不混用旧输出。
 
 ## 内核调度用户线程验收（2026-11-29）
 
@@ -44,7 +70,7 @@
 
 正式回执1169442字节，SHA-256为 `dc475bb97d5649c16b6064ef58aba269b9aa77eab82b4b1b80a2a9ee8bb77a94`，写后重新导入并核对完整对象。此轮未运行宿主CLI的37项，不借历史结果冒充当前证据。
 
-复现：`python -X utf8 -u tools/user_runtime/kernel_threads.py <phase>`，依次为 `policy`、`windows`、`build-kernel`、`baremetal`、`baremetal-sse`、`linux-build`、`linux`、`negative`、`exceptions`，最后 `report`。多线程exec仍返回Busy；旧M:1 SDK与malloc并发限制及后续链接/Shell/IPC/文件工作不因本线程里程碑通过而消失。
+复现：`python -X utf8 -u tools/user_runtime/kernel_threads.py <phase>`，依次为 `policy`、`windows`、`build-kernel`、`baremetal`、`baremetal-sse`、`linux-build`、`linux`、`negative`、`exceptions`，最后 `report`。该历史线程快照的多线程exec仍返回Busy；后续exec增量见本页当前状态。旧M:1 SDK与malloc并发限制及后续链接/Shell/IPC/文件工作不因本线程里程碑通过而消失。
 
 ## ABI v3
 
@@ -96,7 +122,7 @@ wait高32位tag0=exit原i32位模式，tag1=fault vector，tag2=stop（0Exited/1
 - /data最多8个单层文件，每个4096字节；不可执行。2个各73扇区的全快照，FNV校验payload和header，payload→flush→header→flush后才回报成功；写/flush失败后隔离至重新挂载。Recovery显式区分Empty/Committed/Previous；两份均损坏时失败关闭，不静默格式化。
 - 每次数据提交真实写37376字节，该写放大预留同一个IoShaper全局/任务桶；元数据修改也预留保守成本。DiskCost累计尝试的read/write/flush，不把授权成本冒充逻辑业务字节。150个提交前/后故障注入验证只能恢复完整旧/新快照。
 - ATA使用PIT channel 2校准的TSC实时时限，普通命令Ready/Data/Complete为5秒、Flush为15秒；不自动重发不确定写入/flush。QMP/blkdebug延迟验证见[ata_delay.py](../tools/user_runtime/ata_delay.py)，正常硬件验收发现ATA_ERROR即失败，不能把swap设备错误降级后的OOM结果计作完整通过；不承诺内核陷阱可抢占或磁盘实时延迟上界。 六秒暂停对照要求正式实现恢复后完成全部16场景；仅把Flush退回五秒的严格编译副本须在5000ms超时并命中指定SDK断言。该反例启动去掉debug-exit设备，以免暂停请求与QEMU退出排空互相等待；观察断言、释放请求后再QMP quit，宿主退出码0不冒充来宾成功。
-- Raw内核线程的栈/TLS由调用者提供：entry须可执行，stack须处于用户区、可写且模16等于8，非零TLS须可读；入口以rdi接收argument，必须显式kthread_exit，不能直接返回。成功join前不得unmap栈/TLS。多线程或仍有未join上下文的exec返回Busy，并在文件I/O之前拒绝；fork只保留调用上下文及其TLS。旧M:1 SDK调度器和现有malloc元数据不支持多个内核线程并发使用，不承诺完整pthread/libc。
+- Raw内核线程的栈/TLS由调用者提供：entry须可执行，stack须处于用户区、可写且模16等于8，非零TLS须可读；入口以rdi接收argument，必须显式kthread_exit，不能直接返回。成功join前不得unmap栈/TLS。多线程或仍有未join上下文的exec先完整装载及quota/pin预检；失败保留旧线程，成功冻结后由调度入口等待全CPU切离再提交。调用者保留Tid/TaskKey，原owner不复活、不重置C/I/O预算；兄弟上下文及未join状态在提交时回收。fork只保留调用上下文及其TLS。旧M:1 SDK调度器和现有malloc元数据不支持多个内核线程并发使用，不承诺完整pthread/libc。
 - 旧M:1 SDK最多主线程加7用户线程，共用进程/调度/物理/I/O预算；栈/TLS分配走原map/unmap，分配元数据不驻留于被释放映射。TLS复制装载模板并重定位TCB/DTV，fork保留调用线程，归一为子进程初始线程，仍可再创建7线程；其entry返回以结果退出子进程，exec重新初始化运行库。
 - SDK分配器最多64个活跃分配，单次1..1048576字节，仍受用户窗口、VMA及原进程预算限制；每个分配单独页对齐映射。calloc检查乘法溢出；realloc失败保留原块；free拒绝内部/外来/重复指针，free(NULL)=0。接口为el_前缀的freestanding运行库，不提供完整libc兼容承诺。
 - 真Ring3物理耗尽：先运行2个低优先级、再运行1个高优先级进程，各映射并填充506页不可压缩xorshift数据；真实触发RetryAfterStop，停止受害者→切离CPU/CR3→回收→重试故障指令。历史V3实测victims=1、survivors=2、retries=1、completed=0x7、最终free1274页；未用内核保留大块物理内存冒充用户压力。

@@ -162,9 +162,9 @@ debug: action=ignore
     a.require("ATA_ERROR" not in text, "ATA failure")
     a.require(a.digest(disk) == handoff["disk_sha256"], "probe modified its boot/data disk")
     if failure:
-        a.require(failure in text and "FAIL" in text and "EXCEPTION_ACCEPTANCE_OK" not in text, "negative missed required assertion")
+        a.require(failure in text and a.kernel_failed(text) and "EXCEPTION_ACCEPTANCE_OK" not in text, "negative missed required assertion")
     else:
-        a.require("EXCEPTION_ACCEPTANCE_OK" in text and "FAIL" not in text and "UNVERIFIED" not in text, "exception acceptance incomplete")
+        a.require("EXCEPTION_ACCEPTANCE_OK" in text and not a.kernel_failed(text) and "UNVERIFIED" not in text, "exception acceptance incomplete")
         locations = symbols(binary.parent/"app/x86_64-unknown-none/release/elara-user-fixture")
         faults = re.findall(r"USER_FAULT mode=(13|15) vector=(\d+) error=(\d+) address=(0x[0-9a-f]+)", text)
         expected = {("13", "19", "0", hex(locations["sse_fault_instruction"])), ("15", "17", "0", hex(locations["alignment_fault_instruction"]))}
@@ -240,7 +240,7 @@ def report():
         a.require(stage["image_sha256"] == stages["kernel-build"]["artifact"]["sha256"], "regression kernel mismatch")
         for run in [stage["result"], stage["reboot"]]:
             a.require(run["exit_code"] == 33 and re.findall(r"^PASS (\S+)", run["stdout"], re.M) == a.SCENARIOS, "incomplete regular regression")
-            a.require("ATA_ERROR" not in run["stdout"] and "FAIL" not in run["stdout"], "regular hardware error")
+            a.require("ATA_ERROR" not in run["stdout"] and not a.kernel_failed(run["stdout"]), "regular hardware error")
             boots.append({"context": stage["context"], "seconds": run["seconds"], "scenarios": len(a.SCENARIOS), "exit_code": run["exit_code"]})
     tests = [stages["policy"]["result"], *stages["exception-regression"]["results"]]
     a.require(all(r["failed"] == 0 and r["ignored"] == 0 for r in tests), "test failures or ignored tests")

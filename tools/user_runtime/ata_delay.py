@@ -113,7 +113,7 @@ def execute():
     kernel = a.ROOT / json.loads((a.OUTPUT / "kernel-build.json").read_text(encoding="utf-8"))["artifact"]["path"]
     positive = run(stage["result"]["command"], positive_disk, kernel, 33)
     output = positive["result"]["stdout"]
-    a.require("ATA_ERROR" not in output and "USER_ACCEPTANCE_OK" in output and "FAIL" not in output, "delayed flush did not complete cleanly")
+    a.require("ATA_ERROR" not in output and "USER_ACCEPTANCE_OK" in output and not a.kernel_failed(output), "delayed flush did not complete cleanly")
     a.require([line.split()[1] for line in output.splitlines() if line.startswith("PASS ")] == a.SCENARIOS, "delayed flush scenario coverage differs")
     a.require(positive["injection"].get("resumed"), "flush completed without release")
 

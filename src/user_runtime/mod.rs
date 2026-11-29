@@ -5,6 +5,7 @@ pub mod archive;
 mod blocking;
 mod dynamic;
 mod elf;
+mod exec;
 mod file_calls;
 #[cfg(feature = "memory-host")]
 pub mod host;
@@ -18,6 +19,7 @@ mod threads;
 pub use elf::{
     ElfError, Image, Segment, Stack, IMAGE_END, STACK_BASE, STACK_PAGES, USER_BASE, USER_END,
 };
+pub use exec::ExecOutcome;
 pub use linker::{ExecutableSet, Library, LIBRARIES};
 pub use process::{Boot, Error, Exit, FaultAction, Pid, ProcessState, Runtime, Spawn, Wait};
 pub use services::{

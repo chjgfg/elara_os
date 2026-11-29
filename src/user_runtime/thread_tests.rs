@@ -365,7 +365,7 @@ fn thread_syscalls_validate_full_request_and_stale_cross_runtime_ids() {
 }
 
 #[test]
-fn multi_thread_exec_refuses_before_file_io_and_fork_keeps_only_calling_tls() {
+fn failed_multi_thread_exec_preserves_siblings_and_fork_keeps_only_calling_tls() {
     let mut r = runtime();
     let p = r.spawn(&elf(), Spawn::default()).unwrap();
     let req = start(&mut r, p, 0);
@@ -373,7 +373,7 @@ fn multi_thread_exec_refuses_before_file_io_and_fork_keeps_only_calling_tls() {
     r.create_thread(p.pid, req).unwrap();
     assert_eq!(
         r.exec_path(p.pid, "/absent", &[], &[], &mut io()),
-        Err(Errno::Busy)
+        Err(Errno::NotImplemented)
     );
     r.dispatch_on(1).unwrap();
     let child = r.fork(p.pid, &mut io()).unwrap();

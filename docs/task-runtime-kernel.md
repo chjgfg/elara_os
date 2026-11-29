@@ -1,6 +1,6 @@
 # 任务运行时与资源调度：单核内核后端
 
-接续：本文件保留旧整数任务镜像的范围与历史证据。[用户程序运行模块](user-runtime.md)已另验双核Ring3/IRQ/IPI与单核Bochs真实#XM/#AC；内核线程增量已通过[九阶段同源验收](user-runtime-kernel-threads-acceptance-2026-11-29.json)，继续复用共享策略。spawn_member保留唯一execution_owner/admission，成员在双CPU消耗同一C预算，继承阻塞消耗B；初始上下文退出后reservation仍存续。context_stopped仅证明单上下文off-CPU，不授物理回收权；stopped还证明全组停止，owner在成员reap之前不能复用。本内核后端旧回执不背书新源码，不外推生产硬实时认证。
+接续：多线程exec由原Runtime冻结旧上下文，再在dispatch完成全部CPU切离后提交，保留调用TaskKey/Tid与原execution_owner；不复活停止owner，不重置实时deadline/C/B预算。本增量已通过[十阶段同源验收](user-runtime-multithread-exec-acceptance-2026-11-29.json)，范围跟随[用户运行账本](user-runtime.md)。本文件保留旧整数任务镜像的范围与历史证据。[用户程序运行模块](user-runtime.md)已另验双核Ring3/IRQ/IPI与单核Bochs真实#XM/#AC；内核线程增量已通过[九阶段同源验收](user-runtime-kernel-threads-acceptance-2026-11-29.json)，继续复用共享策略。spawn_member保留唯一execution_owner/admission，成员在双CPU消耗同一C预算，继承阻塞消耗B；初始上下文退出后reservation仍存续。context_stopped仅证明单上下文off-CPU，不授物理回收权；stopped还证明全组停止，owner在成员reap之前不能复用。本内核后端旧回执不背书新源码，不外推生产硬实时认证。
 
 本轮六项已完成单核内核后端实现与冻结验收。宿主合作式入口仍由[任务生命周期账本](task-lifecycle.md)说明；本页负责独立内核后端的能力、成本和证据，不将两个执行环境混称。完整、可再导入的逐项证据见[正式验收回执](task-runtime-kernel-acceptance-2026-11-29.json)。
 

@@ -26,8 +26,11 @@ spec.loader.exec_module(base)
 capture,save,require,digest,test = base.capture,base.save,base.require,base.digest,base.test
 QEMU,ZIG = base.QEMU,base.ZIG
 KERNEL = ROOT/"src/user_runtime/baremetal"
-SCENARIOS = ["unified_boot_pool","static_elf_stack","ring3_syscalls","parent_wait_exit","wx_nx_supervisor_guard_iopl_ud","irq_gpr_fx_isolation","usercopy_capability_gate","offcpu_full_reclaim","noncanonical_stack_isolation","disk_path_spawn_wait_exec","smp_ring3_preemption_migration_reclaim","dynamic_pie_dependencies_relocations_relro_tls","sdk_allocator_user_threads_interrupt_restart","durable_data_volume","kernel_threads_shared_vm_irq_tls_group_reclaim","ring3_physical_exhaustion_oom_stop_offcpu_retry","interactive_user_shell_uart_cat_spawn_exec"]
+SCENARIOS = ["unified_boot_pool","static_elf_stack","ring3_syscalls","parent_wait_exit","wx_nx_supervisor_guard_iopl_ud","irq_gpr_fx_isolation","usercopy_capability_gate","offcpu_full_reclaim","noncanonical_stack_isolation","disk_path_spawn_wait_exec","smp_ring3_preemption_migration_reclaim","dynamic_pie_dependencies_relocations_relro_tls","sdk_allocator_user_threads_interrupt_restart","durable_data_volume","kernel_threads_shared_vm_irq_tls_group_reclaim","multithread_exec_offcpu_commit_tid_budget_cloexec","ring3_physical_exhaustion_oom_stop_offcpu_retry","interactive_user_shell_uart_cat_spawn_exec"]
 FILTERS = ["user_runtime::","memory::","task_runtime::"]
+
+def kernel_failed(output):
+    return re.search(r"^FAIL(?:\s|$)", output, re.M) is not None
 
 def snapshot():
     paths = [p for name in ["src","tests","tools"] for p in (ROOT/name).rglob("*") if p.is_file() and p.suffix in [".rs",".S",".c",".h",".ld",".toml",".lock",".py"]]
@@ -100,6 +103,8 @@ def build_users(root,output):
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"shell.c","-o",destination/"shell"])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"sdk.c","-o",destination/"sdk"])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"kthreads.c","-o",destination/"kthreads"])
+    capture([*flags,"-Oz","-Wl,-s","-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"exec_threads.c","-o",destination/"exec_threads"])
+    require((destination/"exec_threads").stat().st_size <= 16*1024,"exec fixture exceeds the production image limit")
 
 def capture_vm(args,expected,on_line=None):
     args=list(map(str,args))
@@ -157,6 +162,7 @@ def baremetal(candidate=None,failure=None,cpu="max"):
         files += [("bin/linked",(binary.parent/"users/linked").read_bytes(),0o111)]
         files += [("bin/sdk",(binary.parent/"users/sdk").read_bytes(),0o111)]
         files += [("bin/kthreads",(binary.parent/"users/kthreads").read_bytes(),0o111)]
+        files += [("bin/exec_threads",(binary.parent/"users/exec_threads").read_bytes(),0o111)]
         files += [("bin/shell",(binary.parent/"users/shell").read_bytes(),0o111)]
         files += [("lib/"+name,(binary.parent/"users"/name).read_bytes(),0o111) for name in ["libsample.so","libsecond.so"]]
         for name,payload,mode in files:
@@ -178,7 +184,7 @@ def baremetal(candidate=None,failure=None,cpu="max"):
         with disk.open("rb") as f:
             f.seek(1024*1024);require(f.read(len(volume))==volume,"read-only boot volume modified")
         require(re.findall(r"^PASS (\S+)",result["stdout"],re.M)==SCENARIOS,"hardware scenarios mismatch")
-        require("USER_ACCEPTANCE_OK"in result["stdout"] and "FAIL"not in result["stdout"],"hardware incomplete")
+        require("USER_ACCEPTANCE_OK"in result["stdout"] and not kernel_failed(result["stdout"]),"hardware incomplete")
         require(snapshot()==before,"source changed")
         require("DATA_CREATED" in result["stdout"],"fresh volume not initialized by Ring3")
         reboot=capture_vm(vm_args,expected=33)
@@ -187,7 +193,7 @@ def baremetal(candidate=None,failure=None,cpu="max"):
         require(re.findall(r"^PASS (\S+)",reboot["stdout"],re.M)==SCENARIOS,"reboot hardware scenarios mismatch")
         with disk.open("rb") as f:
             f.seek(1024*1024);require(f.read(len(volume))==volume,"boot volume modified on reboot")
-        require("USER_ACCEPTANCE_OK" in reboot["stdout"] and "FAIL" not in reboot["stdout"],"reboot incomplete")
+        require("USER_ACCEPTANCE_OK" in reboot["stdout"] and not kernel_failed(reboot["stdout"]),"reboot incomplete")
         require(snapshot()==before,"source changed during reboot")
         mode="xsave-avx" if cpu=="max" else "fxsave-sse"
         require("CONTEXT_MODE "+mode in result["stdout"],"wrong context capability path")

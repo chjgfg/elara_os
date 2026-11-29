@@ -1066,6 +1066,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         target: SpaceId,
         staged: &StoppedTask,
     ) -> Result<SpaceId, VmError> {
+        self.check_image_replacement(target, staged)?;
         let old = self.space(target)?;
         let replacement = self
             .spaces
@@ -1077,15 +1078,39 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         if old.task == replacement.task {
             return Err(VmError::Invalid);
         }
-        if replacement.committed > old.limit.pages {
-            return Err(VmError::Quota);
-        }
         if self.active == Some(target)
             || self.active == Some(replacement.id)
             || self.backend.is_active(target)
             || self.backend.is_active(replacement.id)
         {
             return Err(VmError::Active);
+        }
+        self.spaces[target.slot].as_mut().expect("target").task = replacement.task;
+        let new = self.spaces[replacement.id.slot].as_mut().expect("staged");
+        new.task = old.task;
+        new.limit = old.limit;
+        Ok(replacement.id)
+    }
+    /// Preflight only: checks ownership, quota and pins without authorizing an
+    /// exchange or requiring active CPUs to have detached yet. replace_image
+    /// repeats these checks and independently enforces the all-CPU activity gate.
+    pub fn check_image_replacement(
+        &self,
+        target: SpaceId,
+        staged: &StoppedTask,
+    ) -> Result<(), VmError> {
+        let old = self.space(target)?;
+        let replacement = self
+            .spaces
+            .iter()
+            .flatten()
+            .find(|s| s.task == staged.key())
+            .ok_or(VmError::Stale)?;
+        if old.task == replacement.task {
+            return Err(VmError::Invalid);
+        }
+        if replacement.committed > old.limit.pages {
+            return Err(VmError::Quota);
         }
         if self
             .mappings
@@ -1095,11 +1120,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         {
             return Err(VmError::Pinned);
         }
-        self.spaces[target.slot].as_mut().expect("target").task = replacement.task;
-        let new = self.spaces[replacement.id.slot].as_mut().expect("staged");
-        new.task = old.task;
-        new.limit = old.limit;
-        Ok(replacement.id)
+        Ok(())
     }
     pub fn destroy(&mut self, proof: StoppedTask) -> Result<usize, VmError> {
         let id = self
