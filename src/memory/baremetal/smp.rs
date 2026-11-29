@@ -117,12 +117,17 @@ fn delay() {
         machine::out8(0x80, 0);
     }
 }
-pub fn initialize(topology: &Topology) {
+/// Initialize only the local xAPIC. The userspace exception probe is explicitly
+/// uniprocessor; the normal SMP entry still requires at least two online CPUs.
+pub fn initialize_bsp() {
     machine::out8(0x21, 255);
     machine::out8(0xa1, 255);
     IDS[0].store((read(0x20) >> 24) as usize, Ordering::Relaxed);
     ROOTS[0].store(root(), Ordering::Release);
     enabled();
+}
+pub fn initialize(topology: &Topology) {
+    initialize_bsp();
     let len = addr_of!(ap_end) as usize - addr_of!(ap_begin) as usize;
     assert!(len < 0xfe0);
     unsafe {

@@ -1,6 +1,8 @@
 # ElaraOS · 星澜
 
-用户程序运行与系统调用 V3 位于独立模块 [src/user_runtime](src/user_runtime/mod.rs)：双核 Ring3、路径装载与 spawn/exec/fork、有界动态链接/RELRO/TLS、28调用 ABI、可取消阻塞 I/O/显式重启、内存运行库与 M:1 用户线程、有界持久 /data 和交互 Shell，含真实 Ring3 物理耗尽后的回收重试。九阶段同源验收通过：Windows/Linux各179项相关库测试、Windows宿主集成37项、AVX/SSE各首次及同盘重启共四次标准启动各16场景、40项摘门反例及额外六秒flush期限正反对照。能力与限制见[用户运行账本](docs/user-runtime.md)，完整输出见[V3正式回执](docs/user-runtime-completion-acceptance-2026-11-29.json)；M:1线程、有限链接器、有界数据卷及 #XM/#AC 真实投递未验边界均明确列出。
+用户程序运行与系统调用 V3 位于独立模块 [src/user_runtime](src/user_runtime/mod.rs)：双核 Ring3、路径装载与 spawn/exec/fork、有界动态链接/RELRO/TLS、28调用 ABI、可取消阻塞 I/O/显式重启、内存运行库与 M:1 用户线程、有界持久 /data 和交互 Shell，含真实 Ring3 物理耗尽后的回收重试。历史九阶段结果见[V3正式回执](docs/user-runtime-completion-acceptance-2026-11-29.json)。
+
+2026-11-29 异常投递补验已在 Bochs 的 SSE/AVX 两条路径实际观测 #XM(19/0) 与 #AC(17/0)，核对故障指令地址及操作码、异常后的正常进程和完整回收，并通过四项编译后反例；默认双核/NUMA路径的四次启动各16场景/exit33复验通过。能力与复现入口以[用户运行账本](docs/user-runtime.md)和[独立补充回执](docs/user-runtime-exception-acceptance-2026-11-29.json)为准；Bochs专项为单核32MiB，默认TCG仍保留后端未投递标记。M:1线程、有限链接器、有界数据卷与相邻模块边界保持明确。
 
 内存管理扩展已完成冻结验收：在物理页/堆、VMA/缺页/COW/共享、授权文件映射和压缩优先压力路径上，接入 SMP/跨核 TLB、NUMA 分配与迁移、内存热插拔、显式 2 MiB 大页及真实磁盘 swap。Windows/Linux 各 109 项相关回归、双核双节点 24 组 x86-64 硬件场景及 26 个必要性反例通过；能力、容量和复现入口统一见[内存管理账本](docs/memory-management.md)与[扩展正式回执](docs/memory-extensions-acceptance-2026-11-29.json)。独立分支完成验收后交付主分支；默认 Shell 继续使用宿主内存。双核 Ring3 用户任务调度现由[用户运行模块](docs/user-runtime.md)提供；透明大页自动提升及 S4 休眠仍未实现。
 

@@ -56,10 +56,10 @@ def windows():
     require(snapshot()==before,"source changed")
     save(OUTPUT/"windows.json",result)
 
-def build_kernel(candidate=None):
+def build_kernel(candidate=None, *, output=None, features=()):
     before=snapshot()
     root=ROOT if candidate is None else candidate
-    output=OUTPUT if candidate is None else candidate
+    output=output if output is not None else (OUTPUT if candidate is None else candidate)
     build_users(root,output)
     env=os.environ.copy()
     env["CARGO_INCREMENTAL"]="0"
@@ -72,6 +72,7 @@ def build_kernel(candidate=None):
     env["ELARA_USER_ELF"]=str(elf)
     env["RUSTFLAGS"]="-C relocation-model=static -C code-model=small -C no-redzone=yes -C link-arg=--build-id=none -C link-arg=-T"+(root/"src/memory/baremetal/link.ld").as_posix()
     common=["--offline","--locked","--manifest-path",root/"src/user_runtime/baremetal/Cargo.toml","--release","--target","x86_64-unknown-none","--target-dir",output/"kernel"]
+    if features:common += ["--features",",".join(features)]
     build=capture(["cargo","build",*common],env=env)
     clippy=capture(["cargo","clippy",*common,"--","-D","warnings"],env=env)
     binary=output/"kernel.bin"
@@ -81,7 +82,7 @@ def build_kernel(candidate=None):
     if candidate is None:
         # Cargo.lock is generated on the initial build; subsequent acceptance is locked.
         source=snapshot()
-        save(OUTPUT/"kernel-build.json",{"source":source,"build":build,"clippy":clippy,"app_sha256":digest(elf),"artifact":{"path":binary.relative_to(ROOT).as_posix(),"sha256":digest(binary)}})
+        save(output/"kernel-build.json",{"source":source,"features":list(features),"build":build,"clippy":clippy,"app_sha256":digest(elf),"artifact":{"path":binary.relative_to(ROOT).as_posix(),"sha256":digest(binary)}})
     else: require(snapshot()==before,"candidate changed production")
     if candidate is not None:
         save(output/"kernel-build.json",{"build":build,"clippy":clippy,"app_sha256":digest(elf),"kernel_sha256":digest(binary)})

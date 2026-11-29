@@ -4,7 +4,7 @@
 
 2026-11-29，本轮基线 037818ad197a6f6b9cfe1c6ffdeaaa857366694c，分支 codex/user-runtime-finalize。用户授权直接落盘、一个模块一个目录，验收后合 main 并同步双远端。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。
 
-本轮补齐有界 x86-64 Elara 用户环境 V3：可取消阻塞 I/O、显式重启、基础内存运行库、M:1 用户线程、可写持久数据卷，以及真实 Ring3 物理耗尽后的回收重试。AVX/SSE 两种能力路径已分别完成首次启动和同盘独立重启；九阶段同源冻结验收已通过，结果见下方V3验收及正式JSON。#XM/#AC 真实异常投递仍未获验收，不能据此声称整个模块毫无缺项。[旧V2回执](user-runtime-extensions-acceptance-2026-11-29.json)和[旧V1回执](user-runtime-acceptance-2026-11-29.json)原样保留，只证明各自旧快照。“系统调用 ABI 与程序装载”是本模块的子范围；本模块还负责进程生命周期、上下文、异常隔离和资源权限，不另建重复模块。
+当前有界 x86-64 Elara 用户环境已完成 V3 能力及本次异常投递补验：可取消阻塞 I/O、显式重启、基础内存运行库、M:1 用户线程、可写持久数据卷、真实 Ring3 物理耗尽后的回收重试，以及 Bochs 上实际 #XM/#AC 的隔离与回收。默认双核与单核异常专项是同源、分别记录的两种启动模式；当前 TCG 未投递不能再等同于整个模块这两项均未验。下方补充回执记录新源码，历史 V3 九阶段及[旧V2回执](user-runtime-extensions-acceptance-2026-11-29.json)、[旧V1回执](user-runtime-acceptance-2026-11-29.json)原样保留，只证明各自快照。“系统调用 ABI 与程序装载”是本模块子范围；进程生命周期、上下文、异常隔离和资源权限仍归本模块，不另建重复模块，也不外推为完整 Linux/POSIX 环境。
 
 | 能力 | 实际实现与入口 |
 |---|---|
@@ -72,7 +72,36 @@ wait高32位tag0=exit原i32位模式，tag1=fault vector，tag2=stop（0Exited/1
 - SDK最多主线程加7用户线程，共用进程/调度/物理/I/O预算；栈/TLS分配走原map/unmap，分配元数据不驻留于被释放映射。TLS复制装载模板并重定位TCB/DTV，fork保留调用线程，归一为子进程初始线程，仍可再创建7线程；其entry返回以结果退出子进程，exec重新初始化运行库。
 - SDK分配器最多64个活跃分配，单次1..1048576字节，仍受用户窗口、VMA及原进程预算限制；每个分配单独页对齐映射。calloc检查乘法溢出；realloc失败保留原块；free拒绝内部/外来/重复指针，free(NULL)=0。接口为el_前缀的freestanding运行库，不提供完整libc兼容承诺。
 - 真Ring3物理耗尽：先运行2个低优先级、再运行1个高优先级进程，各映射并填充506页不可压缩xorshift数据；真实触发RetryAfterStop，停止受害者→切离CPU/CR3→回收→重试故障指令。实测victims=1、survivors=2、retries=1、completed=0x7、最终free1274页；未用内核保留大块物理内存冒充用户压力。
-- #XM(mode13)/#AC(mode15)入口已安装，当前TCG未真实投递，保留UNVERIFIED、不计通过；其他已验异常核对真实vector/error。 本机WHPX初始化实读No accelerator found，未改宿主Hyper-V或重启配置。后续必须在能真实投递的后端核对vector/error，软件int不能替代硬件异常。
+- #XM(mode13)/#AC(mode15)已在Bochs3.1单核32MiB的FXSAVE/SSE、XSAVE/AVX两个显式能力路径真实投递，分别核对vector/error=19/0、17/0及ELF故障指令地址。复用生产ELF装载、IDT/汇编trap、Runtime、CR3和回收路径；未使用软件int伪造异常。当前TCG仍不投递，在默认双核回归中继续保留UNVERIFIED标记，不能将该标记视为Bochs专项失败，也不能把单核Bochs证据写成双核Bochs通过。WHPX此前初始化失败，未修改宿主Hyper-V或重启配置。
+
+## 异常投递补充验收（2026-11-29）
+
+当前371份源码/测试/工具快照SHA-256为 `43136db1d72d86a627a6009cfd5a919fb17abc7a6c781f9e4b7a4de85f302e68`。这是V3之后的独立增量；旧九阶段回执不变，不用于新源码背书。[异常补充正式JSON](user-runtime-exception-acceptance-2026-11-29.json)记录源码清单、构建、模拟器/固件摘要、真实输出和反例，写后重新导入并核对完整对象。
+
+| 入口/范围 | 结果与判据 |
+|---|---|
+| Bochs Core2 / FXSAVE-SSE | 真实DIVSS #XM=19/0，RIP=0x400013cb；非对齐load #AC=17/0，RIP=0x400013f4 |
+| Bochs IvyBridge / XSAVE-AVX | 同样两个真实异常；两种能力路径分别独立启动 |
+| 隔离/回收 | 两个异常进程之后第三进程完成USER_OK系统调用链；spaces=0、free恢复4626，读/写各1次；启动/数据盘字节不变 |
+| 必要性对照 | 四个副本均先严格编译及Clippy成功：屏蔽SSE异常、取消AC标志、改错XM入口vector、改错AC入口vector，分别命中指定required hardware exception断言；超时/编译错/错断言不计通过 |
+| 默认模式回归 | 2CPU/2NUMA/20MiB，AVX/SSE各首次及同盘重启，共四次，每次16场景/exit33；持久数据与真实Ring3 OOM仍通过，无ATA_ERROR |
+| 策略/宿主库 | 共享策略156/0/0和独立no_std；Windows相关库70+58+51=179项通过，0失败0忽略；全目标严格Clippy通过 |
+
+专项由 `exception-probes` feature显式启用，默认内核仍要求至少两个CPU。共享xAPIC只抽出BSP初始化，不删除原SMP门；context_keys改按实际TaskKey.slot建立，避免稀疏场景编号误当任务槽。BIOS测试启动器从固件读取E820，再按原Multiboot契约交接；ELF符号处实际操作码须为DIVSS与非对齐load，不能用软件中断替代。
+
+Bochs官方Windows构建的Shutdown端口以fatal UNMAP事件退出宿主进程（exit1），正反例相同。验收要求确切退出事件和完整来宾断言；exit1本身不代表来宾通过，负例也必须缺少EXCEPTION_ACCEPTANCE_OK。UART发送器清空后才关闭，避免末两字节丢失。
+
+复现（在仓库根目录运行，所有生成物留在target/）：
+
+```powershell
+python -X utf8 -u tools/user_runtime/exceptions.py --negative
+python -X utf8 -u tools/user_runtime/exceptions.py --regression
+python -X utf8 -u tools/user_runtime/exceptions.py --report
+```
+
+依赖现有Bochs3.1 Windows包、Zig0.14.1、Rust x86_64-unknown-none以及PATH中的MinGW GNU ld/objcopy；模拟器/固件在target/platform-tools/bochs-3.1，工具检查启动器4096字节与55aa签名。旧Linux、宿主CLI、ATA-delay及其余40项反例保留为V3历史证据；本增量没有把它们标为新快照重新执行。M:1、有限eager linker、有界/data及相邻模块边界不变。
+
+补充回执实际844607字节，SHA-256 `07e79866283db7e3478a1f351d433a8749583a886096cbe250968551154aca00`；六阶段source逐项等于上述371文件快照。
 
 ## V3冻结验收（2026-11-29）
 
@@ -91,7 +120,7 @@ wait高32位tag0=exit原i32位模式，tag1=fault vector，tag2=stop（0Exited/1
 
 四次标准独立启动均为2 CPU/2 NUMA/20MiB，均无ATA_ERROR；真实Ring3 OOM为victims=1、survivors=2、retries=1、completed=0x7、free1274。延迟正反对照另计，不混入四次标准启动；反例释放请求后QMP quit的退出码0只表示测试器正常收束，不表示来宾测试成功。
 
-Linux boot_id为`f76cfd85-5cd9-40d9-b6a8-0f906142c223`。40项摘门反例与独立flush期限反例均只改target副本；编译失败、超时或错中其他断言不计通过。#XM(mode13)/#AC(mode15)真实异常投递仍为UNVERIFIED，未计入通过项；本机WHPX未能初始化，Bochs Windows后端实读不支持当前双核配置，均无成功硬件回执。
+Linux boot_id为`f76cfd85-5cd9-40d9-b6a8-0f906142c223`。40项摘门反例与独立flush期限反例均只改target副本；编译失败、超时或错中其他断言不计通过。该历史V3快照当时#XM(mode13)/#AC(mode15)真实异常投递为UNVERIFIED，未计入通过项；当时WHPX未能初始化，Bochs Windows不支持该双核配置，均无成功回执。当前两异常已由上述单核Bochs专项补验关闭，历史JSON不回写。
 
 [V3正式JSON](user-runtime-completion-acceptance-2026-11-29.json)：1039185字节，SHA-256 `f1a63cdbe96e8e291434873224b89d425363b140f44c398304a14dcd97a6d96d`；写入后重新导入及完整对象往返核验相等，包含九阶段原始命令/输出、完整源码清单和旧基线身份。旧V1/V2回执保持原样，不用于本轮源码背书。
 

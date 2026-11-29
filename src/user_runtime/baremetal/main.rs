@@ -44,6 +44,7 @@ global_asm!(include_str!("context.S"));
 static ALLOCATOR: allocator::KernelAllocator = allocator::KernelAllocator::new();
 type Processes = Runtime<Swapping<paging::Paging, disk::Ata, 16>, 32768, 128, 2048, 8>;
 const APP: &[u8] = include_bytes!(env!("ELARA_USER_ELF"));
+const EXCEPTION_PROBES: bool = cfg!(feature = "exception-probes");
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 struct Context {
@@ -331,13 +332,21 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     }
     machine::print(format_args!("ELARA_USER_BOOT\n"));
     let mut pool = machine::physical::<32768>(magic, information);
-    let topology = acpi::topology();
-    pool.configure_topology(topology).unwrap();
+    if !EXCEPTION_PROBES {
+        pool.configure_topology(acpi::topology()).unwrap();
+    }
     let paging = paging::Paging::new(64 * 1024 * 1024);
-    smp::initialize(&topology);
+    if EXCEPTION_PROBES {
+        smp::initialize_bsp();
+        machine::print(format_args!("EXCEPTION_PROBES cpus=1\n"));
+    } else {
+        smp::initialize(pool.topology());
+    }
     smp::disable();
     let mode = cpu::enable_fpu();
-    assert_eq!(smp::remote(6, cpu::enable_fpu as *const () as u64, 0), mode);
+    if !EXCEPTION_PROBES {
+        assert_eq!(smp::remote(6, cpu::enable_fpu as *const () as u64, 0), mode);
+    }
     machine::print(format_args!(
         "CONTEXT_MODE {}\n",
         if mode == 1 { "xsave-avx" } else { "fxsave-sse" }
@@ -368,7 +377,12 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     let mut r = Processes::new(memory);
     pass("unified_boot_pool");
     let mut boots = [None; 16];
-    for mode in 0..16 {
+    let modes: &[usize] = if EXCEPTION_PROBES {
+        &[13, 15, 0]
+    } else {
+        &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    };
+    for &mode in modes {
         let parent = if mode == 2 {
             Some(boots[1].as_ref().map(|b: &Boot| b.pid).unwrap())
         } else {
@@ -395,13 +409,19 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         }
         boots[mode] = Some(boot);
     }
-    unsafe {
-        (*addr_of_mut!(CONTEXTS)
-            .cast::<Context>()
-            .add(boots[1].unwrap().task.slot()))
-        .frame[1] = boots[2].unwrap().pid.raw();
+    if !EXCEPTION_PROBES {
+        unsafe {
+            (*addr_of_mut!(CONTEXTS)
+                .cast::<Context>()
+                .add(boots[1].unwrap().task.slot()))
+            .frame[1] = boots[2].unwrap().pid.raw();
+        }
     }
     pass("static_elf_stack");
+    let mut context_keys = [None; 16];
+    for boot in boots.iter().flatten() {
+        context_keys[boot.task.slot()] = Some(boot.task);
+    }
     let mut k = Kernel {
         runtime: r,
         io: Io {
@@ -420,7 +440,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         _arena: arena,
         stack_probe: false,
         service_probe: false,
-        context_keys: boots.map(|b| b.map(|b| b.task)),
+        context_keys,
         smp_probe: false,
         ran_cpus: [0; 16],
         cpu_irqs: [0; 2],
@@ -502,7 +522,10 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
                 "peer never ran before CPU-bound exit"
             );
         }
-        if context.frame[14] == 2 && (context.frame[3] == 13 || context.frame[3] == 15) {
+        if !EXCEPTION_PROBES
+            && context.frame[14] == 2
+            && (context.frame[3] == 13 || context.frame[3] == 15)
+        {
             assert_eq!(context.frame[8], 90, "capability probe failed before test");
             let cr0: u64;
             let cr4: u64;
@@ -634,6 +657,34 @@ fn resume(context: usize) -> usize {
 fn finish(k: &mut Kernel) -> usize {
     machine::out8(0x21, 255);
     k.runtime.flush_io(&mut k.io).unwrap();
+    if EXCEPTION_PROBES {
+        for (mode, vector) in [(13, 19), (15, 17)] {
+            let result = k.runtime.reap_root(k.boots[mode].unwrap().pid).unwrap();
+            assert!(
+                matches!(result, Exit::Fault { code, .. } if code == vector << 32),
+                "required hardware exception mode={} vector={} got={:?}",
+                mode,
+                vector,
+                result
+            );
+        }
+        assert_eq!(
+            k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
+            Exit::Code(41),
+            "exception survivor syscall chain"
+        );
+        assert_eq!(k.runtime.stats().spaces, 0);
+        assert_eq!(k.runtime.stats().physical.free, k.free);
+        assert_eq!(k.io.reads, 1);
+        assert_eq!(k.io.writes, 1);
+        machine::print(format_args!(
+            "EXCEPTION_ACCEPTANCE_OK faults={} free={}\n",
+            k.faults, k.free
+        ));
+        // Bochs' shutdown device, after all guest assertions have passed.
+        exception_shutdown();
+        machine::exit(true)
+    }
     if k.shell_probe {
         assert_eq!(
             k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
@@ -994,5 +1045,24 @@ extern "C" fn kernel_fatal() -> ! {
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     machine::print(format_args!("FAIL {}\n", info));
+    if EXCEPTION_PROBES {
+        exception_shutdown();
+    }
     machine::exit(false)
+}
+fn exception_shutdown() {
+    // A THRE write can leave two final UART bytes in flight. Drain the
+    // transmitter before the emulator closes the serial device.
+    for _ in 0..100000 {
+        let status: u8;
+        unsafe {
+            asm!("in al,dx", in("dx")0x3fdu16, out("al")status, options(nomem,nostack));
+        }
+        if status & 0x60 == 0x60 {
+            break;
+        }
+    }
+    for b in b"Shutdown" {
+        machine::out8(0x8900, *b);
+    }
 }

@@ -1,5 +1,7 @@
 # 内存管理能力与验收账本
 
+2026-11-29 用户异常补验：共享xAPIC入口仅提取BSP初始化；默认SMP仍保留至少双核门。用户专项在Bochs单核复用原PhysicalMemory/CR3/停止后回收，实际#XM/#AC后空闲页恢复；同源双核OOM等回归与原内存历史回执分列，见[用户运行账本](user-runtime.md)。
+
 ## 状态与范围
 
 模块独立位于 [src/memory](../src/memory/mod.rs)。单核版本已从 codex/memory-management 交付 main，提交 8f1e1fcd55e25547bded7eb55ce4cc80e9954077，[旧版正式机器回执](memory-management-acceptance-2026-11-29.json)保持不变。本次扩展在独立分支 codex/memory-smp-numa-swap 完成，以该提交为基线；SMP/跨核 TLB、NUMA、热插拔、显式大页和磁盘 swap 已通过全部七阶段同源冻结验收，验收后交付 main、同步双远端。测试身份、完整输出和源码 Git blob 身份见[扩展正式机器回执](memory-extensions-acceptance-2026-11-29.json)。

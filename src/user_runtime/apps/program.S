@@ -237,6 +237,8 @@ bad_sse:
 ldmxcsr [rip+mxcsr_unmask]
 movss xmm0, [rip+one]
 xorps xmm1, xmm1
+.global sse_fault_instruction
+sse_fault_instruction:
 divss xmm0, xmm1
 jmp backend_gap
 bad_x87:
@@ -251,6 +253,8 @@ pushfq
 or qword ptr [rsp], 0x40000
 popfq
 lea rax, [rip+private_word]
+.global alignment_fault_instruction
+alignment_fault_instruction:
 mov rax, [rax+1]
 jmp backend_gap
 bad_noncanonical_stack:
