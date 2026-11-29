@@ -1,6 +1,4 @@
-use super::{
-    Error, Exit, Pid, ProcessState, Runtime, Wait, IMAGE_END, STACK_BASE, USER_BASE, USER_END,
-};
+use super::{Error, Exit, Pid, ProcessState, Runtime, Wait, STACK_BASE, USER_BASE, USER_END};
 use crate::memory::{Access, Backend, Permissions, Source, VmError, PAGE_SIZE};
 use crate::task_runtime::policy::IoAdmission;
 use core::{
@@ -19,6 +17,10 @@ pub enum Errno {
     NoMemory = 12,
     NotImplemented = 38,
     Io = 5,
+    NotFound = 2,
+    TooBig = 7,
+    Exists = 17,
+    TooManyFiles = 24,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IoResult {
@@ -29,6 +31,9 @@ pub enum IoResult {
 pub trait DeviceIo {
     fn read(&mut self, object: u64, out: &mut [u8]) -> IoResult;
     fn write(&mut self, object: u64, data: &[u8]) -> IoResult;
+    fn files(&mut self) -> Option<&mut dyn super::FileServices> {
+        None
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SysResult {
@@ -40,6 +45,10 @@ pub enum SysResult {
     },
     Switch,
     Exited,
+    /// Successful exec replaces the complete machine context before returning to Ring3.
+    Replaced(super::Boot),
+    /// Platform clones the interrupted machine context; child rax is zero.
+    Forked(super::Boot),
     Error(Errno),
 }
 impl SysResult {
@@ -56,7 +65,8 @@ impl SysResult {
                 }
             }
             Self::Error(e) => -(e as i64),
-            Self::Switch | Self::Exited => 0,
+            Self::Forked(boot) => boot.pid.raw() as i64,
+            Self::Switch | Self::Exited | Self::Replaced(_) => 0,
         }
     }
 }
@@ -69,10 +79,12 @@ pub struct Call {
 }
 #[derive(Clone, Copy)]
 pub(super) struct Handle {
-    token: u64,
-    object: u64,
-    read: bool,
-    write: bool,
+    pub(super) token: u64,
+    pub(super) object: u64,
+    pub(super) read: bool,
+    pub(super) write: bool,
+    pub(super) owned: bool,
+    pub(super) cloexec: bool,
 }
 static HANDLES: AtomicU64 = AtomicU64::new(1);
 impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
@@ -104,6 +116,8 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             object,
             read,
             write,
+            owned: false,
+            cloexec: false,
         });
         Ok(token)
     }
@@ -243,7 +257,7 @@ pub(super) fn execute<
         4 => SysResult::Return(r.now() as i64),
         5..=7 => {
             // Mutations are confined to the anonymous heap window, never the image/stack.
-            if !(IMAGE_END..STACK_BASE - PAGE_SIZE).contains(&a) || !a.is_multiple_of(PAGE_SIZE) {
+            if !(p.heap_base..STACK_BASE - PAGE_SIZE).contains(&a) || !a.is_multiple_of(PAGE_SIZE) {
                 return SysResult::Error(Errno::Invalid);
             }
             let result = match call.number {
@@ -296,10 +310,23 @@ pub(super) fn execute<
                 .as_mut()
                 .expect("process")
                 .handles[at] = None;
+            if let Some(h) = p.handles[at].filter(|h| h.owned) {
+                r.retire_handle(h.object);
+            }
             SysResult::Return(0)
         }
         9 => SysResult::Switch,
         10 => SysResult::Return(pid.raw() as i64),
+        11..=18 => super::file_calls::execute(r, pid, call, io),
+        19 => match r.fork(pid, io) {
+            Ok(boot) => SysResult::Forked(boot),
+            Err(e) => SysResult::Error(e),
+        },
+        20 => match r.set_tls(pid, a) {
+            Ok(()) => SysResult::Return(0),
+            Err(e) => SysResult::Error(e),
+        },
+        21 => SysResult::Return(r.current_cpu() as i64),
         _ => SysResult::Error(Errno::NotImplemented),
     }
 }

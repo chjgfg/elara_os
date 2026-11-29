@@ -9,6 +9,12 @@ from pathlib import Path
 import re
 import struct
 import sys
+import io
+import tarfile
+import subprocess
+import threading
+import time
+import socket
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "target/user-runtime"
@@ -19,11 +25,11 @@ spec.loader.exec_module(base)
 capture,save,require,digest,test = base.capture,base.save,base.require,base.digest,base.test
 QEMU,ZIG = base.QEMU,base.ZIG
 KERNEL = ROOT/"src/user_runtime/baremetal"
-SCENARIOS = ["unified_boot_pool","static_elf_stack","ring3_syscalls","parent_wait_exit","wx_nx_supervisor_guard_iopl_ud","irq_gpr_fx_isolation","usercopy_capability_gate","offcpu_full_reclaim","noncanonical_stack_isolation"]
+SCENARIOS = ["unified_boot_pool","static_elf_stack","ring3_syscalls","parent_wait_exit","wx_nx_supervisor_guard_iopl_ud","irq_gpr_fx_isolation","usercopy_capability_gate","offcpu_full_reclaim","noncanonical_stack_isolation","disk_path_spawn_wait_exec","smp_ring3_preemption_migration_reclaim","dynamic_pie_dependencies_relocations_relro_tls","interactive_user_shell_uart_cat_spawn_exec"]
 FILTERS = ["user_runtime::","memory::","task_runtime::"]
 
 def snapshot():
-    paths = [p for name in ["src","tests","tools"] for p in (ROOT/name).rglob("*") if p.is_file() and p.suffix in [".rs",".S",".ld",".toml",".lock",".py"]]
+    paths = [p for name in ["src","tests","tools"] for p in (ROOT/name).rglob("*") if p.is_file() and p.suffix in [".rs",".S",".c",".h",".ld",".toml",".lock",".py"]]
     paths += [ROOT/"Cargo.toml",ROOT/"Cargo.lock"]
     files = [{"path":p.relative_to(ROOT).as_posix(),"bytes":p.stat().st_size,"sha256":digest(p)} for p in sorted(set(paths))]
     return {"count":len(files),"sha256":hashlib.sha256("\n".join(f"{p['path']}:{p['bytes']}:{p['sha256']}" for p in files).encode()).hexdigest(),"files":files}
@@ -42,6 +48,9 @@ def windows():
     result={"source":before,"clippy":capture(["cargo","clippy","--offline","--locked","--all-targets","--","-D","warnings"]),"results":[]}
     for filt in FILTERS:
         result["results"].append(test(["cargo","test","--offline","--locked","--lib",filt,"--","--test-threads=1","--nocapture"]))
+    result["host_regressions"]=[]
+    for suite in ["fd_cli","execution_cli","task_runtime"]:
+        result["host_regressions"].append(test(["cargo","test","--offline","--locked","--test",suite,"--","--test-threads=1","--nocapture"]))
     result["build"]=capture(["cargo","build","--offline","--locked"])
     require(snapshot()==before,"source changed")
     save(OUTPUT/"windows.json",result)
@@ -50,6 +59,7 @@ def build_kernel(candidate=None):
     before=snapshot()
     root=ROOT if candidate is None else candidate
     output=OUTPUT if candidate is None else candidate
+    build_users(root,output)
     env=os.environ.copy()
     env["CARGO_INCREMENTAL"]="0"
     app=root/"src/user_runtime/apps"
@@ -76,7 +86,57 @@ def build_kernel(candidate=None):
         save(output/"kernel-build.json",{"build":build,"clippy":clippy,"app_sha256":digest(elf),"kernel_sha256":digest(binary)})
     return binary
 
-def baremetal(candidate=None,failure=None):
+def build_users(root,output):
+    destination=output/"users"
+    destination.mkdir(parents=True,exist_ok=True)
+    sdk=root/"src/user_runtime/sdk"
+    apps=root/"src/user_runtime/apps"
+    flags=[ZIG,"cc","-target","x86_64-linux-musl","-nostdlib","-ffreestanding","-fno-stack-protector","-fno-unwind-tables","-fno-asynchronous-unwind-tables","-mno-red-zone","-O1","-g0","-Werror","-Wall","-Wextra","-fPIC","-Wl,--hash-style=sysv,-z,now,-z,relro,--build-id=none,-z,max-page-size=4096"]
+    capture([*flags,"-shared",apps/"second.c","-Wl,-soname,libsecond.so","-o",destination/"libsecond.so"])
+    capture([*flags,"-shared",apps/"library.c","-L"+str(destination),"-lsecond","-Wl,-soname,libsample.so","-o",destination/"libsample.so"])
+    capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",apps/"linked.c","-L"+str(destination),"-lsample","-lsecond","-o",destination/"linked"])
+    capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",apps/"shell.c","-o",destination/"shell"])
+
+def capture_vm(args,expected):
+    args=list(map(str,args))
+    listener=socket.socket();listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(30)
+    args[args.index("-serial")+1]="chardev:uart"
+    args += ["-chardev",f"socket,id=uart,host=127.0.0.1,port={listener.getsockname()[1]}"]
+    print("COMMAND",subprocess.list2cmdline(args),flush=True)
+    start=time.monotonic();lines=[];sent=[]
+    commands=['echo "hello shell"','cat /home/input','cat /missing','run /bin/linked','exec /bin/linked']
+    child=subprocess.Popen(args,cwd=ROOT,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+    expired=threading.Event()
+    def stop():
+        expired.set();child.kill()
+    watchdog=threading.Timer(180,stop);watchdog.start()
+    try:
+        connection,_=listener.accept();connection.settimeout(180)
+        stream=connection.makefile("r",encoding="utf-8",errors="replace")
+        while True:
+            try:line=stream.readline()
+            except ConnectionResetError:break
+            if not line:break
+            print(line,end="",flush=True);lines.append(line)
+            if line.strip()=="shell>" and len(sent)<len(commands):
+                command=commands[len(sent)];connection.sendall((command+"\n").encode());sent.append(command)
+        code=child.wait()
+        diagnostics=child.stdout.read()
+        if diagnostics:print(diagnostics,end="",flush=True);lines.append(diagnostics)
+        stream.close();connection.close()
+    finally:
+        watchdog.cancel()
+        listener.close()
+        if child.poll() is None:child.kill();child.wait()
+    result={"command":args,"exit_code":code,"seconds":round(time.monotonic()-start,3),"stdout":"".join(lines),"uart_commands":sent}
+    print("COMMAND_EXIT",code,"seconds",result["seconds"],flush=True)
+    require(not expired.is_set(),"VM timeout");require(code==expected,"unexpected VM exit")
+    if expected==33:
+        require(sent==commands,"interactive commands not consumed")
+        for value in ["hello shell","disk-input!","error=2","status=47"]:require(value in result["stdout"],"missing shell response: "+value)
+    return result
+
+def baremetal(candidate=None,failure=None,cpu="max"):
     before=snapshot()
     if candidate is None:
         manifest=json.loads((OUTPUT/"kernel-build.json").read_text(encoding="utf-8"))
@@ -85,18 +145,35 @@ def baremetal(candidate=None,failure=None):
         require(digest(binary)==manifest["artifact"]["sha256"],"stale kernel artifact")
     else: binary=candidate
     disk=binary.parent/"swap.raw"
-    with disk.open("wb")as f:f.truncate(16*1024*1024)
-    result=capture([QEMU,"-machine","pc","-accel","tcg","-cpu","max","-smp","2","-m","64M",
+    elf=binary.parent/"app/x86_64-unknown-none/release/elara-user-fixture"
+    stream=io.BytesIO()
+    with tarfile.open(fileobj=stream,mode="w",format=tarfile.USTAR_FORMAT) as archive:
+        files=[("bin/prog",elf.read_bytes(),0o111),("home/input",b"disk-input!\n",0o444)]
+        files += [("bin/linked",(binary.parent/"users/linked").read_bytes(),0o111)]
+        files += [("bin/shell",(binary.parent/"users/shell").read_bytes(),0o111)]
+        files += [("lib/"+name,(binary.parent/"users"/name).read_bytes(),0o111) for name in ["libsample.so","libsecond.so"]]
+        for name,payload,mode in files:
+            info=tarfile.TarInfo(name);info.size=len(payload);info.mode=mode;info.mtime=0
+            archive.addfile(info,io.BytesIO(payload))
+    volume=stream.getvalue()
+    require(len(volume)<=1024*1024,"boot archive too large")
+    with disk.open("wb")as f:
+        f.truncate(16*1024*1024);f.seek(1024*1024);f.write(volume)
+    result=capture_vm([QEMU,"-machine","pc","-accel","tcg","-cpu",cpu,"-smp","2","-m","64M",
         "-object","memory-backend-ram,id=mem0,size=32M","-object","memory-backend-ram,id=mem1,size=32M",
         "-numa","node,nodeid=0,cpus=0,memdev=mem0","-numa","node,nodeid=1,cpus=1,memdev=mem1","-numa","dist,src=0,dst=1,val=21",
         "-drive",f"file={disk},format=raw,if=ide,index=0,cache=writeback","-display","none","-serial","stdio","-monitor","none","-no-reboot","-net","none",
-        "-device","isa-debug-exit,iobase=0xf4,iosize=0x04","-kernel",binary],expected=35 if failure else 33,timeout=180)
+        "-device","isa-debug-exit,iobase=0xf4,iosize=0x04","-kernel",binary],expected=35 if failure else 33)
     if failure:require(failure in result["stdout"],"hardware negative missed assertion")
     else:
+        with disk.open("rb") as f:
+            f.seek(1024*1024);require(f.read(len(volume))==volume,"read-only boot volume modified")
         require(re.findall(r"^PASS (\S+)",result["stdout"],re.M)==SCENARIOS,"hardware scenarios mismatch")
         require("USER_ACCEPTANCE_OK"in result["stdout"] and "FAIL"not in result["stdout"],"hardware incomplete")
         require(snapshot()==before,"source changed")
-        save(OUTPUT/"baremetal.json",{"source":before,"result":result,"scenarios":SCENARIOS,"image_sha256":digest(binary)})
+        mode="xsave-avx" if cpu=="max" else "fxsave-sse"
+        require("CONTEXT_MODE "+mode in result["stdout"],"wrong context capability path")
+        save(OUTPUT/("baremetal.json" if cpu=="max" else "baremetal-sse.json"),{"source":before,"cpu":cpu,"context":mode,"result":result,"scenarios":SCENARIOS,"image_sha256":digest(binary),"disk_elf_sha256":digest(elf),"boot_volume_sha256":hashlib.sha256(volume).hexdigest(),"boot_volume_unchanged":True})
     return result
 
 def linux(phase):
@@ -106,8 +183,9 @@ def linux(phase):
     m.build() if phase=="linux-build" else m.execute(filters=FILTERS)
 
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("phase",choices=["policy","windows","build-kernel","baremetal","linux-build","linux","negative","report"]);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("phase",choices=["policy","windows","build-kernel","baremetal","baremetal-sse","linux-build","linux","negative","report"]);a=p.parse_args()
     if a.phase in ["policy","windows","build-kernel","baremetal"]:globals()[a.phase.replace("-","_")]()
+    elif a.phase=="baremetal-sse":baremetal(cpu="qemu64")
     elif a.phase.startswith("linux"):linux(a.phase)
     elif a.phase=="negative":
         import negative

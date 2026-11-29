@@ -2,96 +2,98 @@
 
 ## 状态与归属
 
-2026-11-29，基线 fddb09c371de0ab61562860a76ba812006e2c1c8，独立分支 codex/user-runtime。用户授权直接落盘、一个模块一个目录、整模块验收后合 main 并同步 Gitee/GitHub。本模块入口是 [src/user_runtime/mod.rs](../src/user_runtime/mod.rs)，unsafe 只在该目录的独立 baremetal crate；根库继续 forbid(unsafe_code)。本文件是能力单一账本，[正式可往返回执](user-runtime-acceptance-2026-11-29.json)绑定各阶段完整源码摘要与原始输出。
+2026-11-29，扩展基线 fc19bf71c65461adac96a9209669f1aefeecc7d3，分支 codex/user-runtime-complete。用户授权直接落盘、一个模块一个目录，验收后合 main 并同步双远端。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。
 
-交付范围是有界静态 x86-64 用户进程 V1。七阶段同源冻结验收已通过；以本文件验收记录和正式 JSON 绑定的源码、逐项测试身份及原始输出为准，不借用上一模块的通过数。
+本轮为有界 x86-64 Elara 用户环境 V2，八阶段最终同源验收已完成；[V2正式回执](user-runtime-extensions-acceptance-2026-11-29.json)写后重导入逐值等价。[旧V1回执](user-runtime-acceptance-2026-11-29.json)原样保留，只证明旧 BSP 静态快照。“系统调用 ABI 与程序装载”是本模块的子范围；本模块还负责进程生命周期、上下文、异常隔离和资源权限，不另建重复模块。
 
-| 责任 | 实际实现 | 入口 |
-|---|---|---|
-| 统一启动 | 一个 Runtime 独占同一 Scheduler、IoShaper、MemoryManager；任务身份、页预算、内核堆共用物理池，没有第二个 FramePool | process.rs、baremetal/main.rs |
-| ELF | 无分配 ELF64 little-endian / x86-64 / ET_EXEC；有界程序头、算术/切片、对齐、长度、页重叠、W^X、可执行且 file-backed 入口；拒绝 INTERP/DYNAMIC/TLS 等未支持段 | elf.rs |
-| 装载 | 校验全部 ELF/参数后创建；RW 装入、匿名尾部清零、随后按段封为 R/RX/RW；失败撤空间、物理页、调度槽和 I/O 登记 | process.rs::spawn |
-| 初始栈 | argc/argv/envp/NULL、AT_PAGESZ/AT_ENTRY/AT_NULL，16 字节对齐、NUL/数量/长度限制，栈下 guard 不映射 | elf.rs::Stack |
-| 进程 | 不回绕 PID、调度 TaskKey 实例/代际、父子 wait/阻塞/唤醒、终态与资源释放分离、孤儿由特权 root 收集 | process.rs |
-| 回收 | stop→切离 CR3→dispatch 不选旧任务→StoppedTask→destroy；沿用全 CPU 非活动 CR3 与同步 TLB ACK 门 | process.rs::dispatch、memory::Backend |
-| 硬件切换 | 真正 Ring3 iretq、逐进程 supervisor 栈/BSP TSS.rsp0、DPL3 int 0x80、PIT IRQ；15 GPR、RIP/RSP/RFLAGS、x87/SSE FXSAVE/FXRSTOR；进入 Rust 前重置 supervisor FPU 环境 | baremetal/context.S |
-| 故障 | 用户 PF/GP/UD/DE/DB/BP/MF 只结束对应进程，PF 先走既有 demand fault；XM/AC 入口已安装但投递未获硬件验收 | baremetal/main.rs |
-| 用户拷贝 | 地址窗口和整个 VMA 范围预检；最多两个页先 fault/pin 再调用设备，结束逐页 unpin；不直接解引用用户指针 | syscall.rs、memory::check_access |
-| 句柄/I/O | 每进程 8 个 capability，token 跨实例/复用不重用，read/write 权限；共享全局及每任务限额，失败/短写扣完整授权额；Partial 保留外部进度 | syscall.rs、IoShaper |
-
-全局 I/O 默认每 tick 65536 字节、burst 65536；每进程默认 16384/16384，可显式配置。超限 Again，由调用者重试；spawn 不能重置全局桶。退出关闭本进程 capability 登记，底层对象归设备层。设备 Trait 受信任，必须准确报告进度且不超过缓冲区；超报 fail-stop。
-
-旧内存/调度验收镜像保留；本轮统一镜像复用真实共享策略、页表、ACPI、SMP IPI、堆及 ATA swap。BSP 执行 Ring3，AP 只服务内存/TLB，不是完整 SMP 用户调度。shootdown 等待短暂开 IF，因此进程 trap 屏蔽 PIT、允许 IPI 而禁止 Runtime 重入；返回用户态前恢复 PIT。内核临界区时间不构成实时最坏延迟认证。
-
-## 冻结验收结果（2026-11-29）
-
-七阶段均绑定 342 份源码/构建/验收工具的同一原始字节快照，SHA-256 为 29ea4a6b384d0235bf1e22b56288f8131080bc0c41a676928db95533d4b5155f。正式 JSON 已生成并重新导入逐值等价；旧内存与调度正式回执保持原样。
-
-| 验收入口 | 本轮实测结果 |
+| 能力 | 实际实现与入口 |
 |---|---|
-| 共享 no_std 策略 | 117 通过、0 失败、0 忽略；独立无标准库严格编译通过 |
-| Windows 相关回归 | 136 通过、0 失败、0 忽略（用户态 27、内存 58、调度 51） |
-| Linux 原生 VM | 相同 136 项逐项同身份同序；客体 ELF SHA-256 与构建产物相同 |
-| 裸机 Ring3 | 九组全部通过，exit 33；42 ticks、53 次切换、12 次故障；结束后可用页恢复为 12902 |
-| 必要性负对照 | 12 项策略及 3 项硬件摘门均先成功编译，再命中指定业务断言，共 15 项 |
-| 严格构建 | Windows/Linux 全目标 Clippy、默认 build、用户 ELF 与 baremetal build/Clippy 均通过 |
+| 统一权威 | [process.rs](../src/user_runtime/process.rs)：同一 Runtime/Scheduler/MemoryManager/PhysicalMemory/IoShaper，无旁路运行时或页池 |
+| ELF/动态链接 | [elf.rs](../src/user_runtime/elf.rs)、[dynamic.rs](../src/user_runtime/dynamic.rs)、[linker.rs](../src/user_runtime/linker.rs)：ET_EXEC/ET_DYN、四库传递依赖 BFS、SysV hash/RELA、强弱/local/hidden/internal/protected；完整重定位先验再分配；RW装入后封 W^X/RELRO |
+| TLS | Variant II 静态 TLS、模块 DTV、FS.base；fork/COW隔离、exec重置；heap不能破坏装载器TLS |
+| 进程与exec | [program.rs](../src/user_runtime/program.rs)：完整copy-in、明确继承spawn、COW fork、父子wait/孤儿回收；exec完整staging→停止staging→切离CR3→全核非活动/pin门→交换owner→stopped proof销毁旧镜像；保留PID/TaskKey/预算/父子关系、只关cloexec |
+| 文件服务 | [services.rs](../src/user_runtime/services.rs)、[file_calls.rs](../src/user_runtime/file_calls.rs)：不可Clone的ServiceKey绑定实例；owned capability/dup共享offset，退出延迟释放，原服务才可清理 |
+| 宿主接线 | [host.rs](../src/user_runtime/host.rs)：复用DataRoot::open_file_as/load_executable_as/OpenFile和Account，真实授权读写，拒绝setid，不回退ambient路径，不将ELF当宿主进程执行 |
+| 裸机磁盘 | [archive.rs](../src/user_runtime/archive.rs)：ATA磁盘1MiB..2MiB只读USTAR，与盘头swap不重叠；检查checksum/路径/type/extent/重复/setid，拒绝链接；接open/read/seek/length和executable_set |
+| SMP上下文 | [context.S](../src/user_runtime/baremetal/context.S)、[cpu.rs](../src/user_runtime/baremetal/cpu.rs)：双核真实Ring3，逐CPU GDT/TSS.rsp0/trap/idle栈、IRQ/IPI迁移；15GPR/RIP/RSP/RFLAGS、x87/SSE及能力分支AVX/YMM |
+| 回收与OOM | stop→全CPU detach→CR3非活动/TLB ACK→StoppedTask→destroy；Active/Busy/Pinned延后；FaultAction显式区分Resolved/RetryAfterStop/Rejected，平台reschedule后重试fault指令 |
+| 拷贝与预算 | [syscall.rs](../src/user_runtime/syscall.rs)：整个地址/VMA预检、fault/pin后I/O、结束unpin；同一全局/任务桶，失败/短写保留完整授权成本和外部进度 |
+| SDK/Shell | [elara.h](../src/user_runtime/sdk/elara.h)、[runtime.c](../src/user_runtime/sdk/runtime.c)、[shell.c](../src/user_runtime/apps/shell.c)：C启动、22个int80 wrapper、短写/TLS运行库；Ring3 help/echo/cat/run/exec/exit、有界引号转义，明确继承UART能力 |
 
-Linux 本轮只有一个成功 boot_id，正常关机 exit 0、基础镜像摘要未变。8 个新 Rust 文件定点 rustfmt --check、5 个 Python 工具 compile() 与 git diff --check 通过。不同入口中重叠的测试不相加；本轮为用户态及受影响内存/调度范围回归，不外推文件系统整树当前已复验。
+共享策略最多16 CPU current slot，本轮硬件实测2 CPU/2 NUMA/64MiB，不把容量当规模验收。Runtime同一锁串行，TLB IPI无需该锁。trap栈按CPU分配，避免迁移后两个CPU重叠使用旧任务栈；内核trap不可抢占，无生产WCET/硬实时延迟认证。
 
-两个不计通过的投递探针仍是 #XM（mode 13）和 #AC（mode 15）；不是完整 SMP 用户调度、动态链接或通用 VFS/open/exec 交付。具体边界和复现入口如下。
+## ABI v2
 
-## ABI v1
+int0x80：rax调用号，rdi/rsi/rdx参数，rax返回；负值仅errno。IF=1、IOPL=0，FS.base独立保存，内核Rust使用FS.base=0与清洁FPU。CPUID/XCR0显式分支x87/SSE或AVX，其他扩展禁用。正常入口为ELF entry与初始栈。
 
-int 0x80：rax 调用号，rdi/rsi/rdx 三参数，rax 返回。负值专用于 errno。用户整数、x87/SSE 恢复，rax 按结果改写；IF=1、IOPL=0。未启用 OSXSAVE/AVX。正常入口契约是 ELF entry 与初始栈；夹具 r12..r15 额外参数仅选择场景和传递特权注入的能力，不是 Linux ABI。
-
-| 号 | 调用 | 参数/返回 |
+| 号 | 调用 | 契约 |
 |---|---|---|
-| 0 | read | capability、用户地址、长度 0..256；返回实际字节/EOF/errno |
-| 1 | write | 同上，允许短传输，失败不抹去外部进度 |
-| 2 | exit | i32 状态位模式；停止并切换，不返回 |
-| 3 | wait | 直接子 PID；活子进程阻塞，结束后一次消费，返回非负 tagged status |
-| 4 | ticks | 调度器单调 PIT tick（约 100 Hz），不是 UTC 或墙钟精度认证 |
-| 5 | map | 对齐 heap 地址、页数 1..256；匿名 RW，成功返回地址 |
-| 6 | unmap | heap VMA 起址，撤整个 VMA |
-| 7 | protect | heap VMA 起址、0=R/1=RW，不授新执行权 |
-| 8 | close | 本进程 capability，旧 token 失效 |
-| 9 | yield | 主动切换，IRQ 抢占不依赖此调用 |
-| 10 | getpid | 当前 PID |
+| 0/1 | read/write | capability、用户地址、长度0..256；实际字节/EOF/errno，短传输保留进度 |
+| 2 | exit | i32状态位模式，停止切换 |
+| 3 | wait | 直接子PID，阻塞至可完成回收，一次消费tagged status |
+| 4 | ticks | 单调PIT tick（约100Hz），非UTC |
+| 5 | map | 对齐heap地址、1..256页，匿名RW |
+| 6/7 | unmap/protect | heap VMA起址，撤整个VMA或0=R/1=RW，不授执行权 |
+| 8/9/10 | close/yield/getpid | 本进程能力失效/主动切换/当前PID |
+| 11 | open | 路径地址、字节数、flags，返回capability |
+| 12 | seek | capability、i64 offset、0=Start/1=Current/2=End，共享新位置 |
+| 13/14/15 | length/truncate/sync | capability；truncate另传长度且须可写；不支持操作显式错误 |
+| 16 | dup | capability、cloexec=0/1、0，新token共享offset |
+| 17/18 | spawn/exec | 64字节请求地址、64、0；spawn返回子PID，exec成功替换不返回旧程序 |
+| 19 | fork | 父返回子PID，子返回0；复制中断后GPR/FPU |
+| 20/21 | set_tls/getcpu | 0清空或用户可读映射的FS.base / 当前CPU索引 |
 
-wait status 高 32 位 tag=0 为 exit 的原 i32 位模式，tag=1 为 fault（低位 vector），tag=2 为 scheduler stop（低位 0 Exited/1 Cancelled/2 BudgetExceeded/3 BlockingExceeded/4 DeadlineMiss/5 OutOfMemory）。exit(-10) 不与 NoChild=-10 混淆。Rust Wait/Exit 另保留完整故障地址/硬件错误码。
+spawn/exec请求是八个LE u64：path ptr/len、argv ptr/count、env ptr/count、handles ptr/count；字符串向量项为ptr/len。全部copy-in后才有外部效果。argv+env≤32、内容≤3072字节（单页初始栈的指针/auxv/终止符仍可能先到上限），句柄≤8且无重复。spawn只继承显式能力、fork全部继承、exec只关cloexec，exec请求handles count须为0。
 
-errno：Io=5、BadHandle=9、NoChild=10、Again=11、NoMemory=12、Permission=13、Fault=14、Invalid=22、NotImplemented=38。未知调用、无权句柄、内核/空/溢出/跨洞缓冲区均拒绝。
+open flags：READ1/WRITE2/CREATE4/EXCLUSIVE8/TRUNCATE16/APPEND32/CLOEXEC64；拒绝未知位、无读写、无WRITE却修改、EXCLUSIVE无CREATE及TRUNCATE+APPEND。路径为长度<256的绝对UTF-8，拒绝NUL、反斜杠、控制字符、空分量及 .、..。
+
+wait高32位tag0=exit原i32位模式，tag1=fault vector，tag2=stop（0Exited/1Cancelled/2BudgetExceeded/3BlockingExceeded/4DeadlineMiss/5OutOfMemory）。exit(-10)不冒充NoChild=-10；Rust Exit另保留故障地址/error，errno数值以syscall.rs枚举为准。
 
 ## 容量与边界
 
-- 最多 16 进程，每 ELF 最多 32 程序头/8 非空 LOAD；页重叠拒绝，不隐式合并权限。
-- 用户窗口 0x40000000..0x40800000，映像低于 0x40600000，heap 到栈下 guard；栈 4 页，初始环境写顶部 1 页。
-- argv+env 最多 32 项，字符串需保留至少 1024 字节供指针表/auxv；无动态链接、TLS、解释器、PIE 或 Linux/POSIX 兼容。
-- 裸机 32768 物理页槽、2 CPU/2 NUMA/64MiB、128 VMA/对象、1024 映射/缓存、8 压缩槽、16 ATA swap 槽；静态页表/栈/启动数据由物理池保留，64 页内核堆 backing 由同池取得。
-- 当前装载内嵌的实际编译 ELF，未接裸机文件路径 open/exec。read 夹具是显式授予的只读 boot byte stream，write 是轮询 UART。通用 VFS/驱动接 syscall、用户 fork/exec/spawn、运行库、IPC、信号、宿主 Shell 接管仍属后续模块。
-- fault 无法恢复就结束 faulting process，不新做跨进程自动 Jetsam 编排；既有 typed OOM 与回收门保持有效。实时契约仍要求调用者 WCET，QEMU 不充作生产性能/截止期认证。
+- 最多16进程，每进程8能力；每ELF≤32程序头/8非空LOAD。装载/继承失败回滚页/空间/调度/I/O/服务引用。
+- 用户窗口0x40000000..0x40800000，镜像低于0x40600000；ET_DYN主bias=0x40000000，依赖按1MiB递增且仍校验重叠。4页栈及下guard；初始栈顶部一页含argc/argv/envp/AT_PAGESZ/AT_ENTRY/AT_NULL。
+- 路径装载每映像≤16KiB、四库、整组≤81920字节；读取前从同一桶预留整组上限，失败不退授权额度。默认全局每tick/burst=1048576字节、每进程81920字节；元数据收费，超限Again。
+- SysV符号≤256、每类RELA≤256，支持NONE/64/PC32/GLOB_DAT/JUMP_SLOT/RELATIVE/32/32S/DTPMOD64/DTPOFF64/TPOFF64。TLS模板合计≤一页、align≤一页，TCB/DTV另占一页。
+- 未支持PT_INTERP、GNU-only hash、版本符号、IFUNC、构造析构、lazy/dlopen，遇到即拒绝；不是Linux/POSIX兼容。
+- HostFiles接可写DataRoot；裸机USTAR只读，拒绝写/截断，不冒充通用可写裸机VFS/驱动。宿主Shell独立；Ring3 Shell没有pipeline/重定向/job-control。
+- OOM stop/offcpu/CR3 ACK/retry有确定性共享守卫，尚无Ring3真实耗尽物理内存的端到端硬件证明。IPC/信号/通用驱动属相邻模块。
+- #XM(mode13)/#AC(mode15)入口已安装，当前TCG未真实投递，保留UNVERIFIED、不计通过；其他已验异常核对真实vector/error。
 
-## 复现与证据
+## 冻结验收
 
-[验收脚本](../tools/user_runtime/acceptance.py) 的中间产物只在 target/user-runtime，按下面顺序执行。复用 target/platform-tools 已校验的 QEMU、Zig 和 Linux VM kit；Linux 核对 ELF 摘要、单次 boot_id、正常关机与基础镜像不变。
+2026-11-29，八阶段绑定同一份361文件快照，SHA-256：`811036360631fb55efa0b198303f9433250e88a053f958c740c79e2204bb6b38`。全部测试0失败、0忽略；两项未投递异常明确列为UNVERIFIED，不计通过。
+
+| 实跑入口/范围 | 冻结结果 |
+|---|---|
+| policy / no_std | 142项通过；独立no_std编译及-D warnings通过 |
+| windows三组lib | 用户运行56 + 内存58 + 调度51 = 165项通过；全目标严格Clippy及默认build通过 |
+| Windows宿主集成 | fd_cli 5 + execution_cli 26 + task_runtime 6 = 37项通过，不混算为Linux证据 |
+| linux-build / linux | Linux严格全目标Clippy、交叉构建与来宾ELF哈希一致；165项逐项同身份同序，单boot_id、正常关机exit0、基础镜像未变 |
+| baremetal / AVX | 13场景、exit33；115 ticks、110 switches、18 faults、free12597；双核IRQs [30,29]、迁移3 |
+| baremetal-sse / SSE回退 | 13场景、exit33；120 ticks、116 switches、18 faults、free12597；双核IRQs [32,30]、迁移3 |
+| negative | 29项：23共享策略 + 6真实硬件；每个副本先编译成功，再命中指定断言 |
+
+29项摘门只改target副本，编译错误、意外unwrap、超时、漏测不计通过。AVX与SSE显式能力分支均实跑；两次只读启动卷内容不变。Linux boot_id为`f3f40810-ccd3-4be5-8fb8-b1b333a42795`，回执保留命令、输出、ELF/镜像摘要和完整文件清单。
+
+[V2正式JSON](user-runtime-extensions-acceptance-2026-11-29.json)：875937字节，SHA-256 `3077e790b0aa55d61f0a4416d37e3b42814ddf94eb5f2c3e74ceb680f7506c18`。旧V1回执不修改、不用于新快照背书。
+
+## 复现与修订
+
+[验收入口](../tools/user_runtime/acceptance.py)，中间产物只在target/user-runtime；复用target/platform-tools的QEMU/Zig/Linux VM kit。Linux核对来宾ELF、单boot_id、正常关机和基础镜像不变。
 
 ~~~powershell
 python -X utf8 -u tools/user_runtime/acceptance.py policy
 python -X utf8 -u tools/user_runtime/acceptance.py windows
 python -X utf8 -u tools/user_runtime/acceptance.py build-kernel
 python -X utf8 -u tools/user_runtime/acceptance.py baremetal
+python -X utf8 -u tools/user_runtime/acceptance.py baremetal-sse
 python -X utf8 -u tools/user_runtime/acceptance.py linux-build
 python -X utf8 -u tools/user_runtime/acceptance.py linux
 python -X utf8 -u tools/user_runtime/acceptance.py negative
 python -X utf8 -u tools/user_runtime/acceptance.py report
 ~~~
 
-正式 JSON 写后导入须逐值等价，各阶段必须同源。摘门实验只改 target 副本，先成功编译，再命中指定业务断言；编译失败、漏测和超时均不计通过。
+UART使用127.0.0.1临时TCP字符设备，观察提示符后发命令并核对hello shell/磁盘正文/NotFound/子状态47。退出连接reset仍须完整场景和QEMU exit33，不单独计通过。
 
-硬件九组：统一池启动、静态 ELF/初始栈、Ring3 syscall 链、父子 wait/exit、权限/非法指令隔离、IRQ 与 GPR/x87/SSE 隔离、用户拷贝/句柄门、停止切离后全页回收、非规范用户栈隔离。初始 16 个实例装载同一编译 ELF，全部回收后复用进程槽装载第 17 个实例；两个 CPU-bound 进程必须在对方退出前收到 IRQ，不能只靠 yield/syscall/退出轮转。第 17 个实例以非规范 RSP 执行 PUSH，本机 TCG 实测投递 GP13，断言该进程终止且页全部回收；不将此探针外推为 SS12 的真实投递证据。
-
-**两个探针不计通过**：本机 TCG 的 unmasked SSE divide-by-zero 已置 MXCSR 标志、CR4.OSXMMEXCPT=1，却未投递 #XM；CR0.AM=1、用户 RFLAGS.AC=1 的未对齐访问也未投递 #AC。夹具单列 probe 状态 90、串口 UNVERIFIED，正式回执保留，未把不触发改判通过。真实 #XM/#AC 投递与立即隔离仍需其他后端/物理硬件补验；本机 HypervisorPresent=False，未改系统设置。其余异常均断言实际 vector/error。
-
-修订：首次 NUMA 启动缺 SLIT，补齐 QEMU distance；SMP 初始化屏蔽 LINT0，统一镜像显式恢复 BSP ExtINT；shootdown 等待开 IF 的 PIT 重入已由 trap 屏蔽解决。wait 改非负 tagged status，避免负退出码冒充 errno。早期地址摘门被入口校验抢先否决，测试已同步设置有效入口，确保摘地址门真能击中断言。
-
-Linux 夹具修订：首次种子 ISO 内容及公钥正确，客体却采用空 DMI NoCloud 数据源且没有授权公钥。初判 DMI 参数抢占，撤销后全新磁盘仍未加载，故推翻该根因判断。只读提取失败磁盘的 cloud-init.log 后确认：NoCloud 扫描 ISO9660/标签时没有找到种子块设备，没有发生种子挂载；不是用户运行时测试失败。共享 VM 入口现将 cidata ISO 作为 virtio 只读盘提供，复用已能启动根盘的驱动通道，并拒绝空 DMI seed、强校验客体 hostname。失败夹具保留在 target，失败启动不计通过数；正式回执只接受后续单次成功 boot、实际测试、正常关机及基础镜像未变。
+修订：旧V1“仅BSP/无动态链接TLS/open/exec”由本轮取代，旧回执仅作历史。迁移竞态改逐CPU trap栈；protected外部导出先隔离复现失败再补hidden/internal对照；服务身份反例初误中夹具unwrap，改两个实例同object ID后直接断言。OOM夹具原把映射自有pin当外部DMA pin，读destroy契约后改用remote-active CR3/ACK门，未改阈值。旧快照不为新代码背书。旧VM种子未挂载问题沿用已修正virtio只读cidata/hostname门，失败痕迹留target，不计本轮通过。

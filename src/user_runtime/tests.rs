@@ -4,6 +4,7 @@ use std::{assert, assert_eq, collections::BTreeMap, matches, vec, vec::Vec};
 struct Ram {
     data: Vec<[u8; 4096]>,
     active: Option<SpaceId>,
+    remote: std::cell::Cell<Option<SpaceId>>,
     maps: BTreeMap<(usize, u64), (u64, Permissions)>,
     fail: bool,
 }
@@ -18,7 +19,7 @@ impl Backend for Ram {
         self.active = s;
     }
     fn is_active(&self, s: SpaceId) -> bool {
-        self.active == Some(s)
+        self.active == Some(s) || self.remote.get() == Some(s)
     }
     fn prepare(&mut self, _: SpaceId, _: u64) -> Result<(), BackendError> {
         if self.fail {
@@ -41,6 +42,12 @@ impl Backend for Ram {
     }
 }
 type TestRuntime = Runtime<Ram, 128, 64, 128, 2>;
+#[path = "archive_tests.rs"]
+mod archive_tests;
+#[path = "link_tests.rs"]
+mod link_tests;
+#[path = "service_tests.rs"]
+mod service_tests;
 #[test]
 fn wait_status_cannot_alias_negative_errno() {
     use crate::task_runtime::policy::StopReason;
@@ -261,6 +268,7 @@ fn runtime_failure(fail: bool) -> TestRuntime {
         Ram {
             data: vec![[0xa5; 4096]; 128],
             active: None,
+            remote: std::cell::Cell::new(None),
             maps: BTreeMap::new(),
             fail,
         },

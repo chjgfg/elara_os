@@ -18,8 +18,29 @@ jne failed
 mov [rip+private_word], r12
 // Distinct XMM and x87 state must survive asynchronous timer and syscall traps.
 movq xmm15, r12
+mov eax, 1
+cpuid
+and ecx, 0x18000000
+cmp ecx, 0x18000000
+jne no_avx_seed
+movq xmm14, r12
+vinsertf128 ymm15, ymm15, xmm14, 1
+no_avx_seed:
 fninit
 fld1
+lea rdi, [rip+tls_word]
+mov [rdi], r12
+mov eax, 20
+int 0x80
+test rax, rax
+jnz failed
+mov rax, [rsp+16]
+cmp dword ptr [rax], 0x6c696863
+je disk_child
+cmp dword ptr [rax], 0x63657865
+je disk_exec
+cmp r12, 17
+je disk_shell
 cmp r12, 3
 je bad_write
 cmp r12, 4
@@ -67,6 +88,19 @@ movq rax, xmm15
 cmp rax, r12
 jne failed
 cmp [rip+private_word], r12
+jne failed
+mov eax, 1
+cpuid
+and ecx, 0x18000000
+cmp ecx, 0x18000000
+jne no_avx_check
+vextractf128 xmm14, ymm15, 1
+vmovq rax, xmm14
+cmp rax, r12
+jne failed
+no_avx_check:
+mov rax, fs:[0]
+cmp rax, r12
 jne failed
 fistp qword ptr [rip+fp_word]
 cmp qword ptr [rip+fp_word], 1
@@ -225,6 +259,114 @@ backend_gap:
 // Capability probe, explicitly excluded from the passed fault-delivery gates.
 mov edi, 90
 jmp exit
+disk_child:
+mov edi, 37
+jmp exit
+disk_exec:
+mov edi, 39
+jmp exit
+disk_shell:
+// This launch/read/spawn/wait/exec sequence runs in Ring3 against an ATA archive.
+mov eax, 11
+lea rdi, [rip+disk_input_path]
+mov esi, 11
+mov edx, 1
+int 0x80
+test rax, rax
+js failed
+mov rbx, rax
+mov eax, 13
+mov rdi, rbx
+int 0x80
+cmp rax, 12
+jne failed
+mov eax, 0
+mov rdi, rbx
+lea rsi, [rip+disk_buffer]
+mov edx, 5
+int 0x80
+cmp rax, 5
+jne failed
+cmp dword ptr [rip+disk_buffer], 0x6b736964
+jne failed
+cmp byte ptr [rip+disk_buffer+4], 45
+jne failed
+mov eax, 16
+mov rdi, rbx
+xor esi, esi
+xor edx, edx
+int 0x80
+test rax, rax
+js failed
+mov r14, rax
+mov eax, 0
+mov rdi, r14
+lea rsi, [rip+disk_buffer]
+mov edx, 7
+int 0x80
+cmp rax, 7
+jne failed
+cmp dword ptr [rip+disk_buffer], 0x75706e69
+jne failed
+mov eax, 8
+mov rdi, rbx
+int 0x80
+test rax, rax
+jnz failed
+mov eax, 0
+mov rdi, rbx
+lea rsi, [rip+disk_buffer]
+mov edx, 1
+int 0x80
+cmp rax, -9
+jne failed
+mov eax, 8
+mov rdi, r14
+int 0x80
+test rax, rax
+jnz failed
+disk_spawn_retry:
+// Fork must clone the post-int80 machine context and COW private data.
+mov eax, 19
+int 0x80
+test rax, rax
+js failed
+jz disk_fork_child
+mov rdi, rax
+mov eax, 3
+int 0x80
+cmp rax, 35
+jne failed
+cmp qword ptr [rip+private_word], 17
+jne failed
+disk_spawn_only_retry:
+mov eax, 17
+lea rdi, [rip+disk_spawn_request]
+mov esi, 64
+xor edx, edx
+int 0x80
+cmp rax, -11
+je disk_spawn_only_retry
+test rax, rax
+js failed
+mov rdi, rax
+mov eax, 3
+int 0x80
+cmp rax, 37
+jne failed
+disk_exec_retry:
+mov eax, 18
+lea rdi, [rip+disk_exec_request]
+mov esi, 64
+xor edx, edx
+int 0x80
+cmp rax, -11
+je disk_exec_retry
+jmp failed
+disk_fork_child:
+mov qword ptr [rip+private_word], 0x1234
+mov edi, 35
+jmp exit
 failed:
 mov edi, 99
 exit:
@@ -237,9 +379,23 @@ message: .ascii "USER_OK\n"
 one: .long 0x3f800000
 mxcsr_unmask: .long 0x1d80
 x87_unmask: .word 0x37b
+disk_input_path: .ascii "/home/input"
+disk_program_path: .ascii "/bin/prog"
+disk_argv0: .ascii "prog"
+disk_child_arg: .ascii "child"
+disk_exec_arg: .ascii "exec"
+disk_env_string: .ascii "K=V"
+.balign 8
+disk_child_argv: .quad disk_argv0, 4, disk_child_arg, 5
+disk_exec_argv: .quad disk_argv0, 4, disk_exec_arg, 4
+disk_env: .quad disk_env_string, 3
+disk_spawn_request: .quad disk_program_path, 9, disk_child_argv, 2, disk_env, 1, 0, 0
+disk_exec_request: .quad disk_program_path, 9, disk_exec_argv, 2, disk_env, 1, 0, 0
 .section .data,"aw"
 nx_code: .byte 0xc3
 .section .bss,"aw",@nobits
 .balign 8
 private_word: .skip 8
 fp_word: .skip 8
+disk_buffer: .skip 256
+tls_word: .skip 8

@@ -92,7 +92,7 @@ pub struct Scheduler {
     tasks: [Option<Task>; TASKS],
     generations: [u32; TASKS],
     owners: [Option<TaskKey>; LOCKS],
-    current: Option<TaskKey>,
+    current: [Option<TaskKey>; 16],
     now: u64,
     cursor: usize,
 }
@@ -108,7 +108,7 @@ impl Scheduler {
             tasks: [None; TASKS],
             generations: [0; TASKS],
             owners: [None; LOCKS],
-            current: None,
+            current: [None; 16],
             now: 0,
             cursor: TASKS - 1,
         }
@@ -117,7 +117,22 @@ impl Scheduler {
         self.now
     }
     pub const fn current(&self) -> Option<TaskKey> {
-        self.current
+        self.current[0]
+    }
+    pub fn current_on(&self, cpu: usize) -> Option<TaskKey> {
+        self.current.get(cpu).copied().flatten()
+    }
+    /// Called only after this CPU is physically in the kernel and has detached CR3.
+    pub fn detach(&mut self, cpu: usize) -> Result<(), ScheduleError> {
+        let slot = self.current.get_mut(cpu).ok_or(ScheduleError::Invalid)?;
+        if let Some(key) = slot.take() {
+            if let Ok(t) = self.task_mut(key) {
+                if t.state == State::Running {
+                    t.state = State::Ready;
+                }
+            }
+        }
+        Ok(())
     }
     fn task(&self, key: TaskKey) -> Result<&Task, ScheduleError> {
         self.tasks
@@ -252,13 +267,10 @@ impl Scheduler {
         }
     }
     pub fn dispatch(&mut self) -> Dispatch {
-        if let Some(key) = self.current {
-            if let Ok(t) = self.task_mut(key) {
-                if t.state == State::Running {
-                    t.state = State::Ready;
-                }
-            }
-        }
+        self.dispatch_on(0).expect("CPU zero")
+    }
+    pub fn dispatch_on(&mut self, cpu: usize) -> Result<Dispatch, ScheduleError> {
+        self.detach(cpu)?;
         self.recompute();
         let mut best: Option<Task> = None;
         for step in 1..=TASKS {
@@ -275,17 +287,17 @@ impl Scheduler {
         }
         match best {
             Some(t) => {
-                self.current = Some(t.key);
+                self.current[cpu] = Some(t.key);
                 self.cursor = t.key.slot();
                 self.tasks[t.key.slot()]
                     .as_mut()
                     .expect("selected task")
                     .state = State::Running;
-                Dispatch::Run(t.key)
+                Ok(Dispatch::Run(t.key))
             }
             None => {
-                self.current = None;
-                Dispatch::Idle
+                self.current[cpu] = None;
+                Ok(Dispatch::Idle)
             }
         }
     }
@@ -295,21 +307,20 @@ impl Scheduler {
             .now
             .checked_add(1)
             .ok_or(ScheduleError::ClockExhausted)?;
-        if let Some(key) = self
-            .current
-            .filter(|&key| self.task(key).is_ok_and(|t| t.state == State::Running))
-        {
-            if let Some(sponsor) = self.task(key)?.sponsor {
-                let charged = self.task_mut(sponsor)?;
-                if sponsor == key {
-                    charged.remaining = charged.remaining.saturating_sub(1);
-                    if charged.remaining == 0 {
-                        self.stop(sponsor, StopReason::BudgetExceeded)?;
-                    }
-                } else {
-                    charged.blocking_remaining = charged.blocking_remaining.saturating_sub(1);
-                    if charged.blocking_remaining == 0 {
-                        self.stop(sponsor, StopReason::BlockingExceeded)?;
+        for key in self.current.into_iter().flatten() {
+            if self.task(key).is_ok_and(|t| t.state == State::Running) {
+                if let Some(sponsor) = self.task(key)?.sponsor {
+                    let charged = self.task_mut(sponsor)?;
+                    if sponsor == key {
+                        charged.remaining = charged.remaining.saturating_sub(1);
+                        if charged.remaining == 0 {
+                            self.stop(sponsor, StopReason::BudgetExceeded)?;
+                        }
+                    } else {
+                        charged.blocking_remaining = charged.blocking_remaining.saturating_sub(1);
+                        if charged.blocking_remaining == 0 {
+                            self.stop(sponsor, StopReason::BlockingExceeded)?;
+                        }
                     }
                 }
             }
@@ -466,7 +477,8 @@ impl Scheduler {
     }
     /// Off-CPU proof without removing the observable terminal status.
     pub fn stopped(&self, key: TaskKey) -> Result<StoppedTask, ScheduleError> {
-        if self.current == Some(key) || !matches!(self.task(key)?.state, State::Stopped(_)) {
+        if self.current.contains(&Some(key)) || !matches!(self.task(key)?.state, State::Stopped(_))
+        {
             return Err(ScheduleError::Busy);
         }
         Ok(StoppedTask { key })

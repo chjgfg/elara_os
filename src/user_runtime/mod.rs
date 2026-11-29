@@ -1,12 +1,26 @@
-//! Bounded static x86-64 ELF processes. Owns the scheduler and memory authority.
+//! Bounded x86-64 ELF processes with path services, eager linking and static TLS.
+//! Owns the single scheduler, memory and I/O authority.
 //! The host shell does not implicitly become a bare-metal userspace.
+pub mod archive;
+mod dynamic;
 mod elf;
+mod file_calls;
+#[cfg(feature = "memory-host")]
+pub mod host;
+mod linker;
 mod process;
+mod program;
+mod services;
 mod syscall;
 pub use elf::{
     ElfError, Image, Segment, Stack, IMAGE_END, STACK_BASE, STACK_PAGES, USER_BASE, USER_END,
 };
-pub use process::{Boot, Error, Exit, Pid, ProcessState, Runtime, Spawn, Wait};
+pub use linker::{ExecutableSet, Library, LIBRARIES};
+pub use process::{Boot, Error, Exit, FaultAction, Pid, ProcessState, Runtime, Spawn, Wait};
+pub use services::{
+    FileServices, OpenOptions, ServiceKey, EXEC_BYTES, EXEC_SET_BYTES, OPEN_APPEND, OPEN_CLOEXEC,
+    OPEN_CREATE, OPEN_EXCLUSIVE, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE, PATH_BYTES,
+};
 pub use syscall::{Call, DeviceIo, Errno, IoResult, SysResult};
 #[cfg(test)]
 mod tests;

@@ -6,7 +6,7 @@
 
 当前实现是**有界、支持多 CPU、4 KiB 基页和显式 2 MiB 大页的内存管理模块**：无分配安全策略、真实 x86-64 硬件适配、显式宿主文件授权适配。默认宿主 Shell 继续使用宿主内存；模块 API 不接管 Windows/Linux 进程的页表或分配器。
 
-本账本的旧独立裸机入口保留用户权限探针及原验收镜像。后续[用户程序运行模块](user-runtime.md)新增统一镜像，将静态 ELF、Ring3 IRQ/syscall 和本内存后端接到同一 Runtime；不再以“两个镜像尚未合体”描述该新入口。旧镜像仍不能同时持有同一段 RAM。统一镜像的任务页、内核堆 backing 都由同一 PhysicalMemory 管理，没有新建 FramePool；TaskKey、代际、停止凭证与全核非活动 CR3 门直接复用。BSP 用户调度与 AP TLB 服务不等于完整 SMP 用户调度。
+本账本的旧独立裸机入口保留用户权限探针及原验收镜像。后续[用户程序运行模块](user-runtime.md)新增统一镜像，将静态 ELF、Ring3 IRQ/syscall 和本内存后端接到同一 Runtime；不再以“两个镜像尚未合体”描述该新入口。旧镜像仍不能同时持有同一段 RAM。统一镜像的任务页、内核堆 backing 都由同一 PhysicalMemory 管理，没有新建 FramePool；TaskKey、代际、停止凭证与全核非活动 CR3 门直接复用。上述为统一镜像 V1 的 BSP 用户调度与 AP TLB 服务范围。后续用户环境 V2 已增加双核 Ring3/IRQ/IPI迁移及逐CPU TSS/trap栈；以[用户运行账本](user-runtime.md)的新同源验收为准，不挪用本内存快照证明新用户态能力。
 
 ## 实现清单
 

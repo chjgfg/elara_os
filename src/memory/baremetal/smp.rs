@@ -248,6 +248,17 @@ extern "C" fn ap_main(slot: usize) -> ! {
                 0
             }
             4 => crate::extended::heap_churn(),
+            5 => {
+                // Trusted kernel-only handoff. User pointers never enter this mailbox.
+                let entry: extern "C" fn(usize) -> ! =
+                    unsafe { core::mem::transmute(address as usize) };
+                entry(slot)
+            }
+            6 => {
+                let entry: extern "C" fn() -> u64 =
+                    unsafe { core::mem::transmute(address as usize) };
+                entry()
+            }
             _ => panic!("unknown AP command"),
         };
         RESULT.store(result, Ordering::Relaxed);
@@ -298,4 +309,17 @@ pub fn expected_fault(address: u64, code: u64) -> bool {
     assert_eq!(address, EXPECT_ADDRESS.load(Ordering::Relaxed));
     assert_eq!(code, expected);
     true
+}
+#[allow(dead_code)]
+pub fn reschedule_others() {
+    let local = cpu();
+    for (i, id) in IDS.iter().enumerate().take(ONLINE.load(Ordering::Acquire)) {
+        if i != local {
+            send(id.load(Ordering::Relaxed), 0xf0);
+        }
+    }
+}
+#[allow(dead_code)]
+pub fn end_interrupt() {
+    write(0xb0, 0);
 }

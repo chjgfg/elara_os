@@ -1037,6 +1037,50 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     }
     /// No externally supplied booleans stand in for a scheduler stop proof.
     /// A stopped-but-still-active CR3 is independently refused.
+    /// Commit an exec image staged under a stopped, off-CPU task. Both address
+    /// spaces must be inactive on EVERY CPU before their ownership can change.
+    /// No fallible operation follows validation; the stopped proof then owns
+    /// the old image and must be passed to destroy before its task is reaped.
+    pub fn replace_image(
+        &mut self,
+        target: SpaceId,
+        staged: &StoppedTask,
+    ) -> Result<SpaceId, VmError> {
+        let old = self.space(target)?;
+        let replacement = self
+            .spaces
+            .iter()
+            .flatten()
+            .find(|s| s.task == staged.key())
+            .copied()
+            .ok_or(VmError::Stale)?;
+        if old.task == replacement.task {
+            return Err(VmError::Invalid);
+        }
+        if replacement.committed > old.limit.pages {
+            return Err(VmError::Quota);
+        }
+        if self.active == Some(target)
+            || self.active == Some(replacement.id)
+            || self.backend.is_active(target)
+            || self.backend.is_active(replacement.id)
+        {
+            return Err(VmError::Active);
+        }
+        if self
+            .mappings
+            .iter()
+            .flatten()
+            .any(|m| (m.space == target || m.space == replacement.id) && m.locked.is_some())
+        {
+            return Err(VmError::Pinned);
+        }
+        self.spaces[target.slot].as_mut().expect("target").task = replacement.task;
+        let new = self.spaces[replacement.id.slot].as_mut().expect("staged");
+        new.task = old.task;
+        new.limit = old.limit;
+        Ok(replacement.id)
+    }
     pub fn destroy(&mut self, proof: StoppedTask) -> Result<usize, VmError> {
         let id = self
             .spaces

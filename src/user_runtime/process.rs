@@ -1,4 +1,4 @@
-use super::{DeviceIo, ElfError, Image, Stack, SysResult};
+use super::{DeviceIo, ElfError, ExecutableSet, Stack, SysResult};
 use crate::memory::{
     Access, Backend, Limit, MemoryManager, Permissions, Source, SpaceId, TransferError, VmError,
     VmStats,
@@ -56,6 +56,17 @@ pub enum Wait {
     Pending,
     Exited(Exit),
 }
+/// A failed allocation never frees a selected CPU context. The platform must
+/// reschedule all CPUs named by the victim's running context, then retry the PF.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaultAction {
+    Resolved(crate::memory::Resolution),
+    RetryAfterStop {
+        victim: Pid,
+        failure: crate::memory::ResolveError,
+    },
+    Rejected(crate::memory::ResolveError),
+}
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Elf(ElfError),
@@ -99,16 +110,16 @@ impl Default for Spawn<'_> {
             pages: 128,
             realtime: None,
             bandwidth: Bandwidth {
-                bytes: 16384,
+                bytes: super::EXEC_SET_BYTES as u64,
                 period: 1,
-                burst: 16384,
+                burst: super::EXEC_SET_BYTES as u64,
             },
             args: &[],
             env: &[],
         }
     }
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Boot {
     pub pid: Pid,
     pub task: TaskKey,
@@ -116,6 +127,7 @@ pub struct Boot {
     pub entry: u64,
     pub stack: u64,
     pub resume: Option<i64>,
+    pub tls: u64,
 }
 #[derive(Clone, Copy)]
 pub(super) struct Process {
@@ -127,6 +139,12 @@ pub(super) struct Process {
     pub entry: u64,
     pub stack: u64,
     pub handles: [Option<super::syscall::Handle>; 8],
+    pub tls: u64,
+    pub managed: bool,
+    pub heap_base: u64,
+    pub limit: usize,
+    pub priority: u8,
+    pub bandwidth: Bandwidth,
 }
 /// One authority owns the actual scheduler and memory manager; no default side runtime.
 pub struct Runtime<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize> {
@@ -134,6 +152,10 @@ pub struct Runtime<B: Backend, const F: usize, const V: usize, const M: usize, c
     pub(super) memory: MemoryManager<B, F, V, M, C>,
     pub(super) processes: [Option<Process>; TASKS],
     pub(super) io: IoShaper,
+    pub(super) closed: [Option<u64>; 128],
+    pub(super) forgotten: [Option<Pid>; 16],
+    pub(super) service: Option<u64>,
+    cpu: usize,
 }
 impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     Runtime<B, F, V, M, C>
@@ -142,9 +164,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         Self::with_bandwidth(
             memory,
             Bandwidth {
-                bytes: 65536,
+                bytes: 1_048_576,
                 period: 1,
-                burst: 65536,
+                burst: 1_048_576,
             },
         )
         .expect("valid default bandwidth")
@@ -158,6 +180,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             memory,
             processes: array::from_fn(|_| None),
             io: IoShaper::new(bandwidth).map_err(|_| Error::State)?,
+            closed: [None; 128],
+            forgotten: [None; 16],
+            service: None,
+            cpu: 0,
         })
     }
     pub fn io_totals(&self) -> (u64, u64) {
@@ -170,11 +196,22 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         self.scheduler.now()
     }
     pub fn current(&self) -> Option<Pid> {
-        self.scheduler.current().and_then(|k| {
+        self.current_on(self.cpu)
+    }
+    pub fn current_on(&self, cpu: usize) -> Option<Pid> {
+        self.scheduler.current_on(cpu).and_then(|k| {
             self.processes[k.slot()]
                 .filter(|p| p.task == k)
                 .map(|p| p.pid)
         })
+    }
+    /// Platform serializes Runtime and calls this on every CPU/trap entry.
+    pub fn enter_cpu(&mut self, cpu: usize) -> Result<(), Error> {
+        if cpu >= 16 {
+            return Err(Error::State);
+        }
+        self.cpu = cpu;
+        Ok(())
     }
     pub(super) fn process(&self, pid: Pid) -> Result<Process, Error> {
         self.processes
@@ -199,8 +236,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         Ok(self.process(pid)?.task)
     }
     pub fn spawn(&mut self, bytes: &[u8], config: Spawn<'_>) -> Result<Boot, Error> {
-        let image = Image::parse(bytes)?;
-        let stack = Stack::build(config.args, config.env, image.entry)?;
+        self.spawn_set(&ExecutableSet::single(bytes), config)
+    }
+    pub fn spawn_set(&mut self, set: &ExecutableSet<'_>, config: Spawn<'_>) -> Result<Boot, Error> {
+        let image = super::linker::LinkPlan::new(set)?;
+        let stack = Stack::build(config.args, config.env, image.entry())?;
         let parent = match config.parent {
             Some(p) => {
                 let p = self.process(p)?;
@@ -248,17 +288,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             }
         };
         let load = (|| -> Result<(), Error> {
-            for s in image.segments() {
-                self.memory.map(
-                    space,
-                    s.start,
-                    s.pages,
-                    Permissions::WRITE,
-                    Source::Anonymous,
-                )?;
-                self.memory.write(space, s.address, image.data(s))?;
-                self.memory.protect(space, s.start, s.permissions)?;
-            }
+            image.load(&mut self.memory, space)?;
             self.memory.map(
                 space,
                 super::STACK_BASE,
@@ -287,17 +317,28 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             space,
             parent: config.parent,
             state: ProcessState::Live,
-            entry: image.entry,
+            entry: image.entry(),
             stack: stack.pointer,
             handles: [None; 8],
+            tls: image.tls(),
+            limit: config.pages,
+            priority: config.priority,
+            bandwidth: config.bandwidth,
+            heap_base: if image.tls() == 0 {
+                super::IMAGE_END
+            } else {
+                super::linker::TLS_POINTER + crate::memory::PAGE_SIZE
+            },
+            managed: false,
         });
         Ok(Boot {
             pid,
             task,
             space,
-            entry: image.entry,
+            entry: image.entry(),
             stack: stack.pointer,
             resume: None,
+            tls: image.tls(),
         })
     }
     pub fn exit(&mut self, pid: Pid, exit: Exit) -> Result<(), Error> {
@@ -314,20 +355,139 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             exit,
             released: false,
         };
-        row.handles = [None; 8];
+        let handles = core::mem::take(&mut row.handles);
+        for h in handles.into_iter().flatten().filter(|h| h.owned) {
+            self.retire_handle(h.object);
+        }
+        if p.managed {
+            let at = self
+                .forgotten
+                .iter()
+                .position(Option::is_none)
+                .expect("bounded managed processes; flush before service admission");
+            self.forgotten[at] = Some(pid);
+        }
         for child in self.processes.iter_mut().flatten() {
             if child.parent == Some(pid) {
                 child.parent = None;
             }
         }
-        if let Some(parent) = p.parent.and_then(|id| self.process(id).ok()) {
-            if parent.state == ProcessState::Waiting(pid) {
-                self.scheduler
-                    .wake(parent.task)
-                    .map_err(|_| Error::Scheduler)?;
-            }
-        }
+        // Waiters wake only after off-CPU reclamation; a remote zombie can still
+        // own its CR3/context until that CPU takes a reschedule interrupt.
         Ok(())
+    }
+    /// Fork the current process through the existing COW manager and scheduler.
+    /// Hardware must clone the interrupted register/FPU context before dispatch.
+    pub fn fork(&mut self, parent: Pid, device: &mut impl DeviceIo) -> Result<Boot, super::Errno> {
+        use super::{program::as_errno, Errno};
+        self.flush_io(device)?;
+        let p = self.process(parent).map_err(as_errno)?;
+        if self.current() != Some(parent) || p.state != ProcessState::Live {
+            return Err(Errno::Permission);
+        }
+        let live = self
+            .processes
+            .iter()
+            .flatten()
+            .flat_map(|p| p.handles.iter().flatten())
+            .filter(|h| h.owned)
+            .count();
+        let inherited = p.handles.iter().flatten().filter(|h| h.owned).count();
+        if live + inherited + self.closed.iter().flatten().count() > 128 {
+            return Err(Errno::TooManyFiles);
+        }
+        let pid = Pid(IDS
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| Errno::Again)?);
+        if pid.raw() > i64::MAX as u64 {
+            return Err(Errno::Again);
+        }
+        let task = self
+            .scheduler
+            .spawn(p.priority, Some(p.task), None)
+            .map_err(|_| Errno::Again)?;
+        if self.io.register(task, p.bandwidth).is_err() {
+            self.scheduler
+                .stop(task, StopReason::Cancelled)
+                .expect("new task");
+            self.scheduler.reap(task).expect("new task");
+            return Err(Errno::Again);
+        }
+        // Every fallible service operation precedes COW protection of the parent.
+        let mut handles = [None; 8];
+        let mut managed = false;
+        let install = (|| -> Result<(), Errno> {
+            if let Some(files) = device.files() {
+                files.inherit(parent, pid)?;
+                managed = true;
+            }
+            for (i, h) in p.handles.into_iter().enumerate() {
+                if let Some(h) = h {
+                    if h.owned {
+                        device.files().ok_or(Errno::Permission)?.retain(h.object)?;
+                    }
+                    handles[i] = Some(h);
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = install {
+            for h in handles.into_iter().flatten().filter(|h| h.owned) {
+                device.files().expect("service").close(h.object);
+            }
+            if managed {
+                device.files().expect("service").forget(pid);
+            }
+            self.io.retire(task).expect("new bandwidth");
+            self.scheduler
+                .stop(task, StopReason::Cancelled)
+                .expect("new task");
+            self.scheduler.reap(task).expect("new task");
+            return Err(e);
+        }
+        let space = match self.memory.fork(
+            p.space,
+            task,
+            Limit {
+                pages: p.limit,
+                priority: p.priority,
+                killable: true,
+                protected: false,
+            },
+        ) {
+            Ok(space) => space,
+            Err(e) => {
+                for h in handles.into_iter().flatten().filter(|h| h.owned) {
+                    device.files().expect("service").close(h.object);
+                }
+                if managed {
+                    device.files().expect("service").forget(pid);
+                }
+                self.io.retire(task).expect("new bandwidth");
+                self.scheduler
+                    .stop(task, StopReason::Cancelled)
+                    .expect("new task");
+                self.scheduler.reap(task).expect("new task");
+                return Err(as_errno(Error::Memory(e)));
+            }
+        };
+        let mut child = p;
+        child.pid = pid;
+        child.task = task;
+        child.space = space;
+        child.parent = Some(parent);
+        child.handles = handles;
+        child.managed = managed;
+        self.processes[task.slot()] = Some(child);
+        Ok(Boot {
+            pid,
+            task,
+            space,
+            entry: p.entry,
+            stack: p.stack,
+            resume: None,
+            tls: p.tls,
+        })
     }
     pub fn wait(&mut self, parent: Pid, child: Pid) -> Result<Wait, Error> {
         let caller = self.process(parent)?;
@@ -381,21 +541,12 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         }
     }
     pub fn dispatch(&mut self) -> Result<Option<Boot>, Error> {
+        self.dispatch_on(0)
+    }
+    pub fn dispatch_on(&mut self, cpu: usize) -> Result<Option<Boot>, Error> {
+        self.enter_cpu(cpu)?;
         self.memory.activate(None)?;
-        // A privileged caller may wait after the child has already stopped but
-        // before its space has been retired. Don't lose that completion wakeup.
-        for p in self.processes.iter().flatten() {
-            if let ProcessState::Waiting(child) = p.state {
-                if self
-                    .process(child)
-                    .is_ok_and(|c| matches!(c.state, ProcessState::Zombie { .. }))
-                    && self.scheduler.state(p.task) == Ok(State::Sleeping)
-                {
-                    self.scheduler.wake(p.task).map_err(|_| Error::Scheduler)?;
-                }
-            }
-        }
-        let selected = self.scheduler.dispatch();
+        self.scheduler.detach(cpu).map_err(|_| Error::Scheduler)?;
         for i in 0..TASKS {
             if let Some(p) = self.processes[i] {
                 if let ProcessState::Zombie {
@@ -403,18 +554,41 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                     released: false,
                 } = p.state
                 {
-                    self.memory.destroy(
-                        self.scheduler
-                            .stopped(p.task)
-                            .map_err(|_| Error::Scheduler)?,
-                    )?;
-                    self.processes[i].as_mut().expect("zombie").state = ProcessState::Zombie {
-                        exit,
-                        released: true,
-                    };
+                    match self.scheduler.stopped(p.task) {
+                        Ok(proof) => match self.memory.destroy(proof) {
+                            Ok(_) => {
+                                self.processes[i].as_mut().expect("zombie").state =
+                                    ProcessState::Zombie {
+                                        exit,
+                                        released: true,
+                                    }
+                            }
+                            Err(VmError::Active | VmError::Busy | VmError::Pinned) => {}
+                            Err(e) => return Err(e.into()),
+                        },
+                        Err(crate::task_runtime::policy::ScheduleError::Busy) => {}
+                        Err(_) => return Err(Error::Scheduler),
+                    }
                 }
             }
         }
+        // A privileged caller may wait after the child has already stopped but
+        // before its space has been retired. Don't lose that completion wakeup.
+        for p in self.processes.iter().flatten() {
+            if let ProcessState::Waiting(child) = p.state {
+                if self
+                    .process(child)
+                    .is_ok_and(|c| matches!(c.state, ProcessState::Zombie { released: true, .. }))
+                    && self.scheduler.state(p.task) == Ok(State::Sleeping)
+                {
+                    self.scheduler.wake(p.task).map_err(|_| Error::Scheduler)?;
+                }
+            }
+        }
+        let selected = self
+            .scheduler
+            .dispatch_on(cpu)
+            .map_err(|_| Error::Scheduler)?;
         match selected {
             Dispatch::Idle => Ok(None),
             Dispatch::Run(task) => {
@@ -435,6 +609,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                     entry: p.entry,
                     stack: p.stack,
                     resume,
+                    tls: p.tls,
                 }))
             }
         }
@@ -454,21 +629,93 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         }
         Ok(())
     }
+    pub fn tls(&self, pid: Pid) -> Result<u64, Error> {
+        Ok(self.process(pid)?.tls)
+    }
+    pub fn current_cpu(&self) -> usize {
+        self.cpu
+    }
+    pub fn set_tls(&mut self, pid: Pid, address: u64) -> Result<(), super::Errno> {
+        let p = self.process(pid).map_err(super::program::as_errno)?;
+        if self.current() != Some(pid) || p.state != ProcessState::Live {
+            return Err(super::Errno::Permission);
+        }
+        if address != 0 {
+            if address < super::USER_BASE
+                || address.checked_add(8).is_none_or(|e| e > super::USER_END)
+            {
+                return Err(super::Errno::Fault);
+            }
+            self.memory
+                .check_access(p.space, address, 8, Access::Read)
+                .map_err(|_| super::Errno::Fault)?;
+        }
+        self.processes[p.task.slot()]
+            .as_mut()
+            .expect("TLS process")
+            .tls = address;
+        Ok(())
+    }
     pub fn fault(&mut self, pid: Pid, address: u64, access: Access) -> Result<(), Error> {
+        match self.fault_action(pid, address, access)? {
+            FaultAction::Resolved(_) => Ok(()),
+            FaultAction::RetryAfterStop { failure, .. } | FaultAction::Rejected(failure) => {
+                Err(Error::Memory(failure.error))
+            }
+        }
+    }
+    pub fn fault_action(
+        &mut self,
+        pid: Pid,
+        address: u64,
+        access: Access,
+    ) -> Result<FaultAction, Error> {
         let p = self.process(pid)?;
         if matches!(p.state, ProcessState::Zombie { .. }) {
             return Err(Error::State);
         }
-        self.memory
-            .resolve(p.space, address, access)
-            .map(|_| ())
-            .map_err(|e| Error::Memory(e.error))
+        match self.memory.resolve(p.space, address, access) {
+            Ok(resolution) => Ok(FaultAction::Resolved(resolution)),
+            Err(failure) => {
+                if let VmError::Evict { victim } = failure.error {
+                    let victim = self
+                        .processes
+                        .get(victim.slot())
+                        .and_then(|p| *p)
+                        .filter(|p| p.task == victim)
+                        .ok_or(Error::Stale)?;
+                    if !matches!(victim.state, ProcessState::Zombie { .. }) {
+                        self.exit(victim.pid, Exit::Stopped(StopReason::OutOfMemory))?;
+                    }
+                    Ok(FaultAction::RetryAfterStop {
+                        victim: victim.pid,
+                        failure,
+                    })
+                } else {
+                    Ok(FaultAction::Rejected(failure))
+                }
+            }
+        }
     }
     pub fn read_user(&mut self, pid: Pid, address: u64, out: &mut [u8]) -> Result<usize, Error> {
         let p = self.process(pid)?;
         Ok(self.memory.read(p.space, address, out)?)
     }
     pub fn syscall(&mut self, call: super::Call, io: &mut impl DeviceIo) -> SysResult {
-        super::syscall::execute(self, call, io)
+        if let Err(e) = self.flush_io(io) {
+            return SysResult::Error(e);
+        }
+        if io.files().is_some() {
+            if let Some(pid) = self.current() {
+                let p = self.process(pid).expect("current process");
+                self.processes[p.task.slot()]
+                    .as_mut()
+                    .expect("current")
+                    .managed = true;
+            }
+        }
+        let result = super::syscall::execute(self, call, io);
+        self.flush_io(io).expect("bound service");
+        result
     }
 }

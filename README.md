@@ -1,8 +1,8 @@
 # ElaraOS · 星澜
 
-用户程序运行与系统调用新增独立模块 [src/user_runtime](src/user_runtime/mod.rs)：统一调度与内存启动池、静态 ELF64、初始用户栈、Ring3 IRQ 切换、父子 wait/exit、句柄/I/O 预算及内存调用。本轮 Windows/Linux 各 136 项、共享策略 117 项、裸机 9 组及必要性反例 15 项通过；实现与验收入口见[用户运行账本](docs/user-runtime.md)；这是 BSP 有界用户态 V1，SSE 算术/对齐异常投递在当前 TCG 后端仍单列未验，不等于完整用户环境或完整 SMP 用户调度。
+用户程序运行与系统调用扩展位于独立模块 [src/user_runtime](src/user_runtime/mod.rs)：双核 Ring3 调度、路径文件服务与 spawn/exec/fork、有界动态链接/RELRO/TLS、C SDK 和交互用户 Shell。实现及验收状态见[用户运行账本](docs/user-runtime.md)；八阶段同源验收已通过，Windows/Linux各165项相关库测试、Windows宿主集成37项、AVX/SSE各13个裸机场景及29项必要性反例通过。Elara ABI、只读裸机启动卷与 #XM/#AC 未验边界均明确列出。
 
-内存管理扩展已完成冻结验收：在物理页/堆、VMA/缺页/COW/共享、授权文件映射和压缩优先压力路径上，接入 SMP/跨核 TLB、NUMA 分配与迁移、内存热插拔、显式 2 MiB 大页及真实磁盘 swap。Windows/Linux 各 109 项相关回归、双核双节点 24 组 x86-64 硬件场景及 26 个必要性反例通过；能力、容量和复现入口统一见[内存管理账本](docs/memory-management.md)与[扩展正式回执](docs/memory-extensions-acceptance-2026-11-29.json)。独立分支完成验收后交付主分支；默认 Shell 继续使用宿主内存。完整 SMP 用户任务调度、透明大页自动提升及 S4 休眠仍未实现。
+内存管理扩展已完成冻结验收：在物理页/堆、VMA/缺页/COW/共享、授权文件映射和压缩优先压力路径上，接入 SMP/跨核 TLB、NUMA 分配与迁移、内存热插拔、显式 2 MiB 大页及真实磁盘 swap。Windows/Linux 各 109 项相关回归、双核双节点 24 组 x86-64 硬件场景及 26 个必要性反例通过；能力、容量和复现入口统一见[内存管理账本](docs/memory-management.md)与[扩展正式回执](docs/memory-extensions-acceptance-2026-11-29.json)。独立分支完成验收后交付主分支；默认 Shell 继续使用宿主内存。双核 Ring3 用户任务调度现由[用户运行模块](docs/user-runtime.md)提供；透明大页自动提升及 S4 休眠仍未实现。
 
 任务运行时与资源调度新增独立的单核 x86-64 后端：IRQ 抢占、实时预算与截止期、硬件计时轮、传递优先级捐赠、统一受管物理页及 Jetsam、真实 ATA I/O 整形。当前能力、运行命令及最终验收状态统一见[内核后端账本](docs/task-runtime-kernel.md)；默认程序继续运行宿主 Shell，完整 OS 的其余模块按各自账本推进。
 

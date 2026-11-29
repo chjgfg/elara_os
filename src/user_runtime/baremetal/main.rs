@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 extern crate alloc;
+use alloc::format;
 #[path = "../../task_runtime/policy/mod.rs"]
 pub mod runtime_policy;
 pub mod task_runtime {
@@ -10,6 +11,7 @@ pub mod task_runtime {
 mod acpi;
 #[path = "../../memory/baremetal/allocator.rs"]
 mod allocator;
+mod cpu;
 #[path = "../../memory/baremetal/disk.rs"]
 mod disk;
 #[allow(dead_code)]
@@ -30,30 +32,37 @@ use core::{
     cell::UnsafeCell,
     format_args, matches,
     ptr::addr_of_mut,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use memory::{Access, MemoryManager, PageRun, SwapStore, Swapping};
-use user_runtime::{Boot, Call, DeviceIo, Errno, Exit, IoResult, Pid, Runtime, Spawn, SysResult};
+use task_runtime::policy::TaskKey;
+use user_runtime::{
+    Boot, Call, DeviceIo, Errno, Exit, FileServices, IoResult, Pid, Runtime, Spawn, SysResult,
+};
 global_asm!(include_str!("context.S"));
 #[global_allocator]
 static ALLOCATOR: allocator::KernelAllocator = allocator::KernelAllocator::new();
 type Processes = Runtime<Swapping<paging::Paging, disk::Ata, 16>, 32768, 128, 1024, 8>;
 const APP: &[u8] = include_bytes!(env!("ELARA_USER_ELF"));
-#[repr(C, align(16))]
+#[repr(C, align(64))]
 #[derive(Clone, Copy)]
 struct Context {
-    fx: [u8; 512],
+    fx: [u8; 832],
     frame: [u64; 22],
+    fs: u64,
 }
 impl Context {
     const EMPTY: Self = Self {
-        fx: [0; 512],
+        fx: [0; 832],
         frame: [0; 22],
+        fs: 0,
     };
     fn user(boot: Boot, mode: u64, output: u64, input: u64, child: u64) -> Self {
         let mut c = Self::EMPTY;
         // x87 control, MXCSR defaults; no inherited supervisor register contents.
         c.fx[..2].copy_from_slice(&0x37fu16.to_le_bytes());
         c.fx[24..28].copy_from_slice(&0x1f80u32.to_le_bytes());
+        c.fx[512..520].copy_from_slice(&3u64.to_le_bytes());
         c.frame[0] = input;
         c.frame[1] = child;
         c.frame[2] = output;
@@ -63,6 +72,7 @@ impl Context {
         c.frame[19] = 0x202;
         c.frame[20] = boot.stack;
         c.frame[21] = 0x23;
+        c.fs = boot.tls;
         c
     }
 }
@@ -72,12 +82,43 @@ struct Stack([u8; 65536]);
 static mut STACKS: [Stack; 16] = [Stack([0; 65536]); 16];
 static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
 struct Io {
+    volume: user_runtime::archive::BootArchive<disk::Ata>,
     input: usize,
     reads: usize,
     writes: usize,
 }
 impl DeviceIo for Io {
+    fn files(&mut self) -> Option<&mut dyn FileServices> {
+        Some(&mut self.volume)
+    }
     fn read(&mut self, object: u64, out: &mut [u8]) -> IoResult {
+        if object >= 1024 {
+            return self.volume.read(object, out);
+        }
+        if object == 3 {
+            let mut completed = 0;
+            for b in out.iter_mut() {
+                let status: u8;
+                unsafe {
+                    asm!("in al,dx",in("dx")0x3fdu16,out("al")status,options(nomem,nostack));
+                }
+                if status & 1 == 0 {
+                    break;
+                }
+                unsafe {
+                    asm!("in al,dx",in("dx")0x3f8u16,out("al")*b,options(nomem,nostack));
+                }
+                completed += 1;
+            }
+            return if completed > 0 || out.is_empty() {
+                IoResult::Complete(completed)
+            } else {
+                IoResult::Failed {
+                    completed: 0,
+                    error: Errno::Again,
+                }
+            };
+        }
         assert_eq!(object, 2);
         self.reads += 1;
         let bytes = b"input-stream";
@@ -87,6 +128,9 @@ impl DeviceIo for Io {
         IoResult::Complete(n)
     }
     fn write(&mut self, object: u64, bytes: &[u8]) -> IoResult {
+        if object >= 1024 {
+            return self.volume.write(object, bytes);
+        }
         assert_eq!(object, 1);
         self.writes += 1;
         for (completed, b) in bytes.iter().enumerate() {
@@ -123,10 +167,41 @@ struct Kernel {
     free: usize,
     _arena: PageRun,
     stack_probe: bool,
+    service_probe: bool,
+    context_keys: [Option<TaskKey>; 16],
+    smp_probe: bool,
+    ran_cpus: [u64; 16],
+    cpu_irqs: [usize; 2],
+    concurrent: bool,
+    link_probe: u8,
+    shell_probe: bool,
 }
 struct Global(UnsafeCell<Option<Kernel>>);
 unsafe impl Sync for Global {}
 static GLOBAL: Global = Global(UnsafeCell::new(None));
+static LOCK: AtomicBool = AtomicBool::new(false);
+static SMP_USER: AtomicBool = AtomicBool::new(false);
+static PENDING_TICKS: AtomicU64 = AtomicU64::new(0);
+struct Guard;
+impl Guard {
+    fn acquire() -> Self {
+        while LOCK
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            smp::service_wait();
+        }
+        Self
+    }
+    fn kernel(&mut self) -> &mut Kernel {
+        unsafe { (*GLOBAL.0.get()).as_mut().expect("kernel") }
+    }
+}
+impl Drop for Guard {
+    fn drop(&mut self) {
+        LOCK.store(false, Ordering::Release);
+    }
+}
 // APs only serve TLB/allocator probes; they never access the BSP process state.
 mod extended {
     pub fn heap_churn() -> u64 {
@@ -137,6 +212,9 @@ mod extended {
 }
 extern "C" {
     fn process_timer();
+    fn process_reschedule();
+    fn process_shootdown();
+    fn kernel_ipi();
     fn process_call();
     fn process_pf();
     fn process_gp();
@@ -164,6 +242,8 @@ fn initialize_traps() {
     }
     for (v, e, dpl) in [
         (32, process_timer as *const () as usize, 0),
+        (240, process_reschedule as *const () as usize, 0),
+        (241, process_shootdown as *const () as usize, 0),
         (128, process_call as *const () as usize, 3),
         (14, process_pf as *const () as usize, 0),
         (13, process_gp as *const () as usize, 0),
@@ -204,14 +284,23 @@ fn context_for(k: &mut Kernel, next: Boot) -> usize {
     }
     k.last = Some(next.pid);
     let i = next.task.slot();
+    k.ran_cpus[i] |= 1 << smp::cpu();
     unsafe {
+        if k.context_keys[i] != Some(next.task) {
+            addr_of_mut!(CONTEXTS)
+                .cast::<Context>()
+                .add(i)
+                .write(Context::user(next, 0, 0, 0, 0));
+            k.context_keys[i] = Some(next.task);
+        }
         if let Some(result) = next.resume {
             (*addr_of_mut!(CONTEXTS).cast::<Context>().add(i)).frame[14] = result as u64;
         }
-        machine::set_rsp0(
+        cpu::set_rsp0(
+            smp::cpu(),
             addr_of_mut!(STACKS)
                 .cast::<Stack>()
-                .add(i)
+                .add(smp::cpu())
                 .cast::<u8>()
                 .add(65536) as u64,
         );
@@ -232,6 +321,13 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     let paging = paging::Paging::new(64 * 1024 * 1024);
     smp::initialize(&topology);
     smp::disable();
+    let mode = cpu::enable_fpu();
+    assert_eq!(smp::remote(6, cpu::enable_fpu as *const () as u64, 0), mode);
+    machine::print(format_args!(
+        "CONTEXT_MODE {}\n",
+        if mode == 1 { "xsave-avx" } else { "fxsave-sse" }
+    ));
+    cpu::initialize(0);
     let backend = Swapping::new(
         paging,
         SwapStore::new(disk::Ata::identify().expect("swap disk"), 16).unwrap(),
@@ -246,6 +342,9 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     }
     assert_eq!(ALLOCATOR.allocated(), 0);
     let free = memory.stats().physical.free;
+    let volume =
+        user_runtime::archive::BootArchive::mount(disk::Ata::identify().unwrap(), 2048, 2048)
+            .expect("USTAR boot volume");
     let mut r = Processes::new(memory);
     pass("unified_boot_pool");
     let mut boots = [None; 16];
@@ -286,6 +385,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     let mut k = Kernel {
         runtime: r,
         io: Io {
+            volume,
             input: 0,
             reads: 0,
             writes: 0,
@@ -298,6 +398,14 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         free,
         _arena: arena,
         stack_probe: false,
+        service_probe: false,
+        context_keys: boots.map(|b| b.map(|b| b.task)),
+        smp_probe: false,
+        ran_cpus: [0; 16],
+        cpu_irqs: [0; 2],
+        concurrent: false,
+        link_probe: 0,
+        shell_probe: false,
     };
     let next = k.runtime.dispatch().unwrap().unwrap();
     let context = context_for(&mut k, next);
@@ -308,25 +416,60 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     unsafe { process_enter(context) }
 }
 #[no_mangle]
-extern "C" fn process_interrupt(frame: *const u64, fx: *const u8) -> usize {
+extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> usize {
     // Shootdown waits temporarily enable IF to serve IPIs. Keep PIT masked
     // until the outer trap returns, so the exclusive Runtime cannot reenter.
     machine::out8(0x21, 255);
-    let k = unsafe { (*GLOBAL.0.get()).as_mut().expect("kernel") };
+    let vector = unsafe { *frame.add(15) };
+    let ring = unsafe { *frame.add(18) } & 3;
+    if vector == 241 {
+        unsafe {
+            kernel_ipi();
+        }
+        machine::out8(0x21, 0xfe);
+        return 0;
+    }
+    if vector == 32 {
+        machine::out8(0x20, 0x20);
+        PENDING_TICKS.fetch_add(1, Ordering::Relaxed);
+        if SMP_USER.load(Ordering::Acquire) {
+            smp::reschedule_others();
+        }
+    } else if vector == 240 {
+        smp::end_interrupt();
+    }
+    if ring == 0 {
+        assert!(
+            vector == 32 || vector == 240,
+            "unexpected supervisor exception"
+        );
+        machine::out8(0x21, 0xfe);
+        return 0;
+    }
+    let mut guard = Guard::acquire();
+    let k = guard.kernel();
+    let cpu = smp::cpu();
+    k.runtime.enter_cpu(cpu).unwrap();
     let pid = k.runtime.current().expect("user context");
     let task = k.runtime.task(pid).unwrap();
     let i = task.slot();
     let context = unsafe { &mut *addr_of_mut!(CONTEXTS).cast::<Context>().add(i) };
     unsafe {
         core::ptr::copy_nonoverlapping(frame, context.frame.as_mut_ptr(), 22);
-        core::ptr::copy_nonoverlapping(fx, context.fx.as_mut_ptr(), 512);
+        core::ptr::copy_nonoverlapping(fx, context.fx.as_mut_ptr(), 832);
+        context.fs = fs;
     }
     assert_eq!(context.frame[18] & 3, 3, "unexpected supervisor trap");
     let vector = context.frame[15];
-    if vector == 32 {
-        machine::out8(0x20, 0x20);
+    if vector == 32 || vector == 240 {
         k.ticks[i] += 1;
-        k.runtime.tick().unwrap();
+        k.cpu_irqs[cpu] += 1;
+        for _ in 0..PENDING_TICKS.swap(0, Ordering::Relaxed) {
+            k.runtime.tick().unwrap();
+        }
+        if k.runtime.current_on(0).is_some() && k.runtime.current_on(1).is_some() {
+            k.concurrent = true;
+        }
     } else if vector == 128 {
         if context.frame[14] == 2 && (context.frame[3] == 2 || context.frame[3] == 9) {
             let peer = if context.frame[3] == 2 { 9 } else { 2 };
@@ -367,6 +510,23 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8) -> usize {
             &mut k.io,
         );
         context.frame[14] = result.abi() as u64;
+        context.fs = k.runtime.tls(pid).unwrap();
+        if let SysResult::Forked(boot) = result {
+            let mut child = *context;
+            child.frame[14] = 0;
+            unsafe {
+                addr_of_mut!(CONTEXTS)
+                    .cast::<Context>()
+                    .add(boot.task.slot())
+                    .write(child);
+            }
+            k.context_keys[boot.task.slot()] = Some(boot.task);
+            return resume(context as *mut Context as usize);
+        }
+        if let SysResult::Replaced(boot) = result {
+            *context = Context::user(boot, 0, 0, 0, 0);
+            return resume(context as *mut Context as usize);
+        }
         if !matches!(result, SysResult::Switch | SysResult::Exited) {
             return resume(context as *mut Context as usize);
         }
@@ -388,20 +548,38 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8) -> usize {
         } else {
             Access::Read
         };
-        if vector == 14 && k.runtime.fault(pid, address, access).is_ok() {
-            return resume(context as *mut Context as usize);
-        }
+        let retry = if vector == 14 {
+            match k.runtime.fault_action(pid, address, access).unwrap() {
+                user_runtime::FaultAction::Resolved(_) => {
+                    return resume(context as *mut Context as usize)
+                }
+                user_runtime::FaultAction::RetryAfterStop { .. } => {
+                    smp::reschedule_others();
+                    true
+                }
+                user_runtime::FaultAction::Rejected(_) => false,
+            }
+        } else {
+            false
+        };
         let code = (vector << 32) | context.frame[16];
         machine::print(format_args!(
             "USER_FAULT mode={} vector={} error={} address={:#x}\n",
             context.frame[3], vector, context.frame[16], address
         ));
-        k.runtime.exit(pid, Exit::Fault { address, code }).unwrap();
+        if !retry {
+            k.runtime.exit(pid, Exit::Fault { address, code }).unwrap();
+        }
     }
-    if let Some(next) = k.runtime.dispatch().unwrap() {
+    k.runtime.flush_io(&mut k.io).unwrap();
+    if let Some(next) = k.runtime.dispatch_on(cpu).unwrap() {
         return resume(context_for(k, next));
     }
-    finish(k)
+    if cpu == 0 && k.runtime.stats().spaces == 0 {
+        finish(k)
+    } else {
+        1
+    }
 }
 fn resume(context: usize) -> usize {
     machine::out8(0x21, 0xfe);
@@ -409,6 +587,100 @@ fn resume(context: usize) -> usize {
 }
 fn finish(k: &mut Kernel) -> usize {
     machine::out8(0x21, 255);
+    k.runtime.flush_io(&mut k.io).unwrap();
+    if k.shell_probe {
+        assert_eq!(
+            k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
+            Exit::Code(47),
+            "Ring3 shell exec"
+        );
+        assert_eq!(k.io.volume.open_descriptions(), 0);
+        assert_eq!(k.io.volume.bound_processes(), 0);
+        assert_eq!(k.runtime.stats().physical.free, k.free);
+        pass("interactive_user_shell_uart_cat_spawn_exec");
+        machine::print(format_args!("USER_ACCEPTANCE_OK ticks={} switches={} faults={} free={} cpu-irqs={:?} migrations={}\n",k.runtime.now(),k.switches,k.faults,k.free,k.cpu_irqs,k.ran_cpus.iter().filter(|m|**m==3).count()));
+        machine::exit(true)
+    }
+    if k.link_probe != 0 {
+        let result = k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap();
+        if k.link_probe == 1 {
+            assert_eq!(result, Exit::Code(47), "dynamic ELF TLS fork/IRQ");
+            k.link_probe = 2;
+            return launch_file(k, "/bin/linked", &[b"linked", b"relro"]);
+        }
+        assert!(
+            matches!(result,Exit::Fault{code,..} if code==(14u64<<32)|7),
+            "RELRO write must fault"
+        );
+        assert_eq!(k.io.volume.open_descriptions(), 0);
+        assert_eq!(k.io.volume.bound_processes(), 0);
+        assert_eq!(k.runtime.stats().physical.free, k.free);
+        pass("dynamic_pie_dependencies_relocations_relro_tls");
+        k.shell_probe = true;
+        return launch_file(k, "/bin/shell", &[b"shell"]);
+    }
+    if k.smp_probe {
+        for i in 0..3 {
+            assert_eq!(
+                k.runtime.reap_root(k.boots[i].unwrap().pid).unwrap(),
+                Exit::Code(7)
+            );
+        }
+        assert!(k.concurrent, "no simultaneous Ring3 tasks");
+        assert!(
+            k.cpu_irqs[0] >= 2 && k.cpu_irqs[1] >= 2,
+            "missing per-CPU IRQ preemption"
+        );
+        assert!(
+            k.ran_cpus.contains(&3),
+            "no real cross-CPU context migration"
+        );
+        assert_eq!(k.runtime.stats().physical.free, k.free);
+        pass("smp_ring3_preemption_migration_reclaim");
+        k.link_probe = 1;
+        return launch_file(k, "/bin/linked", &[b"linked"]);
+    }
+    if k.service_probe {
+        assert_eq!(
+            k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
+            Exit::Code(39),
+            "disk shell spawn/wait/exec"
+        );
+        assert_eq!(k.io.volume.open_descriptions(), 0);
+        assert_eq!(k.io.volume.bound_processes(), 0);
+        assert_eq!(k.runtime.stats().spaces, 0);
+        assert_eq!(k.runtime.stats().physical.free, k.free);
+        pass("disk_path_spawn_wait_exec");
+        k.smp_probe = true;
+        k.concurrent = false;
+        k.ran_cpus = [0; 16];
+        k.cpu_irqs = [0; 2];
+        for i in 0..3 {
+            let boot = k
+                .runtime
+                .spawn(
+                    APP,
+                    Spawn {
+                        args: &[b"prog", b"argument"],
+                        env: &[b"K=V"],
+                        ..Spawn::default()
+                    },
+                )
+                .unwrap();
+            unsafe {
+                addr_of_mut!(CONTEXTS)
+                    .cast::<Context>()
+                    .add(boot.task.slot())
+                    .write(Context::user(boot, 18 + i as u64, 0, 0, 0));
+            }
+            k.context_keys[boot.task.slot()] = Some(boot.task);
+            k.boots[i] = Some(boot);
+        }
+        SMP_USER.store(true, Ordering::Release);
+        smp::start_remote(5, process_ap as *const () as u64, 0);
+        let next = k.runtime.dispatch_on(0).unwrap().unwrap();
+        return resume(context_for(k, next));
+    }
     if k.stack_probe {
         let result = k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap();
         assert!(
@@ -418,14 +690,29 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.runtime.stats().spaces, 0);
         assert_eq!(k.runtime.stats().physical.free, k.free);
         pass("noncanonical_stack_isolation");
-        machine::print(format_args!(
-            "USER_ACCEPTANCE_OK ticks={} switches={} faults={} free={}\n",
-            k.runtime.now(),
-            k.switches,
-            k.faults,
-            k.free
-        ));
-        machine::exit(true)
+        k.service_probe = true;
+        let boot = k
+            .runtime
+            .spawn(
+                APP,
+                Spawn {
+                    args: &[b"prog", b"argument"],
+                    env: &[b"K=V"],
+                    ..Spawn::default()
+                },
+            )
+            .unwrap();
+        k.io.volume.bind(boot.pid).unwrap();
+        unsafe {
+            addr_of_mut!(CONTEXTS)
+                .cast::<Context>()
+                .add(boot.task.slot())
+                .write(Context::user(boot, 17, 0, 0, 0));
+        }
+        k.context_keys[boot.task.slot()] = Some(boot.task);
+        k.boots[0] = Some(boot);
+        let next = k.runtime.dispatch().unwrap().unwrap();
+        return resume(context_for(k, next));
     }
     for mode in [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
         let boot = k.boots[mode].unwrap();
@@ -508,8 +795,74 @@ fn finish(k: &mut Kernel) -> usize {
             .write(Context::user(boot, 16, 0, 0, 0));
     }
     k.boots[0] = Some(boot);
+    k.context_keys[boot.task.slot()] = Some(boot.task);
     let next = k.runtime.dispatch().unwrap().unwrap();
     resume(context_for(k, next))
+}
+fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
+    let parent = k.runtime.spawn(APP, Spawn::default()).unwrap();
+    k.io.volume.bind(parent.pid).unwrap();
+    let child = if path == "/bin/shell" {
+        let input = k.runtime.grant(parent.pid, 3, true, false).unwrap();
+        let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
+        let env_in = format!("ELARA_STDIN={input}");
+        let env_out = format!("ELARA_STDOUT={output}");
+        k.runtime.spawn_path(
+            parent.pid,
+            path,
+            args,
+            &[env_in.as_bytes(), env_out.as_bytes()],
+            &[input, output],
+            &mut k.io,
+        )
+    } else {
+        k.runtime
+            .spawn_path(parent.pid, path, args, &[], &[], &mut k.io)
+    }
+    .expect("boot path launch");
+    k.runtime.exit(parent.pid, Exit::Code(0)).unwrap();
+    k.runtime.flush_io(&mut k.io).unwrap();
+    k.boots[0] = Some(child);
+    let next = k.runtime.dispatch_on(0).unwrap().unwrap();
+    k.runtime.reap_root(parent.pid).unwrap();
+    resume(context_for(k, next))
+}
+#[no_mangle]
+extern "C" fn process_idle_stack() -> u64 {
+    cpu::stack(smp::cpu())
+}
+#[no_mangle]
+extern "C" fn process_idle_loop() -> ! {
+    loop {
+        smp::disable();
+        let context = {
+            let mut guard = Guard::acquire();
+            let k = guard.kernel();
+            let cpu = smp::cpu();
+            for _ in 0..PENDING_TICKS.swap(0, Ordering::Relaxed) {
+                k.runtime.tick().unwrap();
+            }
+            let next = k.runtime.dispatch_on(cpu).unwrap();
+            k.runtime.flush_io(&mut k.io).unwrap();
+            match next {
+                Some(next) => context_for(k, next),
+                None if cpu == 0 && k.runtime.stats().spaces == 0 => finish(k),
+                None => 1,
+            }
+        };
+        if context > 1 {
+            resume(context);
+            unsafe { process_enter(context) }
+        }
+        unsafe {
+            asm!("sti", "hlt", "cli", options(nostack));
+        }
+    }
+}
+extern "C" fn process_ap(slot: usize) -> ! {
+    smp::disable();
+    cpu::initialize(slot);
+    process_idle_loop()
 }
 #[no_mangle]
 extern "C" fn kernel_page_fault(_: usize) -> ! {

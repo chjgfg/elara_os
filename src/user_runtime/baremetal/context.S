@@ -3,6 +3,16 @@
 .global process_timer, process_call, process_pf, process_gp, process_ud, process_de
 .global process_db, process_bp, process_mf, process_ac, process_xm
 .global process_ts, process_np, process_ss
+.global process_reschedule
+.global process_shootdown
+process_shootdown:
+push 0
+push 241
+jmp process_trap
+process_reschedule:
+push 0
+push 240
+jmp process_trap
 process_ts:
 push 10
 jmp process_trap
@@ -57,19 +67,65 @@ SAVE
 cld
 mov rdi, rsp
 mov rbx, rsp
-and rsp, -16
-sub rsp, 512
+and rsp, -64
+sub rsp, 832
+mov rdi, rsp
+mov ecx, 104
+xor eax, eax
+rep stosq
+cmp byte ptr [rip+XSAVE_ENABLED], 0
+je process_fx_save
+mov eax, 7
+xor edx, edx
+xsave64 [rsp]
+jmp process_saved
+process_fx_save:
 fxsave64 [rsp]
+process_saved:
 // Supervisor Rust must not inherit user exception masks or pending x87 faults.
 fninit
 ldmxcsr [rip+kernel_mxcsr]
+cmp byte ptr [rip+XSAVE_ENABLED], 0
+je process_no_avx_clear
+vzeroall
+process_no_avx_clear:
+mov rdi, rbx
 mov rsi, rsp
+// FS belongs to the user context. Kernel Rust always runs with FS.base=0.
+mov ecx, 0xc0000100
+rdmsr
+shl rdx, 32
+or rax, rdx
+mov r12, rax
+xor eax, eax
+xor edx, edx
+wrmsr
+mov rdx, r12
 call process_interrupt
+test rax, rax
+jz process_kernel_return
+cmp rax, 1
+je process_idle
 // rax points to a per-process FxSave+GPR snapshot, not the outgoing stack.
 .global process_restore
 process_restore:
-fxrstor64 [rax]
-lea rsp, [rax+512]
+mov rbx, rax
+mov rax, [rbx+1008]
+mov rdx, rax
+shr rdx, 32
+mov ecx, 0xc0000100
+wrmsr
+cmp byte ptr [rip+XSAVE_ENABLED], 0
+je process_fx_restore
+mov eax, 7
+xor edx, edx
+xrstor64 [rbx]
+jmp process_restored
+process_fx_restore:
+fxrstor64 [rbx]
+process_restored:
+lea rsp, [rbx+832]
+process_pop:
 pop r15
 pop r14
 pop r13
@@ -87,6 +143,28 @@ pop rcx
 pop rax
 add rsp, 16
 iretq
+process_kernel_return:
+mov rax, r12
+mov rdx, rax
+shr rdx, 32
+mov ecx, 0xc0000100
+wrmsr
+cmp byte ptr [rip+XSAVE_ENABLED], 0
+je process_kernel_fx_restore
+mov eax, 7
+xor edx, edx
+xrstor64 [rsp]
+jmp process_kernel_restored
+process_kernel_fx_restore:
+fxrstor64 [rsp]
+process_kernel_restored:
+mov rsp, rbx
+jmp process_pop
+process_idle:
+call process_idle_stack
+mov rsp, rax
+call process_idle_loop
+ud2
 .global process_enter
 process_enter:
 mov rax, rdi

@@ -27,12 +27,24 @@ pub struct Segment {
     pub memory_bytes: u64,
     pub permissions: Permissions,
 }
+#[derive(Clone, Copy, Debug)]
+pub struct Special {
+    pub address: u64,
+    pub offset: usize,
+    pub bytes: usize,
+    pub memory: u64,
+    pub align: u64,
+}
 pub struct Image<'a> {
-    bytes: &'a [u8],
+    pub(super) bytes: &'a [u8],
     segments: [Option<Segment>; MAX_SEGMENTS],
     pub entry: u64,
+    pub bias: u64,
+    pub tls: Option<Special>,
+    pub relro: Option<Special>,
+    pub(super) dynamic: super::dynamic::Dynamic,
 }
-fn word(data: &[u8], at: usize, n: usize) -> Result<u64, ElfError> {
+pub(super) fn word(data: &[u8], at: usize, n: usize) -> Result<u64, ElfError> {
     let mut b = [0; 8];
     b[..n].copy_from_slice(
         data.get(at..at.checked_add(n).ok_or(ElfError::Bounds)?)
@@ -42,14 +54,26 @@ fn word(data: &[u8], at: usize, n: usize) -> Result<u64, ElfError> {
 }
 impl<'a> Image<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, ElfError> {
+        Self::parse_at(bytes, USER_BASE, false)
+    }
+    pub fn parse_library(bytes: &'a [u8], bias: u64) -> Result<Self, ElfError> {
+        Self::parse_at(bytes, bias, true)
+    }
+    fn parse_at(bytes: &'a [u8], base: u64, library: bool) -> Result<Self, ElfError> {
+        let kind = word(bytes, 16, 2)?;
         if bytes.get(..7) != Some(&[127, 69, 76, 70, 2, 1, 1])
-            || word(bytes, 16, 2)? != 2
+            || (kind != 2 && kind != 3)
+            || (library && kind != 3)
             || word(bytes, 18, 2)? != 62
             || word(bytes, 20, 4)? != 1
             || word(bytes, 52, 2)? != 64
             || word(bytes, 54, 2)? != 56
         {
             return Err(ElfError::Header);
+        }
+        let bias = if kind == 3 { base } else { 0 };
+        if !bias.is_multiple_of(PAGE_SIZE) {
+            return Err(ElfError::Alignment);
         }
         let offset = usize::try_from(word(bytes, 32, 8)?).map_err(|_| ElfError::Bounds)?;
         let count = word(bytes, 56, 2)? as usize;
@@ -62,16 +86,60 @@ impl<'a> Image<'a> {
         let mut image = Self {
             bytes,
             segments: [None; MAX_SEGMENTS],
-            entry: word(bytes, 24, 8)?,
+            entry: word(bytes, 24, 8)?
+                .checked_add(bias)
+                .ok_or(ElfError::Bounds)?,
+            bias,
+            tls: None,
+            relro: None,
+            dynamic: super::dynamic::Dynamic::EMPTY,
         };
+        let mut dynamic = None;
         let mut loaded = 0;
         for i in 0..count {
             let p = offset + i * 56;
             let kind = word(bytes, p, 4)?;
-            // Only NULL, LOAD, NOTE, PHDR and a non-executable GNU_STACK.
+            // Metadata never expands the authority of an underlying LOAD.
             match kind {
                 0 | 4 | 6 => continue,
                 0x6474e551 if word(bytes, p + 4, 4)? & 1 == 0 => continue,
+                2 | 7 | 0x6474e552 => {
+                    if word(bytes, p + 4, 4)? & 1 != 0 {
+                        return Err(ElfError::Unsupported);
+                    }
+                    let offset =
+                        usize::try_from(word(bytes, p + 8, 8)?).map_err(|_| ElfError::Bounds)?;
+                    let n =
+                        usize::try_from(word(bytes, p + 32, 8)?).map_err(|_| ElfError::Bounds)?;
+                    bytes
+                        .get(offset..offset.checked_add(n).ok_or(ElfError::Bounds)?)
+                        .ok_or(ElfError::Bounds)?;
+                    let special = Special {
+                        address: word(bytes, p + 16, 8)?
+                            .checked_add(bias)
+                            .ok_or(ElfError::Bounds)?,
+                        offset,
+                        bytes: n,
+                        memory: word(bytes, p + 40, 8)?,
+                        align: word(bytes, p + 48, 8)?.max(1),
+                    };
+                    if special.bytes as u64 > special.memory
+                        || !special.align.is_power_of_two()
+                        || !bias.is_multiple_of(special.align)
+                    {
+                        return Err(ElfError::Alignment);
+                    }
+                    let slot = match kind {
+                        2 => &mut dynamic,
+                        7 => &mut image.tls,
+                        _ => &mut image.relro,
+                    };
+                    if slot.replace(special).is_some() {
+                        return Err(ElfError::Overlap);
+                    }
+                    continue;
+                }
+                0x6474e550 => continue,
                 1 => {}
                 _ => return Err(ElfError::Unsupported),
             }
@@ -80,11 +148,16 @@ impl<'a> Image<'a> {
                 return Err(ElfError::Permissions);
             }
             let file = word(bytes, p + 8, 8)?;
-            let address = word(bytes, p + 16, 8)?;
+            let raw_address = word(bytes, p + 16, 8)?;
+            let address = raw_address.checked_add(bias).ok_or(ElfError::Bounds)?;
             let size = word(bytes, p + 32, 8)?;
             let memory = word(bytes, p + 40, 8)?;
             let align = word(bytes, p + 48, 8)?;
-            if align > 1 && (!align.is_power_of_two() || address % align != file % align) {
+            if align > 1
+                && (!align.is_power_of_two()
+                    || raw_address % align != file % align
+                    || !bias.is_multiple_of(align))
+            {
                 return Err(ElfError::Alignment);
             }
             if size > memory {
@@ -130,12 +203,38 @@ impl<'a> Image<'a> {
             });
             loaded += 1;
         }
-        if !image.segments().any(|s| {
-            s.permissions.execute
-                && image.entry >= s.address
-                && image.entry < s.address + s.bytes as u64
-        }) {
+        if !library
+            && !image.segments().any(|s| {
+                s.permissions.execute
+                    && image.entry >= s.address
+                    && image.entry < s.address + s.bytes as u64
+            })
+        {
             return Err(ElfError::Entry);
+        }
+        if loaded == 0 {
+            return Err(ElfError::Entry);
+        }
+        if let Some(tls) = image.tls {
+            if tls.memory > PAGE_SIZE || tls.align > PAGE_SIZE {
+                return Err(ElfError::Capacity);
+            }
+            if !tls.address.is_multiple_of(tls.align)
+                || image.file(tls.address, tls.bytes)? != &bytes[tls.offset..tls.offset + tls.bytes]
+            {
+                return Err(ElfError::Alignment);
+            }
+            if !image.contains(tls.address, tls.memory as usize, false) {
+                return Err(ElfError::Bounds);
+            }
+        }
+        if let Some(relro) = image.relro {
+            if !image.contains(relro.address, relro.memory as usize, true) {
+                return Err(ElfError::Bounds);
+            }
+        }
+        if let Some(d) = dynamic {
+            image.dynamic = super::dynamic::Dynamic::parse(&image, d)?;
         }
         Ok(image)
     }
@@ -144,6 +243,35 @@ impl<'a> Image<'a> {
     }
     pub fn data(&self, segment: &Segment) -> &[u8] {
         &self.bytes[segment.offset..segment.offset + segment.bytes]
+    }
+    pub(super) fn contains(&self, address: u64, bytes: usize, write: bool) -> bool {
+        address.checked_add(bytes as u64).is_some_and(|end| {
+            self.segments().any(|s| {
+                address >= s.address
+                    && end <= s.address + s.memory_bytes
+                    && (!write || s.permissions.write)
+            })
+        })
+    }
+    pub(super) fn file(&self, address: u64, n: usize) -> Result<&'a [u8], ElfError> {
+        let s = self
+            .segments()
+            .find(|s| {
+                address >= s.address
+                    && address
+                        .checked_add(n as u64)
+                        .is_some_and(|e| e <= s.address + s.bytes as u64)
+            })
+            .ok_or(ElfError::Bounds)?;
+        let at = s.offset + (address - s.address) as usize;
+        Ok(&self.bytes[at..at + n])
+    }
+    pub fn needed(&self) -> impl Iterator<Item = Result<&'a str, ElfError>> + '_ {
+        self.dynamic
+            .needed
+            .iter()
+            .flatten()
+            .map(|n| self.dynamic.string(self, *n))
     }
 }
 /// argc/argv/envp/auxv on a 16-byte aligned initial stack (strings bounded to 3KiB).
