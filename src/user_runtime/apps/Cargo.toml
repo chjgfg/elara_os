@@ -1,0 +1,12 @@
+[package]
+name = "elara-user-fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[workspace]
+[[bin]]
+name = "elara-user-fixture"
+path = "main.rs"
+[profile.release]
+panic = "abort"
+opt-level = 2

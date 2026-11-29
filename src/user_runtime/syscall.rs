@@ -1,0 +1,305 @@
+use super::{
+    Error, Exit, Pid, ProcessState, Runtime, Wait, IMAGE_END, STACK_BASE, USER_BASE, USER_END,
+};
+use crate::memory::{Access, Backend, Permissions, Source, VmError, PAGE_SIZE};
+use crate::task_runtime::policy::IoAdmission;
+use core::{
+    matches,
+    sync::atomic::{AtomicU64, Ordering},
+};
+#[repr(i64)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Errno {
+    Invalid = 22,
+    Fault = 14,
+    BadHandle = 9,
+    Permission = 13,
+    Again = 11,
+    NoChild = 10,
+    NoMemory = 12,
+    NotImplemented = 38,
+    Io = 5,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IoResult {
+    Complete(usize),
+    Failed { completed: usize, error: Errno },
+}
+/// Device methods report actual external progress even when the call fails.
+pub trait DeviceIo {
+    fn read(&mut self, object: u64, out: &mut [u8]) -> IoResult;
+    fn write(&mut self, object: u64, data: &[u8]) -> IoResult;
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SysResult {
+    Return(i64),
+    Partial {
+        completed: usize,
+        external: usize,
+        error: Errno,
+    },
+    Switch,
+    Exited,
+    Error(Errno),
+}
+impl SysResult {
+    pub fn abi(self) -> i64 {
+        match self {
+            Self::Return(n) => n,
+            Self::Partial {
+                completed, error, ..
+            } => {
+                if completed > 0 {
+                    completed as i64
+                } else {
+                    -(error as i64)
+                }
+            }
+            Self::Error(e) => -(e as i64),
+            Self::Switch | Self::Exited => 0,
+        }
+    }
+}
+/// int 0x80: rax=number, rdi/rsi/rdx=args. All pointers are userspace addresses.
+/// 0 read,1 write,2 exit,3 wait(pid)->status,4 ticks,5 map,6 unmap,7 protect,
+/// 8 close,9 yield,10 getpid. read/write are bounded short transfers (<=256).
+pub struct Call {
+    pub number: u64,
+    pub args: [u64; 3],
+}
+#[derive(Clone, Copy)]
+pub(super) struct Handle {
+    token: u64,
+    object: u64,
+    read: bool,
+    write: bool,
+}
+static HANDLES: AtomicU64 = AtomicU64::new(1);
+impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
+    Runtime<B, F, V, M, C>
+{
+    /// Privileged capability grant. Tokens are unique across runtimes and reuse.
+    pub fn grant(&mut self, pid: Pid, object: u64, read: bool, write: bool) -> Result<u64, Error> {
+        let p = self.process(pid)?;
+        if matches!(p.state, ProcessState::Zombie { .. }) || !(read || write) {
+            return Err(Error::State);
+        }
+        let at = p
+            .handles
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Error::Exhausted)?;
+        let token = HANDLES
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| Error::Exhausted)?;
+        // Signed return values reserve the upper half for errors.
+        if token > i64::MAX as u64 {
+            return Err(Error::Exhausted);
+        }
+        self.processes[p.task.slot()]
+            .as_mut()
+            .expect("process")
+            .handles[at] = Some(Handle {
+            token,
+            object,
+            read,
+            write,
+        });
+        Ok(token)
+    }
+}
+fn errno(e: VmError) -> Errno {
+    match e {
+        VmError::Quota | VmError::MetadataFull | VmError::Physical(_) | VmError::Evict { .. } => {
+            Errno::NoMemory
+        }
+        VmError::Permission => Errno::Permission,
+        _ => Errno::Fault,
+    }
+}
+pub(super) fn execute<
+    B: Backend,
+    const F: usize,
+    const V: usize,
+    const M: usize,
+    const C: usize,
+>(
+    r: &mut Runtime<B, F, V, M, C>,
+    call: Call,
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    let Some(pid) = r.current() else {
+        return SysResult::Error(Errno::Permission);
+    };
+    let Ok(p) = r.process(pid) else {
+        return SysResult::Error(Errno::Permission);
+    };
+    if p.state != ProcessState::Live {
+        return SysResult::Error(Errno::Permission);
+    }
+    let [a, b, c] = call.args;
+    match call.number {
+        0 | 1 => {
+            let Some(h) = p.handles.iter().flatten().find(|h| h.token == a) else {
+                return SysResult::Error(Errno::BadHandle);
+            };
+            let input = call.number == 0;
+            if if input { !h.read } else { !h.write } {
+                return SysResult::Error(Errno::Permission);
+            }
+            if c > 256 {
+                return SysResult::Error(Errno::Invalid);
+            }
+            let count = c as usize;
+            if b < USER_BASE || b.checked_add(c).is_none_or(|end| end > USER_END) {
+                return SysResult::Error(Errno::Fault);
+            }
+            let access = if input { Access::Write } else { Access::Read };
+            if let Err(e) = r.memory.check_access(p.space, b, count, access) {
+                return SysResult::Error(errno(e));
+            }
+            if count == 0 {
+                return SysResult::Return(0);
+            }
+            let first = b & !(PAGE_SIZE - 1);
+            let last = (b + c - 1) & !(PAGE_SIZE - 1);
+            let mut pinned = 0;
+            for page in [first, last]
+                .into_iter()
+                .take(if first == last { 1 } else { 2 })
+            {
+                let result = r
+                    .memory
+                    .fault(p.space, page, access)
+                    .and_then(|_| r.memory.pin(p.space, page));
+                if let Err(e) = result {
+                    if pinned > 0 {
+                        r.memory.unpin(p.space, first).expect("owned pin");
+                    }
+                    return SysResult::Error(errno(e));
+                }
+                pinned += 1;
+            }
+            let mut buffer = [0; 256];
+            let result = (|| {
+                if !input {
+                    if let Err(e) = r.memory.read(p.space, b, &mut buffer[..count]) {
+                        return SysResult::Partial {
+                            completed: 0,
+                            external: 0,
+                            error: errno(e.error),
+                        };
+                    }
+                }
+                let permit = match r.io.admit(p.task, count as u64, r.scheduler.now()) {
+                    IoAdmission::Permit(p) => p,
+                    IoAdmission::Wait { .. } => return SysResult::Error(Errno::Again),
+                    IoAdmission::Denied(_) => return SysResult::Error(Errno::Invalid),
+                };
+                let progress = if input {
+                    io.read(h.object, &mut buffer[..count])
+                } else {
+                    io.write(h.object, &buffer[..count])
+                };
+                let (done, error) = match progress {
+                    IoResult::Complete(n) => (n, None),
+                    IoResult::Failed { completed, error } => (completed, Some(error)),
+                };
+                assert!(done <= count, "device exceeded authorized buffer");
+                r.io.complete(permit, done as u64)
+                    .expect("owned I/O permit");
+                if input {
+                    if let Err(e) = r.memory.write(p.space, b, &buffer[..done]) {
+                        return SysResult::Partial {
+                            completed: e.completed,
+                            external: done,
+                            error: errno(e.error),
+                        };
+                    }
+                }
+                match error {
+                    Some(error) => SysResult::Partial {
+                        completed: done,
+                        external: done,
+                        error,
+                    },
+                    None => SysResult::Return(done as i64),
+                }
+            })();
+            for page in [first, last].into_iter().take(pinned) {
+                r.memory.unpin(p.space, page).expect("owned pin");
+            }
+            result
+        }
+        2 => match r.exit(pid, Exit::Code(a as i32)) {
+            Ok(()) => SysResult::Exited,
+            Err(_) => SysResult::Error(Errno::Invalid),
+        },
+        3 => match r.lookup(a).and_then(|child| r.wait(pid, child)) {
+            Ok(Wait::Pending) => SysResult::Switch,
+            Ok(Wait::Exited(e)) => SysResult::Return(e.status()),
+            Err(_) => SysResult::Error(Errno::NoChild),
+        },
+        4 => SysResult::Return(r.now() as i64),
+        5..=7 => {
+            // Mutations are confined to the anonymous heap window, never the image/stack.
+            if !(IMAGE_END..STACK_BASE - PAGE_SIZE).contains(&a) || !a.is_multiple_of(PAGE_SIZE) {
+                return SysResult::Error(Errno::Invalid);
+            }
+            let result = match call.number {
+                5 => {
+                    if b == 0
+                        || b > 256
+                        || a.checked_add(b * PAGE_SIZE)
+                            .is_none_or(|e| e > STACK_BASE - PAGE_SIZE)
+                    {
+                        return SysResult::Error(Errno::Invalid);
+                    }
+                    r.memory.map(
+                        p.space,
+                        a,
+                        b as usize,
+                        Permissions::WRITE,
+                        Source::Anonymous,
+                    )
+                }
+                6 => r.memory.unmap(p.space, a),
+                _ => {
+                    if b > 1 {
+                        return SysResult::Error(Errno::Permission);
+                    }
+                    r.memory.protect(
+                        p.space,
+                        a,
+                        if b == 0 {
+                            Permissions::READ
+                        } else {
+                            Permissions::WRITE
+                        },
+                    )
+                }
+            };
+            match result {
+                Ok(()) => SysResult::Return(if call.number == 5 { a as i64 } else { 0 }),
+                Err(e) => SysResult::Error(errno(e)),
+            }
+        }
+        8 => {
+            let Some(at) = p
+                .handles
+                .iter()
+                .position(|h| h.is_some_and(|h| h.token == a))
+            else {
+                return SysResult::Error(Errno::BadHandle);
+            };
+            r.processes[p.task.slot()]
+                .as_mut()
+                .expect("process")
+                .handles[at] = None;
+            SysResult::Return(0)
+        }
+        9 => SysResult::Switch,
+        10 => SysResult::Return(pid.raw() as i64),
+        _ => SysResult::Error(Errno::NotImplemented),
+    }
+}

@@ -231,11 +231,13 @@ class VM:
         require(self.process is None or self.process.poll() is not None, "VM already running")
         args = [QEMU / "qemu-system-x86_64.exe", "-machine", "q35", "-accel", "tcg,thread=multi", "-cpu", "max",
                 "-smp", "2", "-m", "1536", "-display", "none", "-vga", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
-                "-smbios", "type=1,serial=ds=nocloud",
+                # Require the real cidata seed, not an empty DMI datasource.
                 "-drive", f"if=pflash,format=raw,readonly=on,file={self.code}",
                 "-drive", f"if=pflash,format=raw,file={self.directory / 'vars.fd'}",
                 "-drive", f"if=virtio,format=qcow2,cache=writeback,file={self.overlay}",
-                "-drive", f"format=raw,media=cdrom,file={self.directory / 'seed.iso'}",
+                # The cloud kernel boots virtio disks; expose the readonly ISO
+                # through that same verified transport instead of SATA CD-ROM.
+                "-drive", f"if=virtio,format=raw,readonly=on,file={self.directory / 'seed.iso'}",
                 "-netdev", f"user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:{self.port}-:22",
                 "-device", "virtio-net-pci,netdev=net0"]
         print("QEMU_START", subprocess.list2cmdline([str(a) for a in args]), flush=True)
@@ -259,6 +261,7 @@ class VM:
                 self.boots += 1
                 print("LINUX_VM_READY", "boot", self.boots, flush=True)
                 self.ssh("sudo -n cloud-init status --wait")
+                self.ssh("test \"$(hostname)\" = elara-acceptance")
                 self.ssh("uname -a")
                 boot = subprocess.run(self.ssh_args("cat /proc/sys/kernel/random/boot_id"),
                                       stdout=subprocess.PIPE, text=True, timeout=20, check=True).stdout.strip()

@@ -8,6 +8,7 @@
 - 任务运行时与资源调度模块位于 `src/task_runtime/`，上下文/预算调度、QoS、就绪队列和测试分别组织在该目录内。
 - 同步应用、后代作业和管道必须复用发起者的 Runtime，不能通过新建默认 Runtime 绕过共同预算。独立 API 的独立运行时与 Shell 会话共享运行时须明确区分。
 - 本约定用于新增和当前正在调整的模块；不据此擅自搬迁其他现有模块。
+- 用户程序与系统调用统一位于 src/user_runtime/；Runtime 独占共享 Scheduler/IoShaper/MemoryManager。装载失败回滚，用户拷贝先校验并 pin，切离 CR3 且 off-CPU 后回收。统一镜像及未获验收项见[用户运行账本](docs/user-runtime.md)，不得将 BSP 用户调度冒充完整 SMP。
 
 - 该模块的单核内核后端也必须留在同一目录：policy 为无分配共享策略，baremetal 为独立硬件 crate。宿主 Shell 的合作式 worker 不能冒充 IRQ 抢占；能力、限制及复现入口见 [内核后端账本](docs/task-runtime-kernel.md)。
 - TaskKey、物理页、I/O 授权和计时器 ID 必须校验实例及代际；实时执行预算与继承阻塞预算分账。物理页回收必须先证明任务已停止且不再被选择。

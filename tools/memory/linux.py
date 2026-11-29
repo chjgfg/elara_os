@@ -42,7 +42,7 @@ def build():
     report["artifacts"]=artifacts
     save(OUTPUT/"linux-build.json",report)
 
-def execute():
+def execute(filters=("memory::", "task_runtime::")):
     kit=platform()
     before=snapshot()
     manifest=json.loads((OUTPUT/"linux-build.json").read_text(encoding="utf-8"))
@@ -71,8 +71,8 @@ def execute():
         attestation=capture(vm.ssh_args("python3 -c "+shlex.quote(code)))
         require(json.loads(attestation["stdout"])=={n:i["sha256"]for n,i in manifest["artifacts"].items()},"guest ELF differs")
         report["guest_artifact_sha256"]=json.loads(attestation["stdout"])
-        for filters in ["memory::","task_runtime::"]:
-            result=test(vm.ssh_args(f"cd {kit.GUEST} && ./target/debug/elara_os "+shlex.quote(filters)+" --test-threads=1 --nocapture"))
+        for selected_filter in filters:
+            result=test(vm.ssh_args(f"cd {kit.GUEST} && ./target/debug/elara_os "+shlex.quote(selected_filter)+" --test-threads=1 --nocapture"))
             report["results"].append(result)
             save(OUTPUT/"linux.json",report)
         require(before==snapshot(),"source changed during Linux execution")

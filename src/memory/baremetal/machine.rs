@@ -196,6 +196,25 @@ pub fn load_idt() {
         asm!("lidt [{}]",in(reg)&d,options(readonly,nostack));
     }
 }
+/// Install an architecture-owned entry while local interrupts are disabled.
+#[allow(dead_code)] // Shared with the user-runtime image.
+pub fn set_gate(vector: usize, entry: usize, dpl: u8) {
+    assert!(vector < 256 && dpl <= 3);
+    unsafe {
+        addr_of_mut!(IDT)
+            .cast::<Gate>()
+            .add(vector)
+            .write(Gate::new(entry, dpl));
+    }
+}
+/// BSP ring transitions use the selected process's supervisor stack.
+#[allow(dead_code)] // Shared with the user-runtime image.
+pub fn set_rsp0(top: u64) {
+    assert!(top != 0 && top.is_multiple_of(16));
+    unsafe {
+        addr_of_mut!(TSS.rsp).cast::<u64>().write_unaligned(top);
+    }
+}
 fn u32_at(address: usize) -> u32 {
     assert!(address.checked_add(4).is_some_and(|end| end < 1 << 30));
     unsafe { read_unaligned(address as *const u32) }

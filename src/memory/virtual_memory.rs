@@ -460,6 +460,30 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .copied()
             .ok_or(VmError::Missing)
     }
+    /// Validate the entire buffer before a device is allowed to consume input.
+    /// This checks VMAs, not residency; callers must still handle copy faults.
+    pub fn check_access(
+        &self,
+        id: SpaceId,
+        address: u64,
+        bytes: usize,
+        access: Access,
+    ) -> Result<(), VmError> {
+        self.space(id)?;
+        let end = address.checked_add(bytes as u64).ok_or(VmError::Invalid)?;
+        if address < PAGE_SIZE || end > 0x0000_8000_0000_0000 {
+            return Err(VmError::Invalid);
+        }
+        let mut cursor = address;
+        while cursor < end {
+            let region = self.region(id, cursor)?;
+            if !region.permissions.allows(access) {
+                return Err(VmError::Permission);
+            }
+            cursor = region.end.min(end);
+        }
+        Ok(())
+    }
     fn mapped(&self, id: SpaceId, address: u64) -> Option<usize> {
         self.mappings.iter().position(|m| {
             m.as_ref()
