@@ -120,14 +120,8 @@ def build_kernel():
     save(OUTPUT / "kernel-build.json", {"source": before, "clippy": clippy, "build": build, "artifact": {"path": binary.relative_to(ROOT).as_posix(), "sha256": digest(binary), "bytes": len(raw)}})
 
 def baremetal():
-    before = snapshot()
-    manifest = json.loads((OUTPUT / "kernel-build.json").read_text(encoding="utf-8"))
-    require(manifest["source"] == before and digest(ROOT / manifest["artifact"]["path"]) == manifest["artifact"]["sha256"], "stale kernel build")
-    result = capture([QEMU, "-machine", "pc", "-accel", "tcg", "-cpu", "max", "-smp", "1", "-m", "64", "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot", "-net", "none", "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04", "-kernel", OUTPUT / "kernel.bin"], expected=33, timeout=90)
-    names = re.findall(r"^PASS (\S+) faults=\d+$", result["stdout"], re.MULTILINE)
-    require(names == SCENARIOS and f"ELARA_MEMORY_ACCEPTANCE_OK scenarios={len(names)}" in result["stdout"] and "FAIL" not in result["stdout"], "baremetal scenario coverage mismatch")
-    require(snapshot() == before, "source changed during baremetal tests")
-    save(OUTPUT / "baremetal.json", {"source": before, "artifact": manifest["artifact"], "result": result, "scenarios": names})
+    from extended import execute
+    execute()
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -142,8 +136,8 @@ def main():
         import negative
         negative.execute()
     else:
-        import report
-        report.execute()
+        import extended_report
+        extended_report.execute()
 
 if __name__ == "__main__":
     main()

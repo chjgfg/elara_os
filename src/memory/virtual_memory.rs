@@ -1,7 +1,7 @@
 use super::compression::Compressed;
 use super::{
-    instance, Backend, BackendError, Page, PageError, PageRun, PhysicalMemory, PhysicalStats,
-    PAGE_BYTES, PAGE_SIZE,
+    instance, Backend, BackendError, OfflineRegion, Page, PageError, PageRun, PhysicalMemory,
+    PhysicalStats, Placement, PlacementCost, Span, SwapPage, PAGE_BYTES, PAGE_SIZE,
 };
 use crate::task_runtime::policy::{StoppedTask, TaskKey, TASKS};
 use core::{array, matches};
@@ -132,12 +132,19 @@ pub enum Reclaim {
         store_full: bool,
     },
     WritebackFailed(BackendError),
+    Swapped {
+        written_bytes: usize,
+        flushes: usize,
+    },
+    SwapFailed(super::SwapFailure),
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PressureCost {
     pub reclaimed_pages: usize,
     pub compressed_bytes: usize,
     pub written_pages: usize,
+    pub swap_written_bytes: usize,
+    pub swap_flushes: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Resolution {
@@ -155,6 +162,7 @@ pub struct Usage {
     pub committed: usize,
     pub resident: usize,
     pub compressed: usize,
+    pub swapped: usize,
     pub limit: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +184,7 @@ pub struct VmStats {
     pub cache_pages: usize,
     pub compressed_pages: usize,
     pub compressed_bytes: usize,
+    pub swapped_pages: usize,
 }
 #[derive(Clone, Copy)]
 struct Space {
@@ -183,6 +192,9 @@ struct Space {
     task: TaskKey,
     limit: Limit,
     committed: usize,
+    placement: Placement,
+    cursor: u64,
+    placement_cost: Option<PlacementCost>,
 }
 #[derive(Clone, Copy)]
 struct Region {
@@ -212,6 +224,7 @@ struct Cache {
 enum Backing {
     Resident(Page),
     Compressed(usize),
+    Swapped(SwapPage),
 }
 struct Mapping {
     space: SpaceId,
@@ -302,6 +315,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             task,
             limit,
             committed: 0,
+            placement: Placement::Any,
+            cursor: 0,
+            placement_cost: None,
         });
         Ok(id)
     }
@@ -496,7 +512,17 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     }
     fn allocate(&mut self, id: SpaceId) -> Result<Page, VmError> {
         let client = self.space(id)?;
-        self.pool.allocate(client.limit.protected).map_err(|e| {
+        let next = client.cursor.checked_add(1).ok_or(VmError::MetadataFull)?;
+        let result = self
+            .pool
+            .allocate_on(client.limit.protected, client.placement, client.cursor);
+        if let Ok(placed) = result {
+            let s = self.spaces[id.slot].as_mut().expect("space");
+            s.cursor = next;
+            s.placement_cost = Some(placed.cost);
+            return Ok(placed.value);
+        }
+        result.map(|p| p.value).map_err(|e| {
             if matches!(e, PageError::Exhausted | PageError::Reserved) {
                 if let Some(victim) = self
                     .spaces
@@ -544,7 +570,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                     reclaim: Reclaim::NotAttempted,
                 });
             }
-            let reclaim = self.reclaim_one();
+            let reclaim = match self.reclaim_one() {
+                Reclaim::Blocked { .. } => self.swap_one(),
+                result => result,
+            };
             match reclaim {
                 Reclaim::Cache { dirty } => {
                     cost.reclaimed_pages += 1;
@@ -553,6 +582,23 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 Reclaim::Compressed { bytes } => {
                     cost.reclaimed_pages += 1;
                     cost.compressed_bytes += bytes;
+                }
+                Reclaim::Swapped {
+                    written_bytes,
+                    flushes,
+                } => {
+                    cost.reclaimed_pages += 1;
+                    cost.swap_written_bytes += written_bytes;
+                    cost.swap_flushes += flushes;
+                }
+                Reclaim::SwapFailed(failure) => {
+                    cost.swap_written_bytes += failure.io.written_bytes;
+                    cost.swap_flushes += failure.io.flushes;
+                    return Err(ResolveError {
+                        error,
+                        cost,
+                        reclaim,
+                    });
                 }
                 _ => {
                     return Err(ResolveError {
@@ -577,6 +623,31 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         }
         let address = address & !(PAGE_SIZE - 1);
         if let Some(at) = self.mapped(id, address) {
+            if matches!(
+                self.mappings[at].as_ref().expect("mapping").backing,
+                Backing::Swapped(_)
+            ) {
+                let page = self.allocate(id)?;
+                let mut data = [0; PAGE_BYTES];
+                let Backing::Swapped(slot) = &self.mappings[at].as_ref().expect("mapping").backing
+                else {
+                    unreachable!()
+                };
+                if let Err(e) = self.backend.swap_in(slot, &mut data) {
+                    self.pool.release(page).expect("swap-in rollback");
+                    return Err(e.into());
+                }
+                self.backend.write(self.pool.address(&page)?, &data);
+                let old = core::mem::replace(
+                    &mut self.mappings[at].as_mut().expect("mapping").backing,
+                    Backing::Resident(page),
+                );
+                self.install(at);
+                if let Backing::Swapped(slot) = old {
+                    self.backend.swap_release(slot);
+                }
+                return Ok(Fault::Restored);
+            }
             if let Backing::Compressed(slot) = self.mappings[at].as_ref().expect("mapping").backing
             {
                 let page = self.allocate(id)?;
@@ -798,7 +869,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             return Err(VmError::MetadataFull);
         }
         if self.mappings.iter().flatten().any(|m| {
-            m.space == parent && (m.locked.is_some() || matches!(m.backing, Backing::Compressed(_)))
+            m.space == parent && (m.locked.is_some() || !matches!(m.backing, Backing::Resident(_)))
         }) {
             return Err(VmError::Busy);
         }
@@ -909,6 +980,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         match m.backing {
             Backing::Resident(p) => self.pool.release(p).expect("mapping owned"),
             Backing::Compressed(slot) => self.compressed[slot] = None,
+            Backing::Swapped(slot) => self.backend.swap_release(slot),
         }
     }
     pub fn unmap(&mut self, id: SpaceId, start: u64) -> Result<(), VmError> {
@@ -949,7 +1021,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .find(|s| s.task == proof.key())
             .map(|s| s.id)
             .ok_or(VmError::Stale)?;
-        if self.active == Some(id) {
+        if self.active == Some(id) || self.backend.is_active(id) {
             return Err(VmError::Active);
         }
         let count = self.usage(id)?.resident;
@@ -1040,9 +1112,8 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         self.objects[id.slot] = None;
         Ok(())
     }
-    /// Policy order: unmapped file/shared cache -> anonymous/private compression
-    /// -> explicit blocked outcome. Swap is deliberately unsupported; callers
-    /// may retry faults or act on their typed OOM victim without hidden I/O.
+    /// Try unmapped file cache, then anonymous/private compression. resolve()
+    /// attempts the configured swap device only after this returns Blocked.
     pub fn reclaim_one(&mut self) -> Reclaim {
         for i in 0..M {
             if let Some(c) = &self.cache[i] {
@@ -1086,14 +1157,17 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                         continue;
                     };
                     let mut data = [0; PAGE_BYTES];
+                    // Revoke every writable translation before copying bytes.
+                    // A remote fault waits for the manager, while IPIs remain serviceable.
+                    self.backend.remove(m.space, m.address);
                     self.backend
                         .read(self.pool.address(page).expect("page"), &mut data);
                     let Some(encoded) = Compressed::encode(&data) else {
                         incompressible += 1;
+                        self.install(i);
                         continue;
                     };
                     let bytes = encoded.len;
-                    self.backend.remove(m.space, m.address);
                     self.compressed[slot] = Some(encoded);
                     let old = core::mem::replace(
                         &mut self.mappings[i].as_mut().expect("mapping").backing,
@@ -1207,12 +1281,14 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             committed: s.committed,
             resident: 0,
             compressed: 0,
+            swapped: 0,
             limit: s.limit.pages,
         };
         for m in self.mappings.iter().flatten().filter(|m| m.space == id) {
             match m.backing {
                 Backing::Resident(_) => u.resident += 1,
                 Backing::Compressed(_) => u.compressed += 1,
+                Backing::Swapped(_) => u.swapped += 1,
             }
         }
         Ok(u)
@@ -1226,6 +1302,15 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             cache_pages: self.cache.iter().flatten().count(),
             compressed_pages: self.compressed.iter().flatten().count(),
             compressed_bytes: self.compressed.iter().flatten().map(|c| c.len).sum(),
+            swapped_pages: self
+                .mappings
+                .iter()
+                .flatten()
+                .filter(|m| matches!(m.backing, Backing::Swapped(_)))
+                .count(),
         }
     }
 }
+
+#[path = "extensions.rs"]
+mod extensions;

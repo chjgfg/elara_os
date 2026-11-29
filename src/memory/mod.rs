@@ -5,11 +5,13 @@ mod compression;
 #[cfg(feature = "memory-host")]
 mod file_backend;
 mod heap;
+mod numa;
 mod physical;
+mod swap;
 mod virtual_memory;
 use core::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "memory-host")]
-pub use file_backend::{FileBackend, FileGrantError, FileWindow};
+pub use file_backend::{FileBackend, FileGrantError, FileSwap, FileWindow};
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 fn instance() -> u64 {
     NEXT_INSTANCE
@@ -18,9 +20,14 @@ fn instance() -> u64 {
 }
 pub use backend::{Backend, BackendError, PAGE_BYTES};
 pub use heap::{Heap, HeapBlock, HeapError, HeapStats};
+pub use numa::{Affinity, CpuAffinity, Placed, Placement, PlacementCost, Topology};
 pub use physical::{
     MemoryKind, MemoryRegion, Page, PageError, PagePin, PageRun, PhysicalMemory, PhysicalStats,
     Span, PAGE_SIZE,
+};
+pub use physical::{OfflineRegion, RunPages};
+pub use swap::{
+    SectorDevice, Stored, SwapFailure, SwapIo, SwapPage, SwapStats, SwapStore, Swapping,
 };
 pub use virtual_memory::SyncError;
 pub use virtual_memory::{

@@ -1,4 +1,4 @@
-use super::instance;
+use super::{instance, Placed, Placement, Topology};
 pub const PAGE_SIZE: u64 = 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemoryKind {
@@ -32,6 +32,7 @@ pub enum PageError {
     Busy,
     RefOverflow,
     GenerationExhausted,
+    NodeExhausted { node: u8 },
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Page {
@@ -59,6 +60,11 @@ impl PageRun {
 }
 #[derive(Clone, Copy)]
 struct Entry {
+    address: u64,
+    node: u8,
+    online: bool,
+    draining: u64,
+    candidate: bool,
     usable: bool,
     bad: bool,
     refs: u16,
@@ -67,6 +73,11 @@ struct Entry {
 }
 impl Entry {
     const EMPTY: Self = Self {
+        address: 0,
+        node: 0,
+        online: true,
+        draining: 0,
+        candidate: false,
         usable: false,
         bad: false,
         refs: 0,
@@ -85,13 +96,55 @@ pub struct PhysicalStats {
     pub references: usize,
     pub pinned: usize,
     pub reserve: usize,
+    pub offline: usize,
+    pub draining: usize,
+}
+/// Non-clone authority for one draining/offline physical range.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OfflineRegion {
+    pool: u64,
+    generation: u64,
+    start: u64,
+    bytes: u64,
+    node: u8,
+}
+impl OfflineRegion {
+    pub const fn start(&self) -> u64 {
+        self.start
+    }
+    pub const fn bytes(&self) -> u64 {
+        self.bytes
+    }
+    pub const fn node(&self) -> u8 {
+        self.node
+    }
+}
+pub struct RunPages {
+    run: PageRun,
+    next: usize,
+}
+impl Iterator for RunPages {
+    type Item = Page;
+    fn next(&mut self) -> Option<Page> {
+        if self.next == self.run.pages {
+            return None;
+        }
+        let index = self.run.first + self.next;
+        self.next += 1;
+        Some(Page {
+            pool: self.run.pool,
+            index,
+            generation: self.run.generation,
+        })
+    }
 }
 pub struct PhysicalMemory<const N: usize> {
     id: u64,
-    base: u64,
     entries: [Entry; N],
     reserve: usize,
     sequence: u64,
+    topology: Topology,
+    excluded: [Option<Span>; 128],
 }
 
 impl<const N: usize> PhysicalMemory<N> {
@@ -118,12 +171,33 @@ impl<const N: usize> PhysicalMemory<N> {
         for &r in reservations {
             r.end()?;
         }
+        let mut excluded = [None; 128];
+        let mut next = 0;
+        for span in regions
+            .iter()
+            .filter(|r| r.kind != MemoryKind::Usable)
+            .map(|r| Span {
+                start: r.start,
+                bytes: r.bytes,
+            })
+            .chain(reservations.iter().copied())
+        {
+            if span.bytes == 0 {
+                continue;
+            }
+            if next == excluded.len() {
+                return Err(PageError::Exhausted);
+            }
+            excluded[next] = Some(span);
+            next += 1;
+        }
         let mut this = Self {
             id: instance(),
-            base,
             entries: [Entry::EMPTY; N],
             reserve,
             sequence: 0,
+            topology: Topology::flat(),
+            excluded,
         };
         for (i, entry) in this.entries.iter_mut().enumerate() {
             let start = base + i as u64 * PAGE_SIZE;
@@ -140,6 +214,8 @@ impl<const N: usize> PhysicalMemory<N> {
                 .iter()
                 .any(|r| r.bytes != 0 && r.start < end && r.start + r.bytes > start);
             entry.usable = covered && !excluded;
+            entry.address = start;
+            entry.candidate = !covered && !excluded;
             entry.bad = regions.iter().any(|r| {
                 r.bytes != 0
                     && r.kind == MemoryKind::Bad
@@ -161,11 +237,11 @@ impl<const N: usize> PhysicalMemory<N> {
     }
     pub fn address(&self, page: &Page) -> Result<u64, PageError> {
         self.live(page.pool, page.index, page.generation)?;
-        Ok(self.base + page.index as u64 * PAGE_SIZE)
+        Ok(self.entries[page.index].address)
     }
     pub fn run_address(&self, run: &PageRun) -> Result<u64, PageError> {
         self.validate_run(run)?;
-        Ok(self.base + run.first as u64 * PAGE_SIZE)
+        Ok(self.entries[run.first].address)
     }
     fn validate_run(&self, run: &PageRun) -> Result<(), PageError> {
         if run.pages == 0 || run.first.checked_add(run.pages).is_none_or(|end| end > N) {
@@ -190,9 +266,37 @@ impl<const N: usize> PhysicalMemory<N> {
         alignment_pages: usize,
         protected: bool,
     ) -> Result<PageRun, PageError> {
+        self.allocate_run_on(pages, alignment_pages, protected, Placement::Any, 0)
+            .map(|p| p.value)
+    }
+    pub fn allocate_on(
+        &mut self,
+        protected: bool,
+        placement: Placement,
+        cursor: u64,
+    ) -> Result<Placed<Page>, PageError> {
+        let run = self.allocate_run_on(1, 1, protected, placement, cursor)?;
+        Ok(Placed {
+            value: Page {
+                pool: run.value.pool,
+                index: run.value.first,
+                generation: run.value.generation,
+            },
+            cost: run.cost,
+        })
+    }
+    pub fn allocate_run_on(
+        &mut self,
+        pages: usize,
+        alignment_pages: usize,
+        protected: bool,
+        placement: Placement,
+        cursor: u64,
+    ) -> Result<Placed<PageRun>, PageError> {
         if pages == 0 || pages > N || !alignment_pages.is_power_of_two() {
             return Err(PageError::Invalid);
         }
+        let (order, len, preferred) = self.topology.order(placement, cursor)?;
         let free = self.stats().free;
         if free < pages {
             return Err(PageError::Exhausted);
@@ -200,14 +304,35 @@ impl<const N: usize> PhysicalMemory<N> {
         if !protected && free - pages < self.reserve {
             return Err(PageError::Reserved);
         }
-        let first = (0..=N - pages)
-            .find(|&i| {
-                ((self.base / PAGE_SIZE) + i as u64).is_multiple_of(alignment_pages as u64)
+        let mut selected = None;
+        for &node in &order[..len] {
+            selected = (0..=N - pages).find(|&i| {
+                let start = self.entries[i].address;
+                (start / PAGE_SIZE).is_multiple_of(alignment_pages as u64)
                     && self.entries[i..i + pages]
                         .iter()
-                        .all(|e| e.usable && e.refs == 0 && e.pins == 0)
-            })
-            .ok_or(PageError::Exhausted)?;
+                        .enumerate()
+                        .all(|(offset, e)| {
+                            e.usable
+                                && e.online
+                                && e.draining == 0
+                                && e.refs == 0
+                                && e.pins == 0
+                                && e.node == node
+                                && start.checked_add(offset as u64 * PAGE_SIZE) == Some(e.address)
+                        })
+            });
+            if selected.is_some() {
+                break;
+            }
+        }
+        let first = selected.ok_or(match placement {
+            Placement::Bind(node) => PageError::NodeExhausted { node },
+            _ => PageError::Exhausted,
+        })?;
+        let cost = self
+            .topology
+            .cost(placement, preferred, self.entries[first].node);
         let generation = self
             .sequence
             .checked_add(1)
@@ -217,11 +342,14 @@ impl<const N: usize> PhysicalMemory<N> {
             e.refs = 1;
             e.generation = generation;
         }
-        Ok(PageRun {
-            pool: self.id,
-            first,
-            pages,
-            generation,
+        Ok(Placed {
+            value: PageRun {
+                pool: self.id,
+                first,
+                pages,
+                generation,
+            },
+            cost,
         })
     }
     pub fn retain(&mut self, page: &Page) -> Result<Page, PageError> {
@@ -289,13 +417,13 @@ impl<const N: usize> PhysicalMemory<N> {
         Ok(())
     }
     pub fn quarantine(&mut self, address: u64) -> Result<(), PageError> {
-        let offset = address.checked_sub(self.base).ok_or(PageError::Invalid)?;
-        if !offset.is_multiple_of(PAGE_SIZE) {
+        if !address.is_multiple_of(PAGE_SIZE) {
             return Err(PageError::Invalid);
         }
         let e = self
             .entries
-            .get_mut((offset / PAGE_SIZE) as usize)
+            .iter_mut()
+            .find(|e| !e.candidate && e.address == address)
             .ok_or(PageError::Invalid)?;
         if e.refs != 0 || e.pins != 0 {
             return Err(PageError::Busy);
@@ -318,13 +446,15 @@ impl<const N: usize> PhysicalMemory<N> {
             references: 0,
             pinned: 0,
             reserve: self.reserve,
+            offline: 0,
+            draining: 0,
         };
         for e in &self.entries {
-            if e.usable {
+            if e.usable && e.online {
                 s.usable += 1;
-                if e.refs == 0 && e.pins == 0 {
+                if e.refs == 0 && e.pins == 0 && e.draining == 0 {
                     s.free += 1;
-                } else {
+                } else if e.refs != 0 || e.pins != 0 {
                     s.resident += 1;
                 }
             } else {
@@ -333,8 +463,187 @@ impl<const N: usize> PhysicalMemory<N> {
             s.bad += usize::from(e.bad);
             s.references += e.refs as usize;
             s.pinned += usize::from(e.pins != 0);
+            s.offline += usize::from(e.usable && !e.online);
+            s.draining += usize::from(e.draining != 0 && e.online);
         }
         s
+    }
+    pub fn configure_topology(&mut self, topology: Topology) -> Result<(), PageError> {
+        if self
+            .entries
+            .iter()
+            .any(|e| e.refs != 0 || e.pins != 0 || e.draining != 0)
+        {
+            return Err(PageError::Busy);
+        }
+        for e in self.entries.iter().filter(|e| e.usable) {
+            topology.node_at(e.address)?;
+        }
+        for e in self.entries.iter_mut().filter(|e| e.usable) {
+            e.node = topology.node_at(e.address)?;
+        }
+        self.topology = topology;
+        Ok(())
+    }
+    pub fn topology(&self) -> &Topology {
+        &self.topology
+    }
+    pub fn node_of(&self, page: &Page) -> Result<u8, PageError> {
+        Ok(self.live(page.pool, page.index, page.generation)?.node)
+    }
+    pub fn split_run(&self, run: PageRun) -> Result<RunPages, (PageError, PageRun)> {
+        if let Err(e) = self.validate_run(&run) {
+            return Err((e, run));
+        }
+        Ok(RunPages { run, next: 0 })
+    }
+    /// Attach a platform-verified RAM span to unused metadata slots. Existing
+    /// firmware/boot reservations, live pages, and prior RAM identities never move.
+    pub fn add_region(&mut self, span: Span, node: u8) -> Result<(), PageError> {
+        self.topology.validate(Placement::Bind(node))?;
+        let end = span.end()?;
+        if span.bytes == 0
+            || !span.start.is_multiple_of(PAGE_SIZE)
+            || !span.bytes.is_multiple_of(PAGE_SIZE)
+            || self
+                .excluded
+                .iter()
+                .flatten()
+                .any(|r| r.start < end && span.start < r.start + r.bytes)
+            || self
+                .entries
+                .iter()
+                .any(|e| !e.candidate && e.address < end && e.address + PAGE_SIZE > span.start)
+        {
+            return Err(PageError::Invalid);
+        }
+        let count = usize::try_from(span.bytes / PAGE_SIZE).map_err(|_| PageError::Invalid)?;
+        if count > N {
+            return Err(PageError::Exhausted);
+        }
+        let first = (0..=N - count)
+            .find(|&i| self.entries[i..i + count].iter().all(|e| e.candidate))
+            .ok_or(PageError::Exhausted)?;
+        let topology = self.topology.attach_memory(super::Affinity {
+            start: span.start,
+            bytes: span.bytes,
+            node,
+            hotpluggable: true,
+        })?;
+        for (i, e) in self.entries[first..first + count].iter_mut().enumerate() {
+            *e = Entry {
+                address: span.start + i as u64 * PAGE_SIZE,
+                node,
+                usable: true,
+                online: true,
+                candidate: false,
+                ..Entry::EMPTY
+            };
+        }
+        self.topology = topology;
+        Ok(())
+    }
+    pub fn begin_offline(&mut self, span: Span) -> Result<OfflineRegion, PageError> {
+        let end = span.end()?;
+        if span.bytes == 0
+            || !span.start.is_multiple_of(PAGE_SIZE)
+            || !span.bytes.is_multiple_of(PAGE_SIZE)
+        {
+            return Err(PageError::Invalid);
+        }
+        let mut count = 0;
+        let mut free = 0;
+        let mut node = None;
+        for e in self
+            .entries
+            .iter()
+            .filter(|e| !e.candidate && span.start <= e.address && e.address < end)
+        {
+            if !e.usable || !e.online || e.draining != 0 || node.is_some_and(|n| n != e.node) {
+                return Err(PageError::Busy);
+            }
+            node = Some(e.node);
+            count += 1;
+            free += usize::from(e.refs == 0 && e.pins == 0);
+        }
+        if count as u64 != span.bytes / PAGE_SIZE {
+            return Err(PageError::Invalid);
+        }
+        if self.stats().free - free < self.reserve {
+            return Err(PageError::Reserved);
+        }
+        let generation = self
+            .sequence
+            .checked_add(1)
+            .ok_or(PageError::GenerationExhausted)?;
+        self.sequence = generation;
+        for e in self
+            .entries
+            .iter_mut()
+            .filter(|e| !e.candidate && span.start <= e.address && e.address < end)
+        {
+            e.draining = generation;
+        }
+        Ok(OfflineRegion {
+            pool: self.id,
+            generation,
+            start: span.start,
+            bytes: span.bytes,
+            node: node.ok_or(PageError::Invalid)?,
+        })
+    }
+    fn validate_region(&self, r: &OfflineRegion) -> Result<(), PageError> {
+        let mut count = 0;
+        for e in self
+            .entries
+            .iter()
+            .filter(|e| !e.candidate && r.start <= e.address && e.address < r.start + r.bytes)
+        {
+            if r.pool != self.id || e.draining != r.generation || e.node != r.node {
+                return Err(PageError::Stale);
+            }
+            count += 1;
+        }
+        if count as u64 != r.bytes / PAGE_SIZE {
+            return Err(PageError::Stale);
+        }
+        Ok(())
+    }
+    pub(crate) fn validate_offline(&self, r: &OfflineRegion) -> Result<(), PageError> {
+        self.validate_region(r)
+    }
+    pub fn finish_offline(&mut self, r: &OfflineRegion) -> Result<(), PageError> {
+        self.validate_region(r)?;
+        if self.entries.iter().any(|e| {
+            !e.candidate
+                && r.start <= e.address
+                && e.address < r.start + r.bytes
+                && (e.refs != 0 || e.pins != 0)
+        }) {
+            return Err(PageError::Busy);
+        }
+        for e in self
+            .entries
+            .iter_mut()
+            .filter(|e| !e.candidate && r.start <= e.address && e.address < r.start + r.bytes)
+        {
+            e.online = false;
+        }
+        Ok(())
+    }
+    pub fn online(&mut self, r: OfflineRegion) -> Result<(), (PageError, OfflineRegion)> {
+        if let Err(e) = self.validate_region(&r) {
+            return Err((e, r));
+        }
+        for e in self
+            .entries
+            .iter_mut()
+            .filter(|e| !e.candidate && r.start <= e.address && e.address < r.start + r.bytes)
+        {
+            e.online = true;
+            e.draining = 0;
+        }
+        Ok(())
     }
 }
 

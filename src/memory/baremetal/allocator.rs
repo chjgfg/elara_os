@@ -3,7 +3,7 @@ use core::{
     alloc::{GlobalAlloc, Layout},
     cell::UnsafeCell,
     ptr::null_mut,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 struct State {
     heap: Option<Heap<1024>>,
@@ -11,14 +11,16 @@ struct State {
 }
 pub struct KernelAllocator {
     busy: AtomicBool,
+    owner: AtomicUsize,
     state: UnsafeCell<State>,
 }
-// Single CPU. The lock masks interrupts for the complete allocator operation.
+// Cross-CPU lock. Local recursion fails, contention waits while serving IPIs.
 unsafe impl Sync for KernelAllocator {}
 impl KernelAllocator {
     pub const fn new() -> Self {
         Self {
             busy: AtomicBool::new(false),
+            owner: AtomicUsize::new(usize::MAX),
             state: UnsafeCell::new(State {
                 heap: None,
                 blocks: [const { None }; 512],
@@ -52,6 +54,7 @@ struct Guard<'a> {
 }
 impl Drop for Guard<'_> {
     fn drop(&mut self) {
+        self.allocator.owner.store(usize::MAX, Ordering::Relaxed);
         self.allocator.busy.store(false, Ordering::Release);
         if self.flags & 512 != 0 {
             unsafe {
@@ -66,7 +69,8 @@ impl KernelAllocator {
         unsafe {
             core::arch::asm!("pushfq","pop {}","cli",out(reg)flags);
         }
-        if self.busy.swap(true, Ordering::Acquire) {
+        let cpu = crate::smp::cpu();
+        if self.owner.load(Ordering::Relaxed) == cpu {
             if flags & 512 != 0 {
                 unsafe {
                     core::arch::asm!("sti", options(nostack));
@@ -74,6 +78,14 @@ impl KernelAllocator {
             }
             return None;
         }
+        while self
+            .busy
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            crate::smp::service_wait();
+        }
+        self.owner.store(cpu, Ordering::Relaxed);
         Some(Guard {
             allocator: self,
             flags,

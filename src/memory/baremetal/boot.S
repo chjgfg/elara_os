@@ -22,7 +22,7 @@ boot_pml4: .skip 4096
 boot_pdpt: .skip 4096
 boot_pd: .skip 4096
 .balign 16
-boot_stack: .skip 1048576
+boot_stack: .skip 8388608
 boot_stack_end:
 saved_kernel_rsp: .skip 8
 .section .text.boot,"ax"
@@ -50,7 +50,7 @@ inc ecx
 cmp ecx, 512
 jne 1b
 mov eax, cr4
-or eax, 0x20
+or eax, 0x620
 mov cr4, eax
 mov eax, offset boot_pml4
 mov cr3, eax
@@ -59,6 +59,7 @@ rdmsr
 or eax, 0x900
 wrmsr
 mov eax, cr0
+and eax, 0xfffffffb
 or eax, 0x80010001
 mov cr0, eax
 lgdt [gdt_pointer]
@@ -108,7 +109,10 @@ cld
 mov rdi, rsp
 mov rbx, rsp
 and rsp, -16
+sub rsp, 512
+fxsave64 [rsp]
 call kernel_page_fault
+fxrstor64 [rsp]
 mov rsp, rbx
 pop r15
 pop r14

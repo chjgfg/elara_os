@@ -22,6 +22,21 @@ impl Ram {
     }
 }
 impl Backend for Ram {
+    fn is_active(&self, _: SpaceId) -> bool {
+        self.fail.get() == 6
+    }
+    fn prepare_huge(&mut self, _: SpaceId, v: u64) -> Result<(), BackendError> {
+        if v.is_multiple_of(0x200000) {
+            Ok(())
+        } else {
+            Err(BackendError::Capacity)
+        }
+    }
+    fn install_huge(&mut self, s: SpaceId, v: u64, p: u64, a: Permissions) {
+        for i in 0..512 {
+            self.install(s, v + i * PAGE_SIZE, p + i * PAGE_SIZE, a);
+        }
+    }
     fn create(&mut self, _: SpaceId) -> Result<(), BackendError> {
         if self.fail.get() == 1 {
             Err(BackendError::Capacity)
@@ -73,6 +88,9 @@ impl Backend for Ram {
     }
 }
 type Manager<const F: usize = 16> = MemoryManager<Ram, F, 32, 64, 4>;
+
+#[path = "advanced_tests.rs"]
+mod advanced_tests;
 
 #[test]
 fn pressure_fault_reclaims_before_oom_and_preserves_degradation_cost() {

@@ -108,3 +108,67 @@ fn external_truncate_is_explicit_failure_and_does_not_publish_a_page() {
     fs::write(path.join("home/page"), [1]).unwrap();
     assert_eq!(b.load(1, 0, &mut [0; PAGE_BYTES]), Err(BackendError::Io));
 }
+#[test]
+fn authorized_swap_window_flushes_real_bytes_and_never_writes_sentinels() {
+    let path = crate::test_support::marked_root("memory-file-swap");
+    fs::write(path.join("home/swap"), vec![0x5a; 32 * 512]).unwrap();
+    let root = DataRoot::open(&path).unwrap();
+    let mode = FileMode::new(
+        crate::filesystem::FileAccess::ReadWrite,
+        crate::filesystem::FileCreation::Existing,
+        crate::filesystem::FileBehavior::Preserve,
+    )
+    .unwrap();
+    let file = root.open_file("/home/swap", mode).unwrap();
+    let device = FileSwap::grant(file, 4, 18).unwrap();
+    let mut swap = SwapStore::<_, 2>::new(device, 0).unwrap();
+    let page = core::array::from_fn(|i| (i % 251) as u8);
+    let stored = swap.store(&page).unwrap();
+    assert_eq!(
+        stored.io,
+        SwapIo {
+            read_bytes: 0,
+            written_bytes: 5120,
+            flushes: 3
+        }
+    );
+    let disk = fs::read(path.join("home/swap")).unwrap();
+    assert_eq!(&disk[..4 * 512], &vec![0x5a; 4 * 512]);
+    assert_eq!(&disk[22 * 512..], &vec![0x5a; 10 * 512]);
+    assert_eq!(&disk[5 * 512..13 * 512], &page);
+    let mut restored = [0; PAGE_BYTES];
+    swap.load(&stored.page, &mut restored).unwrap();
+    assert_eq!(restored, page);
+    swap.release(stored.page).unwrap();
+    assert_eq!(swap.stats().live, 0);
+}
+#[test]
+fn swap_readonly_overflow_and_external_resize_fail_before_io() {
+    let path = crate::test_support::marked_root("memory-file-swap-grants");
+    fs::write(path.join("home/swap"), [0x64; 18 * 512]).unwrap();
+    let root = DataRoot::open(&path).unwrap();
+    let file = root.open_file("/home/swap", FileMode::READ).unwrap();
+    assert!(matches!(
+        FileSwap::grant(file, 0, 18),
+        Err(FileGrantError::Invalid)
+    ));
+    let mode = FileMode::new(
+        crate::filesystem::FileAccess::ReadWrite,
+        crate::filesystem::FileCreation::Existing,
+        crate::filesystem::FileBehavior::Preserve,
+    )
+    .unwrap();
+    let file = root.open_file("/home/swap", mode).unwrap();
+    assert!(matches!(
+        FileSwap::grant(file.clone(), u64::MAX, 1),
+        Err(FileGrantError::Invalid)
+    ));
+    let mut device = FileSwap::grant(file, 0, 18).unwrap();
+    let mut data = [0x55; 512];
+    assert_eq!(device.read_sector(18, &mut data), Err(BackendError::Io));
+    assert_eq!(data, [0x55; 512]);
+    fs::write(path.join("home/swap"), [7; 512]).unwrap();
+    assert_eq!(device.read_sector(0, &mut data), Err(BackendError::Io));
+    assert_eq!(device.write_sector(0, &[0; 512]), Err(BackendError::Io));
+    assert_eq!(fs::read(path.join("home/swap")).unwrap(), vec![7; 512]);
+}

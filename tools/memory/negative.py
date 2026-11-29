@@ -30,9 +30,20 @@ def execute():
         ("shared-cache-key","virtual_memory.rs","if let Some(c) = self.cache_at(object, index) {","if let Some(c) = self.cache_at(object, index).filter(|_|false) {","virtual_tests::shared_aliases_really_share_and_last_object_owner_preserves_bytes"),
         ("pinned-reclaim","virtual_memory.rs","if self.pool.is_pinned(page) == Ok(true) {","if false {","virtual_tests::pinned_and_incompressible_pages_are_explicitly_unreclaimable"),
         ("compressed-release","virtual_memory.rs",'self.pool.release(page).expect("compressed owner");','let _ = page;',"virtual_tests::compression_releases_frame_invalidates_mapping_and_restores_bytes"),
-        ("active-cr3-proof","virtual_memory.rs","if self.active == Some(id) {","if false {","virtual_tests::oom_selects_victim_but_never_frees_running_or_active_address_space"),
-        ("pressure-reclaim-first","virtual_memory.rs","let reclaim = self.reclaim_one();","let reclaim = Reclaim::NotAttempted;","virtual_tests::pressure_fault_reclaims_before_oom_and_preserves_degradation_cost"),
+        ("active-cr3-proof","virtual_memory.rs","if self.active == Some(id) || self.backend.is_active(id) {","if self.backend.is_active(id) {","virtual_tests::oom_selects_victim_but_never_frees_running_or_active_address_space"),
+        ("pressure-reclaim-first","virtual_memory.rs","let reclaim = match self.reclaim_one() {","let reclaim = match Reclaim::NotAttempted {","virtual_tests::pressure_fault_reclaims_before_oom_and_preserves_degradation_cost"),
         ("dirty-writeback","virtual_memory.rs","self.backend.store(cookie, index, &data)?;","let _ = (cookie,index,data);","virtual_tests::file_cache_dirty_aliases_writeback_and_private_snapshot_are_coherent"),
+        ("remote-active-cr3","virtual_memory.rs"," || self.backend.is_active(id)","","virtual_tests::advanced_tests::pinned_migration_and_remote_cpu_active_destroy_are_refused"),
+        ("numa-drain-admission","physical.rs","&& e.draining == 0\n                                && e.refs == 0","&& e.refs == 0","virtual_tests::advanced_tests::draining_pages_stop_allocation_and_pins_block_offline_without_losing_progress"),
+        ("numa-migration-copy","extensions.rs","self.backend.write(target, &data);","let _ = target;","virtual_tests::advanced_tests::numa_migration_moves_all_shared_aliases_and_drains_the_original_node"),
+        ("swap-data-checksum","swap.rs","if checksum(&staged) != page.checksum {","if false {","virtual_tests::advanced_tests::corrupted_swap_cannot_publish_data_or_consume_the_original_slot"),
+        ("swap-instance","swap.rs","p.store != self.id","false","virtual_tests::advanced_tests::swap_device_bounds_and_foreign_tokens_fail_before_io"),
+        ("swap-generation","swap.rs","!= Some(&Slot::Live {\n                    generation: p.generation,","!= Some(&Slot::Live {\n                    generation: match self.slots[p.slot] {Slot::Live{generation,..}=>generation,_=>0},","swap::invariant_tests::stale_slot_generation_and_sequence_exhaustion_cannot_publish_or_release"),
+        ("swap-commit-barrier","swap.rs","self.write(sector, &header)?;\n            self.sync()","self.write(sector, &header)","swap::invariant_tests::every_swap_write_or_flush_failure_quarantines_without_committing"),
+        ("swap-failure-cost","virtual_memory.rs","cost.swap_written_bytes += failure.io.written_bytes;","cost.swap_written_bytes += 0;","virtual_tests::advanced_tests::pressure_failure_reports_attempted_swap_io_without_releasing_ram"),
+        ("firmware-outside-window","physical.rs","|| self\n                .excluded","|| [None::<Span>; 128]","virtual_tests::advanced_tests::hotplug_metadata_holes_and_reservations_outside_tracking_window_are_preserved"),
+        ("offline-topology-authority","physical.rs","e.refs != 0 || e.pins != 0 || e.draining != 0","e.refs != 0 || e.pins != 0","virtual_tests::advanced_tests::topology_reconfiguration_preserves_draining_and_offline_authority"),
+        ("unsupported-swap-cost","extensions.rs","if io == super::super::SwapIo::default()","if { let _ = io; true }","virtual_tests::advanced_tests::unsupported_device_flush_preserves_attempted_cost_and_resident_source"),
     ]
     results=[]
     for name,file,old,new,identity in cases:
@@ -48,8 +59,8 @@ def execute():
         save(OUTPUT/"negative.json",{"source":before,"results":results})
     hardware=[
         ("cr0-write-protect","boot.S","or eax, 0x80010001","or eax, 0x80000001","COW write did not raise a protection fault"),
-        ("pte-nx","paging.rs","if p.execute { 0 } else { NX }","if p.execute { 0 } else { 0 }","expected hardware fault did not happen"),
-        ("local-tlb-shootdown","paging.rs",'asm!("invlpg [{}]",in(reg)address,options(nostack));','asm!("nop",in("rax")address,options(nostack));',"expected hardware fault did not happen"),
+        ("pte-nx","paging.rs","physical | 5 | if p.write { 2 } else { 0 } | if p.execute { 0 } else { NX }","physical | 5 | if p.write { 2 } else { 0 }","expected hardware fault did not happen"),
+        ("remote-tlb-ack-without-flush","smp.rs","if root() == TARGET_ROOT.load(Ordering::Relaxed) {","if false {","left: 4660"),
     ]
     for name,file,old,new,marker in hardware:
         candidate=directory/name
@@ -62,8 +73,8 @@ def execute():
         build=capture(["cargo","build","--offline","--locked","--manifest-path",kernel/"Cargo.toml","--target","x86_64-unknown-none","--target-dir",directory/"build","--release"],env=env)
         binary=candidate/"kernel.bin"
         capture([ZIG,"objcopy","-O","binary",directory/"build/x86_64-unknown-none/release/elara-memory-kernel",binary])
-        result=capture([QEMU,"-machine","pc","-accel","tcg","-cpu","max","-smp","1","-m","64","-display","none","-serial","stdio","-monitor","none","-no-reboot","-net","none","-device","isa-debug-exit,iobase=0xf4,iosize=0x04","-kernel",binary],expected=35,timeout=60)
-        require(marker in result["stdout"] and "FAIL panicked at" in result["stdout"],"hardware negative missed business assertion: "+name)
+        from extended import execute as run_hardware
+        result=run_hardware(candidate=binary,failure=marker)
         require(before==snapshot(),"hardware negative changed production")
         results.append({"kind":"hardware","gate":name,"compiled":True,"build":build,"result":result,"mutation":{"path":"baremetal/"+file,"old":old,"new":new},"image_sha256":digest(binary)})
         save(OUTPUT/"negative.json",{"source":before,"results":results})

@@ -6,25 +6,29 @@ pub mod runtime_policy;
 pub mod task_runtime {
     pub use crate::runtime_policy as policy;
 }
+mod acpi;
 mod allocator;
+mod disk;
+mod extended;
 mod machine;
 #[path = "../mod.rs"]
 pub mod memory;
 mod paging;
+mod smp;
 use alloc::{boxed::Box, vec::Vec};
 use core::{
     arch::asm,
     cell::UnsafeCell,
     format_args, matches,
     ptr::addr_of,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use memory::*;
 use paging::{Paging, BASE};
 use runtime_policy::{Scheduler, StopReason, TaskKey};
 #[global_allocator]
 static ALLOCATOR: allocator::KernelAllocator = allocator::KernelAllocator::new();
-type Manager = MemoryManager<Paging, 8192, 32, 64, 8>;
+type Manager = MemoryManager<Swapping<Paging, disk::Ata, 16>, 32768, 32, 1024, 8>;
 struct Global {
     busy: AtomicBool,
     value: UnsafeCell<Option<Manager>>,
@@ -34,23 +38,29 @@ static MEMORY: Global = Global {
     busy: AtomicBool::new(false),
     value: UnsafeCell::new(None),
 };
+static OWNER: AtomicUsize = AtomicUsize::new(usize::MAX);
 fn with<R>(f: impl FnOnce(&mut Manager) -> R) -> R {
-    assert!(
-        !MEMORY.busy.swap(true, Ordering::Acquire),
-        "memory manager reentry"
-    );
+    let enabled = smp::disable();
+    let cpu = smp::cpu();
+    assert_ne!(OWNER.load(Ordering::Relaxed), cpu, "memory manager reentry");
+    while MEMORY
+        .busy
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        smp::service_wait();
+    }
+    OWNER.store(cpu, Ordering::Relaxed);
     let result = unsafe { f((*MEMORY.value.get()).as_mut().expect("memory initialized")) };
+    OWNER.store(usize::MAX, Ordering::Relaxed);
     MEMORY.busy.store(false, Ordering::Release);
+    smp::restore(enabled);
     result
 }
-static mut ACTIVE: Option<SpaceId> = None;
 static mut EXPECTED: Option<(u64, u64)> = None;
-static mut FAULTS: usize = 0;
+static FAULTS: AtomicUsize = AtomicUsize::new(0);
 fn active(id: Option<SpaceId>) {
     with(|m| m.activate(id).unwrap());
-    unsafe {
-        ACTIVE = id;
-    }
 }
 fn limit(pages: usize) -> Limit {
     Limit {
@@ -72,7 +82,11 @@ fn retire(s: &mut Scheduler, task: TaskKey) {
     s.reap(task).unwrap();
 }
 fn pass(name: &str) {
-    machine::print(format_args!("PASS {} faults={}\n", name, unsafe { FAULTS }));
+    machine::print(format_args!(
+        "PASS {} faults={}\n",
+        name,
+        FAULTS.load(Ordering::Relaxed)
+    ));
 }
 fn expected(address: u64, error: u64, operation: impl FnOnce()) {
     unsafe {
@@ -128,10 +142,19 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     machine::serial_init();
     machine::initialize();
     machine::print(format_args!("ELARA_MEMORY_BOOT\n"));
-    let pool = machine::physical::<8192>(magic, information);
+    let mut pool = machine::physical::<32768>(magic, information);
+    let topology = acpi::topology();
+    pool.configure_topology(topology).unwrap();
     let initial = pool.stats();
     assert!(initial.free > 4096);
-    let backend = Paging::new(8192 * PAGE_SIZE);
+    let mut paging = Paging::new(64 * 1024 * 1024);
+    paging.allow_hotplug(Span {
+        start: 1 << 32,
+        bytes: 16 * 1024 * 1024,
+    });
+    smp::initialize(&topology);
+    let disk = disk::Ata::identify().expect("dedicated swap disk");
+    let backend = Swapping::new(paging, SwapStore::new(disk, 16).unwrap());
     unsafe {
         MEMORY
             .value
@@ -173,9 +196,9 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
             .unwrap()
     });
     active(Some(a));
-    let before = unsafe { FAULTS };
+    let before = FAULTS.load(Ordering::Relaxed);
     assert_eq!(read(BASE), 0);
-    assert_eq!(unsafe { FAULTS }, before + 1);
+    assert_eq!(FAULTS.load(Ordering::Relaxed), before + 1);
     write(BASE, 0x1122334455667788);
     assert_eq!(read(BASE), 0x1122334455667788);
     pass("demand_zero");
@@ -184,9 +207,9 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         m.map(b, BASE, 2, Permissions::WRITE, Source::Anonymous)
             .unwrap()
     });
-    let cr3a = with(|m| m.backend().cr3());
+    let cr3a = with(|m| m.backend().inner().cr3());
     active(Some(b));
-    assert_ne!(with(|m| m.backend().cr3()), cr3a);
+    assert_ne!(with(|m| m.backend().inner().cr3()), cr3a);
     assert_eq!(read(BASE), 0);
     write(BASE, 0xbb);
     active(Some(a));
@@ -195,10 +218,10 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     let child_task = scheduler.spawn(10, None, None).unwrap();
     let child = with(|m| m.fork(a, child_task, limit(8)).unwrap());
     active(Some(child));
-    let before = unsafe { FAULTS };
+    let before = FAULTS.load(Ordering::Relaxed);
     write(BASE, 0xcc);
     assert_eq!(
-        unsafe { FAULTS },
+        FAULTS.load(Ordering::Relaxed),
         before + 1,
         "COW write did not raise a protection fault"
     );
@@ -260,9 +283,9 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         with(|m| m.reclaim_one()),
         Reclaim::Compressed { .. }
     ));
-    let before = unsafe { FAULTS };
+    let before = FAULTS.load(Ordering::Relaxed);
     assert_eq!(read(BASE), 7);
-    assert_eq!(unsafe { FAULTS }, before + 1);
+    assert_eq!(FAULTS.load(Ordering::Relaxed), before + 1);
     pass("compression_restore");
     with(|m| m.pin(a, BASE).unwrap());
     assert!(matches!(
@@ -327,7 +350,24 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         m.pin(low, BASE + PAGE_SIZE).unwrap();
     });
     let free = with(|m| m.stats().physical.free);
-    let pressure = with(|m| m.kernel_allocate(free - 8, 1).unwrap());
+    // NUMA extents cannot cross nodes. Retain separate owned runs until only
+    // the original global reserve remains; do not assume RAM is one extent.
+    let mut pressure = Vec::new();
+    let mut remaining = free - 8;
+    while remaining > 0 {
+        let mut count = remaining.min(1024);
+        loop {
+            match with(|m| m.kernel_allocate(count, 1)) {
+                Ok(run) => {
+                    pressure.push(run);
+                    remaining -= count;
+                    break;
+                }
+                Err(_) if count > 1 => count /= 2,
+                Err(error) => panic!("pressure allocation failed: {:?}", error),
+            }
+        }
+    }
     let high_task = scheduler.spawn(1, None, None).unwrap();
     let high = with(|m| {
         m.create(
@@ -362,7 +402,9 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     );
     scheduler.reap(low_task).unwrap();
     retire(&mut scheduler, high_task);
-    with(|m| m.kernel_release(pressure).unwrap());
+    for run in pressure {
+        with(|m| m.kernel_release(run).unwrap());
+    }
     pass("pressure_oom");
     // The heap is still live, so retain its run until shutdown. No task allocator
     // can reuse its frames. Allocating/returning another run must conserve RAM.
@@ -373,10 +415,12 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     assert_eq!(with(|m| m.stats().physical.free), free);
     assert_eq!(initial.free, free + 64);
     pass("physical_conservation");
+    extended::execute(&mut scheduler);
+    assert_eq!(with(|m| m.stats().physical.resident), 64);
     let _keep_heap_owned = arena;
     machine::print(format_args!(
-        "ELARA_MEMORY_ACCEPTANCE_OK scenarios=15 faults={}\n",
-        unsafe { FAULTS }
+        "ELARA_MEMORY_ACCEPTANCE_OK scenarios=24 faults={}\n",
+        FAULTS.load(Ordering::Relaxed)
     ));
     machine::exit(true)
 }
@@ -387,11 +431,22 @@ extern "C" fn kernel_page_fault(frame: *mut u64) {
         asm!("mov {}, cr2",out(reg)address,options(nostack));
     }
     unsafe {
-        FAULTS += 1;
+        FAULTS.fetch_add(1, Ordering::Relaxed);
         let error = frame.add(15).read();
         let cs = frame.add(17).read();
-        let expectation = EXPECTED;
-        EXPECTED = None;
+        if smp::expected_fault(address, error) {
+            frame
+                .add(16)
+                .write(machine::probe_recover as *const () as u64);
+            return;
+        }
+        let expectation = if smp::cpu() == 0 {
+            let e = EXPECTED;
+            EXPECTED = None;
+            e
+        } else {
+            None
+        };
         if let Some((expected, code)) = expectation {
             assert_eq!(address, expected);
             assert_eq!(error, code);
@@ -418,8 +473,14 @@ extern "C" fn kernel_page_fault(frame: *mut u64) {
         } else {
             Access::Read
         };
-        let id = ACTIVE.expect("fault without active space");
-        let result = with(|m| m.resolve(id, address, access));
+        let result = with(|m| {
+            let id = m
+                .backend()
+                .inner()
+                .current_space()
+                .expect("fault without active space");
+            m.resolve(id, address, access)
+        });
         assert!(
             result.is_ok(),
             "unhandled PF address={:#x} error={} result={:?}",

@@ -1,7 +1,7 @@
 //! Explicit host filesystem capability adapter. This is not host mmap and does
 //! not redirect the host Shell allocator. Mapped writers must use this VM domain;
 //! unrelated writers/truncate are outside its coherence contract.
-use super::{Backend, BackendError, Permissions, SpaceId, PAGE_BYTES, PAGE_SIZE};
+use super::{Backend, BackendError, Permissions, SectorDevice, SpaceId, PAGE_BYTES, PAGE_SIZE};
 use crate::filesystem::{FileAccess, FileBehavior, FsError, ObjectBinding, OpenFile};
 use std::array;
 #[derive(Debug)]
@@ -22,6 +22,85 @@ pub struct FileWindow {
 struct Granted {
     window: FileWindow,
     file: OpenFile,
+}
+/// Exclusive swap window on an already-authorized descriptor. Other users of
+/// descriptor aliases must not mutate this window; external resize fails closed.
+pub struct FileSwap {
+    file: OpenFile,
+    first: u64,
+    sectors: u64,
+    bytes: u64,
+}
+impl FileSwap {
+    pub fn grant(file: OpenFile, first: u64, sectors: u64) -> Result<Self, FileGrantError> {
+        let info = file.info().map_err(FileGrantError::Filesystem)?;
+        if info.mode.access() != FileAccess::ReadWrite
+            || info.mode.behavior() != FileBehavior::Preserve
+            || sectors == 0
+            || first
+                .checked_add(sectors)
+                .and_then(|n| n.checked_mul(512))
+                .is_none_or(|n| n > info.length)
+        {
+            return Err(FileGrantError::Invalid);
+        }
+        Ok(Self {
+            file,
+            first,
+            sectors,
+            bytes: info.length,
+        })
+    }
+    fn offset(&self, sector: u64) -> Result<u64, BackendError> {
+        if sector >= self.sectors
+            || self.file.info().map_err(|_| BackendError::Io)?.length != self.bytes
+        {
+            return Err(BackendError::Io);
+        }
+        Ok((self.first + sector) * 512)
+    }
+}
+impl SectorDevice for FileSwap {
+    fn sectors(&self) -> u64 {
+        self.sectors
+    }
+    fn read_sector(&mut self, sector: u64, data: &mut [u8; 512]) -> Result<(), BackendError> {
+        let offset = self.offset(sector)?;
+        let mut staged = [0; 512];
+        let mut completed = 0;
+        while completed < 512 {
+            let bytes = self
+                .file
+                .read_at(offset + completed as u64, 512 - completed)
+                .map_err(|_| BackendError::PartialIo { completed })?;
+            if bytes.is_empty() {
+                return Err(BackendError::PartialIo { completed });
+            }
+            staged[completed..completed + bytes.len()].copy_from_slice(&bytes);
+            completed += bytes.len();
+        }
+        *data = staged;
+        Ok(())
+    }
+    fn write_sector(&mut self, sector: u64, data: &[u8; 512]) -> Result<(), BackendError> {
+        let offset = self.offset(sector)?;
+        let mut completed = 0;
+        while completed < 512 {
+            let n = self
+                .file
+                .write_at(offset + completed as u64, &data[completed..])
+                .map_err(|_| BackendError::PartialIo { completed })?;
+            if n == 0 {
+                return Err(BackendError::PartialIo { completed });
+            }
+            completed += n;
+        }
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), BackendError> {
+        self.offset(0)?;
+        self.file.sync_data().map_err(|_| BackendError::Io)
+    }
 }
 pub struct FileBackend<B: Backend, const N: usize> {
     inner: B,
@@ -100,6 +179,28 @@ impl<B: Backend, const N: usize> Backend for FileBackend<B, N> {
     }
     fn activate(&mut self, s: Option<SpaceId>) {
         self.inner.activate(s);
+    }
+    fn is_active(&self, s: SpaceId) -> bool {
+        self.inner.is_active(s)
+    }
+    fn prepare_huge(&mut self, s: SpaceId, v: u64) -> Result<(), BackendError> {
+        self.inner.prepare_huge(s, v)
+    }
+    fn install_huge(&mut self, s: SpaceId, v: u64, p: u64, a: Permissions) {
+        self.inner.install_huge(s, v, p, a);
+    }
+    fn swap_out(&mut self, d: &[u8; PAGE_BYTES]) -> Result<super::Stored, super::SwapFailure> {
+        self.inner.swap_out(d)
+    }
+    fn swap_in(
+        &mut self,
+        p: &super::SwapPage,
+        d: &mut [u8; PAGE_BYTES],
+    ) -> Result<(), BackendError> {
+        self.inner.swap_in(p, d)
+    }
+    fn swap_release(&mut self, p: super::SwapPage) {
+        self.inner.swap_release(p);
     }
     fn prepare(&mut self, s: SpaceId, v: u64) -> Result<(), BackendError> {
         self.inner.prepare(s, v)

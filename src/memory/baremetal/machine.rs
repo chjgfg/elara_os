@@ -1,15 +1,27 @@
-//! Single-core x86-64 boundary. Boot-owned memory stays reserved for the boot.
+//! x86-64 boundary. Boot-owned memory stays reserved for the boot.
 use crate::memory::{MemoryKind, MemoryRegion, PhysicalMemory, Span};
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::{
     arch::{asm, global_asm},
     fmt::{self, Write},
     ptr::{addr_of, addr_of_mut, read_unaligned},
 };
-global_asm!(include_str!("boot.S"));
+static NODE1_END: AtomicU64 = AtomicU64::new(0);
+pub fn initial_node1_span() -> Span {
+    let end = NODE1_END.load(Ordering::Relaxed);
+    assert!(end > 32 * 1024 * 1024);
+    Span {
+        start: 32 * 1024 * 1024,
+        bytes: end - 32 * 1024 * 1024,
+    }
+}
+global_asm!(concat!(include_str!("boot.S"), "\n", include_str!("ap.S")));
 extern "C" {
     fn page_fault_entry();
     fn fatal_entry();
     fn user_return();
+    fn ipi_entry();
+    fn spurious_entry();
     pub fn probe_write(address: u64, value: u64);
     pub fn probe_read(address: u64) -> u64;
     pub fn probe_exec(address: u64);
@@ -143,6 +155,12 @@ pub fn initialize() {
         table
             .add(128)
             .write(Gate::new(user_return as *const () as usize, 3));
+        table
+            .add(0xf1)
+            .write(Gate::new(ipi_entry as *const () as usize, 0));
+        table
+            .add(0xff)
+            .write(Gate::new(spurious_entry as *const () as usize, 0));
         #[repr(C, packed)]
         struct Descriptor {
             limit: u16,
@@ -162,6 +180,20 @@ pub fn initialize() {
         entries.add(5).write(low);
         entries.add(6).write(base >> 32);
         asm!("ltr ax",in("ax")0x28u16,options(nostack));
+    }
+}
+pub fn load_idt() {
+    #[repr(C, packed)]
+    struct Descriptor {
+        limit: u16,
+        address: u64,
+    }
+    let d = Descriptor {
+        limit: 4095,
+        address: addr_of!(IDT) as u64,
+    };
+    unsafe {
+        asm!("lidt [{}]",in(reg)&d,options(readonly,nostack));
     }
 }
 fn u32_at(address: usize) -> u32 {
@@ -229,6 +261,15 @@ pub fn physical<const N: usize>(magic: u32, information: u32) -> PhysicalMemory<
             bytes: u64_at(cursor + 12),
             kind,
         };
+        if kind == MemoryKind::Usable
+            && regions[count].start <= 32 * 1024 * 1024
+            && regions[count].start + regions[count].bytes > 32 * 1024 * 1024
+        {
+            NODE1_END.store(
+                regions[count].start + regions[count].bytes,
+                Ordering::Relaxed,
+            );
+        }
         count += 1;
         cursor += size + 4;
     }
