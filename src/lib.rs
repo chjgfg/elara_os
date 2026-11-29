@@ -6,6 +6,7 @@ pub mod filesystem;
 pub mod initialization;
 pub mod logging;
 pub mod memory;
+pub mod network;
 pub mod permissions;
 pub mod script;
 mod sha256;

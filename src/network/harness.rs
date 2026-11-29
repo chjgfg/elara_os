@@ -1,0 +1,186 @@
+//! Pure in-process acceptance program. It never opens a host network socket.
+use elara_network::network::*;
+use std::{env, matches};
+fn credit() -> Budget {
+    Budget::new(4096, 4096, 64)
+}
+fn config(n: u8) -> InterfaceConfig {
+    InterfaceConfig::ethernet(Mac([2, 0, 0, 0, 0, n]), Ipv4([10, 0, 0, n]), 24, MTU).unwrap()
+}
+fn relay(
+    a: &mut Network,
+    ai: InterfaceId,
+    b: &mut Network,
+    bi: InterfaceId,
+    budget: &mut Budget,
+    now: u64,
+) -> Result<(), Error> {
+    loop {
+        match a.take_transmit(ai, budget) {
+            Ok(frame) => {
+                b.ingest(bi, frame.as_bytes(), now, budget)?;
+            }
+            Err(Error::WouldBlock) => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+}
+fn loopback() -> Result<(), Error> {
+    let mut n = Network::new()?;
+    let i = n.add_interface(InterfaceConfig::loopback())?;
+    let a = n.bind_udp(i, 1000)?;
+    let b = n.bind_udp(i, 2000)?;
+    let mut budget = credit();
+    n.send_udp(
+        a,
+        Endpoint {
+            address: Ipv4::LOOPBACK,
+            port: 2000,
+        },
+        b"hello",
+        0,
+    )?;
+    let frame = n.take_transmit(i, &mut budget)?;
+    n.ingest(i, frame.as_bytes(), 0, &mut budget)?;
+    let mut bytes = [0; 5];
+    let info = n.receive_udp(b, &mut bytes)?;
+    assert_eq!(bytes, *b"hello");
+    n.send_udp(b, info.source, b"reply", 1)?;
+    let frame = n.take_transmit(i, &mut budget)?;
+    n.ingest(i, frame.as_bytes(), 1, &mut budget)?;
+    n.receive_udp(a, &mut bytes)?;
+    assert_eq!(bytes, *b"reply");
+    n.send_echo(i, Ipv4::LOOPBACK, 99, 7, b"ping!", 2)?;
+    for _ in 0..2 {
+        let frame = n.take_transmit(i, &mut budget)?;
+        n.ingest(i, frame.as_bytes(), 2, &mut budget)?;
+    }
+    let echo = n.receive_echo(i, &mut bytes)?;
+    assert_eq!((echo.identifier, echo.sequence, bytes), (99, 7, *b"ping!"));
+    let stats = n.stats(i)?;
+    assert_eq!((stats.tx_frames, stats.rx_frames), (4, 4));
+    println!(
+        "LOOPBACK_ICMP_UDP_OK tx_frames={} rx_frames={} tx_bytes={} rx_bytes={}",
+        stats.tx_frames, stats.rx_frames, stats.tx_bytes, stats.rx_bytes
+    );
+    Ok(())
+}
+fn ethernet() -> Result<(), Error> {
+    let mut a = Network::new()?;
+    let mut b = Network::new()?;
+    let ai = a.add_interface(config(1))?;
+    let bi = b.add_interface(config(2))?;
+    let sa = a.bind_udp(ai, 1000)?;
+    let sb = b.bind_udp(bi, 2000)?;
+    let mut budget = credit();
+    let destination = Endpoint {
+        address: Ipv4([10, 0, 0, 2]),
+        port: 2000,
+    };
+    assert!(matches!(
+        a.send_udp(sa, destination, b"hello", 0)?,
+        SendOutcome::Resolving { probes_sent: 1, .. }
+    ));
+    relay(&mut a, ai, &mut b, bi, &mut budget, 0)?;
+    relay(&mut b, bi, &mut a, ai, &mut budget, 0)?;
+    assert_eq!(b.receive_udp(sb, &mut [0; 5]), Err(Error::WouldBlock));
+    assert!(matches!(
+        a.send_udp(sa, destination, b"hello", 1)?,
+        SendOutcome::Queued { .. }
+    ));
+    relay(&mut a, ai, &mut b, bi, &mut budget, 1)?;
+    let mut bytes = [0; 5];
+    let info = b.receive_udp(sb, &mut bytes)?;
+    assert_eq!(bytes, *b"hello");
+    b.send_udp(sb, info.source, b"reply", 2)?;
+    relay(&mut b, bi, &mut a, ai, &mut budget, 2)?;
+    a.receive_udp(sa, &mut bytes)?;
+    assert_eq!(bytes, *b"reply");
+    a.send_echo(ai, destination.address, 23, 17, b"ping!", 3)?;
+    relay(&mut a, ai, &mut b, bi, &mut budget, 3)?;
+    relay(&mut b, bi, &mut a, ai, &mut budget, 3)?;
+    let echo = a.receive_echo(ai, &mut bytes)?;
+    assert_eq!((echo.identifier, echo.sequence, bytes), (23, 17, *b"ping!"));
+    let x = a.stats(ai)?;
+    let y = b.stats(bi)?;
+    assert_eq!(
+        (x.tx_frames + y.tx_frames, x.rx_frames + y.rx_frames),
+        (6, 6)
+    );
+    println!(
+        "ETHERNET_ARP_UDP_ICMP_OK tx_frames={} rx_frames={} tx_bytes={} rx_bytes={}",
+        x.tx_frames + y.tx_frames,
+        x.rx_frames + y.rx_frames,
+        x.tx_bytes + y.tx_bytes,
+        x.rx_bytes + y.rx_bytes
+    );
+    Ok(())
+}
+fn decode(text: &str) -> Result<Frame, Error> {
+    if !text.len().is_multiple_of(2) || text.len() > FRAME_BYTES * 2 {
+        return Err(Error::InvalidConfig);
+    }
+    let mut bytes = [0; FRAME_BYTES];
+    for (i, pair) in text.as_bytes().chunks_exact(2).enumerate() {
+        let digit = |byte: u8| match byte {
+            b'0'..=b'9' => Ok(byte - b'0'),
+            b'a'..=b'f' => Ok(byte - b'a' + 10),
+            _ => Err(Error::InvalidConfig),
+        };
+        bytes[i] = digit(pair[0])? * 16 + digit(pair[1])?;
+    }
+    Frame::from_bytes(&bytes[..text.len() / 2])
+}
+fn emit(label: &str, bytes: &[u8]) {
+    print!("{label}=");
+    for byte in bytes {
+        print!("{byte:02x}");
+    }
+    println!();
+}
+fn wire_roundtrip(input: &str, arp_reply: &str) -> Result<(), Error> {
+    let mut n = Network::new()?;
+    let i = n.add_interface(config(2))?;
+    let socket = n.bind_udp(i, 4321)?;
+    let mut budget = credit();
+    let input = decode(input)?;
+    assert_eq!(n.ingest(i, input.as_bytes(), 0, &mut budget)?, Receive::Udp);
+    let mut output = [0; UDP_BYTES];
+    let info = n.receive_udp(socket, &mut output)?;
+    let payload = &output[..info.bytes];
+    emit("RECEIVED_HEX", payload);
+    assert!(matches!(
+        n.send_udp(socket, info.source, payload, 0)?,
+        SendOutcome::Resolving { .. }
+    ));
+    emit("ARP_HEX", n.take_transmit(i, &mut budget)?.as_bytes());
+    assert_eq!(
+        n.ingest(i, decode(arp_reply)?.as_bytes(), 0, &mut budget)?,
+        Receive::NeighborLearned
+    );
+    assert!(matches!(
+        n.send_udp(socket, info.source, payload, 0)?,
+        SendOutcome::Queued { .. }
+    ));
+    emit("UDP_HEX", n.take_transmit(i, &mut budget)?.as_bytes());
+    println!("WIRE_ROUNDTRIP_OK bytes={}", payload.len());
+    Ok(())
+}
+fn main() -> Result<(), Error> {
+    let args: Vec<String> = env::args().collect();
+    if args.len() == 4 && args[1] == "--wire" {
+        return wire_roundtrip(&args[2], &args[3]);
+    }
+    assert_eq!(
+        args.len(),
+        1,
+        "expected no args or --wire UDP_HEX ARP_REPLY_HEX"
+    );
+    loopback()?;
+    ethernet()?;
+    println!(
+        "NETWORK_CORE_OK state_bytes={} backend=in_process",
+        core::mem::size_of::<Network>()
+    );
+    Ok(())
+}

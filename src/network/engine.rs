@@ -1,0 +1,714 @@
+use super::{queue::Queue, types::*, wire};
+use core::{
+    matches,
+    sync::atomic::{AtomicU64, Ordering},
+};
+static INSTANCES: AtomicU64 = AtomicU64::new(1);
+#[derive(Clone, Copy)]
+enum NeighborState {
+    Pending {
+        attempts: u8,
+        retry_at: u64,
+        expires: u64,
+    },
+    Reachable {
+        mac: Mac,
+        expires: u64,
+    },
+}
+#[derive(Clone, Copy)]
+struct Neighbor {
+    address: Ipv4,
+    state: NeighborState,
+}
+struct Interface {
+    config: InterfaceConfig,
+    up: bool,
+    transmit: Queue<Frame, QUEUE_DEPTH>,
+    echoes: Queue<Echo, QUEUE_DEPTH>,
+    neighbors: [Option<Neighbor>; NEIGHBORS],
+    stats: InterfaceStats,
+}
+struct Socket {
+    interface: InterfaceId,
+    port: u16,
+    receive: Queue<Datagram, QUEUE_DEPTH>,
+}
+/// A caller-owned endpoint stack. No worker, clock source, host socket or hidden
+/// runtime is created. It must be serialized by its eventual owning runtime.
+pub struct Network {
+    instance: u64,
+    interfaces: [Option<Interface>; INTERFACES],
+    interface_generations: [u64; INTERFACES],
+    sockets: [Option<Socket>; SOCKETS],
+    socket_generations: [u64; SOCKETS],
+    routes: [Option<Route>; ROUTES],
+    now: u64,
+}
+impl Network {
+    pub fn new() -> Result<Self, Error> {
+        let instance = INSTANCES
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| Error::IdentityExhausted)?;
+        Ok(Self {
+            instance,
+            interfaces: core::array::from_fn(|_| None),
+            interface_generations: [0; INTERFACES],
+            sockets: core::array::from_fn(|_| None),
+            socket_generations: [0; SOCKETS],
+            routes: [None; ROUTES],
+            now: 0,
+        })
+    }
+    fn interface_index(&self, id: InterfaceId) -> Result<usize, Error> {
+        if id.instance != self.instance
+            || self.interface_generations.get(id.slot) != Some(&id.generation)
+            || self
+                .interfaces
+                .get(id.slot)
+                .and_then(Option::as_ref)
+                .is_none()
+        {
+            return Err(Error::StaleInterface);
+        }
+        Ok(id.slot)
+    }
+    fn socket_index(&self, id: SocketId) -> Result<usize, Error> {
+        if id.instance != self.instance
+            || self.socket_generations.get(id.slot) != Some(&id.generation)
+            || self.sockets.get(id.slot).and_then(Option::as_ref).is_none()
+        {
+            return Err(Error::StaleSocket);
+        }
+        Ok(id.slot)
+    }
+    fn time(&mut self, now: u64) -> Result<(), Error> {
+        if now < self.now {
+            return Err(Error::ClockReversed);
+        }
+        self.now = now;
+        Ok(())
+    }
+    fn interface(&self, at: usize) -> &Interface {
+        self.interfaces[at].as_ref().expect("validated interface")
+    }
+    fn interface_mut(&mut self, at: usize) -> &mut Interface {
+        self.interfaces[at].as_mut().expect("validated interface")
+    }
+    pub fn add_interface(&mut self, config: InterfaceConfig) -> Result<InterfaceId, Error> {
+        if self.interfaces.iter().flatten().any(|i| {
+            i.config.address == config.address
+                || (i.config.link == config.link && config.link != Link::Loopback)
+        }) {
+            return Err(Error::AddressInUse);
+        }
+        let at = self
+            .interfaces
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Error::InterfaceFull)?;
+        let generation = self.interface_generations[at]
+            .checked_add(1)
+            .ok_or(Error::IdentityExhausted)?;
+        self.interfaces[at] = Some(Interface {
+            config,
+            up: true,
+            transmit: Queue::new(),
+            echoes: Queue::new(),
+            neighbors: [None; NEIGHBORS],
+            stats: InterfaceStats::default(),
+        });
+        self.interface_generations[at] = generation;
+        Ok(InterfaceId {
+            instance: self.instance,
+            slot: at,
+            generation,
+        })
+    }
+    pub fn remove_interface(&mut self, id: InterfaceId) -> Result<(), Error> {
+        let at = self.interface_index(id)?;
+        for slot in &mut self.sockets {
+            if slot.as_ref().is_some_and(|s| s.interface == id) {
+                *slot = None;
+            }
+        }
+        for route in &mut self.routes {
+            if route.is_some_and(|r| r.interface == id) {
+                *route = None;
+            }
+        }
+        self.interfaces[at] = None;
+        Ok(())
+    }
+    pub fn set_link(&mut self, id: InterfaceId, up: bool) -> Result<(), Error> {
+        let at = self.interface_index(id)?;
+        let interface = self.interface_mut(at);
+        if !up {
+            interface.stats.tx_discarded = interface
+                .stats
+                .tx_discarded
+                .saturating_add(interface.transmit.len() as u64);
+            interface.transmit.clear();
+            interface.neighbors.fill(None);
+        }
+        interface.up = up;
+        Ok(())
+    }
+    pub fn config(&self, id: InterfaceId) -> Result<InterfaceConfig, Error> {
+        Ok(self.interface(self.interface_index(id)?).config)
+    }
+    pub fn stats(&self, id: InterfaceId) -> Result<InterfaceStats, Error> {
+        Ok(self.interface(self.interface_index(id)?).stats)
+    }
+    pub fn add_route(&mut self, route: Route) -> Result<(), Error> {
+        let at = self.interface_index(route.interface)?;
+        let config = self.interface(at).config;
+        if route.prefix > 32
+            || route.network.bits() & !Ipv4::mask(route.prefix) != 0
+            || config.link == Link::Loopback
+            || route.gateway.is_some_and(|gateway| {
+                !config.host(gateway)
+                    || gateway == config.address
+                    || gateway.0[0] == 127
+                    || !config.address.contains(gateway, config.prefix)
+            })
+        {
+            return Err(Error::InvalidRoute);
+        }
+        if self.routes.contains(&Some(route)) {
+            return Err(Error::AddressInUse);
+        }
+        let slot = self
+            .routes
+            .iter_mut()
+            .find(|r| r.is_none())
+            .ok_or(Error::RouteFull)?;
+        *slot = Some(route);
+        Ok(())
+    }
+    pub fn remove_route(&mut self, route: Route) -> Result<(), Error> {
+        self.interface_index(route.interface)?;
+        let slot = self
+            .routes
+            .iter_mut()
+            .find(|r| **r == Some(route))
+            .ok_or(Error::NoRoute)?;
+        *slot = None;
+        Ok(())
+    }
+    fn next_hop(&self, at: usize, destination: Ipv4) -> Result<Ipv4, Error> {
+        let config = self.interface(at).config;
+        if !config.host(destination) || (config.link != Link::Loopback && destination.0[0] == 127) {
+            return Err(Error::InvalidEndpoint);
+        }
+        if config.link == Link::Loopback {
+            return if destination == config.address {
+                Ok(destination)
+            } else {
+                Err(Error::NoRoute)
+            };
+        }
+        let mut best = config
+            .address
+            .contains(destination, config.prefix)
+            .then_some((config.prefix, 0, destination));
+        for route in self.routes.iter().flatten() {
+            if route.interface.slot != at || !route.network.contains(destination, route.prefix) {
+                continue;
+            }
+            if best.is_none_or(|(prefix, metric, _)| {
+                route.prefix > prefix || (route.prefix == prefix && route.metric < metric)
+            }) {
+                best = Some((
+                    route.prefix,
+                    route.metric,
+                    route.gateway.unwrap_or(destination),
+                ));
+            }
+        }
+        best.map(|(_, _, hop)| hop).ok_or(Error::NoRoute)
+    }
+    pub fn bind_udp(&mut self, interface: InterfaceId, port: u16) -> Result<SocketId, Error> {
+        self.interface_index(interface)?;
+        if port == 0 {
+            return Err(Error::InvalidEndpoint);
+        }
+        if self
+            .sockets
+            .iter()
+            .flatten()
+            .any(|s| s.interface == interface && s.port == port)
+        {
+            return Err(Error::AddressInUse);
+        }
+        let at = self
+            .sockets
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Error::SocketFull)?;
+        let generation = self.socket_generations[at]
+            .checked_add(1)
+            .ok_or(Error::IdentityExhausted)?;
+        self.sockets[at] = Some(Socket {
+            interface,
+            port,
+            receive: Queue::new(),
+        });
+        self.socket_generations[at] = generation;
+        Ok(SocketId {
+            instance: self.instance,
+            slot: at,
+            generation,
+        })
+    }
+    pub fn close_udp(&mut self, socket: SocketId) -> Result<(), Error> {
+        let at = self.socket_index(socket)?;
+        self.sockets[at] = None;
+        Ok(())
+    }
+    pub fn send_udp(
+        &mut self,
+        socket: SocketId,
+        destination: Endpoint,
+        payload: &[u8],
+        now: u64,
+    ) -> Result<SendOutcome, Error> {
+        let s = self.socket_index(socket)?;
+        let socket = self.sockets[s].as_ref().expect("validated socket");
+        let at = self.interface_index(socket.interface)?;
+        if destination.port == 0 {
+            return Err(Error::InvalidEndpoint);
+        }
+        if payload.len() > UDP_BYTES {
+            return Err(Error::MessageTooLarge);
+        }
+        let udp = wire::udp_packet(
+            self.interface(at).config.address,
+            destination.address,
+            socket.port,
+            destination.port,
+            payload,
+        );
+        let packet = output_ip(
+            self.interface(at).config,
+            destination.address,
+            17,
+            udp.as_bytes(),
+        )?;
+        self.time(now)?;
+        self.send_ip(at, destination.address, packet, now)
+    }
+    pub fn send_echo(
+        &mut self,
+        interface: InterfaceId,
+        destination: Ipv4,
+        identifier: u16,
+        sequence: u16,
+        payload: &[u8],
+        now: u64,
+    ) -> Result<SendOutcome, Error> {
+        let at = self.interface_index(interface)?;
+        if payload.len() > UDP_BYTES {
+            return Err(Error::MessageTooLarge);
+        }
+        let echo = wire::echo(8, identifier, sequence, payload);
+        let packet = output_ip(self.interface(at).config, destination, 1, echo.as_bytes())?;
+        self.time(now)?;
+        self.send_ip(at, destination, packet, now)
+    }
+    fn enqueue(&mut self, at: usize, frame: Frame) -> Result<(), Error> {
+        self.interface_mut(at)
+            .transmit
+            .push(frame)
+            .map_err(|_| Error::TransmitFull)
+    }
+    fn send_ip(
+        &mut self,
+        at: usize,
+        destination: Ipv4,
+        packet: Frame,
+        now: u64,
+    ) -> Result<SendOutcome, Error> {
+        if !self.interface(at).up {
+            return Err(Error::LinkDown);
+        }
+        let hop = self.next_hop(at, destination)?;
+        let config = self.interface(at).config;
+        let bytes = packet.len;
+        let mac = match config.link {
+            Link::Loopback => {
+                self.enqueue(at, packet)?;
+                return Ok(SendOutcome::Queued { bytes });
+            }
+            Link::Ethernet(mac) => mac,
+        };
+        if hop == config.address {
+            self.enqueue(at, wire::wrap_ethernet(packet, mac, mac))?;
+            return Ok(SendOutcome::Queued { bytes });
+        }
+        let existing = self
+            .interface(at)
+            .neighbors
+            .iter()
+            .position(|n| n.is_some_and(|n| n.address == hop));
+        if let Some(slot) = existing {
+            match self.interface(at).neighbors[slot]
+                .expect("located neighbor")
+                .state
+            {
+                NeighborState::Reachable {
+                    mac: target,
+                    expires,
+                } if now < expires => {
+                    self.enqueue(at, wire::wrap_ethernet(packet, mac, target))?;
+                    return Ok(SendOutcome::Queued { bytes });
+                }
+                NeighborState::Pending { expires, .. } if now >= expires => {
+                    self.interface_mut(at).neighbors[slot] = None;
+                    return Err(Error::NeighborTimeout);
+                }
+                NeighborState::Pending {
+                    attempts, retry_at, ..
+                } if now < retry_at => {
+                    return Ok(SendOutcome::Resolving {
+                        next_hop: hop,
+                        retry_at,
+                        probes_sent: attempts,
+                    });
+                }
+                NeighborState::Pending { attempts, .. } if attempts == ARP_ATTEMPTS => {
+                    self.interface_mut(at).neighbors[slot] = None;
+                    return Err(Error::NeighborTimeout);
+                }
+                _ => {}
+            }
+        }
+        let slot = match existing {
+            Some(slot) => slot,
+            None => self.neighbor_slot(at, hop, now)?,
+        };
+        let (attempts, expires) = match self.interface(at).neighbors[slot] {
+            Some(Neighbor {
+                address,
+                state:
+                    NeighborState::Pending {
+                        attempts, expires, ..
+                    },
+            }) if address == hop && now < expires => (attempts + 1, expires),
+            _ => (
+                1,
+                now.checked_add(ARP_RETRY_MS * ARP_ATTEMPTS as u64)
+                    .ok_or(Error::TimeOverflow)?,
+            ),
+        };
+        let retry_at = now
+            .checked_add(ARP_RETRY_MS)
+            .ok_or(Error::TimeOverflow)?
+            .min(expires);
+        self.enqueue(
+            at,
+            wire::arp_packet(1, mac, config.address, Mac([0; 6]), hop),
+        )?;
+        self.interface_mut(at).neighbors[slot] = Some(Neighbor {
+            address: hop,
+            state: NeighborState::Pending {
+                attempts,
+                retry_at,
+                expires,
+            },
+        });
+        Ok(SendOutcome::Resolving {
+            next_hop: hop,
+            retry_at,
+            probes_sent: attempts,
+        })
+    }
+    fn neighbor_slot(&self, at: usize, address: Ipv4, now: u64) -> Result<usize, Error> {
+        let entries = &self.interface(at).neighbors;
+        entries
+            .iter()
+            .position(|n| n.is_some_and(|n| n.address == address))
+            .or_else(|| {
+                entries.iter().position(|n| match n {
+                    None => true,
+                    Some(Neighbor {
+                        state: NeighborState::Reachable { expires, .. },
+                        ..
+                    }) => now >= *expires,
+                    Some(Neighbor {
+                        state: NeighborState::Pending { expires, .. },
+                        ..
+                    }) => now >= *expires,
+                })
+            })
+            .ok_or(Error::NeighborFull)
+    }
+    pub fn take_transmit(
+        &mut self,
+        interface: InterfaceId,
+        budget: &mut Budget,
+    ) -> Result<Frame, Error> {
+        let at = self.interface_index(interface)?;
+        if !self.interface(at).up {
+            return Err(Error::LinkDown);
+        }
+        let frame = self
+            .interface(at)
+            .transmit
+            .front()
+            .ok_or(Error::WouldBlock)?;
+        let len = frame.len;
+        budget.charge(false, len)?;
+        let interface = self.interface_mut(at);
+        interface.stats.tx_frames = interface.stats.tx_frames.saturating_add(1);
+        interface.stats.tx_bytes = interface.stats.tx_bytes.saturating_add(len as u64);
+        Ok(interface.transmit.pop().expect("front was present"))
+    }
+    pub fn receive_udp(
+        &mut self,
+        socket: SocketId,
+        output: &mut [u8],
+    ) -> Result<DatagramInfo, Error> {
+        let at = self.socket_index(socket)?;
+        let socket = self.sockets[at].as_mut().expect("validated socket");
+        let data = socket.receive.front().ok_or(Error::WouldBlock)?;
+        if output.len() < data.len {
+            return Err(Error::BufferTooSmall { needed: data.len });
+        }
+        let data = socket.receive.pop().expect("front was present");
+        output[..data.len].copy_from_slice(&data.bytes[..data.len]);
+        Ok(DatagramInfo {
+            source: data.source,
+            bytes: data.len,
+        })
+    }
+    pub fn receive_echo(
+        &mut self,
+        interface: InterfaceId,
+        output: &mut [u8],
+    ) -> Result<EchoInfo, Error> {
+        let at = self.interface_index(interface)?;
+        let queue = &mut self.interface_mut(at).echoes;
+        let data = queue.front().ok_or(Error::WouldBlock)?;
+        if output.len() < data.len {
+            return Err(Error::BufferTooSmall { needed: data.len });
+        }
+        let data = queue.pop().expect("front was present");
+        output[..data.len].copy_from_slice(&data.bytes[..data.len]);
+        Ok(EchoInfo {
+            source: data.source,
+            identifier: data.identifier,
+            sequence: data.sequence,
+            bytes: data.len,
+        })
+    }
+    pub fn ingest(
+        &mut self,
+        interface: InterfaceId,
+        bytes: &[u8],
+        now: u64,
+        budget: &mut Budget,
+    ) -> Result<Receive, Error> {
+        let at = self.interface_index(interface)?;
+        if !self.interface(at).up {
+            return Err(Error::LinkDown);
+        }
+        self.time(now)?;
+        // Credit is charged before parsing, including malformed input. Exhausted
+        // credit leaves queues and counters untouched; the caller still owns it.
+        budget.charge(true, bytes.len())?;
+        let i = self.interface_mut(at);
+        i.stats.rx_frames = i.stats.rx_frames.saturating_add(1);
+        i.stats.rx_bytes = i.stats.rx_bytes.saturating_add(bytes.len() as u64);
+        let result = self.receive_frame(at, interface, bytes, now);
+        if result.is_err() || matches!(result, Ok(Receive::Ignored(_))) {
+            let stats = &mut self.interface_mut(at).stats;
+            stats.rx_rejected = stats.rx_rejected.saturating_add(1);
+        }
+        result
+    }
+    fn receive_frame(
+        &mut self,
+        at: usize,
+        id: InterfaceId,
+        bytes: &[u8],
+        now: u64,
+    ) -> Result<Receive, Error> {
+        if bytes.len() > FRAME_BYTES {
+            return Err(PacketError::Oversize.into());
+        }
+        match self.interface(at).config.link {
+            Link::Loopback => self.receive_ip(at, id, bytes, None),
+            Link::Ethernet(mac) => {
+                let frame = wire::ethernet(bytes)?;
+                if frame.destination != mac
+                    && !(frame.destination == Mac::BROADCAST && frame.protocol == 0x0806)
+                {
+                    return Ok(Receive::Ignored(Ignore::NotForUs));
+                }
+                match frame.protocol {
+                    0x0806 => self.receive_arp(at, frame.source, frame.data, now),
+                    0x0800 => self.receive_ip(at, id, frame.data, Some(frame.source)),
+                    _ => Ok(Receive::Ignored(Ignore::UnsupportedProtocol)),
+                }
+            }
+        }
+    }
+    fn on_link(&self, at: usize, address: Ipv4) -> bool {
+        let config = self.interface(at).config;
+        config.address.contains(address, config.prefix)
+            || self.routes.iter().flatten().any(|route| {
+                route.interface.slot == at
+                    && route.gateway.is_none()
+                    && route.network.contains(address, route.prefix)
+            })
+    }
+    fn receive_arp(
+        &mut self,
+        at: usize,
+        source: Mac,
+        bytes: &[u8],
+        now: u64,
+    ) -> Result<Receive, Error> {
+        let arp = wire::arp(bytes)?;
+        let config = self.interface(at).config;
+        let Link::Ethernet(mac) = config.link else {
+            return Err(PacketError::Arp.into());
+        };
+        if arp.sender_mac != source
+            || !source.unicast()
+            || !config.host(arp.sender_ip)
+            || arp.sender_ip.0[0] == 127
+            || arp.sender_ip == config.address
+            || !self.on_link(at, arp.sender_ip)
+        {
+            return Err(PacketError::Source.into());
+        }
+        if arp.target_ip != config.address {
+            return Ok(Receive::Ignored(Ignore::NotForUs));
+        }
+        if arp.operation == 2
+            && (arp.target_mac != mac || !self.interface(at).neighbors.iter().flatten().any(|n| {
+                n.address == arp.sender_ip
+                    && matches!(n.state, NeighborState::Pending { expires, .. } if now < expires)
+            }))
+        {
+            return Ok(Receive::Ignored(Ignore::UnsolicitedArp));
+        }
+        let expires = now
+            .checked_add(NEIGHBOR_TTL_MS)
+            .ok_or(Error::TimeOverflow)?;
+        let slot = self.neighbor_slot(at, arp.sender_ip, now)?;
+        if arp.operation == 1 {
+            self.enqueue(
+                at,
+                wire::arp_packet(2, mac, config.address, source, arp.sender_ip),
+            )?;
+        }
+        self.interface_mut(at).neighbors[slot] = Some(Neighbor {
+            address: arp.sender_ip,
+            state: NeighborState::Reachable {
+                mac: source,
+                expires,
+            },
+        });
+        Ok(if arp.operation == 1 {
+            Receive::ReplyQueued
+        } else {
+            Receive::NeighborLearned
+        })
+    }
+    fn receive_ip(
+        &mut self,
+        at: usize,
+        id: InterfaceId,
+        bytes: &[u8],
+        source_mac: Option<Mac>,
+    ) -> Result<Receive, Error> {
+        let ip = wire::ip(bytes)?;
+        let config = self.interface(at).config;
+        if ip.data.len() + 20 > config.mtu {
+            return Err(PacketError::Oversize.into());
+        }
+        if !config.host(ip.source)
+            || (source_mac.is_some() && ip.source.0[0] == 127)
+            || (source_mac.is_none() && ip.source.0[0] != 127)
+        {
+            return Err(PacketError::Source.into());
+        }
+        if ip.destination != config.address {
+            return Ok(Receive::Ignored(Ignore::NotForUs));
+        }
+        match ip.protocol {
+            17 => {
+                let udp = wire::udp(&ip)?;
+                let Some(socket) = self
+                    .sockets
+                    .iter_mut()
+                    .flatten()
+                    .find(|s| s.interface == id && s.port == udp.destination)
+                else {
+                    return Ok(Receive::Ignored(Ignore::UnboundPort));
+                };
+                let datagram = Datagram {
+                    source: Endpoint {
+                        address: ip.source,
+                        port: udp.source,
+                    },
+                    len: udp.data.len(),
+                    bytes: copy_payload(udp.data),
+                };
+                socket
+                    .receive
+                    .push(datagram)
+                    .map_err(|_| Error::ReceiveFull)?;
+                Ok(Receive::Udp)
+            }
+            1 => {
+                if ip.data.len() < 8 {
+                    return Err(PacketError::Truncated.into());
+                }
+                if wire::checksum(ip.data) != 0 {
+                    return Err(PacketError::Checksum.into());
+                }
+                if ip.data[1] != 0 {
+                    return Err(PacketError::Icmp.into());
+                }
+                let identifier = wire::word(ip.data, 4);
+                let sequence = wire::word(ip.data, 6);
+                let payload = &ip.data[8..];
+                match ip.data[0] {
+                    8 => {
+                        self.next_hop(at, ip.source)?;
+                        let echo = wire::echo(0, identifier, sequence, payload);
+                        let packet = output_ip(config, ip.source, 1, echo.as_bytes())?;
+                        let packet = match (config.link, source_mac) {
+                            (Link::Ethernet(mac), Some(target)) => {
+                                wire::wrap_ethernet(packet, mac, target)
+                            }
+                            _ => packet,
+                        };
+                        self.enqueue(at, packet)?;
+                        Ok(Receive::ReplyQueued)
+                    }
+                    0 => {
+                        let echo = Echo {
+                            source: ip.source,
+                            identifier,
+                            sequence,
+                            len: payload.len(),
+                            bytes: copy_payload(payload),
+                        };
+                        self.interface_mut(at)
+                            .echoes
+                            .push(echo)
+                            .map_err(|_| Error::ReceiveFull)?;
+                        Ok(Receive::EchoReply)
+                    }
+                    _ => Ok(Receive::Ignored(Ignore::UnsupportedProtocol)),
+                }
+            }
+            _ => Ok(Receive::Ignored(Ignore::UnsupportedProtocol)),
+        }
+    }
+}

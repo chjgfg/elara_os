@@ -1,5 +1,7 @@
 # ElaraOS · 星澜
 
+2026-11-30，新增独立的有界 Ethernet/ARP/IPv4/ICMP/UDP 基础协议核心，范围为进程内回环与虚拟链路；可执行入口、同源验收及资源边界见[网络账本](docs/network.md)。网络子系统整体仍 in_progress，尚未接真实网卡、Ring3 网络 ABI 或 Shell 网络命令；本轮不修改 Windows 网络配置。
+
 2026-11-30，“用户程序运行与系统调用”的六项剩余能力已完成并通过九阶段同源验收，在账本列明的Elara ABI与容量范围内为 **complete**：Ring3 IFUNC与构造/析构、独立dlopen/dlsym/dlclose组、Shell管道/重定向/作业控制、进程信号与pipe/socketpair，以及cwd/持久目录文件环境。共享策略229项、Windows/Linux各254项、Windows宿主集成另37项、AVX/SSE各初启及重启19场景、12项必要性对照全部通过。见[正式回执](docs/user-runtime-completion-acceptance-2026-11-30.json)、[单一能力账本](docs/user-runtime.md)与[复现入口](tools/user_runtime/completion.py)；历史回执仅证明各自快照。
 
 历史基础版本 V3 位于独立模块 [src/user_runtime](src/user_runtime/mod.rs)：双核 Ring3、路径装载与 spawn/exec/fork、有界动态链接/RELRO/TLS、28调用 ABI、可取消阻塞 I/O/显式重启、内存运行库与 M:1 用户线程、有界持久 /data 和交互 Shell，含真实 Ring3 物理耗尽后的回收重试。历史九阶段结果见[V3正式回执](docs/user-runtime-completion-acceptance-2026-11-29.json)。
@@ -63,6 +65,8 @@
 - **范围说明**：本文描述通用操作系统的模块概览，不表示 ElaraOS 必须一次性实现所有模块。文末开发顺序是建议，不是已经确认或完成的里程碑。
 
 详细文档：
+
+- [网络子系统实现与验收](docs/network.md)：安全 Rust、无堆分配的基础协议核心，回环/虚拟链路、静态路由、有界队列、显式 ARP 重试及独立报文往返；真实设备与用户态网络接入另验。
 
 - [内存管理实现与验收](docs/memory-management.md)：独立模块的物理页、堆、地址空间、缺页/COW、文件映射、压缩回收及 OOM；SMP/TLB、NUMA、热插拔、显式大页、磁盘 swap、宿主授权适配和同源验收记录。
 - [完整操作系统模块总览](docs/operating-system-modules.md)：25 个主题章节，展开层次、子模块职责、依赖关系、四条典型协作路径与完整性边界，另附术语、官方核验入口和修订记录。
