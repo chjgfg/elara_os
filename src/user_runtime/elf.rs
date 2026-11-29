@@ -42,8 +42,18 @@ pub struct Image<'a> {
     pub bias: u64,
     pub tls: Option<Special>,
     pub relro: Option<Special>,
+    pub interpreter: Option<&'a str>,
+    pub headers: Option<ProgramHeaders>,
     pub(super) dynamic: super::dynamic::Dynamic,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProgramHeaders {
+    pub address: u64,
+    pub count: usize,
+}
+/// Cooperative eager-link protocol: 1 = kernel linked, 2 = interpreter checked.
+/// The kernel never treats the user-writable acknowledgement as authority.
+pub const AT_ELARA_LINKER: u64 = 0x6000_0001;
 pub(super) fn word(data: &[u8], at: usize, n: usize) -> Result<u64, ElfError> {
     let mut b = [0; 8];
     b[..n].copy_from_slice(
@@ -57,7 +67,18 @@ impl<'a> Image<'a> {
         Self::parse_at(bytes, USER_BASE, false)
     }
     pub fn parse_library(bytes: &'a [u8], bias: u64) -> Result<Self, ElfError> {
-        Self::parse_at(bytes, bias, true)
+        let image = Self::parse_at(bytes, bias, true)?;
+        if image.interpreter.is_some() {
+            return Err(ElfError::Unsupported);
+        }
+        Ok(image)
+    }
+    pub fn parse_interpreter(bytes: &'a [u8], bias: u64) -> Result<Self, ElfError> {
+        let image = Self::parse_at(bytes, bias, false)?;
+        if image.interpreter.is_some() || image.needed().next().is_some() {
+            return Err(ElfError::Unsupported);
+        }
+        Ok(image)
     }
     fn parse_at(bytes: &'a [u8], base: u64, library: bool) -> Result<Self, ElfError> {
         let kind = word(bytes, 16, 2)?;
@@ -92,16 +113,61 @@ impl<'a> Image<'a> {
             bias,
             tls: None,
             relro: None,
+            interpreter: None,
+            headers: None,
             dynamic: super::dynamic::Dynamic::EMPTY,
         };
         let mut dynamic = None;
+        let mut phdr = None;
+        let mut seen_load = false;
         let mut loaded = 0;
         for i in 0..count {
             let p = offset + i * 56;
             let kind = word(bytes, p, 4)?;
             // Metadata never expands the authority of an underlying LOAD.
             match kind {
-                0 | 4 | 6 => continue,
+                0 | 4 => continue,
+                3 => {
+                    if seen_load || image.interpreter.is_some() || word(bytes, p + 4, 4)? & 1 != 0 {
+                        return Err(ElfError::Unsupported);
+                    }
+                    let start =
+                        usize::try_from(word(bytes, p + 8, 8)?).map_err(|_| ElfError::Bounds)?;
+                    let n =
+                        usize::try_from(word(bytes, p + 32, 8)?).map_err(|_| ElfError::Bounds)?;
+                    if !(2..=super::PATH_BYTES).contains(&n) {
+                        return Err(ElfError::Bounds);
+                    }
+                    let path = bytes
+                        .get(start..start.checked_add(n).ok_or(ElfError::Bounds)?)
+                        .ok_or(ElfError::Bounds)?;
+                    if path[n - 1] != 0 {
+                        return Err(ElfError::Header);
+                    }
+                    let path =
+                        core::str::from_utf8(&path[..n - 1]).map_err(|_| ElfError::Header)?;
+                    super::services::validate_path(path.as_bytes())
+                        .map_err(|_| ElfError::Header)?;
+                    image.interpreter = Some(path);
+                    continue;
+                }
+                6 => {
+                    if seen_load || phdr.is_some() {
+                        return Err(ElfError::Unsupported);
+                    }
+                    if word(bytes, p + 8, 8)? != offset as u64
+                        || word(bytes, p + 32, 8)? != (count * 56) as u64
+                        || word(bytes, p + 40, 8)? != (count * 56) as u64
+                    {
+                        return Err(ElfError::Bounds);
+                    }
+                    phdr = Some(
+                        word(bytes, p + 16, 8)?
+                            .checked_add(bias)
+                            .ok_or(ElfError::Bounds)?,
+                    );
+                    continue;
+                }
                 0x6474e551 if word(bytes, p + 4, 4)? & 1 == 0 => continue,
                 2 | 7 | 0x6474e552 => {
                     if word(bytes, p + 4, 4)? & 1 != 0 {
@@ -140,7 +206,9 @@ impl<'a> Image<'a> {
                     continue;
                 }
                 0x6474e550 => continue,
-                1 => {}
+                1 => {
+                    seen_load = true;
+                }
                 _ => return Err(ElfError::Unsupported),
             }
             let flags = word(bytes, p + 4, 4)?;
@@ -215,6 +283,22 @@ impl<'a> Image<'a> {
         if loaded == 0 {
             return Err(ElfError::Entry);
         }
+        // Derive the table from file offsets in a readable LOAD, never from an
+        // unchecked PT_PHDR address or coincidentally equal file contents.
+        let mut headers = None;
+        for s in image.segments() {
+            if s.offset <= offset && offset + count * 56 <= s.offset + s.bytes {
+                let address = s.address + (offset - s.offset) as u64;
+                if phdr.is_none_or(|p| p == address) {
+                    headers = Some(ProgramHeaders { address, count });
+                    break;
+                }
+            }
+        }
+        image.headers = headers;
+        if (phdr.is_some() || image.interpreter.is_some()) && image.headers.is_none() {
+            return Err(ElfError::Bounds);
+        }
         if let Some(tls) = image.tls {
             if tls.memory > PAGE_SIZE || tls.align > PAGE_SIZE {
                 return Err(ElfError::Capacity);
@@ -281,6 +365,14 @@ pub struct Stack {
 }
 impl Stack {
     pub fn build(args: &[&[u8]], env: &[&[u8]], entry: u64) -> Result<Self, ElfError> {
+        Self::with_aux(args, env, entry, &[])
+    }
+    pub(super) fn with_aux(
+        args: &[&[u8]],
+        env: &[&[u8]],
+        entry: u64,
+        aux: &[(u64, u64)],
+    ) -> Result<Self, ElfError> {
         if args.len() + env.len() > 32 {
             return Err(ElfError::Arguments);
         }
@@ -301,7 +393,7 @@ impl Stack {
             stack.bytes[cursor..cursor + s.len()].copy_from_slice(s);
             pointers[i] = USER_END - 4096 + cursor as u64;
         }
-        let words = 1 + args.len() + 1 + env.len() + 1 + 6; // AT_PAGESZ, AT_ENTRY, AT_NULL
+        let words = 1 + args.len() + 1 + env.len() + 1 + 6 + aux.len() * 2;
         cursor = cursor.checked_sub(words * 8).ok_or(ElfError::Arguments)? & !15;
         let mut at = cursor;
         let mut put = |v: u64| {
@@ -317,9 +409,15 @@ impl Stack {
             put(*p);
         }
         put(0);
-        for v in [6, PAGE_SIZE, 9, entry, 0, 0] {
+        for v in [6, PAGE_SIZE, 9, entry] {
             put(v);
         }
+        for &(kind, value) in aux {
+            put(kind);
+            put(value);
+        }
+        put(0);
+        put(0);
         stack.pointer = USER_END - 4096 + cursor as u64;
         Ok(stack)
     }

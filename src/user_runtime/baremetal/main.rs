@@ -812,6 +812,21 @@ fn finish(k: &mut Kernel) -> usize {
             k.link_probe = 2;
             return launch_file(k, "/bin/linked", &[b"linked", b"relro"]);
         }
+        if k.link_probe == 2 {
+            assert!(
+                matches!(result,Exit::Fault{code,..} if code==(14u64<<32)|7),
+                "RELRO write must fault"
+            );
+            pass("dynamic_pie_dependencies_relocations_relro_tls");
+            k.link_probe = 3;
+            return launch_file(k, "/bin/interpreted", &[b"interpreted"]);
+        }
+        if k.link_probe == 3 {
+            assert_eq!(result, Exit::Code(49), "interpreter handoff and exec");
+            machine::print(format_args!("INTERPRETER_PHDR_HANDOFF_EXEC_TLS_OK\n"));
+            k.link_probe = 4;
+            return launch_file(k, "/bin/interpreted", &[b"interpreted", b"relro"]);
+        }
         assert!(
             matches!(result,Exit::Fault{code,..} if code==(14u64<<32)|7),
             "RELRO write must fault"
@@ -819,7 +834,7 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.io.volume.open_descriptions(), 0);
         assert_eq!(k.io.volume.bound_processes(), 0);
         assert_eq!(k.runtime.stats().physical.free, k.free);
-        pass("dynamic_pie_dependencies_relocations_relro_tls");
+        pass("interpreter_phdr_auxv_entry_exec_fork_tls_relro");
         k.sdk_probe = true;
         return launch_file(k, "/bin/sdk", &[b"sdk"]);
     }

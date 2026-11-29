@@ -18,10 +18,11 @@ mod syscall;
 mod threads;
 mod versions;
 pub use elf::{
-    ElfError, Image, Segment, Stack, IMAGE_END, STACK_BASE, STACK_PAGES, USER_BASE, USER_END,
+    ElfError, Image, ProgramHeaders, Segment, Stack, AT_ELARA_LINKER, IMAGE_END, STACK_BASE,
+    STACK_PAGES, USER_BASE, USER_END,
 };
 pub use exec::ExecOutcome;
-pub use linker::{ExecutableSet, Library, LIBRARIES};
+pub use linker::{ExecutableSet, Interpreter, Library, INTERPRETER_BASE, LIBRARIES};
 pub use process::{Boot, Error, Exit, FaultAction, Pid, ProcessState, Runtime, Spawn, Wait};
 pub use services::{
     FileServices, OpenOptions, ServiceKey, EXEC_BYTES, EXEC_SET_BYTES, OPEN_APPEND, OPEN_CLOEXEC,

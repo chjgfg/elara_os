@@ -87,6 +87,7 @@ fn eager_link_resolves_transitive_symbols_seals_relro_and_installs_private_tls()
     let a = dynamic_elf(&["libb.so"], false);
     let b = dynamic_elf(&[], true);
     let set = ExecutableSet {
+        interpreter: None,
         main: &main,
         libraries: [
             Some(Library {
@@ -161,6 +162,7 @@ fn link_rejects_missing_duplicate_or_unrequested_libraries_and_undefined_strong_
     assert_eq!(r.stats(), before);
     let plain = elf();
     let set = ExecutableSet {
+        interpreter: None,
         main: &plain,
         libraries: set.libraries,
     };
@@ -217,6 +219,7 @@ fn weak_and_protected_symbols_obey_scope_instead_of_accidental_dependency_order(
     put(&mut lib, 0x22a0, 0x3108, 8);
     let mut r = runtime();
     let set = ExecutableSet {
+        interpreter: None,
         main: &main,
         libraries: [
             Some(Library {
@@ -232,6 +235,7 @@ fn weak_and_protected_symbols_obey_scope_instead_of_accidental_dependency_order(
     assert_eq!(value(&mut r, p, USER_BASE + 0x2c00), USER_BASE + 0x10_3108);
     main[0x229d] = 3;
     let set = ExecutableSet {
+        interpreter: None,
         main: &main,
         libraries: [
             Some(Library {
@@ -253,6 +257,7 @@ fn protected_symbols_export_but_hidden_and_internal_definitions_stay_local() {
         let mut lib = dynamic_elf(&[], true);
         lib[0x229d] = visibility;
         let set = ExecutableSet {
+            interpreter: None,
             main: &main,
             libraries: [
                 Some(Library {

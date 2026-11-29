@@ -1,6 +1,6 @@
 # ElaraOS · 星澜
 
-当前“用户程序运行与系统调用”整体仍为 **in_progress**，内核调度用户线程增量已通过九阶段同源验收，见[线程正式回执](docs/user-runtime-kernel-threads-acceptance-2026-11-29.json)。多线程exec已通过[十阶段正式验收](docs/user-runtime-multithread-exec-acceptance-2026-11-29.json)；ELF版本符号已通过[九阶段同源验收](docs/user-runtime-symbol-versions-acceptance-2026-11-29.json)，196项策略测试、Windows/Linux各219项相关回归、四次双核18场景及9项摘门通过。PT_INTERP/IFUNC/构造析构/dlopen、Ring3 Shell管道/重定向/作业控制、通用信号/IPC及更完整用户文件环境继续按[单一清单](docs/user-runtime.md)推进。
+当前“用户程序运行与系统调用”整体仍为 **in_progress**。PT_INTERP解释器协作启动已通过[九阶段同源验收](docs/user-runtime-interpreter-acceptance-2026-11-29.json)：210项策略测试、Windows/Linux各234项相关回归、四次双核19场景及10项编译后摘门通过；主程序、四库与解释器共六个TLS模块的查询和线程私有复制均已验证。此前[内核线程](docs/user-runtime-kernel-threads-acceptance-2026-11-29.json)、[多线程exec](docs/user-runtime-multithread-exec-acceptance-2026-11-29.json)与[ELF版本符号](docs/user-runtime-symbol-versions-acceptance-2026-11-29.json)各自回执保留。IFUNC/构造析构/dlopen、Ring3 Shell管道/重定向/作业控制、通用信号/IPC及更完整用户文件环境继续按[单一清单](docs/user-runtime.md)推进；当前解释器为Elara内核eager链接协作协议，不兼容glibc ld.so。
 
 历史基础版本 V3 位于独立模块 [src/user_runtime](src/user_runtime/mod.rs)：双核 Ring3、路径装载与 spawn/exec/fork、有界动态链接/RELRO/TLS、28调用 ABI、可取消阻塞 I/O/显式重启、内存运行库与 M:1 用户线程、有界持久 /data 和交互 Shell，含真实 Ring3 物理耗尽后的回收重试。历史九阶段结果见[V3正式回执](docs/user-runtime-completion-acceptance-2026-11-29.json)。
 

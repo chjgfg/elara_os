@@ -1,4 +1,4 @@
-use super::{DeviceIo, ElfError, ExecutableSet, Stack, SysResult};
+use super::{DeviceIo, ElfError, ExecutableSet, SysResult};
 use crate::memory::{
     Access, Backend, Limit, MemoryManager, Permissions, Source, SpaceId, TransferError, VmError,
     VmStats,
@@ -252,7 +252,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     }
     pub fn spawn_set(&mut self, set: &ExecutableSet<'_>, config: Spawn<'_>) -> Result<Boot, Error> {
         let image = super::linker::LinkPlan::new(set)?;
-        let stack = Stack::build(config.args, config.env, image.entry())?;
+        let stack = image.stack(config.args, config.env)?;
         let parent = match config.parent {
             Some(p) => {
                 let p = self.process(p)?;

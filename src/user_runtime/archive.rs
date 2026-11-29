@@ -30,6 +30,7 @@ pub struct BootArchive<D: SectorDevice> {
     actors: [Option<Pid>; 16],
     next: u64,
     image: [u8; EXEC_BYTES],
+    interpreter: [u8; EXEC_BYTES],
     libraries: [[u8; EXEC_BYTES]; super::LIBRARIES],
     lengths: [usize; super::LIBRARIES],
     names: [super::linker::Name; super::LIBRARIES],
@@ -81,6 +82,7 @@ impl<D: SectorDevice> BootArchive<D> {
             actors: [None; 16],
             next: 1024,
             image: [0; EXEC_BYTES],
+            interpreter: [0; EXEC_BYTES],
             libraries: [[0; EXEC_BYTES]; super::LIBRARIES],
             lengths: [0; super::LIBRARIES],
             names: [super::linker::Name::EMPTY; super::LIBRARIES],
@@ -471,6 +473,40 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
             used += done;
             at += 1;
         }
+        let mut interpreter_len = 0;
+        let mut path_buf = [0; super::PATH_BYTES];
+        let path_len = if let Some(path) = super::Image::parse(&self.image[..main_len])
+            .map_err(|_| Errno::Invalid)?
+            .interpreter
+        {
+            path_buf[..path.len()].copy_from_slice(path.as_bytes());
+            path.len()
+        } else {
+            0
+        };
+        if path_len != 0 {
+            let path = core::str::from_utf8(&path_buf[..path_len]).expect("interpreter path");
+            let e = self.entries[self.find(pid, path)?].expect("entry");
+            if e.mode & 0o111 == 0 {
+                return Err(Errno::Permission);
+            }
+            if e.bytes > EXEC_BYTES as u64 || e.bytes as usize > limit.saturating_sub(used) {
+                return Err(Errno::TooBig);
+            }
+            while interpreter_len < e.bytes as usize {
+                let mut sector = [0; 512];
+                self.sector(e.first + interpreter_len as u64 / 512, &mut sector)?;
+                let n = (e.bytes as usize - interpreter_len).min(512);
+                self.interpreter[interpreter_len..interpreter_len + n]
+                    .copy_from_slice(&sector[..n]);
+                interpreter_len += n;
+            }
+            super::Image::parse_interpreter(
+                &self.interpreter[..interpreter_len],
+                super::INTERPRETER_BASE,
+            )
+            .map_err(|_| Errno::Invalid)?;
+        }
         Ok(super::ExecutableSet {
             main: &self.image[..main_len],
             libraries: array::from_fn(|i| {
@@ -483,6 +519,17 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
                     None
                 }
             }),
+            interpreter: if path_len == 0 {
+                None
+            } else {
+                Some(super::Interpreter {
+                    path: super::Image::parse(&self.image[..main_len])
+                        .map_err(|_| Errno::Invalid)?
+                        .interpreter
+                        .expect("requested interpreter"),
+                    bytes: &self.interpreter[..interpreter_len],
+                })
+            },
         })
     }
     fn forget(&mut self, pid: Pid) {

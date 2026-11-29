@@ -18,6 +18,7 @@ pub struct HostFiles<'a> {
     actors: BTreeMap<u64, Account>,
     objects: BTreeMap<u64, (OpenFile, usize)>,
     image: Option<ExecutableImage>,
+    interpreter: Option<ExecutableImage>,
     libraries: [Option<ExecutableImage>; super::LIBRARIES],
     names: [super::linker::Name; super::LIBRARIES],
 }
@@ -29,6 +30,7 @@ impl<'a> HostFiles<'a> {
             actors: BTreeMap::new(),
             objects: BTreeMap::new(),
             image: None,
+            interpreter: None,
             libraries: core::array::from_fn(|_| None),
             names: [super::linker::Name::EMPTY; super::LIBRARIES],
         }
@@ -183,6 +185,7 @@ impl FileServices for HostFiles<'_> {
         limit: usize,
     ) -> Result<super::ExecutableSet<'_>, Errno> {
         self.libraries = core::array::from_fn(|_| None);
+        self.interpreter = None;
         self.names = [super::linker::Name::EMPTY; super::LIBRARIES];
         self.executable(caller, path, limit.min(super::EXEC_BYTES))?;
         let main = self.image.as_ref().expect("main snapshot");
@@ -221,6 +224,23 @@ impl FileServices for HostFiles<'_> {
             self.libraries[at] = Some(image);
             at += 1;
         }
+        let parsed = super::Image::parse(main.bytes()).map_err(|_| Errno::Invalid)?;
+        if let Some(path) = parsed.interpreter {
+            let remaining = limit
+                .checked_sub(used)
+                .ok_or(Errno::TooBig)?
+                .min(super::EXEC_BYTES);
+            let image = self
+                .root
+                .load_executable_as(actor, path, remaining as u64)
+                .map_err(error)?;
+            if image.file().mode().is_setuid() || image.file().mode().is_setgid() {
+                return Err(Errno::Permission);
+            }
+            super::Image::parse_interpreter(image.bytes(), super::INTERPRETER_BASE)
+                .map_err(|_| Errno::Invalid)?;
+            self.interpreter = Some(image);
+        }
         Ok(super::ExecutableSet {
             main: self.image.as_ref().expect("main snapshot").bytes(),
             libraries: core::array::from_fn(|i| {
@@ -228,6 +248,10 @@ impl FileServices for HostFiles<'_> {
                     name: self.names[i].as_str(),
                     bytes: l.bytes(),
                 })
+            }),
+            interpreter: self.interpreter.as_ref().map(|i| super::Interpreter {
+                path: parsed.interpreter.expect("requested interpreter"),
+                bytes: i.bytes(),
             }),
         })
     }

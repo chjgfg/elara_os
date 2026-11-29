@@ -26,7 +26,7 @@ spec.loader.exec_module(base)
 capture,save,require,digest,test = base.capture,base.save,base.require,base.digest,base.test
 QEMU,ZIG = base.QEMU,base.ZIG
 KERNEL = ROOT/"src/user_runtime/baremetal"
-SCENARIOS = ["unified_boot_pool","static_elf_stack","ring3_syscalls","parent_wait_exit","wx_nx_supervisor_guard_iopl_ud","irq_gpr_fx_isolation","usercopy_capability_gate","offcpu_full_reclaim","noncanonical_stack_isolation","disk_path_spawn_wait_exec","smp_ring3_preemption_migration_reclaim","dynamic_pie_dependencies_relocations_relro_tls","sdk_allocator_user_threads_interrupt_restart","durable_data_volume","kernel_threads_shared_vm_irq_tls_group_reclaim","multithread_exec_offcpu_commit_tid_budget_cloexec","ring3_physical_exhaustion_oom_stop_offcpu_retry","interactive_user_shell_uart_cat_spawn_exec"]
+SCENARIOS = ["unified_boot_pool","static_elf_stack","ring3_syscalls","parent_wait_exit","wx_nx_supervisor_guard_iopl_ud","irq_gpr_fx_isolation","usercopy_capability_gate","offcpu_full_reclaim","noncanonical_stack_isolation","disk_path_spawn_wait_exec","smp_ring3_preemption_migration_reclaim","dynamic_pie_dependencies_relocations_relro_tls","interpreter_phdr_auxv_entry_exec_fork_tls_relro","sdk_allocator_user_threads_interrupt_restart","durable_data_volume","kernel_threads_shared_vm_irq_tls_group_reclaim","multithread_exec_offcpu_commit_tid_budget_cloexec","ring3_physical_exhaustion_oom_stop_offcpu_retry","interactive_user_shell_uart_cat_spawn_exec"]
 FILTERS = ["user_runtime::","memory::","task_runtime::"]
 
 def kernel_failed(output):
@@ -100,6 +100,21 @@ def build_users(root,output):
     capture([*flags,"-shared",apps/"second.c","-Wl,--version-script="+str(apps/"second-versions.ld"),"-Wl,-soname,libsecond.so","-o",destination/"libsecond.so"])
     capture([*flags,"-shared",apps/"library.c","-L"+str(destination),"-lsecond","-Wl,--version-script="+str(apps/"library-versions.ld"),"-Wl,-soname,libsample.so","-o",destination/"libsample.so"])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"linked.c","-L"+str(destination),"-lsample","-lsecond","-o",destination/"linked"])
+    capture([*flags,"-shared","-Wl,-e,_start",apps/"interpreter.S",apps/"interpreter.c","-o",destination/"ld-elara.so"])
+    for name,value in [("third",31),("fourth",41)]:
+        capture([*flags,"-shared","-DEXTRA_STEP="+name+"_step","-DEXTRA_VALUE="+str(value),apps/"extra.c","-Wl,-soname,lib"+name+".so","-o",destination/("lib"+name+".so")])
+    # Zig's freestanding driver drops --dynamic-linker. Compile with Zig, then
+    # call the installed LLD directly so PT_INTERP is genuinely linker-produced.
+    sysroot=Path(capture(["rustc","--print","sysroot"])["stdout"].strip())
+    linkers=list((sysroot/"lib/rustlib").glob("*/bin/rust-lld.exe"))
+    require(len(linkers)==1,"ambiguous native Rust LLD")
+    objects=[]
+    for source in [sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"linked.c"]:
+        obj=destination/("interpreted-"+source.stem+".o");objects.append(obj)
+        capture([*[f for f in flags if not str(f).startswith("-Wl,")],"-DELARA_INTERPRETED","-c",source,"-o",obj])
+    capture([linkers[0],"-flavor","gnu","--threads=1","-m","elf_x86_64","-pie","--entry=_start","--export-dynamic","--hash-style=sysv","--build-id=none","-z","now","-z","relro","-z","max-page-size=4096","--dynamic-linker=/lib/ld-elara.so","-o",destination/"interpreted",*objects,*[destination/n for n in ["libsample.so","libsecond.so","libthird.so","libfourth.so"]]])
+    for name in ["ld-elara.so","interpreted"]:
+        require((destination/name).stat().st_size <= 16*1024,"interpreter fixture exceeds the production image limit")
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"shell.c","-o",destination/"shell"])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"sdk.c","-o",destination/"sdk"])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"kthreads.c","-o",destination/"kthreads"])
@@ -160,11 +175,13 @@ def baremetal(candidate=None,failure=None,cpu="max"):
     with tarfile.open(fileobj=stream,mode="w",format=tarfile.USTAR_FORMAT) as archive:
         files=[("bin/prog",elf.read_bytes(),0o111),("home/input",b"disk-input!\n",0o444)]
         files += [("bin/linked",(binary.parent/"users/linked").read_bytes(),0o111)]
+        files += [("bin/interpreted",(binary.parent/"users/interpreted").read_bytes(),0o111)]
+        files += [("lib/ld-elara.so",(binary.parent/"users/ld-elara.so").read_bytes(),0o111)]
         files += [("bin/sdk",(binary.parent/"users/sdk").read_bytes(),0o111)]
         files += [("bin/kthreads",(binary.parent/"users/kthreads").read_bytes(),0o111)]
         files += [("bin/exec_threads",(binary.parent/"users/exec_threads").read_bytes(),0o111)]
         files += [("bin/shell",(binary.parent/"users/shell").read_bytes(),0o111)]
-        files += [("lib/"+name,(binary.parent/"users"/name).read_bytes(),0o111) for name in ["libsample.so","libsecond.so"]]
+        files += [("lib/"+name,(binary.parent/"users"/name).read_bytes(),0o111) for name in ["libsample.so","libsecond.so","libthird.so","libfourth.so"]]
         for name,payload,mode in files:
             info=tarfile.TarInfo(name);info.size=len(payload);info.mode=mode;info.mtime=0
             archive.addfile(info,io.BytesIO(payload))

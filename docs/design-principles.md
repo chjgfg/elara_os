@@ -1,5 +1,7 @@
 # ElaraOS 设计原则：无垃圾与流畅
 
+2026-11-29 PT_INTERP约束：解释器与主程序/四库复用原Runtime、actor、页与I/O预算；16KiB单镜像及80KiB整组上限不扩。PHDR由真实file-backed LOAD推导，CPU先进入解释器，AT_ENTRY仍指主程序；解释器符号独立、自包含，不将用户可写确认字段当内核权限。六个TLS模块的SDK查询与M:1私有复制共同验收；内核仍eager重定位并封RELRO，不承诺glibc ld.so。九阶段同源实测见[解释器正式回执](user-runtime-interpreter-acceptance-2026-11-29.json)，整个模块剩余项仍见[用户运行账本](user-runtime.md)。
+
 2026-11-29 ELF版本符号约束：所有版本表在既有file-backed LOAD内有界解析，32个定义/需求索引、64个aux记录；按实际记录span校验不重叠，支持LLD连续头与分离aux。显式版本同时匹配名称与ELF hash，隐藏旧版不能泄漏给默认查找；强需求先核对指定已授权DT_NEEDED库，不能以其他库、同hash异名或未版本化回退绕过。失败仍由原装载器回滚，TLS与I/O预算复用原权威。九阶段同源结果见[版本符号正式回执](user-runtime-symbol-versions-acceptance-2026-11-29.json)，整个模块剩余项见[用户运行账本](user-runtime.md)。
 
 2026-11-29 多线程exec约束：装载/preflight失败保留旧线程；冻结成功后不在Runtime锁内等待CPU，由dispatch同时核对scheduler current与后端CR3再提交。调用TaskKey/Tid和原预算owner保持不变，已退休owner不能复活；staging OOM先回溯原进程，退出/deadline中止必须释放暂存；硬件按TaskKey+SpaceId重建机器上下文。十阶段同源实测见[exec正式回执](user-runtime-multithread-exec-acceptance-2026-11-29.json)，能力边界见[用户运行账本](user-runtime.md)。

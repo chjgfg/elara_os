@@ -119,3 +119,77 @@ fn boot_archive_authorization_shared_positions_short_io_and_closed_ids_use_one_d
         }
     );
 }
+fn interpreter_disk(mode: u64) -> Disk {
+    let main = super::interpreter_tests::main_image();
+    let loader = super::interpreter_tests::interpreter();
+    let mut data = vec![[0; 512]];
+    for (name, bytes, mode) in [
+        ("bin/interpreted", main, 0o111),
+        ("lib/ld-elara.so", loader, mode),
+    ] {
+        let mut h = [0; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[100..108].copy_from_slice(format!("{mode:07o}\0").as_bytes());
+        h[124..136].copy_from_slice(format!("{:011o}\0", bytes.len()).as_bytes());
+        h[156] = b'0';
+        h[257..265].copy_from_slice(b"ustar\x0000");
+        checksum(&mut h);
+        data.push(h);
+        for chunk in bytes.chunks(512) {
+            let mut s = [0; 512];
+            s[..chunk.len()].copy_from_slice(chunk);
+            data.push(s);
+        }
+    }
+    data.extend([[0; 512]; 2]);
+    Disk { data, fail: None }
+}
+#[test]
+fn archive_interpreter_uses_bound_execute_authority_and_the_same_total_limit() {
+    let mut r = runtime();
+    let p = r.spawn(&elf(), Spawn::default()).unwrap();
+    for mode in [0o111, 0o444] {
+        let d = interpreter_disk(mode);
+        let sectors = d.sectors() - 1;
+        let mut f = BootArchive::mount(d, 1, sectors).unwrap();
+        assert!(matches!(
+            f.executable_set(p.pid, "/bin/interpreted", EXEC_SET_BYTES),
+            Err(Errno::Permission)
+        ));
+        f.bind(p.pid).unwrap();
+        let set = f.executable_set(p.pid, "/bin/interpreted", EXEC_SET_BYTES);
+        if mode == 0o444 {
+            assert!(
+                matches!(set, Err(Errno::Permission)),
+                "interpreter execute gate ignored"
+            );
+        } else {
+            let set = set.unwrap();
+            assert_eq!(set.bytes(), 32768);
+            let child = r.spawn_set(&set, Spawn::default()).unwrap();
+            assert_eq!(child.entry, INTERPRETER_BASE + 0x400);
+            r.exit(child.pid, Exit::Code(0)).unwrap();
+        }
+    }
+}
+#[test]
+fn archive_interpreter_budget_rejects_before_reading_its_payload() {
+    let mut r = runtime();
+    let p = r.spawn(&elf(), Spawn::default()).unwrap();
+    let mut d = interpreter_disk(0o111);
+    d.fail = Some(35); // second file payload, after two headers and main's 32 sectors
+    let sectors = d.sectors() - 1;
+    let mut f = BootArchive::mount(d, 1, sectors).unwrap();
+    f.bind(p.pid).unwrap();
+    assert!(
+        matches!(
+            f.executable_set(p.pid, "/bin/interpreted", 32767),
+            Err(Errno::TooBig)
+        ),
+        "interpreter bytes bypassed the total budget"
+    );
+    assert!(matches!(
+        f.executable_set(p.pid, "/bin/interpreted", 32768),
+        Err(Errno::Io)
+    ));
+}

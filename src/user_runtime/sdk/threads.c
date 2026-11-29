@@ -46,7 +46,7 @@ el_i64 el_thread_create(el_thread *out,el_i64 (*entry)(void *),void *arg) {
         el_memcpy(tls,tls_template,8192);el_u64 tp=(el_u64)tls+4096;
         el_u64 old=((const el_u64 *)(tls_template+4096))[0];
         el_u64 *tcb=(el_u64 *)tp;tcb[0]=tp;tcb[1]=tp+32;
-        for(el_u64 m=1;m<=5;m++)if(tcb[6+m*2])tcb[6+m*2]=tp-(old-tcb[6+m*2]);
+        for(el_u64 m=1;m<=EL_TLS_MODULES;m++)if(tcb[6+m*2])tcb[6+m*2]=tp-(old-tcb[6+m*2]);
         threads[i].tls=tp;
     }
     threads[i].id=next_id++;threads[i].stack=stack;threads[i].tls_memory=tls;

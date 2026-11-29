@@ -2,17 +2,18 @@
 
 ## 状态与归属
 
-2026-11-29，整个模块仍为 **in_progress**。内核线程里程碑36b827b31dd0e339fb6ed0cb3af6eb45b574a26f已合main并经双远端读回；多线程exec也已通过下方十阶段同源验收。用户授权直接落盘、一个模块一个目录，完成验收的里程碑按项目约定交付。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。
+2026-11-29，整个模块仍为 **in_progress**。内核线程里程碑36b827b31dd0e339fb6ed0cb3af6eb45b574a26f已合main并经双远端读回；多线程exec已通过下方十阶段同源验收，ELF版本符号与本轮PT_INTERP分别通过各自九阶段同源验收。用户授权直接落盘、一个模块一个目录，完成验收的里程碑按项目约定交付。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。
 
 历史有界 x86-64 Elara 用户环境已完成 V3 能力及异常投递补验：可取消阻塞 I/O、显式重启、基础内存运行库、M:1 用户线程、可写持久数据卷、真实 Ring3 物理耗尽后的回收重试，以及 Bochs 上实际 #XM/#AC 的隔离与回收。默认双核与单核异常专项是同源、分别记录的两种启动模式；当前 TCG 未投递不能再等同于整个模块这两项均未验。下方补充回执记录新源码，历史 V3 九阶段及[旧V2回执](user-runtime-extensions-acceptance-2026-11-29.json)、[旧V1回执](user-runtime-acceptance-2026-11-29.json)原样保留，只证明各自快照。“系统调用 ABI 与程序装载”是本模块子范围；进程生命周期、上下文、异常隔离和资源权限仍归本模块，不另建重复模块，也不外推为完整 Linux/POSIX 环境。
 
-剩余工作按以下清单判断，不能以历史 V3 或单项通过替代整个模块完成：ELF版本符号已独立验收，下一项为PT_INTERP，IFUNC/构造析构/dlopen仍未完成；Ring3 Shell 管道、重定向与作业控制；通用信号与 IPC；复用文件系统权威的更完整用户文件环境。后续实现继续留在本模块，不新建旁路 Runtime、页池或文件协议。
+剩余工作按以下清单判断，不能以历史 V3 或单项通过替代整个模块完成：ELF版本符号与PT_INTERP协作启动已独立验收；IFUNC/构造析构/dlopen仍未完成；Ring3 Shell 管道、重定向与作业控制；通用信号与 IPC；复用文件系统权威的更完整用户文件环境。后续实现继续留在本模块，不新建旁路 Runtime、页池或文件协议。
 
 | 能力 | 实际实现与入口 |
 |---|---|
 | 统一权威 | [process.rs](../src/user_runtime/process.rs)：同一 Runtime/Scheduler/MemoryManager/PhysicalMemory/IoShaper，无旁路运行时或页池 |
 | ELF/动态链接 | [elf.rs](../src/user_runtime/elf.rs)、[dynamic.rs](../src/user_runtime/dynamic.rs)、[linker.rs](../src/user_runtime/linker.rs)：ET_EXEC/ET_DYN、四库传递依赖 BFS、SysV hash/RELA、强弱/local/hidden/internal/protected；完整重定位先验再分配；RW装入后封 W^X/RELRO |
 | TLS | Variant II 静态 TLS、模块 DTV、FS.base；fork/COW隔离、exec重置；heap不能破坏装载器TLS |
+| 解释器启动 | PT_INTERP/PHDR/auxv、真实入口交接；自包含ET_DYN/ET_EXEC、独立符号作用域；原actor/16KiB/80KiB门；见本页九阶段验收与[解释器守卫](../src/user_runtime/interpreter_tests.rs) |
 | 版本符号 | [versions.rs](../src/user_runtime/versions.rs)：DT_VERSYM/VERDEF/VERNEED，名称与ELF hash精确匹配、默认/隐藏版本、指定依赖的强版本预检；[version_tests.rs](../src/user_runtime/version_tests.rs)覆盖格式/容量/弱引用/TLS/回滚；已通过本页九阶段同源验收 |
 | 进程与exec | [program.rs](../src/user_runtime/program.rs)负责请求完整copy-in与明确继承spawn；[exec.rs](../src/user_runtime/exec.rs)负责替换：先装载/preflight，再冻结兄弟→全部current切离→全核CR3非活动/pin门→交换owner并销毁旧镜像；保留PID、调用TaskKey/Tid、原预算/父子关系，只关cloexec。fork复用COW，wait/孤儿回收由原生命周期处理 |
 | 文件服务 | [services.rs](../src/user_runtime/services.rs)、[file_calls.rs](../src/user_runtime/file_calls.rs)：不可Clone的ServiceKey绑定实例；owned capability/dup共享offset，退出延迟释放，原服务才可清理 |
@@ -28,6 +29,34 @@
 内核线程实现位于 [threads.rs](../src/user_runtime/threads.rs)，测试位于 [thread_tests.rs](../src/user_runtime/thread_tests.rs)，真实夹具为 [kthreads.c](../src/user_runtime/apps/kthreads.c)。独立 TaskKey/Tid、寄存器/栈/TLS、阻塞与恢复状态；同进程共享地址空间、能力表、页额度与原 I/O 桶。原上下文退出后，唯一 EDF reservation 仍有效，双 CPU 的实际执行均扣同一 C 预算，继承阻塞仍扣 B；StoppedTask 回收凭证必须覆盖所有成员。跨核停止后迟到的非 IRQ trap 通过 TrapDisposition::Reschedule 只切离，不再处理用户 I/O/缺页或改写已发布的退出状态。
 
 共享策略最多16 CPU current slot，本轮硬件实测2 CPU/2 NUMA/20MiB，不把容量当规模验收。Runtime同一锁串行，TLB IPI无需该锁。trap栈按CPU分配，避免迁移后两个CPU重叠使用旧任务栈；内核trap不可抢占，无生产WCET/硬实时延迟认证。
+
+## PT_INTERP解释器启动（2026-11-29，complete）
+
+实现集中在[elf.rs](../src/user_runtime/elf.rs)、[linker.rs](../src/user_runtime/linker.rs)及原HostFiles/BootArchive服务。PT_INTERP必须唯一、先于LOAD，路径为末尾单NUL的绝对UTF-8命名空间路径。PHDR从真实file-backed LOAD的文件偏移推导；显式PT_PHDR必须与真实表一致。只给解释器启动要求已映射主程序头，不向旧直接启动ELF强加该要求。
+
+CPU实际先进入解释器入口。初始栈保留原argc/argv/envp及16字节对齐，提供AT_PHDR=3、AT_PHENT=4（56字节）、AT_PHNUM=5、AT_PAGESZ=6、AT_BASE=7、AT_ENTRY=9（主程序入口），以AT_NULL终止。AT_BASE是解释器load bias：ET_DYN固定偏移0x40500000，合法且无冲突的ET_EXEC为0。PT_INTERP/PT_PHDR结构与顺序参考本轮实际取得正文的[gABI程序头规范](https://gabi.xinuos.com/elf/07-pheader.html)；禁止嵌套解释器及解释器DT_NEEDED是Elara的有界策略。
+
+这是Elara自有ABI的内核eager链接与解释器协作启动。内核仍预先解析/重定位主程序及最多四库，建立静态TLS，再封W^X/RELRO；解释器自包含，符号作用域与应用隔离，不能互相满足缺失导出。不能运行Linux/glibc ld.so，不支持解释器自行扩展依赖、lazy绑定或dlopen。AT_ELARA_LINKER=0x60000001是自有协作字段，内核初值1表示已eager链接，夹具解释器核对PHDR后写2；内核不以用户可写的确认值授予权限。
+
+主程序、库、解释器均由原服务按同一actor授权加载；缺失或路径不匹配、未声明快照、setid、无执行权、重叠、额度不足或后端失败均拒绝，失败回滚原资源。每镜像16 KiB、四库及整组80 KiB上限不变，解释器也扣同一总限。spawn_path在读取前仍向原IoShaper预留整组上限；默认单镜像服务不能凭空取得解释器查找权限。原始显式spawn_set同样校验镜像/总字节门。
+
+主程序、四库和解释器最多六个独立TLS模块。SDK的[elara.h](../src/user_runtime/sdk/elara.h)、[runtime.c](../src/user_runtime/sdk/runtime.c)、[threads.c](../src/user_runtime/sdk/threads.c)同步使用EL_TLS_MODULES=6，动态TLS查找与M:1线程DTV复制都覆盖第六项。真实[interpreter.c](../src/user_runtime/apps/interpreter.c)/[interpreter.S](../src/user_runtime/apps/interpreter.S)先检查启动表、自己的TLS/重定位，再恢复原RSP交接主程序；[extra.c](../src/user_runtime/apps/extra.c)生成两个真实TLS库，使解释器确为第六模块。[linked.c](../src/user_runtime/apps/linked.c)的专用编译模式验证第六TLS的线程私有复制、fork、再次exec重新进解释器及RELRO故障，普通linked模式仍保留原测试。
+
+复现入口为[interpreter.py](../tools/user_runtime/interpreter.py)：python -X utf8 -B -u tools/user_runtime/interpreter.py <phase>。依次执行policy、windows、build-kernel、baremetal、baremetal-sse、linux-build、linux、negative，最后report；build-kernel另生成独立toolchain阶段。构建与实验中间产物仅保存在target/user-runtime-interpreter/，正式回执位于docs/。Zig freestanding驱动实际没有传入dynamic-linker，夹具因此由Zig生成对象、已安装Rust LLD直接链接并独立读取真实PT_INTERP，不修改成品ELF伪造解释器头。直接LLD一次无诊断堆错误后使用--threads=1，未修改机器配置；不将该观察外推为已定位LLVM根因。
+
+本里程碑已通过九阶段同源验收，[正式JSON回执](user-runtime-interpreter-acceptance-2026-11-29.json)绑定389份源码/测试/工具，原始源码摘要为63cef4a1e3b696b752f369d937a9d3beb05cf8add90c9f01aea51268e44d7df9。本次Windows工作区原始回执1000094字节，SHA-256为85f8c6d57d594830a77bac73b0c6f05e8e2799e9214d3ab96379e95ddf45e0fc；重新导入与完整对象往返相等，Git交付另外按仅CRLF转LF的规范内容核验。此前四模块夹具、旧快照Windows回合、历史宿主CLI/异常专项/ATA-delay及旧反例均不冒充本增量重跑。
+
+| 验收项 | 本轮实际结果 |
+|---|---|
+| policy/no_std | 210 passed、0 failed、0 ignored；独立no_std编译成功 |
+| Windows | user_runtime120 + memory58 + task_runtime56 = 234/0/0；全目标严格Clippy通过 |
+| kernel-build | x86_64-unknown-none构建及严格Clippy通过 |
+| toolchain | 真PT_INTERP；六ELF分别14656/4224/3904/2136/2720/2744字节；四库、独立TLS/RELRO |
+| AVX硬件 | 双CPU/双NUMA/20MiB，初启与重启各19场景、exit33，解释器标记完整 |
+| SSE硬件 | 同一内核的显式SSE能力路径，初启与重启各19场景、exit33 |
+| Linux-build | 严格全目标Clippy及真实Linux ELF构建通过 |
+| Linux VM | 234/0/0，与Windows测试身份同名同序；来宾ELF摘要匹配、单boot_id、正常关机exit0、基础镜像不变 |
+| 必要性对照 | 7项策略严格编译后各0/1/0、exit101；3项硬件严格编译后exit35，分别命中第六TLS查询Fault、漏复制Code(86)、跳解释器Code(89) |
 
 ## ELF版本符号（2026-11-29，complete）
 
@@ -143,10 +172,10 @@ wait高32位tag0=exit原i32位模式，tag1=fault vector，tag2=stop（0Exited/1
 ## 容量与边界
 
 - 全局最多16调度上下文，每进程最多8线程上下文（含初始线程及未join上下文），每进程8个共享能力；每ELF≤32程序头/8非空LOAD。装载/继承失败回滚页/空间/调度/I/O/服务引用。
-- 用户窗口0x40000000..0x40800000，镜像低于0x40600000；ET_DYN主bias=0x40000000，依赖按1MiB递增且仍校验重叠。4页栈及下guard；初始栈顶部一页含argc/argv/envp/AT_PAGESZ/AT_ENTRY/AT_NULL。
+- 用户窗口0x40000000..0x40800000，镜像低于0x40600000；ET_DYN主bias=0x40000000，依赖按1MiB递增且仍校验重叠。4页栈及下guard；初始栈顶部一页含argc/argv/envp及auxv；解释器启动另提供PHDR/PHENT/PHNUM/BASE和Elara协作字段。
 - 路径装载每映像≤16KiB、四库、整组≤81920字节；读取前从同一桶预留整组上限，失败不退授权额度。默认全局每tick/burst=1048576字节、每进程81920字节；元数据收费，超限Again。
 - SysV符号≤256、每类RELA≤256，支持NONE/64/PC32/GLOB_DAT/JUMP_SLOT/RELATIVE/32/32S/DTPMOD64/DTPOFF64/TPOFF64。TLS模板合计≤一页、align≤一页，TCB/DTV另占一页。
-- 未支持PT_INTERP、GNU-only hash、IFUNC、构造析构、lazy/dlopen，遇到即拒绝；版本符号实现及验收状态见本页独立章节，不是Linux/POSIX兼容。
+- PT_INTERP仅支持上文自包含Elara协作解释器；GNU-only hash、IFUNC、构造析构、lazy/dlopen仍未支持，遇到即拒绝；版本符号实现及验收状态见本页独立章节，不是Linux/POSIX兼容。
 - HostFiles接可写DataRoot；裸机USTAR仍只读，/data为独立有界可写卷，只有显式绑定的服务actor域可访问，域内共享文件；不提供持久多用户UID/ACL，不是通用磁盘VFS/驱动。宿主Shell独立；Ring3 Shell没有pipeline/重定向/job-control；通用IPC/信号/驱动属相邻模块。
 - /data最多8个单层文件，每个4096字节；不可执行。2个各73扇区的全快照，FNV校验payload和header，payload→flush→header→flush后才回报成功；写/flush失败后隔离至重新挂载。Recovery显式区分Empty/Committed/Previous；两份均损坏时失败关闭，不静默格式化。
 - 每次数据提交真实写37376字节，该写放大预留同一个IoShaper全局/任务桶；元数据修改也预留保守成本。DiskCost累计尝试的read/write/flush，不把授权成本冒充逻辑业务字节。150个提交前/后故障注入验证只能恢复完整旧/新快照。

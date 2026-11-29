@@ -1,4 +1,4 @@
-//! Bounded, eager SysV ELF64 linker. No interpreter or ambient library search.
+//! Bounded, eager SysV ELF64 linker with an isolated cooperative interpreter.
 use super::elf::{word, IMAGE_END, USER_BASE};
 use super::versions::Version;
 use super::{ElfError, Image};
@@ -7,6 +7,7 @@ use core::array;
 
 pub const LIBRARIES: usize = 4;
 pub const LIBRARY_WINDOW: u64 = 0x10_0000;
+pub const INTERPRETER_BASE: u64 = USER_BASE + 5 * LIBRARY_WINDOW;
 pub const TLS_BASE: u64 = IMAGE_END;
 pub const TLS_POINTER: u64 = TLS_BASE + PAGE_SIZE;
 
@@ -15,16 +16,23 @@ pub struct Library<'a> {
     pub name: &'a str,
     pub bytes: &'a [u8],
 }
+#[derive(Clone, Copy)]
+pub struct Interpreter<'a> {
+    pub path: &'a str,
+    pub bytes: &'a [u8],
+}
 /// Snapshots remain borrowed from one authorized service for the entire load.
 pub struct ExecutableSet<'a> {
     pub main: &'a [u8],
     pub libraries: [Option<Library<'a>>; LIBRARIES],
+    pub interpreter: Option<Interpreter<'a>>,
 }
 impl<'a> ExecutableSet<'a> {
     pub fn single(main: &'a [u8]) -> Self {
         Self {
             main,
             libraries: [None; LIBRARIES],
+            interpreter: None,
         }
     }
     pub fn bytes(&self) -> usize {
@@ -35,6 +43,7 @@ impl<'a> ExecutableSet<'a> {
                 .flatten()
                 .map(|l| l.bytes.len())
                 .sum::<usize>()
+            + self.interpreter.map_or(0, |i| i.bytes.len())
     }
 }
 #[derive(Clone, Copy)]
@@ -81,16 +90,31 @@ pub(super) fn dependencies(
 }
 
 pub(super) struct LinkPlan<'a> {
-    images: [Option<Image<'a>>; LIBRARIES + 1],
-    tls_offsets: [i64; LIBRARIES + 1],
+    images: [Option<Image<'a>>; LIBRARIES + 2],
+    tls_offsets: [i64; LIBRARIES + 2],
     tls: bool,
+    interpreter: Option<usize>,
 }
 impl<'a> LinkPlan<'a> {
     pub fn new(set: &'a ExecutableSet<'a>) -> Result<Self, ElfError> {
+        if set.bytes() > super::EXEC_SET_BYTES
+            || set.main.len() > super::EXEC_BYTES
+            || set
+                .libraries
+                .iter()
+                .flatten()
+                .any(|l| l.bytes.len() > super::EXEC_BYTES)
+            || set
+                .interpreter
+                .is_some_and(|i| i.bytes.len() > super::EXEC_BYTES)
+        {
+            return Err(ElfError::Capacity);
+        }
         let mut p = Self {
             images: array::from_fn(|_| None),
-            tls_offsets: [0; LIBRARIES + 1],
+            tls_offsets: [0; LIBRARIES + 2],
             tls: false,
+            interpreter: None,
         };
         p.images[0] = Some(Image::parse(set.main)?);
         let mut names = [Name::EMPTY; LIBRARIES];
@@ -117,9 +141,21 @@ impl<'a> LinkPlan<'a> {
         if set.libraries.iter().flatten().count() != count {
             return Err(ElfError::Unsupported);
         }
+        match (p.image(0).interpreter, set.interpreter) {
+            (None, None) => {}
+            (Some(path), Some(interpreter)) if path == interpreter.path => {
+                let index = count + 1;
+                p.images[index] = Some(Image::parse_interpreter(
+                    interpreter.bytes,
+                    INTERPRETER_BASE,
+                )?);
+                p.interpreter = Some(index);
+            }
+            _ => return Err(ElfError::Unsupported),
+        }
         // Check every declared strong version, including ones without relocations,
         // against its named authorized dependency before allocating anything.
-        for image in p.images.iter().flatten() {
+        for image in p.images[..=count].iter().flatten() {
             image
                 .dynamic
                 .versions
@@ -146,7 +182,8 @@ impl<'a> LinkPlan<'a> {
                 })?;
         }
         let mut used = 0u64;
-        for i in 0..=count {
+        let total = count + 1 + usize::from(p.interpreter.is_some());
+        for i in 0..total {
             let image = p.image(i);
             for s in image.segments() {
                 for other in p.images[..i].iter().flatten().flat_map(Image::segments) {
@@ -169,7 +206,7 @@ impl<'a> LinkPlan<'a> {
             }
         }
         // Resolve and range-check EVERY relocation before allocating a process.
-        for i in 0..=count {
+        for i in 0..total {
             p.relocations(i, |_, _, _| Ok(()))?;
         }
         Ok(p)
@@ -178,7 +215,27 @@ impl<'a> LinkPlan<'a> {
         self.images[i].as_ref().expect("linked image")
     }
     pub fn entry(&self) -> u64 {
-        self.image(0).entry
+        self.image(self.interpreter.unwrap_or(0)).entry
+    }
+    pub fn stack(&self, args: &[&[u8]], env: &[&[u8]]) -> Result<super::Stack, ElfError> {
+        let main = self.image(0);
+        if let Some(index) = self.interpreter {
+            let headers = main.headers.ok_or(ElfError::Bounds)?;
+            super::Stack::with_aux(
+                args,
+                env,
+                main.entry,
+                &[
+                    (3, headers.address),
+                    (4, 56),
+                    (5, headers.count as u64),
+                    (7, self.image(index).bias),
+                    (super::elf::AT_ELARA_LINKER, 1),
+                ],
+            )
+        } else {
+            super::Stack::build(args, env, main.entry)
+        }
     }
     pub fn tls(&self) -> u64 {
         if self.tls {
@@ -211,6 +268,10 @@ impl<'a> LinkPlan<'a> {
             .enumerate()
             .filter_map(|(i, p)| p.as_ref().map(|p| (i, p)))
         {
+            // Interpreter exports and imports form a separate, self-only scope.
+            if (self.interpreter == Some(from)) != (self.interpreter == Some(i)) {
+                continue;
+            }
             let n = image.dynamic.symbols.map_or(0, |(_, n)| n);
             for symbol in 1..n {
                 let s = image.dynamic.symbol(image, symbol)?;

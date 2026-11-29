@@ -63,7 +63,7 @@ void *el_realloc(void *p,el_u64 bytes) {
 /* Eager static TLS DTV used by global-dynamic TLS code in shared libraries. */
 void *__tls_get_addr(const el_u64 index[2]) {
     el_u64 *dtv;__asm__("movq %%fs:8,%0":"=r"(dtv));
-    if(index[0]==0||index[0]>5)__builtin_trap();
+    if(index[0]==0||index[0]>EL_TLS_MODULES)__builtin_trap();
     el_u64 address=dtv[2+index[0]*2];
     if(!address)__builtin_trap();
     return (void *)(address+index[1]);
