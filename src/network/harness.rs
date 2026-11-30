@@ -217,19 +217,112 @@ fn filtering() -> Result<(), Error> {
     println!("NETWORK_FILTER_OK delivered_bytes=6 blocked_sends=1 purged=1 backend=in_process");
     Ok(())
 }
+fn dns_roundtrip(input: Option<&str>) -> Result<(), Error> {
+    use dns::{Address, Lookup, Name, Progress, RecordType, Resolution, Resolver};
+    let mut n = Network::new()?;
+    let i = n.add_interface(InterfaceConfig::loopback())?;
+    let server = n.bind_udp(i, 53)?;
+    let mut resolver = Resolver::open(
+        &mut n,
+        i,
+        dns::Config {
+            server: Endpoint {
+                address: Ipv4::LOOPBACK,
+                port: 53,
+            },
+            source_port: 53000,
+            timeout_ms: 1000,
+            retry_ms: 100,
+            attempts: 3,
+            max_ttl_seconds: 3600,
+        },
+    )
+    .expect("explicit resolver configuration");
+    // Fixed nonce is solely for this deterministic in-process fixture, not an
+    // entropy source or the eventual user-facing resolver's default.
+    let Lookup::Pending(id) = resolver
+        .begin(
+            &mut n,
+            Name::new("example.test").unwrap(),
+            RecordType::A,
+            0x1234,
+            0,
+        )
+        .unwrap()
+    else {
+        panic!("new query")
+    };
+    let mut budget = credit();
+    let query = n.take_transmit(i, &mut budget)?;
+    n.ingest(i, query.as_bytes(), 0, &mut budget)?;
+    let mut bytes = [0; dns::MESSAGE_BYTES];
+    let info = n.receive_udp(server, &mut bytes)?;
+    emit("DNS_QUERY_HEX", &bytes[..info.bytes]);
+    let response = if let Some(input) = input {
+        decode(input)?
+    } else {
+        bytes[2..4].copy_from_slice(&0x8180u16.to_be_bytes());
+        bytes[7] = 1;
+        let tail = [0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 10, 9, 8, 7];
+        bytes[info.bytes..info.bytes + tail.len()].copy_from_slice(&tail);
+        Frame::from_bytes(&bytes[..info.bytes + tail.len()])?
+    };
+    n.send_udp(server, info.source, response.as_bytes(), 10)?;
+    let response = n.take_transmit(i, &mut budget)?;
+    n.ingest(i, response.as_bytes(), 10, &mut budget)?;
+    let report = resolver.poll(&mut n, 10, 4).unwrap();
+    assert_eq!(report.received, 1);
+    assert_eq!(report.ignored, 0);
+    let Progress::Ready(Ok(answer)) = resolver.take(id).unwrap() else {
+        panic!("DNS response not resolved")
+    };
+    let Resolution::Addresses {
+        canonical,
+        addresses,
+    } = answer.resolution
+    else {
+        panic!("address answer")
+    };
+    assert_eq!(addresses[0], Some(Address::V4(Ipv4([10, 9, 8, 7]))));
+    emit("DNS_CANONICAL_HEX", canonical.as_wire());
+    assert_eq!(answer.valid_until_ms, 30_010);
+    assert_eq!(
+        resolver
+            .begin(
+                &mut n,
+                Name::new("EXAMPLE.test.").unwrap(),
+                RecordType::A,
+                22,
+                11
+            )
+            .unwrap(),
+        Lookup::Cached(answer)
+    );
+    assert_eq!(
+        n.take_transmit(i, &mut budget).err(),
+        Some(Error::WouldBlock)
+    );
+    resolver.close(&mut n).unwrap();
+    println!("DNS_RESOLVER_OK address=10.9.8.7 ttl_ms=30000 cache_hit=true backend=in_process");
+    Ok(())
+}
 fn main() -> Result<(), Error> {
     let args: Vec<String> = env::args().collect();
     if args.len() == 4 && args[1] == "--wire" {
         return wire_roundtrip(&args[2], &args[3]);
     }
+    if args.len() == 3 && args[1] == "--dns" {
+        return dns_roundtrip(Some(&args[2]));
+    }
     assert_eq!(
         args.len(),
         1,
-        "expected no args or --wire UDP_HEX ARP_REPLY_HEX"
+        "expected no args, --wire UDP_HEX ARP_REPLY_HEX, or --dns RESPONSE_HEX"
     );
     loopback()?;
     ethernet()?;
     filtering()?;
+    dns_roundtrip(None)?;
     println!(
         "NETWORK_CORE_OK state_bytes={} backend=in_process",
         core::mem::size_of::<Network>()

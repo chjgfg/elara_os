@@ -53,6 +53,9 @@ pub struct Network {
     now: u64,
 }
 impl Network {
+    pub(crate) fn instance_id(&self) -> u64 {
+        self.instance
+    }
     pub fn new() -> Result<Self, Error> {
         let instance = INSTANCES
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
@@ -306,8 +309,56 @@ impl Network {
     }
     pub fn close_udp(&mut self, socket: SocketId) -> Result<(), Error> {
         let at = self.socket_index(socket)?;
+        self.purge_udp_transmit(socket, |_| true)?;
         self.sockets[at] = None;
         Ok(())
+    }
+    /// Retire matching datagrams still owned by this stack, preserving other
+    /// queue entries in FIFO order. Already handed-off copies cannot be revoked.
+    pub fn purge_udp_transmit(
+        &mut self,
+        socket: SocketId,
+        mut discard: impl FnMut(&[u8]) -> bool,
+    ) -> Result<usize, Error> {
+        let socket = self.sockets[self.socket_index(socket)?]
+            .as_ref()
+            .expect("validated socket");
+        let port = socket.port;
+        let at = self.interface_index(socket.interface)?;
+        let i = self.interface_mut(at);
+        let mut purged = 0;
+        for _ in 0..i.transmit.len() {
+            let frame = i.transmit.pop().expect("bounded queue");
+            let ip_bytes = match i.config.link {
+                Link::Loopback => Some(frame.as_bytes()),
+                Link::Ethernet(_) => wire::ethernet(frame.as_bytes())
+                    .ok()
+                    .and_then(|e| (e.protocol == 0x0800).then_some(e.data)),
+            };
+            let remove = ip_bytes
+                .and_then(|b| wire::ip(b).ok())
+                .filter(|p| p.protocol == 17)
+                .and_then(|p| wire::udp(&p).ok())
+                .is_some_and(|p| p.source == port && discard(p.data));
+            if remove {
+                purged += 1;
+                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(1);
+            } else {
+                assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
+            }
+        }
+        Ok(purged)
+    }
+    /// Query an existing capability; this grants no access to another socket.
+    pub fn udp_endpoint(&self, socket: SocketId) -> Result<Endpoint, Error> {
+        let socket = self.sockets[self.socket_index(socket)?]
+            .as_ref()
+            .expect("validated socket");
+        let interface = self.interface(self.interface_index(socket.interface)?);
+        Ok(Endpoint {
+            address: interface.config.address,
+            port: socket.port,
+        })
     }
     pub fn send_udp(
         &mut self,

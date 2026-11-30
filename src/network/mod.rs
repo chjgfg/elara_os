@@ -1,6 +1,7 @@
 //! Bounded, allocation-free IPv4 endpoints and stateless interface filtering.
 //! No driver, task or host socket
 //! is created here. The caller supplies monotonic time, I/O credit and frames.
+pub mod dns;
 mod engine;
 mod filter;
 mod queue;

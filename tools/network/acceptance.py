@@ -102,8 +102,30 @@ def independent_wire(harness):
     return result
 
 
+def independent_dns(harness):
+    name = b"\x07example\x04test\0"
+    alias = b"\x05alias\x04test\0"
+    question = name + struct.pack("!HH", 1, 1)
+    query = struct.pack("!HHHHHH", 0x1234, 0x100, 1, 0, 0, 0) + question
+    cname = b"\xc0\x0c" + struct.pack("!HHIH", 5, 1, 60, len(alias)) + alias
+    alias_at = len(query) + 12
+    record = struct.pack("!HHHIH", 0xc000 | alias_at, 1, 1, 30, 4) + bytes([10, 9, 8, 7])
+    response = struct.pack("!HHHHHH", 0x1234, 0x8180, 1, 2, 0, 0) + question + cname + record
+    result = run([harness, "--dns", response.hex()])
+    values = dict(line.split("=", 1) for line in result["output"].splitlines() if "_HEX=" in line)
+    require(bytes.fromhex(values["DNS_QUERY_HEX"]) == query, "independent DNS query byte identity")
+    require(bytes.fromhex(values["DNS_CANONICAL_HEX"]) == alias, "independent compressed CNAME answer")
+    require("DNS_RESOLVER_OK address=10.9.8.7 ttl_ms=30000 cache_hit=true" in result["output"], "DNS end-to-end result and TTL")
+    result["vector"] = {"query_sha256": hashlib.sha256(query).hexdigest(),
+                        "response_sha256": hashlib.sha256(response).hexdigest(), "canonical_hex": alias.hex()}
+    return result
+
+
 def inline_source(sources):
     module = sources["mod.rs"]
+    dns = sources["dns/mod.rs"].replace("mod wire;", "mod wire {\n" + sources["dns/wire.rs"] + "\n}")
+    dns = dns.replace("mod tests;", "mod tests {\n" + sources["dns/tests.rs"] + "\n}")
+    module = module.replace("pub mod dns;", "pub mod dns {\n" + dns + "\n}")
     for name in ["engine", "filter", "queue", "types", "wire"]:
         module = module.replace(f"mod {name};", f"mod {name} {{\n" + sources[name + ".rs"] + "\n}")
     tests = sources["tests/mod.rs"]
@@ -138,6 +160,14 @@ def controls():
         ("filter-queue-revocation", "engine.rs", "if decision.action == Action::Allow {", "if true {", "filters::policy_replacement_purges_forbidden_queue_and_preserves_survivor_order"),
         ("filter-source-prefix", "filter.rs", "prefix.contains(s)", "{ let _ = (prefix, s); true }", "filters::source_prefix_destination_prefix_and_udp_port_ranges_are_enforced"),
         ("filter-port-range", "filter.rs", "range.contains(d)", "{ let _ = (range, d); true }", "filters::ordered_first_match_and_explicit_defaults_are_effective"),
+        ("dns-source", "dns/mod.rs", "info.source != self.config.server", "false", "dns::tests::mismatched_source_id_question_and_class_cannot_complete"),
+        ("dns-id", "dns/wire.rs", "word(bytes, 0)? != id", "{ let _ = id; false }", "dns::tests::parser_requires_expected_transaction_question_type_and_class"),
+        ("dns-question", "dns/wire.rs", "name(bytes, &mut cursor)? != wanted", "{ let _ = name(bytes, &mut cursor)?; false }", "dns::tests::parser_requires_expected_transaction_question_type_and_class"),
+        ("dns-expiration", "dns/mod.rs", "now < e.answer.valid_until_ms", "true", "dns::tests::actual_udp_query_answer_and_cache_expiration"),
+        ("dns-pointer", "dns/wire.rs", "next < 12 || next >= at", "next < 12", "dns::tests::forward_compression_pointer_is_rejected_even_if_name_would_decode"),
+        ("dns-negative-ttl", "dns/wire.rs", "record.ttl.min(ttl(bytes, record.end - 4)?).min(minimum)", "record.ttl.min(minimum)", "dns::tests::soa_negative_ttl_is_minimum_and_unrelated_zone_cannot_cache"),
+        ("dns-cancel-purge", "dns/mod.rs", "self.purge(network, self.pending[slot].expect(\"validated query\").nonce)?;", "let _ = network;", "dns::tests::per_query_purge_preserves_other_query_and_unrelated_fifo"),
+        ("udp-close-purge", "engine.rs", "self.purge_udp_transmit(socket, |_| true)?;", "", "dns::tests::cancel_and_close_purge_owned_packets_preserve_other_fifo"),
     ]
     results = []
     for name, file, old, new, test in cases:
@@ -147,7 +177,7 @@ def controls():
         executable = OUTPUT / ("control-" + name + ".exe")
         compile_result = run(["rustc", "--edition=2021", "--test", "--crate-name", "network_control",
                               "-D", "warnings", "-", "-o", executable], source=inline_source(changed))
-        test_name = "network::tests::" + test
+        test_name = "network::" + test if test.startswith("dns::") else "network::tests::" + test
         result = run([executable, test_name, "--exact", "--nocapture"], expected=101)
         require("assertion" in result["output"] and "0 passed; 1 failed" in result["output"], "control failed outside expected assertion: " + name)
         results.append({"name": name, "file": "src/network/" + file, "guard": test_name,
@@ -178,9 +208,10 @@ def main():
     commands.append(run(["rustc", "--edition=2021", "--crate-name", "network_demo", SOURCE / "harness.rs",
                          "--extern", "elara_network=" + str(library), "-D", "warnings", "-o", harness]))
     result = run([harness])
-    require(all(marker in result["output"] for marker in ["LOOPBACK_ICMP_UDP_OK", "ETHERNET_ARP_UDP_ICMP_OK", "NETWORK_FILTER_OK", "backend=in_process"]), "demo markers missing")
+    require(all(marker in result["output"] for marker in ["LOOPBACK_ICMP_UDP_OK", "ETHERNET_ARP_UDP_ICMP_OK", "NETWORK_FILTER_OK", "DNS_RESOLVER_OK", "backend=in_process"]), "demo markers missing")
     commands.append(result)
     commands.append(independent_wire(harness))
+    commands.append(independent_dns(harness))
     negative = controls()
     if not args.core_only:
         commands.append(run(["cargo", "test", "--offline", "--lib", "network::", "--target-dir", "target/network-cargo", "--", "--test-threads=1"]))
@@ -188,13 +219,13 @@ def main():
         commands.append(run(["cargo", "build", "--offline", "--target-dir", "target/network-cargo"]))
     after = snapshot()
     require(before == after, "source changed during acceptance")
-    receipt = {"schema": "elara.network-core.v3", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
-               "scope": "in-process IPv4/ARP/ICMP/UDP core, synchronous TX handoff and stateless filtering; no hardware or Ring3 integration",
+    receipt = {"schema": "elara.network-core.v4", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
+               "scope": "in-process IPv4/ARP/ICMP/UDP, TX handoff, filtering and bounded DNS over own UDP; no hardware or Ring3 integration",
                "status": "core_only" if args.core_only else "milestone_passed", "unit_tests": unit_count,
                "negative_controls": negative, "source": after, "commands": commands,
                "host_network_configuration_changes": 0, "host_network_socket_operations": 0,
                "host_network_evidence": "reviewed command set and in-process source boundary, not OS-wide activity monitoring",
-               "not_verified": ["physical or virtual NIC driver", "Ring3 network ABI", "Shell commands", "Linux execution", "TCP", "IPv6", "fragment reassembly", "DNS/DHCP/TLS"]}
+               "not_verified": ["physical or virtual NIC driver", "Ring3 network ABI", "Shell commands", "Linux execution", "TCP", "IPv6 connectivity", "fragment reassembly", "DNS TCP fallback/EDNS/DNSSEC/OS entropy and permissions", "DHCP/TLS"]}
     path = ROOT / args.receipt
     require(path.resolve().is_relative_to(ROOT.resolve()), "receipt must stay in this worktree")
     path.parent.mkdir(parents=True, exist_ok=True)

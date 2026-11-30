@@ -2,7 +2,7 @@
 
 ## 状态、入口与唯一权威
 
-2026-11-30，从 main 的 aef747a5083e6d7d937dc525048d463f167adb8c 创建独立 worktree，在 codex/network-stack 开发。当前已实现范围为**进程内的有界 Ethernet/ARP/IPv4/ICMP/UDP 基础协议核心、可信后端同步发送交接和接口级无状态过滤**。用户已授权继续补齐完整网络子系统；整体仍为 in_progress，完整范围和当前缺项统一列在下方覆盖矩阵，不把局部验收冒充整个模块完成。
+2026-11-30，从 main 的 aef747a5083e6d7d937dc525048d463f167adb8c 创建独立 worktree，在 codex/network-stack 开发。当前已实现范围为**进程内的有界 Ethernet/ARP/IPv4/ICMP/UDP 基础协议核心、可信后端同步发送交接、接口级无状态过滤及自有UDP上的DNS客户端**。用户已授权继续补齐完整网络子系统；整体仍为 in_progress，完整范围和当前缺项统一列在下方覆盖矩阵，不把局部验收冒充整个模块完成。
 
 本文件是该模块能力和边界的唯一账本。入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，同源验收为 [acceptance.py](../tools/network/acceptance.py)，正式结果见 [JSON 回执](network-acceptance-2026-11-30.json)。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
 
@@ -47,6 +47,18 @@
 - FilterStats 的 ingress_allowed/egress_allowed 是通过规则的接收/成功入队次数，不代表应用收到或网卡已发送；egress_dropped/drop_bytes 计排队时或策略替换时被禁止的真实帧，包含Ethernet padding。blocked_sends 单列在构造链路帧前被拒绝的IP发送尝试，不能相加成物理包数。rule_hits只计实际入站/入队及旧帧清退的规则命中，不重复累计IP发送预检。所有计数饱和，不增长日志或分配内存。
 - 过滤仅覆盖当前实现的ARP/IPv4入出站链路，是无状态规则；尚无TCP、IPv6、转发、连接跟踪、NAT及用户配置权限门。后续协议和转发必须接同一策略权威，不能据本轮结果宣称这些路径已受保护。
 
+### DNS 客户端与缓存契约
+
+- 入口为 [dns/mod.rs](../src/network/dns/mod.rs)，编解码在 [dns/wire.rs](../src/network/dns/wire.rs)，失败路径与实报文测试在 [dns/tests.rs](../src/network/dns/tests.rs)。Resolver::open 在原 Network 绑定独占 UDP socket；begin/poll 仅走原 send_udp/receive_udp，全部真实帧仍经过原过滤、实例代际和收发 Budget。没有第二套 UDP 栈、宿主解析器或隐藏 Runtime；尚未获得 TaskKey/用户权限集成验收。
+- 服务器数值地址/端口、临时源端口、超时、重试间隔、次数和缓存上限全部显式提供，不读取或修改 Windows DNS，也不在失败后切换公共服务器。Name 接口支持 ASCII 标签、大小写归一与单个尾点；非 ASCII/IDNA、搜索域、hosts/NSS、服务发现及 DNS 服务器配置权限尚待接入。
+- 无分配固定容量：4个未消费查询、8个缓存键、每答案8个去重地址、512字节经典UDP DNS报文、32个资源记录、最多7跳CNAME及128步名字解码。超容量拒绝，不把截掉的地址集当完整答案。支持IN A/AAAA，AAAA只表示解码IPv6地址，不代表已经能够通过IPv6连接。未知IN记录按有界长度跳过，不把Additional胶水记录当查询答案。
+- 应答须来自明确服务器的地址和端口，匹配原事务ID、问题名字、类型、类和响应标志；不匹配或畸形报文只计ignored，不能提前完成请求或填缓存。压缩指针必须指向消息头之后的更早位置；循环、前向指针、越界、截断、错误RDATA长度及尾随垃圾拒绝。CNAME按owner追链，顺序独立，限制循环/冲突；缺少最终答案的别名明确返回IncompleteAlias。
+- 正缓存TTL取整条CNAME/地址链的最小值与本地上限；TTL为0或高位非法的值不缓存。负缓存区分NameError与NoData，仅相关后缀SOA存在时使用min(SOA TTL, MINIMUM, CNAME TTL, 本地上限)，无SOA则不缓存；过期键不返回旧值。并发同名结果替换同一个键，优先于较低空槽，防止旧长TTL结果复活。缓存失效/策略变更可显式clear_cache，当前不提供持久化缓存。
+- 时间由调用者提供，回退/溢出明确报错；绝对查询期限不因重试或队列背压延长。poll给入总工作上限，另有固定4槽期限扫描；ARP Resolving不冒充DNS已发送，也不保存调用者之外的隐式载荷。TC返回TcpRequired，服务器RCODE错误明确返回，尚未实现TCP回退/EDNS/DNSSEC，不称完整现代DNS协议支持。
+- 事务ID与临时端口必须由未来受信运行时的安全熵源提供；本层不内置可预测PRNG或默认固定ID。每Resolver用65536位图阻止本实例生命周期内ID复用；不能把它外推为跨新socket周期的全局不复用保证。运行程序的固定0x1234仅用于可复现夹具，不用于真实服务器。未获安全熵及用户权限验收之前，不对不可信网络宣称完整抗伪造保障。
+- QueryId也校验Resolver实例和不回绕代际。cancel、超时和完成清退仍由本栈拥有的该事务UDP副本，其他查询FIFO保留；Network::close_udp统一清退该socket仍排队的UDP，避免端口复用后旧包继续发出。已交给后端的副本不能撤回，链路级共享ARP也不伪称可按DNS查询撤回。close释放socket并清空查询/缓存；接口已移除返回AlreadyRemoved，外来Network不能消费该Resolver所有权。调用者必须在所属Runtime退出门显式close，Drop不持有Network也不创建后台回收线程。
+- 内联答案与结果枚举体积固定且按值返回；局部large_enum_variant豁免带有禁堆分配的原因，不通过Box把未计量分配藏入核心。内存上界和调用栈仍需在裸机集成时纳入原MemoryManager预算。
+
 ## Windows 安全边界
 
 本轮只在本 worktree 写源码、文档及 target 构建产物。所有链路为进程内字节数组。验收脚本只启动 rustfmt、rustc、cargo 及自己构建的测试程序；不打开宿主网络 socket，不调用宿主 ping/ip/netsh，不改变网卡/IP/DNS/路由/代理/防火墙/服务/注册表，不安装 TAP、虚拟网卡或驱动。
@@ -61,7 +73,7 @@
 python -X utf8 -u tools/network/acceptance.py --receipt docs/network-acceptance-2026-11-30.json
 ~~~
 
-该命令依次执行限定文件格式检查、同源 no_std 严格编译、全部网络专项测试、独立运行程序、Python 独立编解码报文往返、22 项必要性对照、根库网络测试、全目标严格 Clippy 和默认宿主程序构建。首次编译仍取决于本机 Cargo 离线缓存；脚本不自行联网安装工具或依赖。
+该命令依次执行限定文件格式检查、同源 no_std 严格编译、全部网络专项测试、独立运行程序、Python 独立编解码报文及压缩CNAME应答往返、30 项必要性对照、根库网络测试、全目标严格 Clippy 和默认宿主程序构建。首次编译仍取决于本机 Cargo 离线缓存；脚本不自行联网安装工具或依赖。
 
 快速重跑已经构建的程序：
 
@@ -72,6 +84,8 @@ target/network/network-demo.exe
 程序的回环路径实际传递 IPv4/UDP 和 ICMP frame；两独立 Network 的虚拟链路实际交换 ARP 请求/响应、UDP 请求/响应、ICMP 请求/响应。Python 另按 struct/独立 checksum 生成含 NUL/非 ASCII payload 的输入，并逐字节核对 Rust 发出的 Ethernet/ARP/IPv4/UDP frame，避免只靠同一编解码实现互相证明。
 
 必要性对照在内存中摘除一个生产校验，以 stdin 交给 rustc，原文件不改动；每项必须先编译成功，再在指定断言得到恰好一项测试失败。对照涵盖 IPv4/UDP/ICMP 校验和、分片门、实例、代际、字节/包额度、ARP sender 绑定、最长前缀、过期槽位归属、发送背压，以及驱动拒收保留、回调前额度门和接受后实际出队；新增过滤入站门、自动回复出站门、ARP前预检、旧队列清退、源前缀和目的端口匹配6项。编译失败或非预期 panic 不计对照成功。
+
+DNS运行程序实际经本栈UDP查询/应答后再次命中缓存；Python独立构造CNAME加压缩A记录并逐字节核对Rust查询及最终canonical名字。新增8项摘门对照分别针对来源、事务ID、问题、缓存过期、压缩指针、负TTL、查询取消和统一UDP关闭清退；均要求编译成功后指定断言单独转红。
 
 回执记录命令/退出码、对照结果、源码 SHA-256 和前后冻结；JSON 写出后重新解析并逐字段比较。专项与根库的网络测试是同一组测试，不重复累计为两倍覆盖。未运行整树历史功能回归，不借用旧模块验收数量。
 
@@ -99,19 +113,19 @@ target/network/network-demo.exe
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 请求/租期/续租/回退、服务器来源与原配置原子更新 | 未实现 |
 | 网络配置服务 | 受权查询/修改分离、地址冲突、接口变化与回滚 | 未实现 |
-| DNS / 缓存 / 策略 | 有界解析、压缩指针门、事务/来源核对、TTL、超时，不静默换公共 DNS | 未实现 |
+| DNS / 缓存 / 策略 | 自有UDP客户端、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、超时重试已有；TCP回退、EDNS/DNSSEC、系统熵/配置权限、NSS待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |
 | HTTP 等应用协议 | 基于自有 TCP/Socket 的有界解析和请求/响应，TLS 分别验收 | 未实现 |
 | Shell / 网络诊断 | ip addr/link/route、ping、ss、getent、curl 及受权抓包，不能转调宿主工具 | 未接入 |
 
-## 尚未实现与接入顺序
+## 后续连续接入顺序
 
 1. 设备会话提供稳定网卡接口后，单独接收发和 IRQ/DMA 完成路径；本模块不提前修改设备框架或 user_runtime 的裸机入口。
 2. Runtime 集成 TaskKey、I/O 授权、阻塞/取消、进程退出清退和 socket ABI；需独立 Ring3 与真实后端验收。
 3. Shell 会话接查询与诊断命令；本轮不增加 ip/ping 等交互命令，不把宿主命令结果当自有协议结果。
-4. TCP 连接/可靠传输、IPv6、IP 分片重组、IP forwarding、完整 ICMP 错误、广播/多播服务、DHCP/DNS/TLS、真实网卡和 Linux 执行均另行立项。
+4. TCP连接/可靠传输、IPv6、IP分片重组、IP forwarding、完整ICMP错误、广播/多播、DHCP、DNS剩余项、TLS、真实网卡和Linux执行均属于用户已授权的连续补齐范围，按矩阵依赖逐项实施和验收，不再用“另行立项”排除缺项。
 
 本阶段拒绝分片且没有全部 ICMP 错误行为，不宣称完整 RFC 1122 host 合规，更不宣称网络子系统整体 complete。ARP 的来源一致性和 pending 门不能抵抗链路上的主动伪造者，不是密码学认证。
 
@@ -121,7 +135,8 @@ target/network/network-demo.exe
 
 | 日期 | 修订与实证 |
 |---|---|
-| 2026-11-30 | 在已合双远端main的发送交接59c2554基础上补接口级无状态过滤，原48项及新增14项同源测试通过；正式62项、22项必要性对照和Cargo冻结以本页JSON回执为准。管理入口仍属于可信核心，不冒充用户权限隔离。 |
+| 2026-11-30 | 在过滤463aa95基础上接自有UDP上的有界DNS及统一UDP清退。26项DNS测试加原62项为88项；30项必要性对照、独立压缩应答往返及正式冻结以当前JSON回执为准。旧“另行立项”改判为已授权连续范围；DNS的TCP回退、现代扩展与系统权限未验收。 |
+| 2026-11-30 | 过滤里程碑463aa95已合main并推Gitee/GitHub，两个远端main均经ls-remote核对；该轮62项及22项必要性对照为历史实证，不冒充后续源码的全量冻结结果。 |
 | 2026-11-30 | 用户授权直接补齐网络模块；新增完整覆盖矩阵。同步发送门候选先通过内存同源 48 项测试和16项必要性对照后落地；正式磁盘源码、Cargo 集成和冻结结果以本页 JSON 回执为准。旧41/13回执为前轮历史，不重复累计。 |
 | 2026-11-30 | 首轮 35 项专项为 34 通过、1 失败：过期 ARP pending 槽位复用于另一地址时继承旧重试次数。读状态机后判定为引擎缺陷，按地址与有效期共同约束继承，未修改测试阈值；增加必要性对照锁定该门。最终结果以本页 JSON 回执为准。 |
 | 2026-11-30 | 补验先在内存源码中复现显式直连静态路由被 ARP 来源门拒绝：断言得到 Packet(Source)，不是测试阈值问题。统一 on_link 判定为 connected 子网或本接口显式无网关路由，加入双栈 ARP/UDP 实测和第 13 项摘门对照；前轮冻结随源码变化失效，最终重新验收。 |
