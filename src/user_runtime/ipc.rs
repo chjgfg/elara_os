@@ -6,10 +6,16 @@ static IDS: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     External,
+    Network,
     PipeRead,
     PipeWrite,
     SocketA,
     SocketB,
+}
+impl Kind {
+    pub(super) fn is_stream(self) -> bool {
+        !core::matches!(self, Self::External | Self::Network)
+    }
 }
 #[derive(Clone, Copy)]
 pub(super) struct Stream {
@@ -31,7 +37,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 .iter()
                 .flatten()
                 .flat_map(|p| p.handles.iter().flatten())
-                .any(|h| h.kind != Kind::External && h.object == stream.id)
+                .any(|h| h.kind.is_stream() && h.object == stream.id)
             {
                 self.streams[i] = None;
             }
@@ -139,7 +145,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                         Kind::PipeWrite => h.kind == Kind::PipeRead,
                         Kind::SocketA => h.kind == Kind::SocketB,
                         Kind::SocketB => h.kind == Kind::SocketA,
-                        Kind::External => false,
+                        Kind::External | Kind::Network => false,
                     }
             });
         let stream = self.streams[index].as_mut().expect("stream");

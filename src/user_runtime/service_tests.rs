@@ -682,3 +682,6 @@ fn open_flag_combinations_fail_closed() {
 #[cfg(feature = "memory-host")]
 #[path = "host_tests.rs"]
 mod host_tests;
+
+#[path = "sockets/runtime_tests.rs"]
+mod socket_tests;

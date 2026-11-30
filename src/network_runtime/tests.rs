@@ -677,3 +677,6 @@ fn tracking_exempt_arp_is_still_charged_to_the_original_worker() {
 
 #[path = "dma_tests.rs"]
 mod dma_tests;
+
+#[path = "sockets/tests.rs"]
+mod socket_tests;

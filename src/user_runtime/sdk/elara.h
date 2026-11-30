@@ -76,6 +76,19 @@ static inline el_i64 el_kthread_join(el_u64 tid) {return el_call(30,tid,0,0);}
 static inline el_u64 el_gettid(void) {return (el_u64)el_call(31,0,0,0);}
 static inline el_i64 el_kthread_cancel(el_u64 tid) {return el_call(32,tid,0,0);}
 static inline el_i64 el_pipe(el_u64 pair[2]) {return el_call(38,(el_u64)pair,0,0);}
+/* Connected UDP4 capability ABI, syscall 49. IPv4 is a big-endian integer.
+ * Payloads are atomic datagrams, maximum 1472 bytes. Short receive returns
+ * -E2BIG without consuming. blocking=1 is interruptible and restartable.
+ * No implicit network permission: the kernel must grant a process policy. */
+static inline el_i64 el_udp_open(el_u64 port,el_u64 ipv4,el_u64 peer,el_u64 rights,int cloexec) {
+    el_u64 r[8]={1,port,ipv4,peer,rights,(el_u64)cloexec,0,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_udp_send(el_u64 h,const void *p,el_u64 n,int blocking) {
+    el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,1,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_udp_receive(el_u64 h,void *p,el_u64 n,int blocking) {
+    el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,2,(el_u64)r,sizeof(r));
+}
 static inline el_i64 el_socketpair(el_u64 pair[2]) {return el_call(39,(el_u64)pair,0,0);}
 enum {EL_SIGHUP=1,EL_SIGINT=2,EL_SIGQUIT=3,EL_SIGKILL=9,EL_SIGUSR1=10,EL_SIGPIPE=13,EL_SIGTERM=15,EL_SIGCHLD=17,EL_SIGCONT=18,EL_SIGSTOP=19,EL_SIGTSTP=20,EL_SIGTTIN=21,EL_SIGTTOU=22};
 void el_signal_restorer(void);

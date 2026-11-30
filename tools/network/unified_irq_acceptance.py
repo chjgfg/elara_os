@@ -337,7 +337,7 @@ def main():
     n.require(base['status'] == 'milestone_passed' and base['source'] == compatible, 'same-run DMA regression')
     shared = base['evidence']['runtime_base']['evidence']
     n.require(shared['test_groups'] == {'memory': 53, 'device': 81, 'network': 184,
-              'network_runtime': 17, 'runtime_policy': 42, 'user_runtime': 144}, '521 shared identities including six routing tests')
+              'network_runtime': 22, 'runtime_policy': 42, 'user_runtime': 153}, '535 shared identities including six routing and fourteen socket tests')
     root_tests = n.run(['cargo', 'test', '--offline', '--locked', '--lib', 'device::interrupt::routes::',
                         '--target-dir', 'target/network-cargo', '--', '--test-threads=1'], env=n.environment())
     names = re.findall(r'^test (\S+) \.\.\. ok$', root_tests['output'], re.M)
@@ -362,8 +362,8 @@ def main():
                'historical_receipts': old_receipts, 'host_network_configuration_changes': 0,
                'host_network_backend': 'two QEMU internal hubport NICs; UART loopback socket is console only',
                'host_network_evidence': 'reviewed closed command construction, not OS-wide activity monitoring',
-               'not_verified': ['no Ring3 network Socket ABI or per-socket ownership/permission/lifetime yet',
-                                'raw EtherType 0x88b5 probe does not connect Network protocols to unified user services',
+               'not_verified': ['this IRQ-only guest stage does not run the separate Ring3 UDP Socket milestone',
+                                'raw EtherType 0x88b5 probe alone does not verify the separate Socket service',
                                 'one block message slot physically exercised; all eight exact slots have policy coverage only',
                                 'no NIC MSI-X/multiqueue/IOMMU extension or remaining full-network coverage matrix']}
     path = (ROOT/args.receipt).resolve()
@@ -371,7 +371,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8')) == receipt, 'unified receipt roundtrip')
-    print('NETWORK_UNIFIED_IRQ_ACCEPTANCE_OK shared=521 routing=6 root_adapter=17 policy_controls=7 hardware_controls=3 qemu=48 ring3_socket_network=false source='+before['sha256'], flush=True)
+    print('NETWORK_UNIFIED_IRQ_ACCEPTANCE_OK shared=535 routing=6 root_adapter=22 policy_controls=7 hardware_controls=3 qemu=48 ring3_socket_network=false source='+before['sha256'], flush=True)
 
 
 if __name__ == '__main__':

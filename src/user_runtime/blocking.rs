@@ -7,6 +7,7 @@ use core::matches;
 #[derive(Clone, Copy)]
 pub(super) enum Pending {
     Io(Call),
+    Network(Call),
     Device,
     Sleep(u64),
     Child(Pid),
@@ -83,6 +84,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                     super::async_io::AsyncTransfer::Handled(SysResult::Switch) => continue,
                     super::async_io::AsyncTransfer::Handled(result) => result,
                 },
+                Pending::Network(call) => super::sockets::retry(self, p.pid, call, io),
                 Pending::Device => continue,
                 Pending::Sleep(deadline) if now >= deadline => SysResult::Return(0),
                 Pending::Sleep(_) => continue,
@@ -127,6 +129,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                     result
                 }
             }
+            Pending::Network(call) => super::sockets::execute(self, pid, call, io),
             Pending::Device => SysResult::Error(Errno::Interrupted),
             Pending::Sleep(deadline) => {
                 if self.now() >= deadline {

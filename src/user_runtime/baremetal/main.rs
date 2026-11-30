@@ -13,7 +13,10 @@ mod acpi;
 mod allocator;
 mod cpu;
 #[cfg(feature = "network-irq-probe")]
-mod network;
+#[path = "network.rs"]
+mod network_probe;
+#[cfg(feature = "network-socket-probe")]
+mod socket_probe;
 #[cfg(feature = "device-model")]
 #[path = "../../device/mod.rs"]
 pub mod device;
@@ -34,6 +37,12 @@ mod paging;
 #[allow(dead_code)]
 #[path = "../../memory/baremetal/smp.rs"]
 mod smp;
+#[cfg(feature = "network-socket-probe")]
+#[path = "../../network/mod.rs"]
+pub mod network;
+#[cfg(feature = "network-socket-probe")]
+#[path = "../../network_runtime/mod.rs"]
+pub mod network_runtime;
 #[path = "../mod.rs"]
 pub mod user_runtime;
 use core::{
@@ -109,7 +118,7 @@ static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
 static mut SIGNAL_CONTEXTS: [Option<(TaskKey, memory::SpaceId, Context)>; 16] = [None; 16];
 struct Io {
     #[cfg(feature = "network-irq-probe")]
-    network: network::Probe,
+    network: network_probe::Probe,
     #[cfg(feature = "device-async")]
     async_source: user_runtime::IoSource,
     #[cfg(feature = "device-async")]
@@ -239,6 +248,10 @@ impl DeviceIo for Io {
             bytes as u64
         }
     }
+    #[cfg(feature = "network-socket-probe")]
+    fn sockets(&mut self) -> Option<&mut dyn user_runtime::SocketServices> {
+        self.network.sockets()
+    }
     fn files(&mut self) -> Option<&mut dyn FileServices> {
         Some(&mut self.volume)
     }
@@ -325,6 +338,8 @@ struct Kernel {
     concurrent: bool,
     link_probe: u8,
     shell_probe: bool,
+    #[cfg(feature = "network-socket-probe")]
+    socket_probe: bool,
     sdk_probe: bool,
     thread_probe: bool,
     exec_probe: bool,
@@ -667,7 +682,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     machine::print(format_args!("DATA_RECOVERY {:?}\n", volume.data_recovery()));
     let mut r = Processes::new(memory);
     #[cfg(feature = "network-irq-probe")]
-    let network = network::Probe::open(&mut r);
+    let network = network_probe::Probe::open(&mut r);
     #[cfg(feature = "network-irq-probe")]
     let free = free - 6;
     pass("unified_boot_pool");
@@ -760,6 +775,8 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         concurrent: false,
         link_probe: 0,
         shell_probe: false,
+        #[cfg(feature = "network-socket-probe")]
+        socket_probe: false,
         sdk_probe: false,
         thread_probe: false,
         exec_probe: false,
@@ -1009,6 +1026,8 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     }
     #[cfg(feature = "network-irq-probe")]
     k.io.network.poll(&k.runtime);
+    #[cfg(feature = "network-socket-probe")]
+    k.io.network.service(&mut k.runtime);
     k.runtime.poll_io(&mut k.io).unwrap();
     k.runtime.flush_io(&mut k.io).unwrap();
     if let Some(next) = k.runtime.dispatch_on(cpu).unwrap() {
@@ -1073,6 +1092,28 @@ fn finish(k: &mut Kernel) -> usize {
         exception_shutdown();
         machine::exit(true)
     }
+    #[cfg(feature = "network-socket-probe")]
+    if k.socket_probe {
+        for i in 0..2 {
+            assert_eq!(
+                k.runtime.reap_root(k.boots[i].unwrap().pid).unwrap(),
+                Exit::Code(80),
+                "RING3_SOCKET_PROGRAM"
+            );
+        }
+        k.io.network.socket_done();
+        assert_eq!(
+            k.runtime.stats().physical.free,
+            k.free,
+            "RING3_SOCKET_RECLAIM"
+        );
+        assert_eq!(k.io.volume.open_descriptions(), 0);
+        assert_eq!(k.io.volume.bound_processes(), 0);
+        pass("ring3_udp_capability_usercopy_blocking_dup_and_reclaim");
+        k.socket_probe = false;
+        k.shell_probe = true;
+        return launch_file(k, "/bin/shell", &[b"shell"]);
+    }
     if k.shell_probe {
         assert_eq!(
             k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
@@ -1110,8 +1151,15 @@ fn finish(k: &mut Kernel) -> usize {
         ));
         pass("ring3_physical_exhaustion_oom_stop_offcpu_retry");
         k.oom_probe = 0;
-        k.shell_probe = true;
-        return launch_file(k, "/bin/shell", &[b"shell"]);
+        #[cfg(feature = "network-socket-probe")]
+        {
+            return launch_network(k);
+        }
+        #[cfg(not(feature = "network-socket-probe"))]
+        {
+            k.shell_probe = true;
+            return launch_file(k, "/bin/shell", &[b"shell"]);
+        }
     }
     if k.thread_probe {
         assert_eq!(
@@ -1448,6 +1496,40 @@ fn pressure_spawn(k: &mut Kernel, start: usize, end: usize, priority: u8) {
         k.boots[i] = Some(boot);
     }
 }
+#[cfg(feature = "network-socket-probe")]
+#[inline(never)]
+fn launch_network(k: &mut Kernel) -> usize {
+    let parent = k.runtime.spawn(APP, Spawn::default()).unwrap();
+    k.io.volume.bind(parent.pid).unwrap();
+    let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
+    let env = format!("ELARA_STDOUT={output}");
+    for i in 0..2 {
+        k.runtime.tick().unwrap();
+        let role: &[u8] = if i == 0 { b"0" } else { b"1" };
+        let child = k
+            .runtime
+            .spawn_path(
+                parent.pid,
+                "/bin/network",
+                &[b"network", role],
+                &[env.as_bytes()],
+                &[output],
+                &mut k.io,
+            )
+            .unwrap();
+        k.boots[i] = Some(child);
+    }
+    k.io.network.socket_start(
+        &mut k.runtime,
+        [k.boots[0].unwrap().pid, k.boots[1].unwrap().pid],
+    );
+    k.runtime.exit(parent.pid, Exit::Code(0)).unwrap();
+    k.runtime.flush_io(&mut k.io).unwrap();
+    k.socket_probe = true;
+    let next = k.runtime.dispatch_on(0).unwrap().unwrap();
+    k.runtime.reap_root(parent.pid).unwrap();
+    resume(context_for(k, next))
+}
 fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
     let parent = k.runtime.spawn(APP, Spawn::default()).unwrap();
     k.io.volume.bind(parent.pid).unwrap();
@@ -1502,6 +1584,8 @@ extern "C" fn process_idle_loop() -> ! {
             k.io.poll_terminal(&mut k.runtime);
             #[cfg(feature = "network-irq-probe")]
             k.io.network.poll(&k.runtime);
+            #[cfg(feature = "network-socket-probe")]
+            k.io.network.service(&mut k.runtime);
             k.runtime.poll_io(&mut k.io).unwrap();
             let next = k.runtime.dispatch_on(cpu).unwrap();
             k.runtime.flush_io(&mut k.io).unwrap();
@@ -1529,12 +1613,19 @@ extern "C" fn process_ap(slot: usize) -> ! {
     process_idle_loop()
 }
 #[no_mangle]
-extern "C" fn kernel_page_fault(_: usize) -> ! {
+extern "C" fn kernel_page_fault(saved: *const u64) -> ! {
     let address: u64;
-    unsafe {
+    let (error, rip, rsp) = unsafe {
         asm!("mov {}, cr2",out(reg)address,options(nostack));
-    }
-    panic!("supervisor page fault cr2={address:#x}")
+        // boot.S saves fifteen general registers before the CPU's error,
+        // RIP, CS, RFLAGS, RSP and SS frame. Read without assuming alignment.
+        (
+            saved.add(15).read_unaligned(),
+            saved.add(16).read_unaligned(),
+            saved.add(19).read_unaligned(),
+        )
+    };
+    panic!("supervisor page fault cr2={address:#x} error={error:#x} rip={rip:#x} rsp={rsp:#x}")
 }
 #[no_mangle]
 extern "C" fn kernel_fatal() -> ! {

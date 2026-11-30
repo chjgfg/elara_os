@@ -1,0 +1,293 @@
+//! Explicit network services behind Runtime's existing capability and I/O gates.
+use super::{Call, DeviceIo, Errno, Pid, Runtime, ServiceKey, SysResult};
+use crate::memory::{Access, Backend, PAGE_SIZE};
+use crate::task_runtime::policy::IoAdmission;
+use core::matches;
+
+pub const DATAGRAM_BYTES: usize = 1472;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SocketAddress {
+    pub ipv4: [u8; 4],
+    pub port: u16,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UdpOpen {
+    pub local_port: u16,
+    pub peer: SocketAddress,
+    pub read: bool,
+    pub write: bool,
+}
+/// The kernel supplies one exact service instance. Raw user numbers never name
+/// backend sockets. Successful open/retain owns one reference; close consumes it.
+/// Failed receive MUST preserve the authorized datagram, including short buffers.
+pub trait SocketServices {
+    fn key(&self) -> &ServiceKey;
+    fn open_udp(&mut self, caller: Pid, request: UdpOpen) -> Result<u64, Errno>;
+    fn retain(&mut self, object: u64) -> Result<(), Errno>;
+    fn close(&mut self, object: u64);
+    fn send(&mut self, object: u64, bytes: &[u8]) -> Result<usize, Errno>;
+    fn receive(&mut self, object: u64, bytes: &mut [u8]) -> Result<usize, Errno>;
+    fn inherit(&mut self, parent: Pid, child: Pid) -> Result<(), Errno>;
+    fn forget(&mut self, pid: Pid);
+}
+
+fn word(bytes: &[u8; 64], index: usize) -> u64 {
+    u64::from_le_bytes(bytes[index * 8..index * 8 + 8].try_into().expect("word"))
+}
+impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
+    Runtime<B, F, V, M, C>
+{
+    /// Bind an explicitly authorized root process to this exact provider and
+    /// register its exit cleanup, even when it never opens a descriptor.
+    pub fn bind_socket_service(&mut self, pid: Pid, key: &super::ServiceKey) -> Result<(), Errno> {
+        self.io_owner(pid).map_err(|_| Errno::Permission)?;
+        let identity = key.raw();
+        if self.network_service.is_some_and(|old| old != identity) {
+            return Err(Errno::Permission);
+        }
+        let p = self.process(pid).map_err(|_| Errno::Permission)?;
+        self.network_service = Some(identity);
+        self.processes[p.task.slot()]
+            .as_mut()
+            .expect("live process")
+            .managed = true;
+        Ok(())
+    }
+}
+/// Elara syscall 49: op in rdi, 64-byte request at rsi, rdx=64.
+/// open(0): [UDP4=1, local_port, IPv4 big-endian integer, peer_port, rights,
+///           cloexec, 0, 0]. send(1)/receive(2): [handle, ptr, len, blocking,0,0,0,0].
+/// This connected datagram ABI preserves zero-length messages; ordinary byte
+/// read/write cannot silently turn datagrams into streams.
+pub(super) fn execute<
+    B: Backend,
+    const F: usize,
+    const V: usize,
+    const M: usize,
+    const C: usize,
+>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    call: Call,
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    perform(r, pid, call, io, true)
+}
+pub(super) fn retry<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    call: Call,
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    perform(r, pid, call, io, false)
+}
+fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    call: Call,
+    io: &mut impl DeviceIo,
+    block: bool,
+) -> SysResult {
+    let mut header = [0; 64];
+    if call.args[0] > 2 || call.args[2] != 64 {
+        return SysResult::Error(Errno::Invalid);
+    }
+    if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
+        return SysResult::Error(error);
+    }
+    if word(&header, 6) != 0 || word(&header, 7) != 0 {
+        return SysResult::Error(Errno::Invalid);
+    }
+    let result = if call.args[0] == 0 {
+        open(r, pid, &header, io)
+    } else {
+        transfer(r, pid, call.args[0] == 2, &header, io)
+    };
+    if block
+        && call.args[0] != 0
+        && word(&header, 3) == 1
+        && matches!(result, SysResult::Error(Errno::Again))
+    {
+        r.block(pid, super::blocking::Pending::Network(call))
+    } else {
+        result
+    }
+}
+
+fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    header: &[u8; 64],
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    let result = (|| {
+        if word(header, 0) != 1
+            || !(1..=65535).contains(&word(header, 1))
+            || word(header, 2) > u32::MAX as u64
+            || !(1..=65535).contains(&word(header, 3))
+            || !(1..=3).contains(&word(header, 4))
+            || word(header, 5) > 1
+        {
+            return Err(Errno::Invalid);
+        }
+        r.handle_capacity(pid)?;
+        let p = r.process(pid).map_err(super::program::as_errno)?;
+        let sockets = io.sockets().ok_or(Errno::NotImplemented)?;
+        let permit = match r.io.admit(p.task, 1, r.now()) {
+            IoAdmission::Permit(p) => p,
+            IoAdmission::Wait { .. } => return Err(Errno::Again),
+            _ => return Err(Errno::Permission),
+        };
+        let request = UdpOpen {
+            local_port: word(header, 1) as u16,
+            peer: SocketAddress {
+                ipv4: (word(header, 2) as u32).to_be_bytes(),
+                port: word(header, 3) as u16,
+            },
+            read: word(header, 4) & 1 != 0,
+            write: word(header, 4) & 2 != 0,
+        };
+        let opened = sockets.open_udp(pid, request);
+        r.io.complete(permit, 0).expect("socket metadata");
+        let object = opened?;
+        let options = super::OpenOptions::new(
+            word(header, 4)
+                | if word(header, 5) != 0 {
+                    super::OPEN_CLOEXEC
+                } else {
+                    0
+                },
+        )?;
+        let token = match r.owned_handle(pid, object, options) {
+            Ok(token) => token,
+            Err(error) => {
+                sockets.close(object);
+                return Err(error);
+            }
+        };
+        let row = r.processes[p.task.slot()].as_mut().expect("process");
+        row.handles
+            .iter_mut()
+            .flatten()
+            .find(|h| h.token == token)
+            .expect("new handle")
+            .kind = super::ipc::Kind::Network;
+        Ok(token as i64)
+    })();
+    match result {
+        Ok(value) => SysResult::Return(value),
+        Err(error) => SysResult::Error(error),
+    }
+}
+
+fn transfer<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    input: bool,
+    header: &[u8; 64],
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    if word(header, 3) > 1
+        || word(header, 4) != 0
+        || word(header, 5) != 0
+        || word(header, 2) > DATAGRAM_BYTES as u64
+    {
+        return SysResult::Error(Errno::Invalid);
+    }
+    let p = r.process(pid).expect("validated caller");
+    let Some(h) = p
+        .handles
+        .iter()
+        .flatten()
+        .find(|h| h.token == word(header, 0))
+    else {
+        return SysResult::Error(Errno::BadHandle);
+    };
+    if h.kind != super::ipc::Kind::Network {
+        return SysResult::Error(Errno::BadHandle);
+    }
+    if if input { !h.read } else { !h.write } {
+        return SysResult::Error(Errno::Permission);
+    }
+    let (address, count) = (word(header, 1), word(header, 2) as usize);
+    if address < super::USER_BASE
+        || address
+            .checked_add(count as u64)
+            .is_none_or(|end| end > super::USER_END)
+    {
+        return SysResult::Error(Errno::Fault);
+    }
+    let access = if input { Access::Write } else { Access::Read };
+    if r.memory
+        .check_access(p.space, address, count, access)
+        .is_err()
+    {
+        return SysResult::Error(Errno::Fault);
+    }
+    let first = address & !(PAGE_SIZE - 1);
+    let last = (address + count.saturating_sub(1) as u64) & !(PAGE_SIZE - 1);
+    let pages = if count == 0 {
+        0
+    } else if first == last {
+        1
+    } else {
+        2
+    };
+    let mut pinned = 0;
+    for page in [first, last].into_iter().take(pages) {
+        if r.memory.pin_access(p.space, page, access).is_err() {
+            for old in [first, last].into_iter().take(pinned) {
+                r.memory.unpin(p.space, old).expect("user socket pin");
+            }
+            return SysResult::Error(Errno::Fault);
+        }
+        pinned += 1;
+    }
+    let result = (|| {
+        let mut buffer = [0; DATAGRAM_BYTES];
+        if !input
+            && r.memory
+                .read(p.space, address, &mut buffer[..count])
+                .is_err()
+        {
+            return SysResult::Error(Errno::Fault);
+        }
+        let Some(sockets) = io.sockets() else {
+            return SysResult::Error(Errno::NotImplemented);
+        };
+        let permit = match r.io.admit(p.task, count.max(1) as u64, r.now()) {
+            IoAdmission::Permit(p) => p,
+            IoAdmission::Wait { .. } => return SysResult::Error(Errno::Again),
+            _ => return SysResult::Error(Errno::Permission),
+        };
+        let progress = if input {
+            sockets.receive(h.object, &mut buffer[..count])
+        } else {
+            sockets.send(h.object, &buffer[..count])
+        };
+        let completed = progress.as_ref().copied().unwrap_or(0);
+        assert!(completed <= count, "socket exceeded authorized buffer");
+        assert!(
+            input || progress.is_err() || completed == count,
+            "partial datagram send"
+        );
+        r.io.complete(permit, completed as u64)
+            .expect("original socket bucket");
+        match progress {
+            Ok(n) if input => match r.memory.write(p.space, address, &buffer[..n]) {
+                Ok(_) => SysResult::Return(n as i64),
+                Err(error) => SysResult::Partial {
+                    completed: error.completed,
+                    external: n,
+                    error: Errno::Fault,
+                },
+            },
+            Ok(n) => SysResult::Return(n as i64),
+            Err(error) => SysResult::Error(error),
+        }
+    })();
+    for page in [first, last].into_iter().take(pinned) {
+        r.memory.unpin(p.space, page).expect("user socket pin");
+    }
+    result
+}

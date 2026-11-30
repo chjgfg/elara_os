@@ -4,7 +4,9 @@
 
 网络共享I/O与DMA增量（2026-11-30）：[io_service.rs](../src/user_runtime/io_service.rs)以原Pid/主TaskKey标识可信接口worker，直接复用原IoShaper/Scheduler；dma_memory只借出同一MemoryManager的sealed受限门。独立BSP的真实VirtIO共6页pin、ARP/UDP、额度拒绝、退出/取消保留及reset后归还已接线。能力与费用唯一权威为[网络账本](network.md#原-runtime-内存池中的真实-nicdma)和[DMA正式回执](network-dma-acceptance-2026-11-30.json)；本轮515项含原接线12和DMA5，37次启动含原31次和新增2正例/4硬件摘门。[435/12/9的共享I/O历史回执](network-runtime-acceptance-2026-11-30.json)保持冻结。该DMA历史增量不涵盖用户socket ABI、每socket权限/归属、统一协议睡眠/唤醒、退出协议队列清退或网络SMP；统一用户IRQ基础另见下段，本页历史用户回执不自动背书扩展。
 
-统一网络IRQ基础（2026-11-30）：实际35..47和96..103向量进入原上下文保护，PIC掩码覆盖所有来源并保留timer，消息确认按确切slot。原双核用户内核完整场景与原始Ethernet/块设备共存、AVX/SSE、首启/重启和DMA回收见[网络唯一账本](network.md#统一用户内核的多来源-irq-与原始帧共存)与[本轮回执](network-unified-irq-acceptance-2026-11-30.json)；仍无Ring3网络Socket ABI，不把Socketpair当外部网络。
+统一网络IRQ基础（2026-11-30）：实际35..47和96..103向量进入原上下文保护，PIC掩码覆盖所有来源并保留timer，消息确认按确切slot。原双核用户内核完整场景与原始Ethernet/块设备共存、AVX/SSE、首启/重启和DMA回收见[网络唯一账本](network.md#统一用户内核的多来源-irq-与原始帧共存)与[本轮回执](network-unified-irq-acceptance-2026-11-30.json)；该IRQ历史只覆盖原始帧，后续connected UDP4 ABI见下段，不把Socketpair当外部网络。
+
+Ring3网络能力增量（2026-11-30）：Elara syscall 49提供固定peer的connected UDP4，沿用原能力表、用户拷贝/pin、TaskKey共享I/O、阻塞/interrupt/restart、dup/fork/spawn/exec及退出清退。真实双端程序包含fork→exec、CLOEXEC和最后引用回收，原统一IRQ/块设备/Shell链保留。实现、容量、费用与正式入口统一见[网络唯一账本](network.md#ring3-connected-udp4-能力与原-runtime-生命周期)及[Socket回执](network-socket-acceptance-2026-11-30.json)；TCP/UDP6、每wire Socket归属和公平服务仍待补，不外推为完整网络或Linux Socket兼容。
 
 ## 状态与归属
 

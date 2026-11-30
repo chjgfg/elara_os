@@ -252,7 +252,7 @@ def main():
                     timeout=3600, env=n.environment())
     base = json.loads((OUT/'runtime-acceptance.json').read_text(encoding='utf-8'))
     n.require(base['source'] == before and base['status'] == 'milestone_passed', 'same-run Runtime regression')
-    n.require(base['evidence']['test_groups']['network_runtime'] == 17, 'twelve adapter plus five DMA tests')
+    n.require(base['evidence']['test_groups']['network_runtime'] == 22, 'twelve adapter plus five DMA and five Socket service tests')
     binary = n.OUT/'kernel.bin'
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     boots = guests(args.qemu, binary)
@@ -278,7 +278,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8')) == receipt, 'DMA receipt roundtrip')
-    print('NETWORK_DMA_ACCEPTANCE_OK shared_tests=521 adapter=12 dma=5 policy_controls=7 hardware_controls=4 qemu=37 ring3=false source='+before['sha256'], flush=True)
+    print('NETWORK_DMA_ACCEPTANCE_OK shared_tests=535 adapter=12 dma=5 socket_policy=5 policy_controls=7 hardware_controls=4 qemu=37 ring3=false source='+before['sha256'], flush=True)
 
 
 if __name__ == '__main__':

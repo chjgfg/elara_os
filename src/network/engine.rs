@@ -1000,6 +1000,16 @@ impl Network {
         }
         Ok(frame)
     }
+    pub fn peek_udp(&self, socket: SocketId) -> Result<DatagramInfo, Error> {
+        let socket = self.sockets[self.socket_index(socket)?]
+            .as_ref()
+            .expect("validated socket");
+        let data = socket.receive.front().ok_or(Error::WouldBlock)?;
+        Ok(DatagramInfo {
+            source: data.source,
+            bytes: data.len,
+        })
+    }
     pub fn receive_udp(
         &mut self,
         socket: SocketId,

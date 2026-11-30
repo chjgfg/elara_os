@@ -24,7 +24,9 @@ mod program;
 mod services;
 mod signals;
 mod syscall;
+pub mod sockets;
 pub use signals::SignalDelivery;
+pub use sockets::{SocketAddress, SocketServices, UdpOpen};
 mod threads;
 mod versions;
 pub use elf::{

@@ -8,6 +8,12 @@ use crate::task_runtime::policy::IoAdmission;
 
 /// ABI request: eight LE u64 words: path ptr/len, argv ptr/count, env ptr/count,
 /// inherited capability array ptr/count. String vectors contain (ptr,len) pairs.
+#[derive(Clone, Copy)]
+pub(super) struct Retired {
+    kind: super::ipc::Kind,
+    object: u64,
+}
+
 pub(super) struct Request {
     path: [u8; PATH_BYTES],
     path_len: usize,
@@ -60,35 +66,41 @@ pub(super) fn as_errno(e: Error) -> Errno {
 impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     Runtime<B, F, V, M, C>
 {
-    pub(super) fn retire_handle(&mut self, object: u64) {
+    pub(super) fn retire_handle(&mut self, handle: super::syscall::Handle) {
         let at = self
             .closed
             .iter()
             .position(Option::is_none)
             .expect("bounded owned references");
-        self.closed[at] = Some(object);
+        self.closed[at] = Some(Retired {
+            kind: handle.kind,
+            object: handle.object,
+        });
     }
     /// Must also be called after privileged exits/faults before admitting new I/O.
     /// A read/write-only device cannot consume owned filesystem references.
     pub fn flush_io(&mut self, io: &mut impl DeviceIo) -> Result<(), Errno> {
-        if let Some(files) = io.files() {
-            let key = files.key().raw();
-            if self.service.is_some_and(|prior| prior != key) {
-                return Err(Errno::Permission);
-            }
-            self.service = Some(key);
-            for slot in &mut self.closed {
-                if let Some(id) = slot.take() {
-                    files.close(id);
-                }
-            }
-            for slot in &mut self.forgotten {
-                if let Some(id) = slot.take() {
-                    files.forget(id);
-                }
-            }
-        } else if self.service.is_some() {
+        // Validate BOTH identities before consuming any queued reference.
+        let file_key = io.files().map(|s| s.key().raw());
+        let network_key = io.sockets().map(|s| s.key().raw());
+        if self.service.is_some_and(|key| Some(key) != file_key)
+            || self
+                .network_service
+                .is_some_and(|key| Some(key) != network_key)
+        {
             return Err(Errno::Permission);
+        }
+        self.service = file_key;
+        self.network_service = network_key;
+        for slot in &mut self.closed {
+            if let Some(reference) = slot.take() {
+                close_retired(io, reference);
+            }
+        }
+        for slot in &mut self.forgotten {
+            if let Some(pid) = slot.take() {
+                forget_services(io, pid);
+            }
         }
         Ok(())
     }
@@ -286,14 +298,14 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             )
             .map_err(as_errno)?;
         let install = (|| {
-            files.inherit(parent, boot.pid)?;
+            inherit_services(io, parent, boot.pid)?;
             self.processes[boot.task.slot()]
                 .as_mut()
                 .expect("child")
                 .managed = true;
             for h in handles.into_iter().flatten() {
                 if h.owned {
-                    files.retain(h.object)?;
+                    retain_reference(io, h)?;
                 }
                 // Inherited capability values stay valid only in this explicit child.
                 // A fresh token would require a separate, fallible copyout ABI.
@@ -313,7 +325,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                         .filter(|h| h.owned)
                         .count();
                     if live + self.closed.iter().flatten().count() >= 128 {
-                        files.close(h.object);
+                        close_reference(io, h);
                         return Err(Errno::TooManyFiles);
                     }
                 }
@@ -332,10 +344,75 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             self.scheduler.reap(boot.task).expect("rollback child");
             self.processes[boot.task.slot()] = None;
             self.threads[boot.task.slot()] = None;
-            files.forget(boot.pid);
+            forget_services(io, boot.pid);
             self.flush_io(io)?;
             return Err(e);
         }
         Ok(boot)
     }
+}
+
+pub(super) fn retain_reference(
+    io: &mut impl DeviceIo,
+    handle: super::syscall::Handle,
+) -> Result<(), Errno> {
+    if !handle.owned {
+        return Ok(());
+    }
+    if handle.kind == super::ipc::Kind::Network {
+        io.sockets().ok_or(Errno::Permission)?.retain(handle.object)
+    } else {
+        io.files().ok_or(Errno::Permission)?.retain(handle.object)
+    }
+}
+fn close_retired(io: &mut impl DeviceIo, reference: Retired) {
+    if reference.kind == super::ipc::Kind::Network {
+        io.sockets()
+            .expect("bound socket service")
+            .close(reference.object);
+    } else {
+        io.files()
+            .expect("bound file service")
+            .close(reference.object);
+    }
+}
+pub(super) fn close_reference(io: &mut impl DeviceIo, handle: super::syscall::Handle) {
+    if handle.owned {
+        close_retired(
+            io,
+            Retired {
+                kind: handle.kind,
+                object: handle.object,
+            },
+        );
+    }
+}
+pub(super) fn forget_services(io: &mut impl DeviceIo, pid: Pid) {
+    if let Some(files) = io.files() {
+        files.forget(pid);
+    }
+    if let Some(sockets) = io.sockets() {
+        sockets.forget(pid);
+    }
+}
+pub(super) fn inherit_services(
+    io: &mut impl DeviceIo,
+    parent: Pid,
+    child: Pid,
+) -> Result<bool, Errno> {
+    let mut managed = false;
+    if let Some(files) = io.files() {
+        files.inherit(parent, child)?;
+        managed = true;
+    }
+    if let Some(sockets) = io.sockets() {
+        if let Err(error) = sockets.inherit(parent, child) {
+            if managed {
+                io.files().expect("inherited files").forget(child);
+            }
+            return Err(error);
+        }
+        managed = true;
+    }
+    Ok(managed)
 }

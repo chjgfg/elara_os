@@ -91,9 +91,14 @@ pub(super) fn execute<
                 _ => return Err(Errno::Invalid),
             };
             r.io.complete(permit, 0).expect("stream metadata");
-            let token = r
-                .grant(pid, h.object, h.read, h.write)
-                .map_err(super::program::as_errno)?;
+            super::program::retain_reference(io, h)?;
+            let token = match r.grant(pid, h.object, h.read, h.write) {
+                Ok(token) => token,
+                Err(error) => {
+                    super::program::close_reference(io, h);
+                    return Err(super::program::as_errno(error));
+                }
+            };
             let row = r.processes[p.task.slot()].as_mut().expect("process");
             let slot = row
                 .handles

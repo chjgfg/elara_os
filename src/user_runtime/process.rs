@@ -174,9 +174,10 @@ pub struct Runtime<B: Backend, const F: usize, const V: usize, const M: usize, c
     pub(super) cwd: [super::environment::Path; TASKS],
     pub(super) io: IoShaper,
     pub(super) deferred: [Option<super::async_io::Deferred>; TASKS],
-    pub(super) closed: [Option<u64>; 128],
+    pub(super) closed: [Option<super::program::Retired>; 128],
     pub(super) forgotten: [Option<Pid>; 16],
     pub(super) service: Option<u64>,
+    pub(super) network_service: Option<u64>,
     cpu: usize,
 }
 impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
@@ -214,6 +215,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             closed: [None; 128],
             forgotten: [None; 16],
             service: None,
+            network_service: None,
             cpu: 0,
         })
     }
@@ -430,7 +432,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         };
         let handles = core::mem::take(&mut row.handles);
         for h in handles.into_iter().flatten().filter(|h| h.owned) {
-            self.retire_handle(h.object);
+            self.retire_handle(h);
         }
         if p.managed {
             let at = self
@@ -498,14 +500,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         let mut handles = [None; 8];
         let mut managed = false;
         let install = (|| -> Result<(), Errno> {
-            if let Some(files) = device.files() {
-                files.inherit(parent, pid)?;
-                managed = true;
-            }
+            managed = super::program::inherit_services(device, parent, pid)?;
             for (i, h) in p.handles.into_iter().enumerate() {
                 if let Some(h) = h {
                     if h.owned {
-                        device.files().ok_or(Errno::Permission)?.retain(h.object)?;
+                        super::program::retain_reference(device, h)?;
                     }
                     handles[i] = Some(h);
                 }
@@ -514,10 +513,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         })();
         if let Err(e) = install {
             for h in handles.into_iter().flatten().filter(|h| h.owned) {
-                device.files().expect("service").close(h.object);
+                super::program::close_reference(device, h);
             }
             if managed {
-                device.files().expect("service").forget(pid);
+                super::program::forget_services(device, pid);
             }
             self.io.retire(task).expect("new bandwidth");
             self.scheduler
@@ -539,10 +538,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             Ok(space) => space,
             Err(e) => {
                 for h in handles.into_iter().flatten().filter(|h| h.owned) {
-                    device.files().expect("service").close(h.object);
+                    super::program::close_reference(device, h);
                 }
                 if managed {
-                    device.files().expect("service").forget(pid);
+                    super::program::forget_services(device, pid);
                 }
                 self.io.retire(task).expect("new bandwidth");
                 self.scheduler
@@ -836,7 +835,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         if let Err(e) = self.flush_io(io) {
             return SysResult::Error(e);
         }
-        if io.files().is_some() {
+        if io.files().is_some() || io.sockets().is_some() {
             if let Some(pid) = self.current() {
                 let p = self.process(pid).expect("current process");
                 self.processes[p.task.slot()]

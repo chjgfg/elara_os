@@ -54,7 +54,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         self.io.retire(staged.task).expect("staged bandwidth");
         self.processes[staged.task.slot()] = None;
         self.threads[staged.task.slot()] = None;
-        io.files().expect("bound file service").forget(staged.pid);
+        super::program::forget_services(io, staged.pid);
         if let Err(e) = preflight {
             self.discard_exec_image(staged).expect("preflight rollback");
             return Err(super::program::as_errno(Error::Memory(e)));
@@ -186,7 +186,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             }
         }
         for h in closing.into_iter().flatten().filter(|h| h.owned) {
-            self.retire_handle(h.object);
+            self.retire_handle(h);
         }
         let boot = Boot {
             pid,

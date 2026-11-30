@@ -1,4 +1,6 @@
 //! Raw Ethernet IRQ coexistence probe, not a user Socket service.
+#[cfg(feature = "network-socket-probe")]
+use super::socket_probe::SocketProbe;
 use super::{device_hardware, machine, pass, Processes};
 use crate::device::{interrupt::routes::Routing, CompletionMode};
 use core::{format_args, matches};
@@ -9,6 +11,31 @@ pub struct Probe {
     sent: [bool; 2],
     received: [bool; 2],
     complete: bool,
+    #[cfg(feature = "network-socket-probe")]
+    sockets: Option<SocketProbe>,
+}
+#[cfg(feature = "network-socket-probe")]
+impl Probe {
+    pub fn sockets(&mut self) -> Option<&mut dyn crate::user_runtime::SocketServices> {
+        self.sockets
+            .as_mut()
+            .map(|s| &mut *s.service as &mut dyn crate::user_runtime::SocketServices)
+    }
+    pub fn socket_start(&mut self, runtime: &mut Processes, pids: [crate::user_runtime::Pid; 2]) {
+        assert!(self.complete);
+        self.sockets
+            .as_mut()
+            .expect("boot socket core")
+            .start(runtime, pids);
+    }
+    pub fn service(&mut self, runtime: &mut Processes) {
+        if let Some(sockets) = &mut self.sockets {
+            sockets.poll(runtime, &mut self.stack);
+        }
+    }
+    pub fn socket_done(&mut self) {
+        self.sockets.as_mut().expect("socket phase").done();
+    }
 }
 fn frame(source: usize) -> [u8; 60] {
     let mut bytes = [0; 60];
@@ -48,12 +75,18 @@ impl Probe {
             "UNIFIED_IRQ_ROUTING {:?}\n",
             device_hardware::irq::routing()
         ));
+        // Construct the large fixed-capacity core on the reserved boot stack,
+        // never on a 64-KiB per-CPU trap/idle stack.
+        #[cfg(feature = "network-socket-probe")]
+        let sockets = Some(SocketProbe::new(&stack));
         Self {
             stack,
             previous_routes,
             sent: [false; 2],
             received: [false; 2],
             complete: false,
+            #[cfg(feature = "network-socket-probe")]
+            sockets,
         }
     }
     pub fn poll(&mut self, runtime: &Processes) {

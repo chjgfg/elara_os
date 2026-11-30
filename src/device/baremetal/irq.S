@@ -1,3 +1,6 @@
+// global_asm blocks share assembler section state; never inherit rodata/bss.
+.pushsection .text.device_irq,"ax"
+.code64
 .global device_irq_entry
 device_irq_entry:
 cld
@@ -92,3 +95,4 @@ message_entry 4
 message_entry 5
 message_entry 6
 message_entry 7
+.popsection

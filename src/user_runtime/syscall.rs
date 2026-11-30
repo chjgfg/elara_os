@@ -60,6 +60,9 @@ pub trait DeviceIo {
     }
     fn read(&mut self, object: u64, out: &mut [u8]) -> IoResult;
     fn write(&mut self, object: u64, data: &[u8]) -> IoResult;
+    fn sockets(&mut self) -> Option<&mut dyn super::SocketServices> {
+        None
+    }
     fn files(&mut self) -> Option<&mut dyn super::FileServices> {
         None
     }
@@ -188,6 +191,7 @@ pub(super) fn execute<
     }
     let [a, b, _c] = call.args;
     match call.number {
+        49 => super::sockets::execute(r, pid, call, io),
         48 => super::environment::execute(r, pid, call, io),
         40..=47 => super::signals::execute(r, pid, call),
         38 | 39 => super::ipc::execute(r, pid, call, io),
@@ -276,7 +280,7 @@ pub(super) fn execute<
                 .expect("process")
                 .handles[at] = None;
             if let Some(h) = p.handles[at].filter(|h| h.owned) {
-                r.retire_handle(h.object);
+                r.retire_handle(h);
             }
             SysResult::Return(0)
         }
@@ -316,6 +320,9 @@ pub(super) fn transfer<
     let Some(h) = p.handles.iter().flatten().find(|h| h.token == a) else {
         return SysResult::Error(Errno::BadHandle);
     };
+    if h.kind == super::ipc::Kind::Network {
+        return SysResult::Error(Errno::Invalid);
+    }
     let input = call.number == 0;
     if if input { !h.read } else { !h.write } {
         return SysResult::Error(Errno::Permission);

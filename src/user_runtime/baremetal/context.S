@@ -1,5 +1,7 @@
 // Uniform frame: 15 GPRs, vector, error, RIP, CS, RFLAGS, RSP, SS.
 // Interrupt gates clear IF. The kernel is non-preemptible; only Ring3 rotates.
+.pushsection .text.process_context,"ax"
+.code64
 .global process_timer, process_call, process_pf, process_gp, process_ud, process_de
 .global process_db, process_bp, process_mf, process_ac, process_xm
 .global process_ts, process_np, process_ss
@@ -168,7 +170,22 @@ process_de:
 push 0
 push 0
 process_trap:
-SAVE
+// Keep this entry self-contained: global_asm module emission order can change.
+push rax
+push rcx
+push rdx
+push rbx
+push rbp
+push rsi
+push rdi
+push r8
+push r9
+push r10
+push r11
+push r12
+push r13
+push r14
+push r15
 cld
 mov rdi, rsp
 mov rbx, rsp
@@ -274,6 +291,8 @@ ud2
 process_enter:
 mov rax, rdi
 jmp process_restore
-.section .rodata,"a"
+.pushsection .rodata.process_context,"a"
 .balign 4
 kernel_mxcsr: .long 0x1f80
+.popsection
+.popsection
