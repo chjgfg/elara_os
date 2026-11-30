@@ -1,5 +1,6 @@
 use super::{
     filter::{self, Action, Direction, FilterStats, Policy},
+    fragment::{self, Assembly, Outbound, Reassembly, ReassemblyStats},
     queue::Queue,
     types::*,
     wire,
@@ -34,7 +35,7 @@ struct Interface {
     filter_stats: FilterStats,
     config: InterfaceConfig,
     up: bool,
-    transmit: Queue<Frame, QUEUE_DEPTH>,
+    transmit: Queue<Outbound, QUEUE_DEPTH>,
     echoes: Queue<Echo, QUEUE_DEPTH>,
     neighbors: [Option<Neighbor>; NEIGHBORS],
     stats: InterfaceStats,
@@ -54,6 +55,7 @@ pub struct Network {
     socket_generations: [u64; SOCKETS],
     routes: [Option<Route>; ROUTES],
     now: u64,
+    reassembly: Reassembly,
 }
 impl Network {
     pub(crate) fn instance_id(&self) -> u64 {
@@ -71,6 +73,7 @@ impl Network {
             socket_generations: [0; SOCKETS],
             routes: [None; ROUTES],
             now: 0,
+            reassembly: Reassembly::new(),
         })
     }
     fn interface_index(&self, id: InterfaceId) -> Result<usize, Error> {
@@ -145,6 +148,7 @@ impl Network {
     }
     pub fn remove_interface(&mut self, id: InterfaceId) -> Result<(), Error> {
         let at = self.interface_index(id)?;
+        self.reassembly.clear(id, None);
         for slot in &mut self.sockets {
             if slot.as_ref().is_some_and(|s| s.interface == id) {
                 *slot = None;
@@ -160,13 +164,16 @@ impl Network {
     }
     pub fn set_link(&mut self, id: InterfaceId, up: bool) -> Result<(), Error> {
         let at = self.interface_index(id)?;
+        if !up {
+            self.reassembly.clear(id, None);
+        }
         let interface = self.interface_mut(at);
         if !up {
-            interface.stats.tx_discarded = interface
-                .stats
-                .tx_discarded
-                .saturating_add(interface.transmit.len() as u64);
-            interface.transmit.clear();
+            while let Some(packet) = interface.transmit.pop() {
+                let (frames, _) = packet.cost(interface.config.link, interface.config.mtu);
+                interface.stats.tx_discarded =
+                    interface.stats.tx_discarded.saturating_add(frames as u64);
+            }
             interface.tcp_receive.clear();
             interface.neighbors.fill(None);
         }
@@ -175,6 +182,15 @@ impl Network {
     }
     pub fn config(&self, id: InterfaceId) -> Result<InterfaceConfig, Error> {
         Ok(self.interface(self.interface_index(id)?).config)
+    }
+    pub fn reassembly_stats(&self) -> ReassemblyStats {
+        self.reassembly.stats()
+    }
+    /// Explicit maintenance for an idle caller; traffic cannot extend a record's
+    /// first-fragment deadline. No timer or worker is created.
+    pub fn expire_fragments(&mut self, now: u64) -> Result<usize, Error> {
+        self.time(now)?;
+        Ok(self.reassembly.expire(now))
     }
     pub fn stats(&self, id: InterfaceId) -> Result<InterfaceStats, Error> {
         Ok(self.interface(self.interface_index(id)?).stats)
@@ -189,6 +205,7 @@ impl Network {
     /// queued frames, retaining the order of the survivors. Return purged count.
     pub fn set_filter(&mut self, id: InterfaceId, policy: Policy) -> Result<usize, Error> {
         let at = self.interface_index(id)?;
+        self.reassembly.clear(id, None);
         let i = self.interface_mut(at);
         i.filter = policy;
         i.filter_stats = FilterStats::default();
@@ -205,9 +222,10 @@ impl Network {
             if decision.action == Action::Allow {
                 assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
             } else {
+                let (frames, bytes) = frame.cost(i.config.link, i.config.mtu);
                 i.filter_stats
-                    .record(Direction::Egress, decision, frame.len);
-                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(1);
+                    .record_many(Direction::Egress, decision, bytes, frames);
+                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(frames as u64);
                 purged += 1;
             }
         }
@@ -369,6 +387,7 @@ impl Network {
         port: Option<u16>,
     ) -> Result<usize, Error> {
         let at = self.tcp_index(lease)?;
+        self.reassembly.clear(lease.interface, Some(6));
         let i = self.interface_mut(at);
         let mut purged = 0;
         for _ in 0..i.transmit.len() {
@@ -386,7 +405,8 @@ impl Network {
                 .is_some_and(|(source, _)| port.is_none_or(|p| p == source));
             if remove {
                 purged += 1;
-                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(1);
+                let (frames, _) = frame.cost(i.config.link, i.config.mtu);
+                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(frames as u64);
             } else {
                 assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
             }
@@ -405,6 +425,7 @@ impl Network {
     }
     pub(crate) fn tcp_close(&mut self, lease: super::tcp::Lease) -> Result<(), Error> {
         let at = self.tcp_index(lease)?;
+        self.reassembly.clear(lease.interface, Some(6));
         self.tcp_purge(lease, None)?;
         let i = self.interface_mut(at);
         i.tcp_receive.clear();
@@ -447,6 +468,11 @@ impl Network {
     pub fn close_udp(&mut self, socket: SocketId) -> Result<(), Error> {
         let at = self.socket_index(socket)?;
         self.purge_udp_transmit(socket, |_| true)?;
+        let interface = self.sockets[at]
+            .as_ref()
+            .expect("validated socket")
+            .interface;
+        self.reassembly.clear(interface, Some(17));
         self.sockets[at] = None;
         Ok(())
     }
@@ -479,7 +505,8 @@ impl Network {
                 .is_some_and(|p| p.source == port && discard(p.data));
             if remove {
                 purged += 1;
-                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(1);
+                let (frames, _) = frame.cost(i.config.link, i.config.mtu);
+                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(frames as u64);
             } else {
                 assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
             }
@@ -504,6 +531,27 @@ impl Network {
         payload: &[u8],
         now: u64,
     ) -> Result<SendOutcome, Error> {
+        self.send_udp_mode(socket, destination, payload, now, false)
+    }
+    /// Explicitly allow IPv4 fragmentation up to this core's 1500-byte
+    /// datagram bound. Resolving still never retains the caller's payload.
+    pub fn send_udp_fragmented(
+        &mut self,
+        socket: SocketId,
+        destination: Endpoint,
+        payload: &[u8],
+        now: u64,
+    ) -> Result<SendOutcome, Error> {
+        self.send_udp_mode(socket, destination, payload, now, true)
+    }
+    fn send_udp_mode(
+        &mut self,
+        socket: SocketId,
+        destination: Endpoint,
+        payload: &[u8],
+        now: u64,
+        allow_fragmentation: bool,
+    ) -> Result<SendOutcome, Error> {
         let s = self.socket_index(socket)?;
         let socket = self.sockets[s].as_ref().expect("validated socket");
         let at = self.interface_index(socket.interface)?;
@@ -520,12 +568,21 @@ impl Network {
             destination.port,
             payload,
         );
-        let packet = output_ip(
-            self.interface(at).config,
-            destination.address,
-            17,
-            udp.as_bytes(),
-        )?;
+        let packet = if allow_fragmentation {
+            fragment::allow(wire::ipv4(
+                self.interface(at).config.address,
+                destination.address,
+                17,
+                udp.as_bytes(),
+            ))
+        } else {
+            output_ip(
+                self.interface(at).config,
+                destination.address,
+                17,
+                udp.as_bytes(),
+            )?
+        };
         self.time(now)?;
         self.send_ip(at, destination.address, packet, now)
     }
@@ -547,26 +604,58 @@ impl Network {
         self.time(now)?;
         self.send_ip(at, destination, packet, now)
     }
+    /// Fragmentable Echo has the same explicit caller-owned time and payload.
+    pub fn send_echo_fragmented(
+        &mut self,
+        interface: InterfaceId,
+        destination: Ipv4,
+        identifier: u16,
+        sequence: u16,
+        payload: &[u8],
+        now: u64,
+    ) -> Result<SendOutcome, Error> {
+        let at = self.interface_index(interface)?;
+        if payload.len() > UDP_BYTES {
+            return Err(Error::MessageTooLarge);
+        }
+        let echo = wire::echo(8, identifier, sequence, payload);
+        let packet = fragment::allow(wire::ipv4(
+            self.interface(at).config.address,
+            destination,
+            1,
+            echo.as_bytes(),
+        ));
+        self.time(now)?;
+        self.send_ip(at, destination, packet, now)
+    }
     fn enqueue(&mut self, at: usize, frame: Frame) -> Result<(), Error> {
         let i = self.interface(at);
         let decision = i.filter.decide(
             Direction::Egress,
             filter::frame(i.config.link, frame.as_bytes())?,
         );
-        let len = frame.len;
+        let (frames, len) = Outbound::wire_cost(&frame, i.config.link, i.config.mtu, 0);
         if decision.action == Action::Drop {
-            self.interface_mut(at)
-                .filter_stats
-                .record(Direction::Egress, decision, len);
+            self.interface_mut(at).filter_stats.record_many(
+                Direction::Egress,
+                decision,
+                len,
+                frames,
+            );
             return Err(Error::Filtered);
         }
+        if self.interface(at).transmit.full() {
+            return Err(Error::TransmitFull);
+        }
+        let config = self.interface(at).config;
+        let packet = Outbound::new(frame, config.link, config.mtu)?;
         self.interface_mut(at)
             .transmit
-            .push(frame)
+            .push(packet)
             .map_err(|_| Error::TransmitFull)?;
         self.interface_mut(at)
             .filter_stats
-            .record(Direction::Egress, decision, len);
+            .record_many(Direction::Egress, decision, len, frames);
         Ok(())
     }
     fn send_ip(
@@ -714,11 +803,12 @@ impl Network {
         if !self.interface(at).up {
             return Err(Error::LinkDown);
         }
-        let frame = self
-            .interface(at)
+        let i = self.interface(at);
+        let (frame, _) = i
             .transmit
             .front()
-            .ok_or(Error::WouldBlock)?;
+            .ok_or(Error::WouldBlock)?
+            .next(i.config.link, i.config.mtu);
         budget.check(false, frame.len)?;
         let status = submit(frame.as_bytes());
         if matches!(status, TransmitStatus::Accepted) {
@@ -736,17 +826,27 @@ impl Network {
         if !self.interface(at).up {
             return Err(Error::LinkDown);
         }
-        let frame = self
-            .interface(at)
+        let i = self.interface(at);
+        let (frame, next) = i
             .transmit
             .front()
-            .ok_or(Error::WouldBlock)?;
+            .ok_or(Error::WouldBlock)?
+            .next(i.config.link, i.config.mtu);
         let len = frame.len;
         budget.charge(false, len)?;
         let interface = self.interface_mut(at);
         interface.stats.tx_frames = interface.stats.tx_frames.saturating_add(1);
         interface.stats.tx_bytes = interface.stats.tx_bytes.saturating_add(len as u64);
-        Ok(interface.transmit.pop().expect("front was present"))
+        if next == 0 {
+            interface.transmit.pop();
+        } else {
+            interface
+                .transmit
+                .front_mut()
+                .expect("front was present")
+                .advance(next);
+        }
+        Ok(frame)
     }
     pub fn receive_udp(
         &mut self,
@@ -801,6 +901,7 @@ impl Network {
         // Credit is charged before parsing, including malformed input. Exhausted
         // credit leaves queues and counters untouched; the caller still owns it.
         budget.charge(true, bytes.len())?;
+        self.reassembly.expire(now);
         let i = self.interface_mut(at);
         i.stats.rx_frames = i.stats.rx_frames.saturating_add(1);
         i.stats.rx_bytes = i.stats.rx_bytes.saturating_add(bytes.len() as u64);
@@ -818,6 +919,69 @@ impl Network {
         bytes: &[u8],
         now: u64,
     ) -> Result<Receive, Error> {
+        if bytes.len() > FRAME_BYTES {
+            return Err(PacketError::Oversize.into());
+        }
+        let config = self.interface(at).config;
+        let candidate = match config.link {
+            Link::Loopback => Some((bytes, None)),
+            Link::Ethernet(mac) => {
+                let frame = wire::ethernet(bytes)?;
+                if frame.protocol == 0x0800 && frame.destination != mac {
+                    return Ok(Receive::Ignored(Ignore::NotForUs));
+                }
+                if frame.protocol == 0x0800 && frame.destination == mac {
+                    Some((frame.data, Some(frame.source)))
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some((ip_bytes, source_mac)) = candidate {
+            let ip = wire::ip_header(ip_bytes)?;
+            if ip.fragmented() {
+                if !self.validate_ip(at, &ip, source_mac)? {
+                    return Ok(Receive::Ignored(Ignore::NotForUs));
+                }
+                if let filter::PartialDecision::Drop(decision) =
+                    self.interface(at).filter.fragment(&ip)
+                {
+                    self.interface_mut(at).filter_stats.record(
+                        Direction::Ingress,
+                        decision,
+                        bytes.len(),
+                    );
+                    return Ok(Receive::Ignored(Ignore::Filtered));
+                }
+                let assembly =
+                    self.reassembly
+                        .insert(id, ip_bytes, source_mac, now, bytes.len())?;
+                return match assembly {
+                    Assembly::Pending(progress) => Ok(Receive::FragmentBuffered(progress)),
+                    Assembly::Complete {
+                        packet,
+                        wire_bytes,
+                        wire_frames,
+                    } => {
+                        let decision = self
+                            .interface(at)
+                            .filter
+                            .decide(Direction::Ingress, filter::ip(packet.as_bytes())?);
+                        self.interface_mut(at).filter_stats.record_many(
+                            Direction::Ingress,
+                            decision,
+                            wire_bytes,
+                            wire_frames,
+                        );
+                        if decision.action == Action::Drop {
+                            Ok(Receive::Ignored(Ignore::Filtered))
+                        } else {
+                            self.receive_transport(at, id, packet.as_bytes(), source_mac, true)
+                        }
+                    }
+                };
+            }
+        }
         let i = self.interface(at);
         let decision = i
             .filter
@@ -929,6 +1093,17 @@ impl Network {
         source_mac: Option<Mac>,
     ) -> Result<Receive, Error> {
         let ip = wire::ip(bytes)?;
+        if !self.validate_ip(at, &ip, source_mac)? {
+            return Ok(Receive::Ignored(Ignore::NotForUs));
+        }
+        self.receive_transport(at, id, bytes, source_mac, false)
+    }
+    fn validate_ip(
+        &self,
+        at: usize,
+        ip: &wire::Ip<'_>,
+        source_mac: Option<Mac>,
+    ) -> Result<bool, Error> {
         let config = self.interface(at).config;
         if ip.data.len() + 20 > config.mtu {
             return Err(PacketError::Oversize.into());
@@ -939,9 +1114,18 @@ impl Network {
         {
             return Err(PacketError::Source.into());
         }
-        if ip.destination != config.address {
-            return Ok(Receive::Ignored(Ignore::NotForUs));
-        }
+        Ok(ip.destination == config.address)
+    }
+    fn receive_transport(
+        &mut self,
+        at: usize,
+        id: InterfaceId,
+        bytes: &[u8],
+        source_mac: Option<Mac>,
+        reassembled: bool,
+    ) -> Result<Receive, Error> {
+        let ip = wire::ip(bytes)?;
+        let config = self.interface(at).config;
         match ip.protocol {
             6 => {
                 wire::tcp(&ip)?;
@@ -995,7 +1179,16 @@ impl Network {
                     8 => {
                         self.next_hop(at, ip.source)?;
                         let echo = wire::echo(0, identifier, sequence, payload);
-                        let packet = output_ip(config, ip.source, 1, echo.as_bytes())?;
+                        let packet = if reassembled {
+                            fragment::allow(wire::ipv4(
+                                config.address,
+                                ip.source,
+                                1,
+                                echo.as_bytes(),
+                            ))
+                        } else {
+                            output_ip(config, ip.source, 1, echo.as_bytes())?
+                        };
                         let packet = match (config.link, source_mac) {
                             (Link::Ethernet(mac), Some(target)) => {
                                 wire::wrap_ethernet(packet, mac, target)

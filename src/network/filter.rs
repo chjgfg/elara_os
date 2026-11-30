@@ -13,6 +13,10 @@ pub enum Direction {
     Egress,
     Both,
 }
+pub(super) enum PartialDecision {
+    Buffer,
+    Drop(Decision),
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prefix {
     network: Ipv4,
@@ -71,6 +75,58 @@ pub struct Policy {
     egress: Action,
 }
 impl Policy {
+    /// A matching port rule is undecidable until reassembly. Only a definite
+    /// header/default drop can reject early; no fragment is admitted to a socket.
+    pub(super) fn fragment(&self, packet: &wire::Ip<'_>) -> PartialDecision {
+        let view = View::Ipv4 {
+            source: packet.source,
+            destination: packet.destination,
+            protocol: packet.protocol,
+            ports: None,
+        };
+        for (at, rule) in self.rules[..self.len].iter().flatten().enumerate() {
+            if rule.direction == Direction::Egress {
+                continue;
+            }
+            let (matcher, ports) = match rule.matcher {
+                Matcher::Ipv4 {
+                    source,
+                    destination,
+                    protocol,
+                    source_port,
+                    destination_port,
+                } => (
+                    Matcher::Ipv4 {
+                        source,
+                        destination,
+                        protocol,
+                        source_port: None,
+                        destination_port: None,
+                    },
+                    source_port.is_some() || destination_port.is_some(),
+                ),
+                matcher => (matcher, false),
+            };
+            if !matcher.accepts(view) {
+                continue;
+            }
+            if ports || rule.action == Action::Allow {
+                return PartialDecision::Buffer;
+            }
+            return PartialDecision::Drop(Decision {
+                action: Action::Drop,
+                rule: Some(at),
+            });
+        }
+        if self.ingress == Action::Drop {
+            PartialDecision::Drop(Decision {
+                action: Action::Drop,
+                rule: None,
+            })
+        } else {
+            PartialDecision::Buffer
+        }
+    }
     /// Explicit defaults. The core's trusted management API does not grant users authority.
     pub fn new(ingress: Action, egress: Action) -> Self {
         Self {
@@ -169,8 +225,17 @@ pub struct FilterStats {
 }
 impl FilterStats {
     pub(crate) fn record(&mut self, direction: Direction, decision: Decision, bytes: usize) {
+        self.record_many(direction, decision, bytes, 1);
+    }
+    pub(crate) fn record_many(
+        &mut self,
+        direction: Direction,
+        decision: Decision,
+        bytes: usize,
+        frames: usize,
+    ) {
         if let Some(at) = decision.rule {
-            self.rule_hits[at] = self.rule_hits[at].saturating_add(1);
+            self.rule_hits[at] = self.rule_hits[at].saturating_add(frames as u64);
         }
         let allowed = decision.action == Action::Allow;
         let count = match (direction, allowed) {
@@ -179,7 +244,7 @@ impl FilterStats {
             (_, true) => &mut self.egress_allowed,
             (_, false) => &mut self.egress_dropped,
         };
-        *count = count.saturating_add(1);
+        *count = count.saturating_add(frames as u64);
         if !allowed {
             let total = if direction == Direction::Ingress {
                 &mut self.ingress_drop_bytes

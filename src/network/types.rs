@@ -1,3 +1,4 @@
+use super::fragment::FragmentProgress;
 use super::wire;
 pub const MTU: usize = 1500;
 pub const FRAME_BYTES: usize = MTU + 14;
@@ -172,6 +173,7 @@ pub enum Error {
     ReceiveFull,
     NeighborFull,
     NeighborTimeout,
+    ReassemblyFull,
     ClockReversed,
     TimeOverflow,
     BudgetExhausted,
@@ -198,6 +200,7 @@ pub enum Ignore {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Receive {
+    FragmentBuffered(FragmentProgress),
     Tcp,
     Udp,
     EchoReply,

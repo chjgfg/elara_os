@@ -3,6 +3,8 @@ use elara_network::network::*;
 use std::{env, matches};
 #[path = "dns/harness.rs"]
 mod dns_demo;
+#[path = "fragment_harness.rs"]
+mod fragments_demo;
 fn credit() -> Budget {
     Budget::new(4096, 4096, 64)
 }
@@ -421,6 +423,9 @@ fn tcp_stream() -> Result<(), Error> {
 }
 fn main() -> Result<(), Error> {
     let args: Vec<String> = env::args().collect();
+    if args.len() >= 5 && args[1] == "--fragments" {
+        return fragments_demo::run(&args[2], &args[3..]);
+    }
     if args.len() == 4 && args[1] == "--wire" {
         return wire_roundtrip(&args[2], &args[3]);
     }

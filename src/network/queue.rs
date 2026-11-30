@@ -29,6 +29,9 @@ impl<T, const N: usize> Queue<T, N> {
     pub fn front(&self) -> Option<&T> {
         self.entries[self.head].as_ref()
     }
+    pub fn front_mut(&mut self) -> Option<&mut T> {
+        self.entries[self.head].as_mut()
+    }
     pub fn pop(&mut self) -> Option<T> {
         if self.len == 0 {
             return None;

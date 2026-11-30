@@ -325,7 +325,7 @@ def main():
              'source':after,'evidence':evidence,
              'host_network_configuration_changes':0,'host_network_backend':'QEMU hubport only; no host networking backend',
              'host_network_evidence':'closed reviewed command construction and source boundary; not OS-wide activity monitoring',
-             'not_verified':['NIC IRQ integration','physical NIC families','SMP and multiqueue NIC service','Runtime TaskKey and shared IoShaper integration','Ring3 network ABI','IPv6, forwarding, fragments, DHCP, TLS and remaining full-network coverage matrix']}
+             'not_verified':['NIC IRQ integration','physical NIC families','SMP and multiqueue NIC service','Runtime TaskKey and shared IoShaper integration','Ring3 network ABI','IPv6, forwarding, IPv4 options/large datagrams, DHCP, TLS and remaining full-network coverage matrix']}
     path=ROOT/args.receipt
     require(path.resolve().is_relative_to(ROOT.resolve()),'receipt must stay in this worktree')
     path.parent.mkdir(parents=True,exist_ok=True)

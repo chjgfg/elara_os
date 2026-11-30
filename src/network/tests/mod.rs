@@ -2,6 +2,7 @@ use super::wire;
 use super::*;
 use core::matches;
 mod filters;
+mod fragments;
 mod lifecycle;
 mod packets;
 mod protocols;

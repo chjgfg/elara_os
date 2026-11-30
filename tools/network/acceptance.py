@@ -107,6 +107,42 @@ def independent_wire(harness):
     return result
 
 
+def ipv4_fragments(source, destination, protocol, payload, identification, mtu=68):
+    frames = []
+    step = (mtu - 20) // 8 * 8
+    for start in range(0, len(payload), step):
+        data = payload[start:start+step]
+        flags = start // 8 | (0x2000 if start + len(data) < len(payload) else 0)
+        header = struct.pack('!BBHHHBBH4s4s', 0x45, 0, len(data)+20, identification, flags, 64, protocol, 0, source, destination)
+        header = header[:10] + struct.pack('!H', checksum(header)) + header[12:]
+        ethernet = bytes([2,0,0,0,0,destination[-1],2,0,0,0,0,source[-1]]) + b'\x08\x00'
+        frames.append((ethernet + header + data).ljust(60, b'\0'))
+    return frames
+
+
+def independent_fragments(harness):
+    a, b = bytes([10,0,0,1]), bytes([10,0,0,2])
+    data = bytes(n % 256 for n in range(1472))
+    request = udp_frame(a,b,1100,2200,data)[34:]
+    incoming = ipv4_fragments(a,b,17,request,0x1234)
+    am, bm = bytes([2,0,0,0,0,1]), bytes([2,0,0,0,0,2])
+    arp = (bm+am+b'\x08\x06'+struct.pack('!HHBBH',1,0x800,6,4,2)+am+a+bm+b).ljust(60,b'\0')
+    result = run([harness,'--fragments',arp.hex(),*(f.hex() for f in reversed(incoming))])
+    require('NETWORK_FRAGMENT_WIRE_OK received_bytes=1472 inbound_frames=31 outbound_frames=31' in result['output'], 'independent fragment roundtrip')
+    received = [bytes.fromhex(line.split('=',1)[1]) for line in result['output'].splitlines() if line.startswith('FRAGMENT_RECEIVED_HEX=')]
+    require(received == [data], 'reversed independent fragments must yield exact binary UDP')
+    emitted = [bytes.fromhex(line.split('=',1)[1]) for line in result['output'].splitlines() if line.startswith('FRAGMENT_OUT_HEX=')]
+    require(len(emitted)==31,'independent fragment output count')
+    identification = struct.unpack_from('!H',emitted[0],18)[0]
+    response = udp_frame(b,a,2200,1100,data)[34:]
+    require(emitted == ipv4_fragments(b,a,17,response,identification), 'independent exact Ethernet padding/IPv4 flags, ID, offset/checksum and UDP payload/checksum')
+    result['vector'] = {'input_frames':31,'output_frames':31,'input_order':'reversed',
+                        'payload_sha256':hashlib.sha256(data).hexdigest(),
+                        'input_sha256':hashlib.sha256(b''.join(incoming)).hexdigest(),
+                        'output_sha256':hashlib.sha256(b''.join(emitted)).hexdigest()}
+    return result
+
+
 def independent_dns(harness):
     name = b"\x07example\x04test\0"
     alias = b"\x05alias\x04test\0"
@@ -269,22 +305,22 @@ def inline_source(sources):
     dns = dns.replace("mod stream;", "mod stream {\n" + sources["dns/stream.rs"] + "\n}")
     dns = dns.replace("mod tests;", "mod tests {\n" + sources["dns/tests.rs"] + "\n}")
     module = module.replace("pub mod dns;", "pub mod dns {\n" + dns + "\n}")
-    for name in ["engine", "filter", "queue", "types", "wire"]:
+    for name in ["engine", "filter", "fragment", "queue", "types", "wire"]:
         module = module.replace(f"mod {name};", f"mod {name} {{\n" + sources[name + ".rs"] + "\n}")
     tests = sources["tests/mod.rs"]
-    for name in ["packets", "lifecycle", "protocols", "filters"]:
+    for name in ["packets", "lifecycle", "protocols", "filters", "fragments"]:
         tests = tests.replace(f"mod {name};", f"mod {name} {{\n" + sources["tests/" + name + ".rs"] + "\n}")
     module = module.replace("mod tests;", "mod tests {\n" + tests + "\n}")
     return "#![no_std]\n#![forbid(unsafe_code)]\npub mod network {\n" + module + "\n}\n"
 
 
-def controls(rust_flags):
+def controls(rust_flags, prefix=None):
     originals = {path.relative_to(SOURCE).as_posix(): path.read_text(encoding="utf-8") for path in SOURCE.rglob("*.rs")}
     cases = [
         ("ipv4-checksum", "wire.rs", "if checksum(&bytes[..header]) != 0", "if false", "packets::ipv4_checksum_is_required"),
         ("udp-checksum", "wire.rs", "if word(bytes, 6) != 0 && udp_checksum(ip.source, ip.destination, bytes) != 0", "if false", "packets::udp_payload_corruption_is_rejected"),
         ("icmp-checksum", "engine.rs", "if wire::checksum(ip.data) != 0", "if false", "packets::icmp_checksum_is_required"),
-        ("fragment-gate", "wire.rs", "if word(bytes, 6) & 0xbfff != 0", "if false", "packets::fragments_are_rejected_even_with_valid_checksums"),
+        ("ipv4-reserved-flag", "wire.rs", "if flags & 0x8000 != 0", "if false", "packets::malformed_fragments_are_rejected_even_with_valid_checksums"),
         ("interface-instance", "engine.rs", "if id.instance != self.instance\n            || self.interface_generations", "if false\n            || self.interface_generations", "lifecycle::foreign_interface_and_socket_ids_are_rejected"),
         ("socket-generation", "engine.rs", "|| self.socket_generations.get(id.slot) != Some(&id.generation)", "|| false", "lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids"),
         ("byte-credit", "types.rs", "*left -= bytes;", "let _uncharged_bytes = (left, bytes);", "lifecycle::receive_credit_is_shared_and_malformed_input_still_costs"),
@@ -331,8 +367,28 @@ def controls(rust_flags):
         ("tcp-channel-instance", "tcp/mod.rs", "|| self.lease.interface.instance != network.instance_id()", "", "dns::tests::attached_channel_teardown_survives_revocation_without_consuming_foreign_ownership"),
         ("dns-channel-revocation", "tcp/mod.rs", "Err(Error::StaleInterface | Error::StaleTransport) => {}", "Err(Error::StaleInterface | Error::StaleTransport) => { self.remove(network, id, Remove::AbortUnconfirmed)?; }", "dns::tests::attached_channel_teardown_survives_revocation_without_consuming_foreign_ownership"),
     ]
+    cases += [
+        ("fragment-header-deny", "filter.rs", "if self.ingress == Action::Drop {", "if false {", "fragments::definite_header_deny_never_reserves_reassembly_but_prior_port_allow_defers"),
+        ("fragment-global-ids", "fragment.rs", "identifier(&IDENTIFIERS)?", "{ let _ = &IDENTIFIERS; 0u16 }", "fragments::non_atomic_ids_are_unique_across_networks_and_exhaustion_never_wraps"),
+        ("fragment-overlap", "fragment.rs", "|| (start..end).any(|n| entry.present[n / 8] & (1 << (n % 8)) != 0)", "|| ((start..end).any(|n| entry.present[n / 8] & (1 << (n % 8)) != 0) && false)", "fragments::overlap_duplicate_and_terminal_conflict_poison_the_tuple_until_absolute_deadline"),
+        ("fragment-poison", "fragment.rs", "entry.poisoned = true;", "entry.poisoned = false;", "fragments::overlap_duplicate_and_terminal_conflict_poison_the_tuple_until_absolute_deadline"),
+        ("fragment-expiry", "engine.rs", "self.reassembly.expire(now);", "", "fragments::capacity_never_evicts_live_tuples_and_time_is_not_refreshed_by_traffic"),
+        ("fragment-key-id", "fragment.rs", "identification: ip.identification,", "identification: ip.identification.wrapping_mul(0),", "fragments::identification_and_protocol_are_part_of_the_reassembly_key"),
+        ("fragment-key-protocol", "fragment.rs", "protocol: ip.protocol,", "protocol: 0,", "fragments::identification_and_protocol_are_part_of_the_reassembly_key"),
+        ("fragment-source-mac", "fragment.rs", "|| entry.source_mac != source_mac", "|| (entry.source_mac != source_mac && false)", "fragments::full_tuple_and_ethernet_source_bind_each_record"),
+        ("fragment-tx-cursor", "engine.rs", "if next == 0 {", "if true {", "fragments::fragment_backpressure_rejection_and_credit_do_not_advance_or_dequeue_fifo"),
+        ("fragment-alignment", "fragment.rs", "let amount = ((mtu - 20) / 8 * 8).min(length - self.offset);", "let amount = (mtu - 20).min(length - self.offset);", "fragments::odd_mtu_rounds_nonfinal_payload_down_to_eight_bytes_and_keeps_last_padding_zero"),
+        ("fragment-offset", "fragment.rs", "(self.offset / 8) as u16", "(self.offset / 8).wrapping_mul(0) as u16", "fragments::odd_mtu_rounds_nonfinal_payload_down_to_eight_bytes_and_keeps_last_padding_zero"),
+        ("fragment-padding", "fragment.rs", "let mut frame = Frame::empty();", "let mut frame = self.frame.clone();", "fragments::odd_mtu_rounds_nonfinal_payload_down_to_eight_bytes_and_keeps_last_padding_zero"),
+        ("fragment-wire-cost", "fragment.rs", "bytes += (header + 20 + amount).max(if header == 14 { 60 } else { 0 });", "bytes += 20 + amount;", "fragments::egress_policy_and_close_retire_every_remaining_fragment_at_original_ports"),
+        ("fragment-id-exhaustion", "fragment.rs", "n <= u16::MAX as u64", "n < u64::MAX", "fragments::non_atomic_ids_are_unique_across_networks_and_exhaustion_never_wraps"),
+        ("fragment-socket-retirement", "engine.rs", "self.reassembly.clear(interface, Some(17));", "let _ = interface;", "fragments::ingress_retirement_on_policy_link_socket_and_interface_changes_is_explicit"),
+        ("fragment-port-policy", "engine.rs", "if decision.action == Action::Drop {\n                            Ok(Receive::Ignored(Ignore::Filtered))", "if false {\n                            Ok(Receive::Ignored(Ignore::Filtered))", "fragments::transport_checksum_and_complete_port_policy_are_mandatory_after_reassembly"),
+    ]
     results = []
     for name, file, old, new, test in cases:
+        if prefix is not None and not name.startswith(prefix):
+            continue
         require(originals[file].count(old) == 1, "mutation anchor drift: " + name)
         changed = dict(originals)
         changed[file] = changed[file].replace(old, new, 1)
@@ -395,6 +451,7 @@ def main():
     commands.append(independent_wire(harness))
     commands.append(independent_dns(harness))
     dns_tcp = independent_dns_tcp(harness)
+    fragments = independent_fragments(harness)
     negative = controls(rust_flags)
     if not args.core_only:
         commands.append(run(["cargo", "test", "--offline", "--lib", "network::", "--target-dir", "target/network-cargo", "--", "--test-threads=1"]))
@@ -402,13 +459,13 @@ def main():
         commands.append(run(["cargo", "build", "--offline", "--target-dir", "target/network-cargo"]))
     after = snapshot()
     require(before == after, "source changed during acceptance")
-    receipt = {"schema": "elara.network-core.v6", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
-               "scope": "in-process IPv4/ARP/ICMP/UDP/TCP, TX handoff, filtering and bounded DNS with automatic UDP-to-TCP fallback and reusable buffers; no hardware or Ring3 integration",
+    receipt = {"schema": "elara.network-core.v7", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
+               "scope": "in-process bounded IPv4 fragmentation/reassembly, ARP/ICMP/UDP/TCP, TX handoff, filtering and DNS with automatic UDP-to-TCP fallback and reusable buffers; no hardware or Ring3 integration",
                "status": "core_only" if args.core_only else "milestone_passed", "unit_tests": unit_count,
-               "negative_controls": negative, "independent_tcp": tcp, "independent_dns_tcp": dns_tcp, "source": after, "commands": commands,
+               "negative_controls": negative, "independent_tcp": tcp, "independent_dns_tcp": dns_tcp, "independent_fragments": fragments, "source": after, "commands": commands,
                "host_network_configuration_changes": 0, "host_network_socket_operations": 0,
                "host_network_evidence": "reviewed command set and in-process source boundary, not OS-wide activity monitoring",
-               "not_verified": ["physical or virtual NIC driver", "Ring3 network ABI", "Shell commands", "Linux execution", "POSIX TCP accept backlog and OS entropy", "IPv6 connectivity", "fragment reassembly", "persistent/pipelined DNS TCP, EDNS/DNSSEC/OS entropy and permissions", "DHCP/TLS"]}
+               "not_verified": ["physical or virtual NIC driver", "Ring3 network ABI", "Shell commands", "Linux execution", "POSIX TCP accept backlog and OS entropy", "IPv6 connectivity", "IPv4 options, datagrams above 1500 and timed ID recycling", "persistent/pipelined DNS TCP, EDNS/DNSSEC/OS entropy and permissions", "DHCP/TLS"]}
     path = ROOT / args.receipt
     require(path.resolve().is_relative_to(ROOT.resolve()), "receipt must stay in this worktree")
     path.parent.mkdir(parents=True, exist_ok=True)

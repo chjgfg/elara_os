@@ -23,6 +23,90 @@ fn budget() -> Budget {
     Budget::new(1_000_000, 1_000_000, 10000)
 }
 #[test]
+fn fragmented_segment_uses_original_tcp_service_and_abort_clears_partial_reassembly() {
+    let mut ac = [SocketStorage::EMPTY];
+    let mut bc = [SocketStorage::EMPTY];
+    let (mut ar, mut at, mut br, mut bt) = ([0; 128], [0; 128], [0; 128], [0; 128]);
+    let mut a = node(1, &mut ac);
+    let mut b = node(2, &mut bc);
+    let s = b.t.listen(&b.n, 80, &mut br, &mut bt).unwrap();
+    let c =
+        a.t.connect(
+            &a.n,
+            53000,
+            Endpoint {
+                address: ip(2),
+                port: 80,
+            },
+            &mut ar,
+            &mut at,
+        )
+        .unwrap();
+    let now = establish(&mut a, &mut b, c, s) + 10;
+    a.t.send(&a.n, c, b"fragmented TCP bytes").unwrap();
+    a.t.poll(&mut a.n, now, 4).unwrap();
+    let f = a.n.take_transmit(a.i, &mut budget()).unwrap();
+    let packet = wire::ip(&f.as_bytes()[14..]).unwrap();
+    let mut pieces: [Option<Frame>; 2] = core::array::from_fn(|_| None);
+    for (index, piece) in pieces.iter_mut().enumerate() {
+        let data = if index == 0 {
+            &packet.data[..16]
+        } else {
+            &packet.data[16..]
+        };
+        let mut p = wire::ipv4(ip(1), ip(2), 6, data);
+        p.bytes[4..6].copy_from_slice(&123u16.to_be_bytes());
+        p.bytes[6..8].copy_from_slice(&(if index == 0 { 0x2000u16 } else { 2 }).to_be_bytes());
+        wire::fix_ip_checksum(&mut p.bytes[..20]);
+        *piece = Some(wire::wrap_ethernet(
+            p,
+            Mac([2, 0, 0, 0, 0, 1]),
+            Mac([2, 0, 0, 0, 0, 2]),
+        ));
+    }
+    assert!(core::matches!(
+        b.n.ingest(
+            b.i,
+            pieces[1].as_ref().unwrap().as_bytes(),
+            now,
+            &mut budget()
+        ),
+        Ok(Receive::FragmentBuffered(_))
+    ));
+    assert_eq!(b.t.poll(&mut b.n, now, 4).unwrap().received, 0);
+    assert_eq!(
+        b.n.ingest(
+            b.i,
+            pieces[0].as_ref().unwrap().as_bytes(),
+            now,
+            &mut budget()
+        ),
+        Ok(Receive::Tcp)
+    );
+    assert_eq!(b.t.poll(&mut b.n, now, 4).unwrap().received, 1);
+    let mut output = [0; 32];
+    assert_eq!(b.t.receive(&b.n, s, &mut output), Ok(Read::Bytes(20)));
+    assert_eq!(&output[..20], b"fragmented TCP bytes");
+    b.n.ingest(
+        b.i,
+        pieces[0].as_ref().unwrap().as_bytes(),
+        now,
+        &mut budget(),
+    )
+    .unwrap();
+    b.t.retire(&mut b.n, s, Remove::AbortUnconfirmed).unwrap();
+    assert_eq!(b.n.reassembly_stats().discarded, 1);
+    assert!(core::matches!(
+        b.n.ingest(
+            b.i,
+            pieces[1].as_ref().unwrap().as_bytes(),
+            now,
+            &mut budget()
+        ),
+        Ok(Receive::FragmentBuffered(_))
+    ));
+}
+#[test]
 fn tcp_ingress_policy_blocks_valid_data_and_still_charges_receive_credit() {
     let mut ac = [SocketStorage::EMPTY];
     let mut bc = [SocketStorage::EMPTY];

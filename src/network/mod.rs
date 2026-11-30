@@ -4,6 +4,7 @@
 pub mod dns;
 mod engine;
 mod filter;
+mod fragment;
 mod queue;
 pub mod tcp;
 mod types;
@@ -12,6 +13,7 @@ pub use engine::Network;
 pub use filter::{
     Action, Direction, FilterStats, Matcher, Policy, PortRange, Prefix, Rule, FILTER_RULES,
 };
+pub use fragment::{FragmentProgress, ReassemblyStats, REASSEMBLIES, REASSEMBLY_MS};
 pub use types::{
     Budget, BudgetRemaining, DatagramInfo, EchoInfo, Endpoint, Error, Frame, Ignore,
     InterfaceConfig, InterfaceId, InterfaceStats, Ipv4, Link, Mac, PacketError, Receive, Route,

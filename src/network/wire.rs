@@ -81,8 +81,24 @@ pub(crate) struct Ip<'a> {
     pub destination: Ipv4,
     pub protocol: u8,
     pub data: &'a [u8],
+    pub identification: u16,
+    pub offset: usize,
+    pub more: bool,
+    pub traffic: u8,
+}
+impl Ip<'_> {
+    pub fn fragmented(&self) -> bool {
+        self.offset != 0 || self.more
+    }
 }
 pub(crate) fn ip(bytes: &[u8]) -> Result<Ip<'_>, PacketError> {
+    let packet = ip_header(bytes)?;
+    if packet.fragmented() {
+        return Err(PacketError::Fragment);
+    }
+    Ok(packet)
+}
+pub(crate) fn ip_header(bytes: &[u8]) -> Result<Ip<'_>, PacketError> {
     if bytes.len() < 20 {
         return Err(PacketError::Truncated);
     }
@@ -97,18 +113,38 @@ pub(crate) fn ip(bytes: &[u8]) -> Result<Ip<'_>, PacketError> {
     if header != 20 {
         return Err(PacketError::Options);
     }
-    if word(bytes, 6) & 0xbfff != 0 {
+    let flags = word(bytes, 6);
+    if flags & 0x8000 != 0 {
         return Err(PacketError::Fragment);
     }
     if checksum(&bytes[..header]) != 0 {
         return Err(PacketError::Checksum);
+    }
+    let offset = (flags as usize & 0x1fff) * 8;
+    let more = flags & 0x2000 != 0;
+    if (offset != 0 || more)
+        && (flags & 0x4000 != 0
+            || total == 20
+            || (more && !(total - 20).is_multiple_of(8))
+            || offset + total - 20 > super::MTU - 20)
+    {
+        return Err(PacketError::Fragment);
     }
     Ok(Ip {
         source: Ipv4(bytes[12..16].try_into().expect("IPv4 length")),
         destination: Ipv4(bytes[16..20].try_into().expect("IPv4 length")),
         protocol: bytes[9],
         data: &bytes[header..total],
+        identification: word(bytes, 4),
+        offset,
+        more,
+        traffic: bytes[1],
     })
+}
+pub(crate) fn fix_ip_checksum(bytes: &mut [u8]) {
+    bytes[10..12].fill(0);
+    let check = checksum(&bytes[..20]);
+    put(bytes, 10, check);
 }
 pub(crate) struct Udp<'a> {
     pub source: u16,

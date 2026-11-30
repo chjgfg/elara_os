@@ -41,12 +41,14 @@ enum Mode {
     IrqMissing,
     IrqTimeout,
     IrqPoison,
+    Fragments,
+    IrqFragments,
 }
 impl Mode {
     fn interrupt(self) -> bool {
         matches!(
             self,
-            Self::Irq | Self::IrqMissing | Self::IrqTimeout | Self::IrqPoison
+            Self::Irq | Self::IrqMissing | Self::IrqTimeout | Self::IrqPoison | Self::IrqFragments
         )
     }
     fn missing(self) -> bool {
@@ -60,6 +62,9 @@ impl Mode {
     }
     fn poison(self) -> bool {
         matches!(self, Self::Poison | Self::IrqPoison)
+    }
+    fn fragments(self) -> bool {
+        matches!(self, Self::Fragments | Self::IrqFragments)
     }
 }
 fn mode(info: u32) -> Mode {
@@ -98,6 +103,8 @@ fn mode(info: u32) -> Mode {
                     b"irq-missing" => Mode::IrqMissing,
                     b"irq-timeout" => Mode::IrqTimeout,
                     b"irq-poison" => Mode::IrqPoison,
+                    b"fragments" => Mode::Fragments,
+                    b"irq-fragments" => Mode::IrqFragments,
                     _ => panic!("invalid network boot mode"),
                 };
             }
@@ -157,6 +164,107 @@ fn endpoint(n: u8, port: u16) -> Endpoint {
         address: Ipv4([10, 0, 0, n]),
         port,
     }
+}
+fn fragment_exchange(
+    stack: &mut nic::Stack,
+    a: &mut Network,
+    ai: InterfaceId,
+    b: &mut Network,
+    bi: InterfaceId,
+) {
+    let sa = a.bind_udp(ai, 1100).unwrap();
+    let sb = b.bind_udp(bi, 2200).unwrap();
+    let data = core::array::from_fn::<_, { network::UDP_BYTES }, _>(|n| n as u8);
+    let response = core::array::from_fn::<_, { network::UDP_BYTES }, _>(|n| (n as u8) ^ 0xa5);
+    let (mut sent, mut replied, mut done) = (false, false, false);
+    let began = io::now();
+    while io::now() - began < 10000 {
+        let now = io::now();
+        if !sent {
+            sent = matches!(
+                a.send_udp_fragmented(sa, endpoint(2, 2200), &data, now)
+                    .expect("NIC_FRAGMENT_SEND"),
+                SendOutcome::Queued { .. }
+            );
+        }
+        let mut credit = Budget::new(65536, 65536, 64);
+        pump(stack, 0, a, ai, now, &mut credit);
+        pump(stack, 1, b, bi, now, &mut credit);
+        let mut output = [0; network::UDP_BYTES];
+        if !replied {
+            match b.receive_udp(sb, &mut output) {
+                Ok(info) => {
+                    assert_eq!(
+                        (info.bytes, output),
+                        (data.len(), data),
+                        "NIC_FRAGMENT_UDP_REQUEST"
+                    );
+                    assert!(matches!(
+                        b.send_udp_fragmented(sb, info.source, &response, now)
+                            .unwrap(),
+                        SendOutcome::Queued { .. }
+                    ));
+                    replied = true;
+                }
+                Err(network::Error::WouldBlock) => {}
+                other => panic!("NIC_FRAGMENT_UDP_RECEIVE {other:?}"),
+            }
+        }
+        match a.receive_udp(sa, &mut output) {
+            Ok(info) => {
+                assert_eq!(
+                    (info.bytes, output),
+                    (response.len(), response),
+                    "NIC_FRAGMENT_UDP_RESPONSE"
+                );
+                done = true;
+                break;
+            }
+            Err(network::Error::WouldBlock) => {}
+            other => panic!("NIC_FRAGMENT_UDP_RECEIVE {other:?}"),
+        }
+    }
+    assert!(done, "NIC_FRAGMENT_UDP_REQUIRED");
+    pass("virtio_fragmented_udp_1472_roundtrip");
+    a.send_echo_fragmented(ai, endpoint(2, 0).address, 123, 456, &data, io::now())
+        .unwrap();
+    let began = io::now();
+    done = false;
+    while io::now() - began < 10000 {
+        let now = io::now();
+        let mut credit = Budget::new(65536, 65536, 64);
+        pump(stack, 0, a, ai, now, &mut credit);
+        pump(stack, 1, b, bi, now, &mut credit);
+        let mut output = [0; network::UDP_BYTES];
+        match a.receive_echo(ai, &mut output) {
+            Ok(info) => {
+                assert_eq!(
+                    (info.identifier, info.sequence, info.bytes),
+                    (123, 456, data.len())
+                );
+                assert_eq!(output, data, "NIC_FRAGMENT_ICMP_RESPONSE");
+                done = true;
+                break;
+            }
+            Err(network::Error::WouldBlock) => {}
+            other => panic!("NIC_FRAGMENT_ICMP_RECEIVE {other:?}"),
+        }
+    }
+    assert!(done, "NIC_FRAGMENT_ICMP_REQUIRED");
+    for n in [a, b] {
+        let stats = n.reassembly_stats();
+        assert_eq!((stats.accepted_fragments, stats.completed), (62, 2));
+        assert_eq!(
+            (
+                stats.rejected,
+                stats.expired,
+                stats.capacity_drops,
+                stats.discarded
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+    pass("virtio_fragmented_icmp_1472_roundtrip");
 }
 fn reset_observed(
     descriptions: &[(device::pci::Function, device::pci::VirtioCaps); 2],
@@ -391,7 +499,11 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
                 Mac(stack.mac(0).unwrap()),
                 Ipv4([10, 0, 0, 1]),
                 24,
-                stack.mtu(0).unwrap(),
+                if selection.fragments() {
+                    68
+                } else {
+                    stack.mtu(0).unwrap()
+                },
             )
             .unwrap(),
         )
@@ -402,7 +514,11 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
                 Mac(stack.mac(1).unwrap()),
                 Ipv4([10, 0, 0, 2]),
                 24,
-                stack.mtu(1).unwrap(),
+                if selection.fragments() {
+                    68
+                } else {
+                    stack.mtu(1).unwrap()
+                },
             )
             .unwrap(),
         )
@@ -410,62 +526,66 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     let sa = a.bind_udp(ai, 1000).unwrap();
     let sb = b.bind_udp(bi, 2000).unwrap();
     receive_credit(&mut stack, &mut b, bi);
-    let began = io::now();
-    let mut sent = false;
-    let mut replied = false;
-    let mut done = false;
-    while io::now() - began < 5000 {
-        let now = io::now();
-        if !sent {
-            sent = matches!(
-                a.send_udp(sa, endpoint(2, 2000), b"nic\0udp", now).unwrap(),
-                SendOutcome::Queued { .. }
-            );
-        }
-        let mut budget = Budget::new(65536, 65536, 64);
-        pump(&mut stack, 0, &mut a, ai, now, &mut budget);
-        pump(&mut stack, 1, &mut b, bi, now, &mut budget);
-        let mut bytes = [0; 16];
-        if !replied {
-            match b.receive_udp(sb, &mut bytes) {
-                Ok(info) => {
-                    assert_eq!(&bytes[..info.bytes], b"nic\0udp");
-                    b.send_udp(sb, info.source, b"nic\0reply", now).unwrap();
-                    replied = true;
+    if selection.fragments() {
+        fragment_exchange(&mut stack, &mut a, ai, &mut b, bi);
+    } else {
+        let began = io::now();
+        let mut sent = false;
+        let mut replied = false;
+        let mut done = false;
+        while io::now() - began < 5000 {
+            let now = io::now();
+            if !sent {
+                sent = matches!(
+                    a.send_udp(sa, endpoint(2, 2000), b"nic\0udp", now).unwrap(),
+                    SendOutcome::Queued { .. }
+                );
+            }
+            let mut budget = Budget::new(65536, 65536, 64);
+            pump(&mut stack, 0, &mut a, ai, now, &mut budget);
+            pump(&mut stack, 1, &mut b, bi, now, &mut budget);
+            let mut bytes = [0; 16];
+            if !replied {
+                match b.receive_udp(sb, &mut bytes) {
+                    Ok(info) => {
+                        assert_eq!(&bytes[..info.bytes], b"nic\0udp");
+                        b.send_udp(sb, info.source, b"nic\0reply", now).unwrap();
+                        replied = true;
+                    }
+                    Err(network::Error::WouldBlock) => {}
+                    other => panic!("UDP receive {other:?}"),
                 }
-                Err(network::Error::WouldBlock) => {}
-                other => panic!("UDP receive {other:?}"),
+            }
+            if let Ok(info) = a.receive_udp(sa, &mut bytes) {
+                assert_eq!(&bytes[..info.bytes], b"nic\0reply");
+                done = true;
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        assert!(done);
+        pass("virtio_arp_udp_real_dma_roundtrip");
+        a.send_echo(ai, Ipv4([10, 0, 0, 2]), 123, 7, b"nic\0icmp", io::now())
+            .unwrap();
+        let began = io::now();
+        done = false;
+        while io::now() - began < 5000 {
+            let now = io::now();
+            let mut budget = Budget::new(65536, 65536, 64);
+            pump(&mut stack, 0, &mut a, ai, now, &mut budget);
+            pump(&mut stack, 1, &mut b, bi, now, &mut budget);
+            let mut bytes = [0; 16];
+            if let Ok(info) = a.receive_echo(ai, &mut bytes) {
+                assert_eq!((info.identifier, info.sequence), (123, 7));
+                assert_eq!(&bytes[..info.bytes], b"nic\0icmp");
+                done = true;
+                break;
             }
         }
-        if let Ok(info) = a.receive_udp(sa, &mut bytes) {
-            assert_eq!(&bytes[..info.bytes], b"nic\0reply");
-            done = true;
-            break;
-        }
-        core::hint::spin_loop();
+        assert!(done);
+        pass("virtio_icmp_real_dma_roundtrip");
+        tcp_exchange(&mut stack, &mut a, ai, &mut b, bi);
     }
-    assert!(done);
-    pass("virtio_arp_udp_real_dma_roundtrip");
-    a.send_echo(ai, Ipv4([10, 0, 0, 2]), 123, 7, b"nic\0icmp", io::now())
-        .unwrap();
-    let began = io::now();
-    done = false;
-    while io::now() - began < 5000 {
-        let now = io::now();
-        let mut budget = Budget::new(65536, 65536, 64);
-        pump(&mut stack, 0, &mut a, ai, now, &mut budget);
-        pump(&mut stack, 1, &mut b, bi, now, &mut budget);
-        let mut bytes = [0; 16];
-        if let Ok(info) = a.receive_echo(ai, &mut bytes) {
-            assert_eq!((info.identifier, info.sequence), (123, 7));
-            assert_eq!(&bytes[..info.bytes], b"nic\0icmp");
-            done = true;
-            break;
-        }
-    }
-    assert!(done);
-    pass("virtio_icmp_real_dma_roundtrip");
-    tcp_exchange(&mut stack, &mut a, ai, &mut b, bi);
     if completion == device::CompletionMode::Interrupt {
         for index in 0..2 {
             let count = stack.interrupt_count(index).unwrap();

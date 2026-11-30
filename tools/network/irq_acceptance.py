@@ -132,7 +132,7 @@ def main():
     parser.add_argument('--zig', type=Path, default=ROOT/'target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe')
     parser.add_argument('--development-probe', action='store_true', help='IRQ guests only; no formal receipt')
     parser.add_argument('--controls-only', action='store_true', help='new policy/hardware controls only; no receipt')
-    parser.add_argument('--receipt', type=Path, default=Path('docs/network-irq-acceptance-2026-11-30.json'))
+    parser.add_argument('--receipt', type=Path, default=Path('target/network-irq/acceptance.json'))
     args = parser.parse_args()
     n.require(args.qemu.is_file() and args.zig.is_file(), 'provide existing --qemu and --zig executables')
     OUT.mkdir(parents=True, exist_ok=True)
@@ -168,7 +168,7 @@ def main():
                'host_network_evidence': 'reviewed closed command construction and source boundary, not OS-wide activity monitoring',
                'not_verified': ['unified Runtime IRQ controller and sleep/wakeup service', 'SMP and NIC multiqueue',
                                 'Runtime TaskKey/IoShaper and Ring3 socket ABI', 'physical NIC families and IOMMU',
-                                'remaining IPv6, forwarding, fragments, DHCP, TLS and full network coverage matrix']}
+                                'remaining IPv6, forwarding, IPv4 options/large datagrams, DHCP, TLS and full network coverage matrix']}
     path = ROOT/args.receipt
     n.require(path.resolve().is_relative_to(ROOT.resolve()), 'receipt must stay in this worktree')
     path.parent.mkdir(parents=True, exist_ok=True)

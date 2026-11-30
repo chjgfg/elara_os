@@ -81,11 +81,11 @@ fn udp_zero_computed_checksum_uses_all_ones() {
     assert_ne!(wire::word(data.as_bytes(), 6), 0);
 }
 #[test]
-fn fragments_are_rejected_even_with_valid_checksums() {
+fn malformed_fragments_are_rejected_even_with_valid_checksums() {
     let mut n = network();
     let i = n.add_interface(InterfaceConfig::loopback()).unwrap();
     n.bind_udp(i, 7).unwrap();
-    for flags in [0x2000u16, 1, 0x8000] {
+    for flags in [0x2000u16, 0x4001, 0x8000] {
         let mut frame = udp_frame(Ipv4::LOOPBACK, Ipv4::LOOPBACK, 1, 7, b"abc");
         frame.bytes[6..8].copy_from_slice(&flags.to_be_bytes());
         fix_ip(&mut frame);
