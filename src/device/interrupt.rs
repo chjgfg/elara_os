@@ -1,6 +1,8 @@
 //! Checked PCI message-interrupt capabilities. Enabling belongs to the driver.
 use super::pci::{Bar, BarKind, Config, Function, Window};
 use super::Error;
+#[path = "interrupt/routes.rs"]
+pub mod routes;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {

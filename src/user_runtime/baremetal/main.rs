@@ -12,6 +12,8 @@ mod acpi;
 #[path = "../../memory/baremetal/allocator.rs"]
 mod allocator;
 mod cpu;
+#[cfg(feature = "network-irq-probe")]
+mod network;
 #[cfg(feature = "device-model")]
 #[path = "../../device/mod.rs"]
 pub mod device;
@@ -106,6 +108,8 @@ static mut STACKS: [Stack; 16] = [Stack([0; 65536]); 16];
 static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
 static mut SIGNAL_CONTEXTS: [Option<(TaskKey, memory::SpaceId, Context)>; 16] = [None; 16];
 struct Io {
+    #[cfg(feature = "network-irq-probe")]
+    network: network::Probe,
     #[cfg(feature = "device-async")]
     async_source: user_runtime::IoSource,
     #[cfg(feature = "device-async")]
@@ -366,8 +370,48 @@ extern "C" {
     fn process_timer();
     fn process_reschedule();
     fn process_shootdown();
-    #[cfg(feature = "device-async")]
-    fn process_device();
+    #[cfg(feature = "device-model")]
+    fn process_device_35();
+    #[cfg(feature = "device-model")]
+    fn process_device_36();
+    #[cfg(feature = "device-model")]
+    fn process_device_37();
+    #[cfg(feature = "device-model")]
+    fn process_device_38();
+    #[cfg(feature = "device-model")]
+    fn process_device_39();
+    #[cfg(feature = "device-model")]
+    fn process_device_40();
+    #[cfg(feature = "device-model")]
+    fn process_device_41();
+    #[cfg(feature = "device-model")]
+    fn process_device_42();
+    #[cfg(feature = "device-model")]
+    fn process_device_43();
+    #[cfg(feature = "device-model")]
+    fn process_device_44();
+    #[cfg(feature = "device-model")]
+    fn process_device_45();
+    #[cfg(feature = "device-model")]
+    fn process_device_46();
+    #[cfg(feature = "device-model")]
+    fn process_device_47();
+    #[cfg(feature = "device-model")]
+    fn process_device_96();
+    #[cfg(feature = "device-model")]
+    fn process_device_97();
+    #[cfg(feature = "device-model")]
+    fn process_device_98();
+    #[cfg(feature = "device-model")]
+    fn process_device_99();
+    #[cfg(feature = "device-model")]
+    fn process_device_100();
+    #[cfg(feature = "device-model")]
+    fn process_device_101();
+    #[cfg(feature = "device-model")]
+    fn process_device_102();
+    #[cfg(feature = "device-model")]
+    fn process_device_103();
     fn kernel_ipi();
     fn process_call();
     fn process_pf();
@@ -431,28 +475,54 @@ fn initialize_traps() {
     ] {
         machine::out8(p, v);
     }
-    #[cfg(feature = "device-async")]
-    if let Some(line) = device_hardware::irq::line() {
-        machine::set_gate(32 + line as usize, process_device as *const () as usize, 0);
-        if line >= 8 {
-            machine::out8(0xa1, !(1u8 << (line - 8)))
+    #[cfg(feature = "device-model")]
+    {
+        use device::interrupt::routes::Dispatch;
+        let routing = device_hardware::irq::routing();
+        for vector in (35..48).chain(96..104) {
+            if routing.dispatch(vector) != Dispatch::Unowned {
+                machine::set_gate(vector as usize, device_entry(vector), 0);
+            }
         }
-        restore_pic();
     }
-    #[cfg(feature = "device-async")]
-    if let Some(vector) = device_hardware::irq::message_vector() {
-        machine::set_gate(vector as usize, process_device as *const () as usize, 0);
+    restore_pic();
+}
+#[cfg(feature = "device-model")]
+fn device_entry(vector: u8) -> usize {
+    match vector {
+        35 => process_device_35 as *const () as usize,
+        36 => process_device_36 as *const () as usize,
+        37 => process_device_37 as *const () as usize,
+        38 => process_device_38 as *const () as usize,
+        39 => process_device_39 as *const () as usize,
+        40 => process_device_40 as *const () as usize,
+        41 => process_device_41 as *const () as usize,
+        42 => process_device_42 as *const () as usize,
+        43 => process_device_43 as *const () as usize,
+        44 => process_device_44 as *const () as usize,
+        45 => process_device_45 as *const () as usize,
+        46 => process_device_46 as *const () as usize,
+        47 => process_device_47 as *const () as usize,
+        96 => process_device_96 as *const () as usize,
+        97 => process_device_97 as *const () as usize,
+        98 => process_device_98 as *const () as usize,
+        99 => process_device_99 as *const () as usize,
+        100 => process_device_100 as *const () as usize,
+        101 => process_device_101 as *const () as usize,
+        102 => process_device_102 as *const () as usize,
+        103 => process_device_103 as *const () as usize,
+        _ => panic!("invalid device vector"),
     }
 }
 fn restore_pic() {
-    #[allow(unused_mut)]
-    let mut mask = 0xfeu8;
-    #[cfg(feature = "device-async")]
-    if let Some(line) = device_hardware::irq::line() {
-        mask &= !(1u8 << if line >= 8 { 2 } else { line });
-    }
-    machine::out8(0x21, mask);
+    #[cfg(feature = "device-model")]
+    let masks = device_hardware::irq::routing().pic_masks(true);
+    #[cfg(not(feature = "device-model"))]
+    let masks = [0xfe, 0xff];
+    machine::out8(0xa1, masks[1]);
+    machine::out8(0x21, masks[0]);
 }
+
 fn context_for(k: &mut Kernel, next: Boot) -> usize {
     if k.last != Some(next.pid) {
         k.switches += 1;
@@ -596,6 +666,10 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         .expect("USTAR boot volume");
     machine::print(format_args!("DATA_RECOVERY {:?}\n", volume.data_recovery()));
     let mut r = Processes::new(memory);
+    #[cfg(feature = "network-irq-probe")]
+    let network = network::Probe::open(&mut r);
+    #[cfg(feature = "network-irq-probe")]
+    let free = free - 6;
     pass("unified_boot_pool");
     let mut boots = [None; 16];
     let modes: &[usize] = if EXCEPTION_PROBES {
@@ -650,6 +724,8 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         async_probe: false,
         runtime: r,
         io: Io {
+            #[cfg(feature = "network-irq-probe")]
+            network,
             #[cfg(feature = "device-async")]
             async_source: user_runtime::IoSource::new(),
             #[cfg(feature = "device-async")]
@@ -706,9 +782,11 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     machine::out8(0x21, 255);
     let vector = unsafe { *frame.add(15) };
     let ring = unsafe { *frame.add(18) } & 3;
-    #[cfg(feature = "device-async")]
-    if vector == 208 {
-        device_hardware::irq::acknowledge();
+    let device_interrupt = cfg!(feature = "device-model")
+        && ((35..48).contains(&vector) || (96..104).contains(&vector));
+    #[cfg(feature = "device-model")]
+    if device_interrupt {
+        let _ = device_hardware::irq::acknowledge_vector(vector as u8);
     }
     if vector == 241 {
         unsafe {
@@ -728,7 +806,7 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     }
     if ring == 0 {
         assert!(
-            vector == 32 || vector == 240 || (cfg!(feature = "device-async") && vector == 208),
+            vector == 32 || vector == 240 || device_interrupt,
             "unexpected supervisor exception"
         );
         restore_pic();
@@ -765,7 +843,7 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
         {
             k.thread_concurrent = true;
         }
-    } else if cfg!(feature = "device-async") && vector == 208 {
+    } else if device_interrupt {
         k.runtime.complete_device_io(&mut k.io).unwrap();
     } else if k.runtime.trap_disposition().unwrap() == user_runtime::TrapDisposition::Reschedule {
         if vector == 128 && k.runtime.state(pid).unwrap() == user_runtime::ProcessState::Suspended {
@@ -929,6 +1007,8 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
         }
         smp::reschedule_others();
     }
+    #[cfg(feature = "network-irq-probe")]
+    k.io.network.poll(&k.runtime);
     k.runtime.poll_io(&mut k.io).unwrap();
     k.runtime.flush_io(&mut k.io).unwrap();
     if let Some(next) = k.runtime.dispatch_on(cpu).unwrap() {
@@ -1003,6 +1083,12 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.io.volume.bound_processes(), 0);
         assert_eq!(k.runtime.stats().physical.free, k.free);
         pass("interactive_user_shell_uart_cat_spawn_exec");
+        #[cfg(feature = "network-irq-probe")]
+        {
+            k.io.network.stop(&mut k.runtime);
+            k.free += 6;
+            assert_eq!(k.runtime.stats().physical.free, k.free);
+        }
         machine::print(format_args!("USER_ACCEPTANCE_OK ticks={} switches={} faults={} free={} cpu-irqs={:?} migrations={}\n",k.runtime.now(),k.switches,k.faults,k.free,k.cpu_irqs,k.ran_cpus.iter().filter(|m|**m==3).count()));
         machine::exit(true)
     }
@@ -1414,6 +1500,8 @@ extern "C" fn process_idle_loop() -> ! {
                 k.runtime.tick().unwrap();
             }
             k.io.poll_terminal(&mut k.runtime);
+            #[cfg(feature = "network-irq-probe")]
+            k.io.network.poll(&k.runtime);
             k.runtime.poll_io(&mut k.io).unwrap();
             let next = k.runtime.dispatch_on(cpu).unwrap();
             k.runtime.flush_io(&mut k.io).unwrap();

@@ -1,5 +1,5 @@
 //! Modern PCI VirtIO net. No host networking API: these MMIO/DMA operations run
-//! only in the independent guest kernel. One owned buffer per RX/TX queue.
+//! only in trusted guest kernels. One owned buffer per RX/TX queue.
 use super::{io, irq};
 use crate::{
     device::{

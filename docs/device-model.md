@@ -1,5 +1,7 @@
 # 设备模型、总线与驱动框架
 
+2026-11-30 统一用户内核IRQ增量：[路由策略](../src/device/interrupt/routes.rs)及原irq边界按实际向量分发，PIC取全部来源并集，用户trap沿用原XSAVE/FXSAVE与FS保护。原双核Ring3、共享块设备与双VirtIO原始帧的共存、退出reset回收及必要性对照归[网络唯一账本](network.md#统一用户内核的多来源-irq-与原始帧共存)与[新回执](network-unified-irq-acceptance-2026-11-30.json)；不外推为用户网络Socket、NIC MSI-X、多队列或网络VT-d。
+
 2026-11-30 网络Runtime DMA增量：[DmaMemory](../src/memory/dma_memory.rs)为sealed受限接口，仅原PhysicalMemory及原MemoryManager实现；Runtime::dma_memory不交出VMA/task页令牌或Backend。设备Dma及VirtIO可直接用原池，发布/停止/reset/busmaster门保留。独立BSP supervisor的网卡证据、共享成本及未接统一用户内核/Ring3的边界归[网络唯一账本](network.md#原-runtime-内存池中的真实-nicdma)与[新回执](network-dma-acceptance-2026-11-30.json)；本页历史回执保留。
 
 ## 当前平台扩展状态（2026-11-30）

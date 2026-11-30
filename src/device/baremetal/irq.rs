@@ -313,3 +313,53 @@ pub fn mask() {
     }
     io::restore(enabled);
 }
+
+/// Registered source snapshot; timer ownership belongs to the calling kernel.
+pub fn routing() -> crate::device::interrupt::routes::Routing {
+    use crate::device::interrupt::routes::{Routing, Source};
+    let mut view = Routing::empty();
+    for (slot, route) in ROUTES.iter().enumerate() {
+        let source = match route.kind.load(Ordering::Acquire) {
+            0 => continue,
+            1 => Source::Intx(route.line.load(Ordering::Relaxed) as u8),
+            2 | 3 => Source::Message(slot as u8),
+            _ => panic!("invalid registered interrupt kind"),
+        };
+        view.include(source)
+            .expect("validated registered interrupt source");
+    }
+    view
+}
+/// Decode the actual vector. A retired hardware signal receives only its EOI,
+/// never credit in another source. Caller serializes registration/retirement.
+pub fn acknowledge_vector(vector: u8) -> crate::device::interrupt::routes::Dispatch {
+    use crate::device::interrupt::routes::{Dispatch, MESSAGE_BASE, MESSAGE_SLOTS};
+    let dispatch = routing().dispatch(vector);
+    match dispatch {
+        Dispatch::SharedIntx { line } => {
+            for route in &ROUTES {
+                if route.kind.load(Ordering::Acquire) == 1
+                    && route.line.load(Ordering::Relaxed) == line as u64
+                {
+                    record(route);
+                }
+            }
+            if line >= 8 {
+                io::out8(0xa0, 0x20);
+            }
+            io::out8(0x20, 0x20);
+        }
+        Dispatch::Message { slot } => device_message(slot as usize),
+        Dispatch::Unowned if (35..48).contains(&vector) => {
+            if vector >= 40 {
+                io::out8(0xa0, 0x20);
+            }
+            io::out8(0x20, 0x20);
+        }
+        Dispatch::Unowned if (MESSAGE_BASE..MESSAGE_BASE + MESSAGE_SLOTS).contains(&vector) => {
+            io::write32(0xfee000b0, 0);
+        }
+        Dispatch::Unowned => {}
+    }
+    dispatch
+}

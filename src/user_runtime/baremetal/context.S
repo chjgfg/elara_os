@@ -5,10 +5,110 @@
 .global process_ts, process_np, process_ss
 .global process_reschedule
 .global process_shootdown
-.global process_device
-process_device:
+.global process_device_35
+process_device_35:
 push 0
-push 208
+push 35
+jmp process_trap
+.global process_device_36
+process_device_36:
+push 0
+push 36
+jmp process_trap
+.global process_device_37
+process_device_37:
+push 0
+push 37
+jmp process_trap
+.global process_device_38
+process_device_38:
+push 0
+push 38
+jmp process_trap
+.global process_device_39
+process_device_39:
+push 0
+push 39
+jmp process_trap
+.global process_device_40
+process_device_40:
+push 0
+push 40
+jmp process_trap
+.global process_device_41
+process_device_41:
+push 0
+push 41
+jmp process_trap
+.global process_device_42
+process_device_42:
+push 0
+push 42
+jmp process_trap
+.global process_device_43
+process_device_43:
+push 0
+push 43
+jmp process_trap
+.global process_device_44
+process_device_44:
+push 0
+push 44
+jmp process_trap
+.global process_device_45
+process_device_45:
+push 0
+push 45
+jmp process_trap
+.global process_device_46
+process_device_46:
+push 0
+push 46
+jmp process_trap
+.global process_device_47
+process_device_47:
+push 0
+push 47
+jmp process_trap
+.global process_device_96
+process_device_96:
+push 0
+push 96
+jmp process_trap
+.global process_device_97
+process_device_97:
+push 0
+push 97
+jmp process_trap
+.global process_device_98
+process_device_98:
+push 0
+push 98
+jmp process_trap
+.global process_device_99
+process_device_99:
+push 0
+push 99
+jmp process_trap
+.global process_device_100
+process_device_100:
+push 0
+push 100
+jmp process_trap
+.global process_device_101
+process_device_101:
+push 0
+push 101
+jmp process_trap
+.global process_device_102
+process_device_102:
+push 0
+push 102
+jmp process_trap
+.global process_device_103
+process_device_103:
+push 0
+push 103
 jmp process_trap
 process_shootdown:
 push 0

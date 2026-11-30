@@ -11,6 +11,8 @@ device-virtio = ["device-model"]
 device-async = ["device-virtio"]
 device-msix = ["device-async"]
 device-vtd = ["device-msix"]
+network-irq-probe = ["device-async"]
+network-msix-probe = ["device-msix", "network-irq-probe"]
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("memory-host"))'] }
 [[bin]]
