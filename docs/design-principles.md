@@ -1,5 +1,7 @@
 # ElaraOS 设计原则：无垃圾与流畅
 
+2026-11-30 设备约束：设备身份、DMA lease和queue ticket同时验证实例及代际；资源声明先完整预检再绑定。DMA复用既有PhysicalMemory，I/O复用发起者Runtime/IoShaper，不为新驱动建立默认预算旁路。取消、超时和畸形完成只隔离，不证明硬件已停；必须reset status=0及禁busmaster读回后才回收。初始化失败仍保留唯一Stack，错误Registry/物理池不得消费任何pin/page。独立PIC INTx、集成Polled及容量边界见[设备账本](device-model.md)；[17阶段正式回执](device-model-acceptance-2026-11-30.json)已通过同源校验，Windows/Linux各342项相关库测试、Windows宿主37项、9次设备启动、12次用户内核启动和23项必要性对照全部通过。
+
 2026-11-30 六项收口约束：IFUNC和构造/析构只回到Ring3执行，内核保存回调游标，resolver结果须可执行，全部修复后才封RELRO。dlopen沿用原actor/页/I/O预算，独立组窗口先查冲突，TLS重开清零及M:1私有查询同时验证。signal按TaskKey+SpaceId保存可信GPR/FS/FPU帧，停止事件等全CPU切离；管道端点属于原能力表，EOF/背压/SIGPIPE不用外部设备ID替代。cwd/目录操作复用DataRoot或原双bank Journal，子树rename整体提交并同步cwd。六项实现已通过[九阶段同源验收](user-runtime-completion-acceptance-2026-11-30.json)，共享策略229项、Windows/Linux各254项、Windows宿主另37项、AVX/SSE双启动及12项必要性对照通过。完整边界见[用户运行账本](user-runtime.md)。
 
 2026-11-29 PT_INTERP约束：解释器与主程序/四库复用原Runtime、actor、页与I/O预算；16KiB单镜像及80KiB整组上限不扩。PHDR由真实file-backed LOAD推导，CPU先进入解释器，AT_ENTRY仍指主程序；解释器符号独立、自包含，不将用户可写确认字段当内核权限。六个TLS模块的SDK查询与M:1私有复制共同验收；内核仍eager重定位并封RELRO，不承诺glibc ld.so。九阶段同源实测见[解释器正式回执](user-runtime-interpreter-acceptance-2026-11-29.json)，整个模块剩余项仍见[用户运行账本](user-runtime.md)。

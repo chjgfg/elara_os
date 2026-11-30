@@ -1,5 +1,7 @@
 # 完整操作系统模块总览
 
+2026-11-30，设备模型、总线与驱动框架的当前实现和最终验收状态见[设备单一账本](device-model.md)，入口为[src/device/mod.rs](../src/device/mod.rs)。当前实现面向x86-64/QEMU conventional PCI、ATA与现代VirtIO Block，已完成[17阶段同源验收](device-model-acceptance-2026-11-30.json)：Windows/Linux各342项相关库测试、Windows宿主37项、9次设备启动、12次用户内核启动及23项必要性对照通过；其余总线、真实硬件、IOMMU、突然拔除和电源恢复仍是后续能力。
+
 2026-11-30，用户程序运行与系统调用的六项剩余能力已完成并通过[九阶段同源验收](user-runtime-completion-acceptance-2026-11-30.json)，在账本列明的Elara ABI与容量范围内为 **complete**。IFUNC/构造析构/独立动态装载组、Ring3 Shell管道/重定向/作业控制、进程信号/流式IPC与cwd/目录文件环境统一见[能力清单](user-runtime.md)，按[completion.py](../tools/user_runtime/completion.py)复现。Windows/Linux各254项及Windows宿主集成另37项、AVX/SSE双启动和12项必要性对照通过。历史回执各自保留；有限动态组与有界数据卷不外推为完整Linux/POSIX或其他OS模块已实现。
 
 2026-11-29 历史用户环境 V3 见[用户运行账本](user-runtime.md)：双核 Ring3、路径文件服务与 spawn/exec/fork、eager 动态链接/TLS、可取消阻塞调用与显式重启、内存运行库/M:1用户线程、有界持久/data及交互 Shell，含真实Ring3物理耗尽后的停止回收与故障重试。系统调用 ABI 与程序装载是本模块子范围；同源验收及只读启动卷/有限链接器/M:1线程边界以该账本为准；#XM/#AC已增加Bochs单核SSE/AVX真实投递补验，默认双核回归另计，不将本图谱判为全系统已实现。
@@ -350,6 +352,8 @@ ElaraOS 当前实现、容量边界及复现命令统一见[内存管理账本](
 **就绪与完成不同**：就绪通知说明现在可能可以读写；完成通知说明此前提交的操作已经结束。二者需要不同的生命周期和错误处理契约。
 
 ## 11. 设备模型总线与驱动
+
+ElaraOS当前实现与本节通用版图分开维护：发现/匹配、BAR与资源claims、受控生命周期、共享物理池DMA及块设备适配统一见[设备账本](device-model.md)。独立探针的真实PIC INTx不等于集成用户内核的异步I/O，后者显式Polled；容量和未实现清单以账本为准。
 
 ### 11.1 统一设备框架
 

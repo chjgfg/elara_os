@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod command_line;
 pub mod config;
+pub mod device;
 pub mod filesystem;
 pub mod initialization;
 pub mod logging;

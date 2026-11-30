@@ -12,6 +12,13 @@ mod acpi;
 #[path = "../../memory/baremetal/allocator.rs"]
 mod allocator;
 mod cpu;
+#[cfg(feature = "device-model")]
+#[path = "../../device/mod.rs"]
+pub mod device;
+#[cfg(feature = "device-model")]
+#[allow(dead_code)]
+#[path = "../../device/baremetal/mod.rs"]
+mod device_hardware;
 #[path = "../../memory/baremetal/disk.rs"]
 mod disk;
 #[allow(dead_code)]
@@ -42,7 +49,21 @@ use user_runtime::{
 global_asm!(include_str!("context.S"));
 #[global_allocator]
 static ALLOCATOR: allocator::KernelAllocator = allocator::KernelAllocator::new();
-type Processes = Runtime<Swapping<paging::Paging, disk::Ata, 16>, 32768, 128, 2048, 8>;
+#[cfg(feature = "device-model")]
+type BootDisk = device_hardware::DiskHandle;
+#[cfg(not(feature = "device-model"))]
+type BootDisk = disk::Ata;
+fn open_disk() -> BootDisk {
+    #[cfg(feature = "device-model")]
+    {
+        device_hardware::open().expect("shared device")
+    }
+    #[cfg(not(feature = "device-model"))]
+    {
+        disk::Ata::identify().expect("boot disk")
+    }
+}
+type Processes = Runtime<Swapping<paging::Paging, BootDisk, 16>, 32768, 128, 2048, 8>;
 const APP: &[u8] = include_bytes!(env!("ELARA_USER_ELF"));
 const EXCEPTION_PROBES: bool = cfg!(feature = "exception-probes");
 #[repr(C, align(64))]
@@ -85,7 +106,7 @@ static mut STACKS: [Stack; 16] = [Stack([0; 65536]); 16];
 static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
 static mut SIGNAL_CONTEXTS: [Option<(TaskKey, memory::SpaceId, Context)>; 16] = [None; 16];
 struct Io {
-    volume: user_runtime::archive::BootArchive<disk::Ata>,
+    volume: user_runtime::archive::BootArchive<BootDisk>,
     input: usize,
     reads: usize,
     writes: usize,
@@ -393,6 +414,19 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         pool.configure_topology(acpi::topology()).unwrap();
     }
     let paging = paging::Paging::new(64 * 1024 * 1024);
+    #[cfg(feature = "device-model")]
+    {
+        let selection = if cfg!(feature = "device-virtio") {
+            device_hardware::Selection::VirtioBlock(device::CompletionMode::Polled)
+        } else {
+            device_hardware::Selection::Ata
+        };
+        device_hardware::initialize_global(&mut pool, selection).expect("device framework");
+        machine::print(format_args!(
+            "DEVICE_FRAMEWORK_BOOT virtio={} completion=polled\n",
+            cfg!(feature = "device-virtio")
+        ));
+    }
     if EXCEPTION_PROBES {
         smp::initialize_bsp();
         machine::print(format_args!("EXCEPTION_PROBES cpus=1\n"));
@@ -409,10 +443,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         if mode == 1 { "xsave-avx" } else { "fxsave-sse" }
     ));
     cpu::initialize(0);
-    let backend = Swapping::new(
-        paging,
-        SwapStore::new(disk::Ata::identify().expect("swap disk"), 16).unwrap(),
-    );
+    let backend = Swapping::new(paging, SwapStore::new(open_disk(), 16).unwrap());
     let mut memory = MemoryManager::new(pool, backend);
     let arena = memory.kernel_allocate(64, 1).unwrap();
     let address = memory.kernel_address(&arena).unwrap();
@@ -423,13 +454,8 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     }
     assert_eq!(ALLOCATOR.allocated(), 0);
     let free = memory.stats().physical.free;
-    let volume = user_runtime::archive::BootArchive::mount_writable(
-        disk::Ata::identify().unwrap(),
-        2048,
-        2048,
-        4096,
-    )
-    .expect("USTAR boot volume");
+    let volume = user_runtime::archive::BootArchive::mount_writable(open_disk(), 2048, 2048, 4096)
+        .expect("USTAR boot volume");
     machine::print(format_args!("DATA_RECOVERY {:?}\n", volume.data_recovery()));
     let mut r = Processes::new(memory);
     pass("unified_boot_pool");

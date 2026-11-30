@@ -1,0 +1,292 @@
+use super::{instance, pci::Function, Error};
+use core::matches;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceId {
+    namespace: u64,
+    slot: usize,
+    generation: u64,
+}
+impl DeviceId {
+    pub const fn slot(self) -> usize {
+        self.slot
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Driver {
+    Ata,
+    VirtioBlock,
+}
+impl Driver {
+    pub fn matches(self, f: &Function) -> bool {
+        match self {
+            Self::Ata => f.class == 1 && f.subclass == 1,
+            Self::VirtioBlock => f.vendor == 0x1af4 && f.device == 0x1042,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Discovered,
+    Bound,
+    Running,
+    Draining,
+    Stopped,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceKind {
+    Port,
+    Mmio,
+    Irq,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Resource {
+    pub kind: ResourceKind,
+    pub start: u64,
+    pub length: u64,
+}
+impl Resource {
+    fn end(self) -> Result<u64, Error> {
+        let end = self.start.checked_add(self.length).ok_or(Error::Invalid)?;
+        if self.length == 0
+            || (self.kind == ResourceKind::Port && end > 65536)
+            || (self.kind == ResourceKind::Irq && (self.length != 1 || self.start >= 256))
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(end)
+    }
+    pub fn contains(self, start: u64, length: u64) -> bool {
+        length != 0
+            && start >= self.start
+            && start
+                .checked_add(length)
+                .zip(self.end().ok())
+                .is_some_and(|(a, b)| a <= b)
+    }
+    fn overlaps(self, other: Self) -> bool {
+        self.kind == other.kind
+            && self.start < other.start + other.length
+            && other.start < self.start + self.length
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quiescence {
+    Complete,
+    Pending,
+}
+/// Trusted driver boundary: Complete proves reset acknowledgement, masked IRQs
+/// and no further DMA. A timeout must retain all DMA buffers and claims.
+pub trait Control {
+    fn quiesce(&mut self) -> Result<Quiescence, Error>;
+}
+#[derive(Clone, Copy, Debug)]
+pub struct DeviceInfo {
+    pub function: Function,
+    pub driver: Option<Driver>,
+    pub state: State,
+}
+#[derive(Clone, Copy)]
+struct Entry {
+    id: DeviceId,
+    info: DeviceInfo,
+    dma_leases: usize,
+}
+#[derive(Clone, Copy)]
+struct Claim {
+    owner: DeviceId,
+    resource: Resource,
+}
+pub struct Registry<const N: usize = 32, const R: usize = 64> {
+    namespace: u64,
+    generation: u64,
+    entries: [Option<Entry>; N],
+    claims: [Option<Claim>; R],
+}
+impl<const N: usize, const R: usize> Default for Registry<N, R> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl<const N: usize, const R: usize> Registry<N, R> {
+    pub fn new() -> Self {
+        Self {
+            namespace: instance(),
+            generation: 0,
+            entries: [None; N],
+            claims: [None; R],
+        }
+    }
+    fn entry(&self, id: DeviceId) -> Result<&Entry, Error> {
+        self.entries
+            .get(id.slot)
+            .and_then(Option::as_ref)
+            .filter(|e| e.id == id)
+            .ok_or(Error::Stale)
+    }
+    fn entry_mut(&mut self, id: DeviceId) -> Result<&mut Entry, Error> {
+        self.entries
+            .get_mut(id.slot)
+            .and_then(Option::as_mut)
+            .filter(|e| e.id == id)
+            .ok_or(Error::Stale)
+    }
+    pub fn discover(&mut self, f: Function) -> Result<DeviceId, Error> {
+        if self
+            .entries
+            .iter()
+            .flatten()
+            .any(|e| e.info.function.address == f.address)
+        {
+            return Err(Error::Conflict);
+        }
+        let slot = self
+            .entries
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Error::Capacity)?;
+        let generation = self.generation.checked_add(1).ok_or(Error::Capacity)?;
+        let id = DeviceId {
+            namespace: self.namespace,
+            slot,
+            generation,
+        };
+        self.generation = generation;
+        self.entries[slot] = Some(Entry {
+            id,
+            info: DeviceInfo {
+                function: f,
+                driver: None,
+                state: State::Discovered,
+            },
+            dma_leases: 0,
+        });
+        Ok(id)
+    }
+    pub fn info(&self, id: DeviceId) -> Result<DeviceInfo, Error> {
+        Ok(self.entry(id)?.info)
+    }
+    /// All resource checks precede mutation: failed probe/bind has no half claims.
+    pub fn bind(
+        &mut self,
+        id: DeviceId,
+        driver: Driver,
+        resources: &[Resource],
+    ) -> Result<(), Error> {
+        let info = self.info(id)?;
+        if info.state != State::Discovered {
+            return Err(Error::Busy);
+        }
+        if !driver.matches(&info.function) {
+            return Err(Error::Unsupported);
+        }
+        if resources.is_empty()
+            || resources.len() > self.claims.iter().filter(|c| c.is_none()).count()
+        {
+            return Err(Error::Capacity);
+        }
+        for (i, &resource) in resources.iter().enumerate() {
+            resource.end()?;
+            if resources[..i].iter().any(|&r| r.overlaps(resource))
+                || self
+                    .claims
+                    .iter()
+                    .flatten()
+                    .any(|c| c.resource.overlaps(resource))
+            {
+                return Err(Error::Conflict);
+            }
+        }
+        for &resource in resources {
+            let slot = self
+                .claims
+                .iter_mut()
+                .find(|c| c.is_none())
+                .expect("preflight");
+            *slot = Some(Claim {
+                owner: id,
+                resource,
+            });
+        }
+        let e = self.entry_mut(id)?;
+        e.info.driver = Some(driver);
+        e.info.state = State::Bound;
+        Ok(())
+    }
+    pub fn authorize(
+        &self,
+        id: DeviceId,
+        kind: ResourceKind,
+        start: u64,
+        length: u64,
+    ) -> Result<(), Error> {
+        if !matches!(self.info(id)?.state, State::Bound | State::Running) {
+            return Err(Error::NotRunning);
+        }
+        if self
+            .claims
+            .iter()
+            .flatten()
+            .any(|c| c.owner == id && c.resource.kind == kind && c.resource.contains(start, length))
+        {
+            Ok(())
+        } else {
+            Err(Error::Invalid)
+        }
+    }
+    pub fn start(&mut self, id: DeviceId) -> Result<(), Error> {
+        let e = self.entry_mut(id)?;
+        if e.info.state != State::Bound {
+            return Err(Error::Busy);
+        }
+        e.info.state = State::Running;
+        Ok(())
+    }
+    pub fn running(&self, id: DeviceId) -> Result<(), Error> {
+        if self.info(id)?.state == State::Running {
+            Ok(())
+        } else {
+            Err(Error::NotRunning)
+        }
+    }
+    pub fn stop(&mut self, id: DeviceId, control: &mut impl Control) -> Result<Quiescence, Error> {
+        let e = self.entry_mut(id)?;
+        if e.info.state == State::Stopped {
+            return Ok(Quiescence::Complete);
+        }
+        e.info.state = State::Draining;
+        let outcome = control.quiesce()?;
+        if outcome == Quiescence::Complete {
+            self.entry_mut(id)?.info.state = State::Stopped;
+        }
+        Ok(outcome)
+    }
+    pub(crate) fn retain_dma(&mut self, id: DeviceId) -> Result<(), Error> {
+        let e = self.entry_mut(id)?;
+        if !matches!(e.info.state, State::Bound | State::Running) {
+            return Err(Error::NotRunning);
+        }
+        e.dma_leases = e.dma_leases.checked_add(1).ok_or(Error::Capacity)?;
+        Ok(())
+    }
+    pub(crate) fn release_dma(&mut self, id: DeviceId) -> Result<(), Error> {
+        let e = self.entry_mut(id)?;
+        e.dma_leases = e.dma_leases.checked_sub(1).ok_or(Error::Protocol)?;
+        Ok(())
+    }
+    pub fn remove(&mut self, id: DeviceId) -> Result<(), Error> {
+        let e = self.entry(id)?;
+        if !matches!(e.info.state, State::Discovered | State::Stopped) || e.dma_leases != 0 {
+            return Err(Error::Busy);
+        }
+        for c in &mut self.claims {
+            if c.is_some_and(|c| c.owner == id) {
+                *c = None;
+            }
+        }
+        self.entries[id.slot] = None;
+        Ok(())
+    }
+    pub fn claims(&self) -> usize {
+        self.claims.iter().flatten().count()
+    }
+}
