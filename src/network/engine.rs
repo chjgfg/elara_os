@@ -1,4 +1,9 @@
-use super::{queue::Queue, types::*, wire};
+use super::{
+    filter::{self, Action, Direction, FilterStats, Policy},
+    queue::Queue,
+    types::*,
+    wire,
+};
 use core::{
     matches,
     sync::atomic::{AtomicU64, Ordering},
@@ -22,6 +27,8 @@ struct Neighbor {
     state: NeighborState,
 }
 struct Interface {
+    filter: Policy,
+    filter_stats: FilterStats,
     config: InterfaceConfig,
     up: bool,
     transmit: Queue<Frame, QUEUE_DEPTH>,
@@ -111,6 +118,8 @@ impl Network {
             .checked_add(1)
             .ok_or(Error::IdentityExhausted)?;
         self.interfaces[at] = Some(Interface {
+            filter: Policy::new(Action::Allow, Action::Allow),
+            filter_stats: FilterStats::default(),
             config,
             up: true,
             transmit: Queue::new(),
@@ -159,6 +168,40 @@ impl Network {
     }
     pub fn stats(&self, id: InterfaceId) -> Result<InterfaceStats, Error> {
         Ok(self.interface(self.interface_index(id)?).stats)
+    }
+    pub fn filter_policy(&self, id: InterfaceId) -> Result<&Policy, Error> {
+        Ok(&self.interface(self.interface_index(id)?).filter)
+    }
+    pub fn filter_stats(&self, id: InterfaceId) -> Result<FilterStats, Error> {
+        Ok(self.interface(self.interface_index(id)?).filter_stats)
+    }
+    /// Atomically replace policy and reset its counters. Purge newly forbidden
+    /// queued frames, retaining the order of the survivors. Return purged count.
+    pub fn set_filter(&mut self, id: InterfaceId, policy: Policy) -> Result<usize, Error> {
+        let at = self.interface_index(id)?;
+        let i = self.interface_mut(at);
+        i.filter = policy;
+        i.filter_stats = FilterStats::default();
+        let count = i.transmit.len();
+        let mut purged = 0;
+        for _ in 0..count {
+            let frame = i.transmit.pop().expect("bounded queue count");
+            let decision = filter::frame(i.config.link, frame.as_bytes())
+                .map(|view| i.filter.decide(Direction::Egress, view))
+                .unwrap_or(filter::Decision {
+                    action: Action::Drop,
+                    rule: None,
+                });
+            if decision.action == Action::Allow {
+                assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
+            } else {
+                i.filter_stats
+                    .record(Direction::Egress, decision, frame.len);
+                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(1);
+                purged += 1;
+            }
+        }
+        Ok(purged)
     }
     pub fn add_route(&mut self, route: Route) -> Result<(), Error> {
         let at = self.interface_index(route.interface)?;
@@ -317,10 +360,26 @@ impl Network {
         self.send_ip(at, destination, packet, now)
     }
     fn enqueue(&mut self, at: usize, frame: Frame) -> Result<(), Error> {
+        let i = self.interface(at);
+        let decision = i.filter.decide(
+            Direction::Egress,
+            filter::frame(i.config.link, frame.as_bytes())?,
+        );
+        let len = frame.len;
+        if decision.action == Action::Drop {
+            self.interface_mut(at)
+                .filter_stats
+                .record(Direction::Egress, decision, len);
+            return Err(Error::Filtered);
+        }
         self.interface_mut(at)
             .transmit
             .push(frame)
-            .map_err(|_| Error::TransmitFull)
+            .map_err(|_| Error::TransmitFull)?;
+        self.interface_mut(at)
+            .filter_stats
+            .record(Direction::Egress, decision, len);
+        Ok(())
     }
     fn send_ip(
         &mut self,
@@ -333,6 +392,17 @@ impl Network {
             return Err(Error::LinkDown);
         }
         let hop = self.next_hop(at, destination)?;
+        // Reject the intended IP packet before resolving its neighbor. An ARP
+        // probe must not reveal a destination forbidden by the IP policy.
+        let decision = self
+            .interface(at)
+            .filter
+            .decide(Direction::Egress, filter::ip(packet.as_bytes())?);
+        if decision.action == Action::Drop {
+            let stats = &mut self.interface_mut(at).filter_stats;
+            stats.blocked_sends = stats.blocked_sends.saturating_add(1);
+            return Err(Error::Filtered);
+        }
         let config = self.interface(at).config;
         let bytes = packet.len;
         let mac = match config.link {
@@ -546,12 +616,31 @@ impl Network {
         let i = self.interface_mut(at);
         i.stats.rx_frames = i.stats.rx_frames.saturating_add(1);
         i.stats.rx_bytes = i.stats.rx_bytes.saturating_add(bytes.len() as u64);
-        let result = self.receive_frame(at, interface, bytes, now);
+        let result = self.filtered_receive(at, interface, bytes, now);
         if result.is_err() || matches!(result, Ok(Receive::Ignored(_))) {
             let stats = &mut self.interface_mut(at).stats;
             stats.rx_rejected = stats.rx_rejected.saturating_add(1);
         }
         result
+    }
+    fn filtered_receive(
+        &mut self,
+        at: usize,
+        id: InterfaceId,
+        bytes: &[u8],
+        now: u64,
+    ) -> Result<Receive, Error> {
+        let i = self.interface(at);
+        let decision = i
+            .filter
+            .decide(Direction::Ingress, filter::frame(i.config.link, bytes)?);
+        self.interface_mut(at)
+            .filter_stats
+            .record(Direction::Ingress, decision, bytes.len());
+        if decision.action == Action::Drop {
+            return Ok(Receive::Ignored(Ignore::Filtered));
+        }
+        self.receive_frame(at, id, bytes, now)
     }
     fn receive_frame(
         &mut self,

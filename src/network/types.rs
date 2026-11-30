@@ -172,6 +172,9 @@ pub enum Error {
     ClockReversed,
     TimeOverflow,
     BudgetExhausted,
+    InvalidFilter,
+    FilterFull,
+    Filtered,
     WouldBlock,
     BufferTooSmall { needed: usize },
     MessageTooLarge,
@@ -184,6 +187,7 @@ impl From<PacketError> for Error {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ignore {
+    Filtered,
     NotForUs,
     UnsupportedProtocol,
     UnboundPort,

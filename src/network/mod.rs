@@ -1,10 +1,15 @@
-//! Bounded, allocation-free IPv4 endpoint policy. No driver, task or host socket
+//! Bounded, allocation-free IPv4 endpoints and stateless interface filtering.
+//! No driver, task or host socket
 //! is created here. The caller supplies monotonic time, I/O credit and frames.
 mod engine;
+mod filter;
 mod queue;
 mod types;
 mod wire;
 pub use engine::Network;
+pub use filter::{
+    Action, Direction, FilterStats, Matcher, Policy, PortRange, Prefix, Rule, FILTER_RULES,
+};
 pub use types::{
     Budget, BudgetRemaining, DatagramInfo, EchoInfo, Endpoint, Error, Frame, Ignore,
     InterfaceConfig, InterfaceId, InterfaceStats, Ipv4, Link, Mac, PacketError, Receive, Route,

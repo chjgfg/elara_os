@@ -166,6 +166,57 @@ fn wire_roundtrip(input: &str, arp_reply: &str) -> Result<(), Error> {
     println!("WIRE_ROUNDTRIP_OK bytes={}", payload.len());
     Ok(())
 }
+fn filtering() -> Result<(), Error> {
+    let mut n = Network::new()?;
+    let i = n.add_interface(InterfaceConfig::loopback())?;
+    let sender = n.bind_udp(i, 7)?;
+    let receiver = n.bind_udp(i, 8)?;
+    let mut policy = Policy::new(Action::Drop, Action::Drop);
+    policy.push(Rule {
+        direction: Direction::Both,
+        action: Action::Allow,
+        matcher: Matcher::Ipv4 {
+            source: None,
+            destination: None,
+            protocol: Some(17),
+            source_port: None,
+            destination_port: Some(PortRange::new(8, 8)?),
+        },
+    })?;
+    n.set_filter(i, policy)?;
+    let destination = Endpoint {
+        address: Ipv4::LOOPBACK,
+        port: 8,
+    };
+    n.send_udp(sender, destination, b"policy", 0)?;
+    let mut budget = credit();
+    let frame = n.take_transmit(i, &mut budget)?;
+    assert_eq!(n.ingest(i, frame.as_bytes(), 0, &mut budget)?, Receive::Udp);
+    let mut output = [0; 6];
+    assert_eq!(n.receive_udp(receiver, &mut output)?.bytes, 6);
+    assert_eq!(&output, b"policy");
+    assert_eq!(
+        n.send_udp(
+            sender,
+            Endpoint {
+                port: 9,
+                ..destination
+            },
+            b"deny",
+            0
+        ),
+        Err(Error::Filtered)
+    );
+    assert_eq!(n.filter_stats(i)?.blocked_sends, 1);
+    n.send_udp(sender, destination, b"revoke", 0)?;
+    assert_eq!(n.set_filter(i, Policy::new(Action::Drop, Action::Drop))?, 1);
+    assert!(matches!(
+        n.take_transmit(i, &mut budget),
+        Err(Error::WouldBlock)
+    ));
+    println!("NETWORK_FILTER_OK delivered_bytes=6 blocked_sends=1 purged=1 backend=in_process");
+    Ok(())
+}
 fn main() -> Result<(), Error> {
     let args: Vec<String> = env::args().collect();
     if args.len() == 4 && args[1] == "--wire" {
@@ -178,6 +229,7 @@ fn main() -> Result<(), Error> {
     );
     loopback()?;
     ethernet()?;
+    filtering()?;
     println!(
         "NETWORK_CORE_OK state_bytes={} backend=in_process",
         core::mem::size_of::<Network>()

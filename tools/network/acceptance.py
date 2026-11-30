@@ -104,10 +104,10 @@ def independent_wire(harness):
 
 def inline_source(sources):
     module = sources["mod.rs"]
-    for name in ["engine", "queue", "types", "wire"]:
+    for name in ["engine", "filter", "queue", "types", "wire"]:
         module = module.replace(f"mod {name};", f"mod {name} {{\n" + sources[name + ".rs"] + "\n}")
     tests = sources["tests/mod.rs"]
-    for name in ["packets", "lifecycle", "protocols"]:
+    for name in ["packets", "lifecycle", "protocols", "filters"]:
         tests = tests.replace(f"mod {name};", f"mod {name} {{\n" + sources["tests/" + name + ".rs"] + "\n}")
     module = module.replace("mod tests;", "mod tests {\n" + tests + "\n}")
     return "#![no_std]\n#![forbid(unsafe_code)]\npub mod network {\n" + module + "\n}\n"
@@ -132,6 +132,12 @@ def controls():
         ("driver-backpressure-commit", "engine.rs", "if matches!(status, TransmitStatus::Accepted) {", "if true {", "lifecycle::driver_backpressure_preserves_head_credit_and_stats"),
         ("driver-budget-preflight", "engine.rs", "budget.check(false, frame.len)?;", "", "lifecycle::driver_is_not_called_without_byte_or_packet_admission"),
         ("driver-accepted-commit", "engine.rs", "self.take_transmit(interface, budget)?;", "let _not_committed = ();", "lifecycle::driver_acceptance_dequeues_and_charges_exactly_once"),
+        ("filter-ingress", "engine.rs", "if decision.action == Action::Drop {\n            return Ok(Receive::Ignored(Ignore::Filtered));", "if false {\n            return Ok(Receive::Ignored(Ignore::Filtered));", "filters::ingress_denial_charges_received_bytes_without_delivery_or_reply"),
+        ("filter-egress-auto-reply", "engine.rs", "if decision.action == Action::Drop {\n            self.interface_mut(at)", "if false {\n            self.interface_mut(at)", "filters::automatic_icmp_reply_cannot_bypass_egress_policy"),
+        ("filter-before-arp", "engine.rs", "if decision.action == Action::Drop {\n            let stats", "if { let _ = decision; false } {\n            let stats", "filters::rejected_ip_send_cannot_publish_arp_or_neighbor_state"),
+        ("filter-queue-revocation", "engine.rs", "if decision.action == Action::Allow {", "if true {", "filters::policy_replacement_purges_forbidden_queue_and_preserves_survivor_order"),
+        ("filter-source-prefix", "filter.rs", "prefix.contains(s)", "{ let _ = (prefix, s); true }", "filters::source_prefix_destination_prefix_and_udp_port_ranges_are_enforced"),
+        ("filter-port-range", "filter.rs", "range.contains(d)", "{ let _ = (range, d); true }", "filters::ordered_first_match_and_explicit_defaults_are_effective"),
     ]
     results = []
     for name, file, old, new, test in cases:
@@ -172,7 +178,7 @@ def main():
     commands.append(run(["rustc", "--edition=2021", "--crate-name", "network_demo", SOURCE / "harness.rs",
                          "--extern", "elara_network=" + str(library), "-D", "warnings", "-o", harness]))
     result = run([harness])
-    require(all(marker in result["output"] for marker in ["LOOPBACK_ICMP_UDP_OK", "ETHERNET_ARP_UDP_ICMP_OK", "backend=in_process"]), "demo markers missing")
+    require(all(marker in result["output"] for marker in ["LOOPBACK_ICMP_UDP_OK", "ETHERNET_ARP_UDP_ICMP_OK", "NETWORK_FILTER_OK", "backend=in_process"]), "demo markers missing")
     commands.append(result)
     commands.append(independent_wire(harness))
     negative = controls()
@@ -182,8 +188,8 @@ def main():
         commands.append(run(["cargo", "build", "--offline", "--target-dir", "target/network-cargo"]))
     after = snapshot()
     require(before == after, "source changed during acceptance")
-    receipt = {"schema": "elara.network-core.v2", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
-               "scope": "in-process IPv4/ARP/ICMP/UDP core, no hardware or Ring3 integration",
+    receipt = {"schema": "elara.network-core.v3", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
+               "scope": "in-process IPv4/ARP/ICMP/UDP core, synchronous TX handoff and stateless filtering; no hardware or Ring3 integration",
                "status": "core_only" if args.core_only else "milestone_passed", "unit_tests": unit_count,
                "negative_controls": negative, "source": after, "commands": commands,
                "host_network_configuration_changes": 0, "host_network_socket_operations": 0,
