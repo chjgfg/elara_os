@@ -763,3 +763,123 @@ fn busy_first_socket_cannot_starve_another_sockets_expiry() {
     assert_eq!(service.state(&network, old), Ok(State::Closed));
     assert_eq!(service.state(&network, fresh), Ok(State::SynSent));
 }
+#[test]
+fn reserved_buffers_survive_many_timeouts_without_reviving_old_ids_or_ports() {
+    let mut storage = [SocketStorage::EMPTY];
+    let (mut rx, mut tx) = ([0; 128], [0; 128]);
+    let mut a = node(1, &mut storage);
+    let mut id = a.t.reserve(&a.n, &mut rx, &mut tx).unwrap();
+    assert_eq!(a.t.state(&a.n, id), Ok(State::Closed));
+    let endpoint = Endpoint {
+        address: ip(2),
+        port: 80,
+    };
+    for round in 0..32u64 {
+        let old = id;
+        id =
+            a.t.reconnect(&a.n, id, 53000 + round as u16, endpoint)
+                .unwrap();
+        assert_eq!(a.t.state(&a.n, old), Err(Failure::StaleSocket));
+        assert_eq!(
+            a.t.reconnect(&a.n, id, 54000, endpoint),
+            Err(Failure::InvalidState)
+        );
+        let start = round * 5002;
+        a.t.poll(&mut a.n, start, 0).unwrap();
+        a.t.poll(&mut a.n, start + 5001, 0).unwrap();
+        assert_eq!(a.t.state(&a.n, id), Ok(State::Closed));
+        assert!(a.t.retired[id.slot].is_some());
+        assert_eq!(
+            a.t.reconnect(&a.n, id, 53000 + round as u16, endpoint),
+            Err(Failure::PortUsed)
+        );
+    }
+    a.t.generations[id.slot] = u64::MAX;
+    assert_eq!(
+        a.t.reconnect(&a.n, id, 55000, endpoint),
+        Err(Failure::Capacity)
+    );
+    assert_eq!(a.t.state(&a.n, id), Ok(State::Closed));
+}
+#[test]
+fn reused_active_and_passive_connections_start_with_fresh_congestion_windows() {
+    fn burst(a: &mut Node<'_>, b: &mut Node<'_>, now: u64) -> usize {
+        a.t.poll(&mut a.n, now, 4).unwrap();
+        let mut bytes = 0;
+        while let Ok(frame) = a.n.take_transmit(a.i, &mut budget()) {
+            let packet = frame.as_bytes();
+            if packet[12..14] == [8, 0] && packet[23] == 6 {
+                let length = u16::from_be_bytes([packet[16], packet[17]]) as usize;
+                bytes += length - 20 - usize::from(packet[46] >> 4) * 4;
+            }
+            b.n.ingest(b.i, packet, now, &mut budget()).unwrap();
+        }
+        bytes
+    }
+    let (mut ac, mut bc) = ([SocketStorage::EMPTY], [SocketStorage::EMPTY]);
+    let (mut ar, mut at, mut br, mut bt) = ([0; 8192], [0; 8192], [0; 8192], [0; 8192]);
+    let mut a = node(1, &mut ac);
+    let mut b = node(2, &mut bc);
+    let endpoint = Endpoint {
+        address: ip(2),
+        port: 80,
+    };
+    let mut c =
+        a.t.connect(&a.n, 53000, endpoint, &mut ar, &mut at)
+            .unwrap();
+    let mut s = b.t.listen(&b.n, 80, &mut br, &mut bt).unwrap();
+    let mut initial = (0, 0);
+    let mut now = 0;
+    for round in 0..3 {
+        let end = now + 1000;
+        while now < end {
+            tick(&mut a, &mut b, now);
+            now += 10;
+            if a.t.state(&a.n, c) == Ok(State::Established)
+                && b.t.state(&b.n, s) == Ok(State::Established)
+            {
+                break;
+            }
+        }
+        assert_eq!(a.t.state(&a.n, c), Ok(State::Established));
+        assert_eq!(b.t.state(&b.n, s), Ok(State::Established));
+        assert_eq!(a.t.send(&a.n, c, &[1; 4096]), Ok(4096));
+        assert_eq!(b.t.send(&b.n, s, &[2; 4096]), Ok(4096));
+        // Hold both initial bursts before delivering either, excluding ACK-driven growth.
+        a.t.poll(&mut a.n, now, 4).unwrap();
+        b.t.poll(&mut b.n, now, 4).unwrap();
+        let measured = (burst(&mut a, &mut b, now), burst(&mut b, &mut a, now));
+        if round == 0 {
+            assert!(measured.0 > 0 && measured.0 < 4096);
+            assert!(measured.1 > 0 && measured.1 < 4096);
+            initial = measured;
+        } else {
+            assert_eq!(
+                measured, initial,
+                "new tuple must not inherit old Reno window"
+            );
+        }
+        let (mut received_a, mut received_b) = (0, 0);
+        let mut output = [0; 8192];
+        for _ in 0..100 {
+            now += 10;
+            tick(&mut a, &mut b, now);
+            if let Ok(Read::Bytes(count)) = a.t.receive(&a.n, c, &mut output) {
+                received_a += count;
+            }
+            if let Ok(Read::Bytes(count)) = b.t.receive(&b.n, s, &mut output) {
+                received_b += count;
+            }
+        }
+        assert_eq!((received_a, received_b), (4096, 4096));
+        // New ACKs have grown both previous windows before buffer reuse.
+        a.t.retire(&mut a.n, c, Remove::AbortUnconfirmed).unwrap();
+        b.t.retire(&mut b.n, s, Remove::AbortUnconfirmed).unwrap();
+        let (old_c, old_s) = (c, s);
+        c = a.t.reconnect(&a.n, c, 53001 + round, endpoint).unwrap();
+        s = b.t.relisten(&b.n, s).unwrap();
+        assert_eq!(a.t.state(&a.n, old_c), Err(Failure::StaleSocket));
+        assert_eq!(b.t.state(&b.n, old_s), Err(Failure::StaleSocket));
+        now += 10;
+    }
+}

@@ -94,6 +94,7 @@ struct Entry {
     owned: Owned,
     generation: u64,
     port: u16,
+    passive: bool,
 }
 #[derive(Clone, Copy)]
 enum Owned {
@@ -123,6 +124,7 @@ pub struct Service<'a> {
     lease: Lease,
     interface: Interface,
     sockets: SocketSet<'a>,
+    retired: [Option<smoltcp::socket::Socket<'a>>; CONNECTIONS],
     entries: [Option<Entry>; CONNECTIONS],
     generations: [u64; CONNECTIONS],
     ports: [u64; 1024],
@@ -178,6 +180,7 @@ impl<'a> Service<'a> {
             lease,
             interface,
             sockets,
+            retired: core::array::from_fn(|_| None),
             entries: [None; CONNECTIONS],
             generations: [0; CONNECTIONS],
             ports: [0; 1024],
@@ -207,12 +210,19 @@ impl<'a> Service<'a> {
             .ok_or(Failure::StaleSocket)
     }
     fn free(&self, port: u16) -> Result<(usize, u64), Failure> {
+        self.unused_port(port)?;
+        self.free_slot()
+    }
+    fn unused_port(&self, port: u16) -> Result<(), Failure> {
         if port == 0 {
             return Err(Failure::InvalidConfig);
         }
         if self.ports[port as usize / 64] & (1u64 << (port % 64)) != 0 {
             return Err(Failure::PortUsed);
         }
+        Ok(())
+    }
+    fn free_slot(&self) -> Result<(usize, u64), Failure> {
         let slot = self.entries[..self.capacity]
             .iter()
             .position(Option::is_none)
@@ -246,12 +256,14 @@ impl<'a> Service<'a> {
         port: u16,
         slot: usize,
         generation: u64,
+        passive: bool,
     ) -> Id {
         let handle = self.sockets.add(socket);
         self.entries[slot] = Some(Entry {
             owned: Owned::Active(handle),
             generation,
             port,
+            passive,
         });
         self.generations[slot] = generation;
         self.ports[port as usize / 64] |= 1u64 << (port % 64);
@@ -274,7 +286,7 @@ impl<'a> Service<'a> {
         socket
             .listen((address(network.tcp_config(self.lease)?.address), port))
             .map_err(|_| Failure::InvalidConfig)?;
-        Ok(self.insert(socket, port, slot, generation))
+        Ok(self.insert(socket, port, slot, generation, true))
     }
     pub fn connect(
         &mut self,
@@ -298,7 +310,123 @@ impl<'a> Service<'a> {
                 (address(network.tcp_config(self.lease)?.address), local_port),
             )
             .map_err(|_| Failure::InvalidConfig)?;
-        Ok(self.insert(socket, local_port, slot, generation))
+        Ok(self.insert(socket, local_port, slot, generation, false))
+    }
+    pub fn interface_id(&self, network: &Network) -> Result<InterfaceId, Failure> {
+        self.validate(network)?;
+        Ok(self.lease.interface)
+    }
+    /// Bind buffers once, without a tuple or any transmitted packet.
+    pub fn reserve(
+        &mut self,
+        network: &Network,
+        rx: &'a mut [u8],
+        tx: &'a mut [u8],
+    ) -> Result<Id, Failure> {
+        self.validate(network)?;
+        let (slot, generation) = self.free_slot()?;
+        let socket = self.socket(rx, tx)?;
+        let handle = self.sockets.add(socket);
+        self.retired[slot] = Some(self.sockets.remove(handle));
+        self.entries[slot] = Some(Entry {
+            owned: Owned::Closed,
+            generation,
+            port: 0,
+            passive: false,
+        });
+        self.generations[slot] = generation;
+        Ok(Id {
+            lease: self.lease,
+            slot,
+            generation,
+        })
+    }
+    fn reusable(&self, network: &Network, id: Id) -> Result<(Entry, u64), Failure> {
+        let entry = self.entry(network, id)?;
+        if !matches!(entry.owned, Owned::Closed) {
+            return Err(Failure::InvalidState);
+        }
+        let generation = self.generations[id.slot]
+            .checked_add(1)
+            .ok_or(Failure::Capacity)?;
+        Ok((entry, generation))
+    }
+    fn publish_reused(
+        &mut self,
+        id: Id,
+        handle: SocketHandle,
+        generation: u64,
+        port: u16,
+        passive: bool,
+    ) -> Id {
+        self.entries[id.slot] = Some(Entry {
+            owned: Owned::Active(handle),
+            generation,
+            port,
+            passive,
+        });
+        self.generations[id.slot] = generation;
+        self.ports[port as usize / 64] |= 1u64 << (port % 64);
+        Id {
+            lease: self.lease,
+            slot: id.slot,
+            generation,
+        }
+    }
+    /// Reuse the original buffers with a fresh, never-used outbound local port.
+    pub fn reconnect(
+        &mut self,
+        network: &Network,
+        id: Id,
+        port: u16,
+        remote: Endpoint,
+    ) -> Result<Id, Failure> {
+        let (_, generation) = self.reusable(network, id)?;
+        self.unused_port(port)?;
+        network.tcp_route(self.lease, remote.address)?;
+        if remote.port == 0 {
+            return Err(Failure::InvalidConfig);
+        }
+        let local = address(network.tcp_config(self.lease)?.address);
+        let socket = self.retired[id.slot].take().ok_or(Failure::Capacity)?;
+        let handle = self.sockets.add(socket);
+        self.sockets
+            .get_mut::<protocol::Socket>(handle)
+            .set_congestion_control(protocol::CongestionControl::Reno);
+        let result = self.sockets.get_mut::<protocol::Socket>(handle).connect(
+            self.interface.context(),
+            (address(remote.address), remote.port),
+            (local, port),
+        );
+        if result.is_err() {
+            self.retired[id.slot] = Some(self.sockets.remove(handle));
+            return Err(Failure::InvalidConfig);
+        }
+        Ok(self.publish_reused(id, handle, generation, port, false))
+    }
+    /// Rearm a retired passive endpoint. This remains one connection per slot,
+    /// not a POSIX accept backlog. A new generation and fresh ISN are mandatory.
+    pub fn relisten(&mut self, network: &Network, id: Id) -> Result<Id, Failure> {
+        let (entry, generation) = self.reusable(network, id)?;
+        if !entry.passive {
+            return Err(Failure::InvalidState);
+        }
+        let local = address(network.tcp_config(self.lease)?.address);
+        let socket = self.retired[id.slot].take().ok_or(Failure::Capacity)?;
+        let handle = self.sockets.add(socket);
+        self.sockets
+            .get_mut::<protocol::Socket>(handle)
+            .set_congestion_control(protocol::CongestionControl::Reno);
+        if self
+            .sockets
+            .get_mut::<protocol::Socket>(handle)
+            .listen((local, entry.port))
+            .is_err()
+        {
+            self.retired[id.slot] = Some(self.sockets.remove(handle));
+            return Err(Failure::InvalidConfig);
+        }
+        Ok(self.publish_reused(id, handle, generation, entry.port, true))
     }
     pub fn state(&self, network: &Network, id: Id) -> Result<State, Failure> {
         Ok(match self.entry(network, id)?.owned {
@@ -362,6 +490,47 @@ impl<'a> Service<'a> {
         Ok(())
     }
     pub fn remove(&mut self, network: &mut Network, id: Id, mode: Remove) -> Result<(), Failure> {
+        self.retire(network, id, mode)?;
+        self.retired[id.slot] = None;
+        self.entries[id.slot] = None;
+        Ok(())
+    }
+    /// Application-channel teardown also works after interface/service revocation.
+    /// Verify identity before treating absence as a retired resource; never purge
+    /// another service's queue or shut down its unrelated connections.
+    pub(crate) fn remove_channel(
+        &mut self,
+        network: &mut Network,
+        id: Id,
+    ) -> Result<Retirement, Failure> {
+        if id.lease != self.lease
+            || self.lease.interface.instance != network.instance_id()
+            || self.generations.get(id.slot) != Some(&id.generation)
+        {
+            return Err(Failure::StaleSocket);
+        }
+        let Some(entry) = self.entries[id.slot] else {
+            return Ok(Retirement::AlreadyRemoved);
+        };
+        match network.tcp_config(self.lease) {
+            Ok(_) => {
+                self.remove(network, id, Remove::AbortUnconfirmed)?;
+                return Ok(Retirement::Closed);
+            }
+            Err(Error::StaleInterface | Error::StaleTransport) => {}
+            Err(error) => return Err(error.into()),
+        }
+        // Core revocation already removed owned TX/RX; only local copies remain.
+        self.purge_staged(entry.port);
+        if let Owned::Active(handle) = entry.owned {
+            self.sockets.remove(handle);
+        }
+        self.retired[id.slot] = None;
+        self.entries[id.slot] = None;
+        Ok(Retirement::AlreadyRemoved)
+    }
+    /// Clear owned copies while retaining the original buffers for explicit reuse.
+    pub fn retire(&mut self, network: &mut Network, id: Id, mode: Remove) -> Result<(), Failure> {
         let entry = self.entry(network, id)?;
         if mode == Remove::OnlyClosed && self.state(network, id)? != State::Closed {
             return Err(Failure::InvalidState);
@@ -369,9 +538,13 @@ impl<'a> Service<'a> {
         network.tcp_purge(self.lease, Some(entry.port))?;
         self.purge_staged(entry.port);
         if let Owned::Active(handle) = entry.owned {
-            self.sockets.remove(handle);
+            self.sockets.get_mut::<protocol::Socket>(handle).abort();
+            self.retired[id.slot] = Some(self.sockets.remove(handle));
         }
-        self.entries[id.slot] = None;
+        self.entries[id.slot]
+            .as_mut()
+            .expect("validated entry")
+            .owned = Owned::Closed;
         Ok(())
     }
     fn purge_staged(&mut self, local_port: u16) {
@@ -400,7 +573,7 @@ impl<'a> Service<'a> {
             }
             network.tcp_purge(self.lease, Some(entry.port))?;
             self.purge_staged(entry.port);
-            self.sockets.remove(handle);
+            self.retired[at] = Some(self.sockets.remove(handle));
             self.entries[at].as_mut().expect("live entry").owned = Owned::Closed;
             closed += 1;
         }
@@ -563,6 +736,7 @@ impl<'a> Service<'a> {
             }
         }
         self.outgoing.clear();
+        self.retired = core::array::from_fn(|_| None);
         self.closed = true;
         Ok(result)
     }

@@ -136,7 +136,24 @@ pub(super) fn response(
     wanted: Name,
     kind: RecordType,
 ) -> Result<(Resolution, u32), Failure> {
-    if bytes.len() < 12 || bytes.len() > MESSAGE_BYTES {
+    response_bounded(bytes, id, wanted, kind, MESSAGE_BYTES)
+}
+pub(super) fn tcp_response(
+    bytes: &[u8],
+    id: u16,
+    wanted: Name,
+    kind: RecordType,
+) -> Result<(Resolution, u32), Failure> {
+    response_bounded(bytes, id, wanted, kind, 65_535)
+}
+fn response_bounded(
+    bytes: &[u8],
+    id: u16,
+    wanted: Name,
+    kind: RecordType,
+    maximum: usize,
+) -> Result<(Resolution, u32), Failure> {
+    if bytes.len() < 12 || bytes.len() > maximum {
         return Err(Failure::Malformed);
     }
     let flags = word(bytes, 2)?;

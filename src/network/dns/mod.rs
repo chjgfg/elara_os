@@ -1,12 +1,14 @@
 //! Caller-owned DNS over this module's UDP; never host name resolution.
 //! Authorized server, ephemeral port, unpredictable IDs and time are supplied
 //! by the caller. No resolver, worker, entropy source or fallback is invented.
+mod stream;
 mod wire;
 use super::{Endpoint, Error, InterfaceId, Ipv4, Network, SendOutcome, SocketId, UDP_BYTES};
 use core::{
     matches,
     sync::atomic::{AtomicU64, Ordering},
 };
+pub use stream::{CombinedReport, PortCredit, TcpChannel, TcpPhase, TcpReport};
 pub const MESSAGE_BYTES: usize = 512;
 pub const QUERIES: usize = 4;
 pub const CACHE_ENTRIES: usize = 8;
@@ -29,6 +31,10 @@ pub enum Failure {
     ClockReversed,
     TimeOverflow,
     Network(Error),
+    Transport(super::tcp::Failure),
+    TransportClosed,
+    UnexpectedEof,
+    TcpChannelRequired,
 }
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
@@ -176,6 +182,14 @@ struct Pending {
     next_send: u64,
     sent: u8,
     result: Option<Result<Answer, Failure>>,
+    transport: Transport,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transport {
+    Udp,
+    WaitingTcp,
+    Tcp(super::tcp::Id),
+    Done,
 }
 #[derive(Clone, Copy)]
 struct CacheEntry {
@@ -195,6 +209,8 @@ pub struct PollReport {
 /// IDs and ports MUST be drawn from trusted entropy by the eventual runtime.
 /// The map prevents ID reuse within this resolver, not across new UDP epochs.
 pub struct Resolver {
+    tcp_attached: bool,
+    tcp_epoch: u64,
     instance: u64,
     socket: SocketId,
     interface: InterfaceId,
@@ -220,6 +236,8 @@ impl Resolver {
             .map_err(|_| Failure::Capacity)?;
         let socket = network.bind_udp(interface, config.source_port)?;
         Ok(Self {
+            tcp_attached: false,
+            tcp_epoch: 0,
             instance,
             socket,
             interface,
@@ -297,6 +315,7 @@ impl Resolver {
             next_send,
             sent,
             result: None,
+            transport: Transport::Udp,
         });
         Ok(Lookup::Pending(QueryId {
             instance: self.instance,
@@ -334,6 +353,12 @@ impl Resolver {
         let slot = self.slot(id)?;
         let progress = self.progress(id)?;
         if matches!(progress, Progress::Ready(_)) {
+            if matches!(
+                self.pending[slot].expect("live query").transport,
+                Transport::Tcp(_)
+            ) {
+                return Err(Failure::TcpChannelRequired);
+            }
             self.pending[slot] = None;
         }
         Ok(progress)
@@ -346,6 +371,12 @@ impl Resolver {
     }
     pub fn cancel(&mut self, network: &mut Network, id: QueryId) -> Result<(), Failure> {
         let slot = self.slot(id)?;
+        if matches!(
+            self.pending[slot].expect("live query").transport,
+            Transport::Tcp(_)
+        ) {
+            return Err(Failure::TcpChannelRequired);
+        }
         self.purge(network, self.pending[slot].expect("validated query").nonce)?;
         self.pending[slot] = None;
         Ok(())
@@ -412,7 +443,12 @@ impl Resolver {
             }
             let nonce = u16::from_be_bytes([bytes[0], bytes[1]]);
             let Some(slot) = self.pending.iter().position(|p| {
-                p.is_some_and(|p| p.nonce == nonce && p.sent != 0 && p.result.is_none())
+                p.is_some_and(|p| {
+                    p.nonce == nonce
+                        && p.sent != 0
+                        && p.result.is_none()
+                        && p.transport == Transport::Udp
+                })
             }) else {
                 report.ignored += 1;
                 continue;
@@ -447,7 +483,11 @@ impl Resolver {
             let Some(mut p) = self.pending[slot] else {
                 continue;
             };
-            if p.result.is_some() || now < p.next_send || p.sent >= self.config.attempts {
+            if p.transport != Transport::Udp
+                || p.result.is_some()
+                || now < p.next_send
+                || p.sent >= self.config.attempts
+            {
                 continue;
             }
             if work == work_limit {
@@ -481,6 +521,9 @@ impl Resolver {
     pub fn close(&mut self, network: &mut Network) -> Result<Retirement, Failure> {
         if self.closed {
             return Err(Failure::Closed);
+        }
+        if self.tcp_attached {
+            return Err(Failure::TcpChannelRequired);
         }
         if self.socket.instance != network.instance_id() {
             return Err(Error::StaleSocket.into());

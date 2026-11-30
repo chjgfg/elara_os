@@ -1,4 +1,5 @@
 use super::*;
+use crate::network::tcp;
 use crate::network::{Action, Budget, InterfaceConfig, Link, Mac, Policy, Receive};
 fn rr(out: &mut [u8; 512], at: &mut usize, owner: &[u8], kind: u16, ttl: u32, data: &[u8]) {
     out[*at..*at + owner.len()].copy_from_slice(owner);
@@ -376,6 +377,414 @@ fn response(query: &[u8], ttl: u32, kind: RecordType) -> ([u8; MESSAGE_BYTES], u
     out[at + 10..at + 12].copy_from_slice(&(data.len() as u16).to_be_bytes());
     out[at + 12..at + 12 + data.len()].copy_from_slice(data);
     (out, at + 12 + data.len())
+}
+#[test]
+fn automatic_tcp_fallback_preserves_binary_framing_ttl_and_reuses_buffers() {
+    let (mut n, i, mut r, server) = setup();
+    r.config.timeout_ms = 5000;
+    r.config.max_ttl_seconds = 2;
+    r.config.retry_ms = 1;
+    let mut storage = [tcp::SocketStorage::EMPTY, tcp::SocketStorage::EMPTY];
+    let (mut cr, mut ct, mut sr, mut st, mut decoded) =
+        ([0; 64], [0; 16], [0; 128], [0; 128], [0; 1024]);
+    let mut service = tcp::Service::open(&mut n, i, &mut storage, 0, 1234, 10000).unwrap();
+    let mut listener = service.listen(&n, 53, &mut sr, &mut st).unwrap();
+    let mut channel = r
+        .attach_tcp(&n, &mut service, &mut cr, &mut ct, &mut decoded)
+        .unwrap();
+    assert_eq!(r.close(&mut n), Err(Failure::TcpChannelRequired));
+    let mut now = 0;
+    for round in 0..8u16 {
+        r.clear_cache();
+        let id = begin(&mut r, &mut n, round + 1, now);
+        let (mut query, length, to) = request(&mut n, i, server, now);
+        let (answer, answer_len) = response(&query[..length], 300, RecordType::A);
+        let mut message = [0; MESSAGE_BYTES + 2];
+        message[..2].copy_from_slice(&(answer_len as u16).to_be_bytes());
+        message[2..2 + answer_len].copy_from_slice(&answer[..answer_len]);
+        query[2..4].copy_from_slice(&0x8380u16.to_be_bytes());
+        n.send_udp(server, to, &query[..length], now).unwrap();
+        pump(&mut n, i, now);
+        let (mut got, mut sent) = (0, 0);
+        let mut received = [0; MESSAGE_BYTES + 2];
+        let deadline = now + 4999;
+        loop {
+            now += 1;
+            assert!(now < deadline, "fallback stalled");
+            r.poll_with_tcp(
+                &mut n,
+                &mut service,
+                &mut channel,
+                now,
+                1,
+                PortCredit::Ready(54000 + round),
+            )
+            .unwrap();
+            pump(&mut n, i, now);
+            if matches!(
+                service.state(&n, listener),
+                Ok(tcp::State::Established | tcp::State::CloseWait)
+            ) {
+                match service.receive(&n, listener, &mut received[got..length + 2]) {
+                    Ok(tcp::Read::Bytes(count)) => got += count,
+                    Ok(tcp::Read::WouldBlock) => {}
+                    other => panic!("server stream read {other:?}"),
+                }
+                if got == length + 2 && sent < answer_len + 2 {
+                    assert_eq!(&received[..2], &(length as u16).to_be_bytes());
+                    query[2..4].copy_from_slice(&0x0100u16.to_be_bytes());
+                    assert_eq!(&received[2..got], &query[..length]);
+                    let end = (sent + 1).min(answer_len + 2);
+                    match service.send(&n, listener, &message[sent..end]) {
+                        Ok(count) => sent += count,
+                        Err(tcp::Failure::WouldBlock) => {}
+                        other => panic!("server stream write {other:?}"),
+                    }
+                }
+            }
+            if let Progress::Ready(result) = r.progress(id).unwrap() {
+                assert_eq!(result.as_ref().map(|_| ()), Ok(()));
+                let result = result.unwrap();
+                assert_eq!(result.valid_until_ms, now + 2000);
+                assert!(
+                    matches!(result.resolution, Resolution::Addresses { addresses, .. } if addresses[0] == Some(Address::V4(Ipv4([10,9,8,7]))))
+                );
+                assert_eq!(sent, answer_len + 2);
+                assert_eq!(
+                    n.receive_udp(server, &mut [0; MESSAGE_BYTES]).err(),
+                    Some(Error::WouldBlock)
+                );
+                assert!(matches!(r.take(id), Ok(Progress::Ready(Ok(_)))));
+                assert!(matches!(
+                    r.begin(
+                        &mut n,
+                        Name::new("example.test").unwrap(),
+                        RecordType::A,
+                        100 + round,
+                        now
+                    ),
+                    Ok(Lookup::Cached(_))
+                ));
+                break;
+            }
+        }
+        service
+            .retire(&mut n, listener, tcp::Remove::AbortUnconfirmed)
+            .unwrap();
+        let old = listener;
+        listener = service.relisten(&n, listener).unwrap();
+        assert_ne!(old, listener);
+        assert_eq!(service.state(&n, old), Err(tcp::Failure::StaleSocket));
+    }
+    channel.close(&mut r, &mut n, &mut service).unwrap();
+    r.close(&mut n).unwrap();
+    service.shutdown(&mut n).unwrap();
+}
+fn send_tc(r: &mut Resolver, n: &mut Network, i: InterfaceId, server: SocketId, now: u64) {
+    let (mut q, length, to) = request(n, i, server, now);
+    q[2..4].copy_from_slice(&0x8380u16.to_be_bytes());
+    n.send_udp(server, to, &q[..length], now).unwrap();
+    pump(n, i, now);
+    assert!(r.pending.iter().flatten().any(|p| p.sent != 0));
+}
+fn tcp_result(message: &[u8], eof: bool, capacity: usize) -> Result<Answer, Failure> {
+    let (mut n, i, mut r, server) = setup();
+    r.config.timeout_ms = 5000;
+    let mut storage = [tcp::SocketStorage::EMPTY, tcp::SocketStorage::EMPTY];
+    let (mut cr, mut ct, mut sr, mut st, mut decoded) =
+        ([0; 128], [0; 128], [0; 512], [0; 128], [0; 1024]);
+    let mut service = tcp::Service::open(&mut n, i, &mut storage, 0, 1234, 10000).unwrap();
+    let listener = service.listen(&n, 53, &mut sr, &mut st).unwrap();
+    let mut channel = r
+        .attach_tcp(&n, &mut service, &mut cr, &mut ct, &mut decoded[..capacity])
+        .unwrap();
+    let id = begin(&mut r, &mut n, 1, 0);
+    send_tc(&mut r, &mut n, i, server, 0);
+    let (mut sent, mut fin) = (0, false);
+    for now in 1..5000 {
+        r.poll_with_tcp(
+            &mut n,
+            &mut service,
+            &mut channel,
+            now,
+            4,
+            PortCredit::Ready(54000),
+        )
+        .unwrap();
+        pump(&mut n, i, now);
+        if service.state(&n, listener) == Ok(tcp::State::Established) {
+            if sent < message.len() {
+                let end = (sent + 7).min(message.len());
+                match service.send(&n, listener, &message[sent..end]) {
+                    Ok(count) => sent += count,
+                    Err(tcp::Failure::WouldBlock) => {}
+                    other => panic!("response send {other:?}"),
+                }
+            } else if eof && !fin {
+                service.close_write(&n, listener).unwrap();
+                fin = true;
+            }
+        }
+        if let Progress::Ready(result) = r.progress(id).unwrap() {
+            if result.is_err() {
+                assert!(r.cache.iter().all(Option::is_none));
+            }
+            assert!(matches!(r.take(id), Ok(Progress::Ready(_))));
+            channel.close(&mut r, &mut n, &mut service).unwrap();
+            r.close(&mut n).unwrap();
+            service.shutdown(&mut n).unwrap();
+            return result;
+        }
+    }
+    panic!("stream did not terminate");
+}
+#[test]
+fn tcp_framing_rejects_short_prefix_early_eof_and_excess_length() {
+    assert_eq!(tcp_result(&[0], true, 512), Err(Failure::UnexpectedEof));
+    assert_eq!(tcp_result(&[0, 11], false, 512), Err(Failure::Malformed));
+    assert_eq!(tcp_result(&[4, 0], false, 512), Err(Failure::Capacity));
+    let (q, len, _) = base();
+    let (response, len) = response(&q[..len], 3, RecordType::A);
+    let mut message = [0; 514];
+    message[..2].copy_from_slice(&(len as u16).to_be_bytes());
+    message[2..len + 2].copy_from_slice(&response[..len]);
+    assert_eq!(
+        tcp_result(&message[..len + 1], true, 512),
+        Err(Failure::UnexpectedEof)
+    );
+}
+#[test]
+fn tcp_response_checks_identity_and_does_not_loop_on_repeated_tc() {
+    let (q, len, _) = base();
+    let (response, len) = response(&q[..len], 3, RecordType::A);
+    let mut message = [0; 514];
+    message[..2].copy_from_slice(&(len as u16).to_be_bytes());
+    message[2..len + 2].copy_from_slice(&response[..len]);
+    message[3] ^= 1;
+    assert_eq!(
+        tcp_result(&message[..len + 2], false, 512),
+        Err(Failure::Mismatched)
+    );
+    message[3] ^= 1;
+    message[4] |= 2;
+    assert_eq!(
+        tcp_result(&message[..len + 2], false, 512),
+        Err(Failure::TcpRequired)
+    );
+}
+#[test]
+fn tcp_messages_can_exceed_udp_limit_without_loosening_udp_parser() {
+    let (q, len, wanted) = base();
+    let (response, len) = response(&q[..len], 3, RecordType::A);
+    let mut message = [0; 1024];
+    message[2..len + 2].copy_from_slice(&response[..len]);
+    message[13] = 1; // one additional unknown RR, not an address answer
+    let at = len + 2;
+    message[at..at + 2].copy_from_slice(&[0xc0, 12]);
+    message[at + 3] = 16;
+    message[at + 5] = 1;
+    message[at + 10..at + 12].copy_from_slice(&600u16.to_be_bytes());
+    message[at + 12..at + 612].fill(b'x');
+    let end = at + 612;
+    message[..2].copy_from_slice(&((end - 2) as u16).to_be_bytes());
+    assert_eq!(
+        wire::response(&message[2..end], 1, wanted, RecordType::A),
+        Err(Failure::Malformed)
+    );
+    assert!(tcp_result(&message[..end], false, 1024).is_ok());
+    let mut maximum = [0; 65_536];
+    maximum[..len].copy_from_slice(&response[..len]);
+    maximum[11] = 1;
+    maximum[len..len + 2].copy_from_slice(&[0xc0, 12]);
+    maximum[len + 3] = 16;
+    maximum[len + 5] = 1;
+    maximum[len + 10..len + 12].copy_from_slice(&((65_535 - len - 12) as u16).to_be_bytes());
+    assert!(wire::tcp_response(&maximum[..65_535], 1, wanted, RecordType::A).is_ok());
+    assert_eq!(
+        wire::tcp_response(&maximum, 1, wanted, RecordType::A),
+        Err(Failure::Malformed)
+    );
+}
+#[test]
+fn fallback_port_wait_cannot_extend_deadline_and_cancel_purges_tcp_before_id_release() {
+    let (mut n, i, mut r, server) = setup();
+    let mut storage = [tcp::SocketStorage::EMPTY];
+    let (mut rx, mut tx, mut decoded) = ([0; 128], [0; 128], [0; 512]);
+    let mut service = tcp::Service::open(&mut n, i, &mut storage, 0, 123, 5000).unwrap();
+    let mut channel = r
+        .attach_tcp(&n, &mut service, &mut rx, &mut tx, &mut decoded)
+        .unwrap();
+    let id = begin(&mut r, &mut n, 1, 0);
+    send_tc(&mut r, &mut n, i, server, 0);
+    assert_eq!(
+        r.poll_with_tcp(
+            &mut n,
+            &mut service,
+            &mut channel,
+            1,
+            4,
+            PortCredit::Backpressured
+        )
+        .unwrap()
+        .stream
+        .phase,
+        TcpPhase::WaitingPort
+    );
+    assert_eq!(r.progress(id), Ok(Progress::Pending));
+    r.poll_with_tcp(
+        &mut n,
+        &mut service,
+        &mut channel,
+        1000,
+        4,
+        PortCredit::Ready(54000),
+    )
+    .unwrap();
+    assert_eq!(r.take(id), Ok(Progress::Ready(Err(Failure::Timeout))));
+    assert_eq!(
+        n.take_transmit(i, &mut credits()).err(),
+        Some(Error::WouldBlock)
+    );
+    let id = begin(&mut r, &mut n, 2, 1001);
+    send_tc(&mut r, &mut n, i, server, 1001);
+    assert_eq!(
+        r.poll_with_tcp(
+            &mut n,
+            &mut service,
+            &mut channel,
+            1002,
+            4,
+            PortCredit::Ready(53)
+        ),
+        Err(Failure::InvalidConfig)
+    );
+    r.poll_with_tcp(
+        &mut n,
+        &mut service,
+        &mut channel,
+        1002,
+        4,
+        PortCredit::Ready(54000),
+    )
+    .unwrap();
+    r.poll_with_tcp(
+        &mut n,
+        &mut service,
+        &mut channel,
+        1003,
+        4,
+        PortCredit::Backpressured,
+    )
+    .unwrap();
+    assert_eq!(r.cancel(&mut n, id), Err(Failure::TcpChannelRequired));
+    n.send_udp(
+        server,
+        Endpoint {
+            address: Ipv4::LOOPBACK,
+            port: 53000,
+        },
+        b"other",
+        1003,
+    )
+    .unwrap();
+    channel.cancel(&mut r, &mut n, &mut service, id).unwrap();
+    assert_eq!(r.progress(id), Err(Failure::StaleQuery));
+    let frame = n.take_transmit(i, &mut credits()).unwrap();
+    assert_eq!(frame.as_bytes()[9], 17);
+    assert_eq!(
+        n.take_transmit(i, &mut credits()).err(),
+        Some(Error::WouldBlock)
+    );
+    let id = begin(&mut r, &mut n, 3, 1004);
+    send_tc(&mut r, &mut n, i, server, 1004);
+    r.poll_with_tcp(
+        &mut n,
+        &mut service,
+        &mut channel,
+        1005,
+        4,
+        PortCredit::Ready(54001),
+    )
+    .unwrap();
+    r.poll(&mut n, 2004, 0).unwrap();
+    assert_eq!(r.take(id), Err(Failure::TcpChannelRequired));
+    r.poll_with_tcp(
+        &mut n,
+        &mut service,
+        &mut channel,
+        2004,
+        0,
+        PortCredit::Backpressured,
+    )
+    .unwrap();
+    assert_eq!(r.take(id), Ok(Progress::Ready(Err(Failure::Timeout))));
+    channel.close(&mut r, &mut n, &mut service).unwrap();
+    r.close(&mut n).unwrap();
+    service.shutdown(&mut n).unwrap();
+}
+#[test]
+fn attached_channel_teardown_survives_revocation_without_consuming_foreign_ownership() {
+    for shutdown_first in [false, true] {
+        let (mut n, i, mut r, server) = setup();
+        let mut storage = [tcp::SocketStorage::EMPTY];
+        let (mut rx, mut tx, mut decoded) = ([0; 128], [0; 128], [0; 512]);
+        let mut service = tcp::Service::open(&mut n, i, &mut storage, 0, 123, 5000).unwrap();
+        let mut channel = r
+            .attach_tcp(&n, &mut service, &mut rx, &mut tx, &mut decoded)
+            .unwrap();
+        let id = begin(&mut r, &mut n, 1, 0);
+        send_tc(&mut r, &mut n, i, server, 0);
+        r.poll_with_tcp(
+            &mut n,
+            &mut service,
+            &mut channel,
+            1,
+            4,
+            PortCredit::Ready(54000),
+        )
+        .unwrap();
+        let mut foreign = Network::new().unwrap();
+        assert_eq!(
+            channel.close(&mut r, &mut foreign, &mut service),
+            Err(Failure::Transport(tcp::Failure::StaleSocket))
+        );
+        assert!(r.tcp_attached);
+        assert!(r
+            .poll_with_tcp(
+                &mut n,
+                &mut service,
+                &mut channel,
+                1,
+                0,
+                PortCredit::Backpressured
+            )
+            .is_ok());
+        if shutdown_first {
+            service.shutdown(&mut n).unwrap();
+        } else {
+            n.remove_interface(i).unwrap();
+        }
+        assert_eq!(
+            channel.close(&mut r, &mut n, &mut service),
+            Ok(Retirement::AlreadyRemoved)
+        );
+        assert_eq!(
+            r.take(id),
+            Ok(Progress::Ready(Err(Failure::TransportClosed)))
+        );
+        assert!(!r.tcp_attached);
+        assert_eq!(
+            channel.close(&mut r, &mut n, &mut service),
+            Err(Failure::TransportClosed)
+        );
+        r.close(&mut n).unwrap();
+        if !shutdown_first {
+            assert_eq!(
+                service.shutdown(&mut n),
+                Ok(tcp::Retirement::AlreadyRemoved)
+            );
+        }
+    }
 }
 #[allow(
     clippy::too_many_arguments,

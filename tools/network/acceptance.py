@@ -9,6 +9,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -31,11 +32,15 @@ def run(args, *, source=None, expected=0):
     args = [str(arg) for arg in args]
     print("COMMAND", subprocess.list2cmdline(args), flush=True)
     start = time.monotonic()
+    compiler_temp = OUTPUT / "compiler-temp"
+    compiler_temp.mkdir(parents=True, exist_ok=True)
+    environment = dict(os.environ, TMP=str(compiler_temp), TEMP=str(compiler_temp), TMPDIR=str(compiler_temp),
+                       CARGO_INCREMENTAL="0")
     if source is not None:
-        result = subprocess.run(args, input=source, text=True, encoding="utf-8", cwd=ROOT)
+        result = subprocess.run(args, input=source, text=True, encoding="utf-8", cwd=ROOT, env=environment)
         code, output = result.returncode, ""
     else:
-        child = subprocess.Popen(args, cwd=ROOT, stdout=subprocess.PIPE,
+        child = subprocess.Popen(args, cwd=ROOT, env=environment, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="strict")
         lines = []
         for line in child.stdout:
@@ -178,12 +183,90 @@ def independent_tcp(output):
             "checks": "independent Ethernet/IPv4/TCP, pseudoheader checksums, handshake sequence/ACK, exact binary streams and acknowledged FIN"}
 
 
+def independent_dns_tcp(harness):
+    name, alias = b"\x07example\x04test\0", b"\x05alias\x04test\0"
+    question = name + struct.pack("!HH", 1, 1)
+    cname = b"\xc0\x0c" + struct.pack("!HHIH", 5, 1, 300, len(alias)) + alias
+    address = alias + struct.pack("!HHIH", 1, 1, 300, 4) + bytes([10, 9, 8, 7])
+    padding = b"\xc0\x0c" + struct.pack("!HHIH", 16, 1, 300, 600) + b"x" * 600
+    response = struct.pack("!HHHHHH", 0x1234, 0x8180, 1, 2, 0, 1) + question + cname + address + padding
+    require(512 < len(response) <= 1024, "independent response must exercise TCP-only size")
+    result = run([harness, "--dns-tcp", response.hex()])
+    require("DNS_TCP_FALLBACK_OK exchanges=2 reused_buffers=true" in result["output"], "fallback executable result")
+    canonical = [bytes.fromhex(line.split("=", 1)[1]) for line in result["output"].splitlines()
+                 if line.startswith("DNS_TCP_CANONICAL_HEX=")]
+    require(canonical == [alias, alias], "independent TCP compressed CNAME result")
+    frames = [bytes.fromhex(line.split("=", 1)[1]) for line in result["output"].splitlines()
+              if line.startswith("DNS_TCP_PACKET_HEX=")]
+    connections, udp = {}, []
+    for frame in frames:
+        require(frame[0] == 0x45 and len(frame) >= 28, "DNS fallback IPv4 header")
+        length, fragment = struct.unpack_from("!HH", frame, 2)[0], struct.unpack_from("!H", frame, 6)[0]
+        require(length == len(frame) and fragment & 0xbfff == 0, "DNS fallback IP length/fragment")
+        require(checksum(frame[:20]) == 0 and frame[12:20] == bytes([127, 0, 0, 1]) * 2,
+                "DNS fallback IP checksum/loopback binding")
+        protocol, segment = frame[9], frame[20:]
+        require(protocol in (6, 17), "DNS fallback transport protocol")
+        require(checksum(frame[12:20] + struct.pack("!BBH", 0, protocol, len(segment)) + segment) == 0,
+                "DNS fallback independent transport pseudoheader checksum")
+        source, destination = struct.unpack_from("!HH", segment)
+        if protocol == 17:
+            require(struct.unpack_from("!H", segment, 4)[0] == len(segment), "DNS UDP length")
+            udp.append((source, destination, segment[8:]))
+            continue
+        direction = 0 if destination == 53 else 1
+        port = source if direction == 0 else destination
+        require((source, destination) == ((port, 53) if direction == 0 else (53, port))
+                and port in (54000, 54001), "fresh TCP DNS source port")
+        seq, ack = struct.unpack_from("!II", segment, 4)
+        header, flags = (segment[12] >> 4) * 4, segment[13]
+        require(20 <= header <= len(segment) and not flags & 5, "local abort does not claim FIN or emit residual RST")
+        connections.setdefault(port, []).append((direction, seq, ack, flags, segment[header:]))
+    require(len(udp) == 4 and len(connections) == 2, "one UDP query/TC per transaction and two fresh TCP connections")
+    exchanges = []
+    for round in range(2):
+        query = struct.pack("!HHHHHH", 0x1234 + round, 0x100, 1, 0, 0, 0) + question
+        tc = query[:2] + struct.pack("!H", 0x8380) + query[4:]
+        require(udp[round*2:round*2+2] == [(53000, 53, query), (53, 53000, tc)], "exact UDP query and truncation without retries")
+        packets = connections[54000 + round]
+        require(len(packets) >= 5, "fallback TCP handshake and payload")
+        first, second, third = packets[:3]
+        require(first[0] == 0 and first[3] == 2 and not first[4], "fallback client SYN")
+        bases = first[1], second[1]
+        require(second[0] == 1 and second[3] == 0x12 and second[2] == (bases[0]+1) % 2**32, "fallback SYN ACK")
+        require(third[0] == 0 and third[3] == 0x10 and third[2] == (bases[1]+1) % 2**32, "fallback third ACK")
+        answer = struct.pack("!H", 0x1234 + round) + response[2:]
+        expected = struct.pack("!H", len(query)) + query, struct.pack("!H", len(answer)) + answer
+        assembled, sent, segments = ({}, {}), [0, 0], [0, 0]
+        for direction, seq, ack, flags, payload in packets:
+            offset = (seq - bases[direction]) % 2**32
+            if flags & 0x10:
+                require((ack - bases[1-direction]) % 2**32 <= sent[1-direction], "fallback ACK cannot cover unsent sequence space")
+            if payload:
+                require(1 <= offset and offset + len(payload) <= len(expected[direction])+1, "DNS TCP framing sequence bounds")
+                segments[direction] += 1
+                for at, byte in enumerate(payload, offset-1):
+                    require(assembled[direction].get(at, byte) == byte, "fallback retransmission identity")
+                    assembled[direction][at] = byte
+            sent[direction] = max(sent[direction], offset + len(payload) + bool(flags & 2))
+        for direction in (0, 1):
+            require(assembled[direction] == dict(enumerate(expected[direction])), "exact DNS TCP length prefix and body without gaps")
+            require(segments[direction] >= 2, "query and response must span multiple TCP payloads")
+        exchanges.append({"source_port": 54000 + round, "packets": len(packets), "payload_segments": segments,
+                          "query_sha256": hashlib.sha256(expected[0]).hexdigest(),
+                          "response_sha256": hashlib.sha256(expected[1]).hexdigest()})
+    result["vector"] = {"response_bytes": len(response), "exchanges": exchanges,
+                        "checks": "independent IPv4/UDP/TCP checksums, handshake/ACK/sequence, TC, exact segmented two-byte DNS framing, compressed CNAME and buffer reuse"}
+    return result
+
+
 def inline_source(sources):
     module = sources["mod.rs"]
     tcp = sources["tcp/mod.rs"].replace("mod device;", "mod device {\n" + sources["tcp/device.rs"] + "\n}")
     tcp = tcp.replace("mod tests;", "mod tests {\n" + sources["tcp/tests.rs"] + "\n}")
     module = module.replace("pub mod tcp;", "pub mod tcp {\n" + tcp + "\n}")
     dns = sources["dns/mod.rs"].replace("mod wire;", "mod wire {\n" + sources["dns/wire.rs"] + "\n}")
+    dns = dns.replace("mod stream;", "mod stream {\n" + sources["dns/stream.rs"] + "\n}")
     dns = dns.replace("mod tests;", "mod tests {\n" + sources["dns/tests.rs"] + "\n}")
     module = module.replace("pub mod dns;", "pub mod dns {\n" + dns + "\n}")
     for name in ["engine", "filter", "queue", "types", "wire"]:
@@ -231,10 +314,22 @@ def controls(rust_flags):
         ("tcp-checksum", "wire.rs", "if !packet.verify_checksum(", "if false && !packet.verify_checksum(", "tcp::tests::tcp_ingress_checksum_and_budget_are_required_before_delivery"),
         ("tcp-epoch", "engine.rs", "|| i.tcp_epoch != lease.epoch", "", "tcp::tests::invalid_configuration_clock_and_open_failure_leave_registration_reusable"),
         ("tcp-staging-commit", "tcp/mod.rs", "self.outgoing.pop();\n                    *queued += 1;", "*queued += 1;", "tcp::tests::accepted_tcp_staging_is_committed_exactly_once"),
-        ("tcp-abort-purge", "tcp/mod.rs", "self.purge_staged(entry.port);\n        if let Owned::Active", "if let Owned::Active", "tcp::tests::abort_purges_staged_and_core_owned_copies_and_rejects_old_id"),
-        ("tcp-timeout-purge", "tcp/mod.rs", "self.purge_staged(entry.port);\n            self.sockets.remove(handle);", "self.sockets.remove(handle);", "tcp::tests::timeout_retires_tcp_copies_even_while_core_output_is_backpressured"),
+        ("tcp-abort-purge", "tcp/mod.rs", "network.tcp_purge(self.lease, Some(entry.port))?;\n        self.purge_staged(entry.port);", "network.tcp_purge(self.lease, Some(entry.port))?;", "tcp::tests::abort_purges_staged_and_core_owned_copies_and_rejects_old_id"),
+        ("tcp-timeout-purge", "tcp/mod.rs", "self.purge_staged(entry.port);\n            self.retired[at] = Some(self.sockets.remove(handle));", "self.retired[at] = Some(self.sockets.remove(handle));", "tcp::tests::timeout_retires_tcp_copies_even_while_core_output_is_backpressured"),
         ("tcp-port-policy", "filter.rs", "6 => Some(wire::tcp(&packet)?),", "6 => None,", "tcp::tests::tcp_egress_port_policy_blocks_before_any_arp"),
         ("tcp-timer-fairness", "tcp/mod.rs", "self.maintain(time, network.tcp_config(self.lease)?.mtu());", "{ let mtu = network.tcp_config(self.lease)?.mtu(); let mut maintenance = device::Device::empty(&mut self.outgoing, mtu); self.interface.poll_egress(time, &mut maintenance, &mut self.sockets); if false { self.maintain(time, mtu); } }", "tcp::tests::busy_first_socket_cannot_starve_another_sockets_expiry"),
+        ("dns-auto-tcp", "dns/stream.rs", "p.transport == Transport::Udp && p.result == Some(Err(Failure::TcpRequired))", "false", "dns::tests::automatic_tcp_fallback_preserves_binary_framing_ttl_and_reuses_buffers"),
+        ("dns-tcp-prefix", "dns/stream.rs", "&(length as u16).to_be_bytes()", "&((length + 1) as u16).to_be_bytes()", "dns::tests::automatic_tcp_fallback_preserves_binary_framing_ttl_and_reuses_buffers"),
+        ("dns-tcp-stop-udp", "dns/mod.rs", "p.transport != Transport::Udp\n                || p.result.is_some()", "p.result.is_some()", "dns::tests::automatic_tcp_fallback_preserves_binary_framing_ttl_and_reuses_buffers"),
+        ("dns-tcp-ttl-cap", "dns/stream.rs", "ttl.min(resolver.config.max_ttl_seconds)", "ttl", "dns::tests::automatic_tcp_fallback_preserves_binary_framing_ttl_and_reuses_buffers"),
+        ("dns-tcp-cancel-purge", "dns/stream.rs", ".retire(network, self.socket, tcp::Remove::AbortUnconfirmed)", ".state(network, self.socket)", "dns::tests::fallback_port_wait_cannot_extend_deadline_and_cancel_purges_tcp_before_id_release"),
+        ("tcp-retain-buffers", "tcp/mod.rs", "self.retired[at] = Some(self.sockets.remove(handle));", "self.sockets.remove(handle);", "tcp::tests::reserved_buffers_survive_many_timeouts_without_reviving_old_ids_or_ports"),
+        ("tcp-reuse-generation", "tcp/mod.rs", "let generation = self.generations[id.slot]\n            .checked_add(1)\n            .ok_or(Failure::Capacity)?;", "let generation = self.generations[id.slot];", "tcp::tests::reserved_buffers_survive_many_timeouts_without_reviving_old_ids_or_ports"),
+        ("tcp-reuse-port", "tcp/mod.rs", "self.unused_port(port)?;\n        network.tcp_route", "network.tcp_route", "tcp::tests::reserved_buffers_survive_many_timeouts_without_reviving_old_ids_or_ports"),
+        ("tcp-reconnect-reno", "tcp/mod.rs", "self.sockets\n            .get_mut::<protocol::Socket>(handle)\n            .set_congestion_control(protocol::CongestionControl::Reno);\n        let result", "let result", "tcp::tests::reused_active_and_passive_connections_start_with_fresh_congestion_windows"),
+        ("tcp-relisten-reno", "tcp/mod.rs", "self.sockets\n            .get_mut::<protocol::Socket>(handle)\n            .set_congestion_control(protocol::CongestionControl::Reno);\n        if self", "if self", "tcp::tests::reused_active_and_passive_connections_start_with_fresh_congestion_windows"),
+        ("tcp-channel-instance", "tcp/mod.rs", "|| self.lease.interface.instance != network.instance_id()", "", "dns::tests::attached_channel_teardown_survives_revocation_without_consuming_foreign_ownership"),
+        ("dns-channel-revocation", "tcp/mod.rs", "Err(Error::StaleInterface | Error::StaleTransport) => {}", "Err(Error::StaleInterface | Error::StaleTransport) => { self.remove(network, id, Remove::AbortUnconfirmed)?; }", "dns::tests::attached_channel_teardown_survives_revocation_without_consuming_foreign_ownership"),
     ]
     results = []
     for name, file, old, new, test in cases:
@@ -294,11 +389,12 @@ def main():
     commands.append(run(["rustc", "--edition=2021", "--crate-name", "network_demo", SOURCE / "harness.rs",
                          "--extern", "elara_network=" + str(library), "-D", "warnings", *rust_flags, "-o", harness]))
     result = run([harness])
-    require(all(marker in result["output"] for marker in ["LOOPBACK_ICMP_UDP_OK", "ETHERNET_ARP_UDP_ICMP_OK", "NETWORK_FILTER_OK", "DNS_RESOLVER_OK", "TCP_STREAM_OK", "backend=in_process"]), "demo markers missing")
+    require(all(marker in result["output"] for marker in ["LOOPBACK_ICMP_UDP_OK", "ETHERNET_ARP_UDP_ICMP_OK", "NETWORK_FILTER_OK", "DNS_RESOLVER_OK", "TCP_STREAM_OK", "DNS_TCP_FALLBACK_OK", "backend=in_process"]), "demo markers missing")
     tcp = independent_tcp(result["output"])
     commands.append(result)
     commands.append(independent_wire(harness))
     commands.append(independent_dns(harness))
+    dns_tcp = independent_dns_tcp(harness)
     negative = controls(rust_flags)
     if not args.core_only:
         commands.append(run(["cargo", "test", "--offline", "--lib", "network::", "--target-dir", "target/network-cargo", "--", "--test-threads=1"]))
@@ -306,13 +402,13 @@ def main():
         commands.append(run(["cargo", "build", "--offline", "--target-dir", "target/network-cargo"]))
     after = snapshot()
     require(before == after, "source changed during acceptance")
-    receipt = {"schema": "elara.network-core.v5", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
-               "scope": "in-process IPv4/ARP/ICMP/UDP/TCP, TX handoff, filtering and bounded DNS over own UDP; no hardware or Ring3 integration",
+    receipt = {"schema": "elara.network-core.v6", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
+               "scope": "in-process IPv4/ARP/ICMP/UDP/TCP, TX handoff, filtering and bounded DNS with automatic UDP-to-TCP fallback and reusable buffers; no hardware or Ring3 integration",
                "status": "core_only" if args.core_only else "milestone_passed", "unit_tests": unit_count,
-               "negative_controls": negative, "independent_tcp": tcp, "source": after, "commands": commands,
+               "negative_controls": negative, "independent_tcp": tcp, "independent_dns_tcp": dns_tcp, "source": after, "commands": commands,
                "host_network_configuration_changes": 0, "host_network_socket_operations": 0,
                "host_network_evidence": "reviewed command set and in-process source boundary, not OS-wide activity monitoring",
-               "not_verified": ["physical or virtual NIC driver", "Ring3 network ABI", "Shell commands", "Linux execution", "POSIX TCP accept backlog and OS entropy", "IPv6 connectivity", "fragment reassembly", "DNS TCP fallback/EDNS/DNSSEC/OS entropy and permissions", "DHCP/TLS"]}
+               "not_verified": ["physical or virtual NIC driver", "Ring3 network ABI", "Shell commands", "Linux execution", "POSIX TCP accept backlog and OS entropy", "IPv6 connectivity", "fragment reassembly", "persistent/pipelined DNS TCP, EDNS/DNSSEC/OS entropy and permissions", "DHCP/TLS"]}
     path = ROOT / args.receipt
     require(path.resolve().is_relative_to(ROOT.resolve()), "receipt must stay in this worktree")
     path.parent.mkdir(parents=True, exist_ok=True)

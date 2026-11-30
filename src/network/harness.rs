@@ -1,6 +1,8 @@
 //! Pure in-process acceptance program. It never opens a host network socket.
 use elara_network::network::*;
 use std::{env, matches};
+#[path = "dns/harness.rs"]
+mod dns_demo;
 fn credit() -> Budget {
     Budget::new(4096, 4096, 64)
 }
@@ -330,7 +332,8 @@ fn tcp_link(
     }
 }
 fn tcp_stream() -> Result<(), Error> {
-    let (mut a, mut b) = (Network::new()?, Network::new()?);
+    let mut a = Network::new()?;
+    let mut b = Network::new()?;
     let (ai, bi) = (a.add_interface(config(1))?, b.add_interface(config(2))?);
     let (mut ac, mut bc) = ([tcp::SocketStorage::EMPTY], [tcp::SocketStorage::EMPTY]);
     let (mut ar, mut at, mut br, mut bt) = ([0; 1024], [0; 1024], [0; 1024], [0; 1024]);
@@ -424,16 +427,20 @@ fn main() -> Result<(), Error> {
     if args.len() == 3 && args[1] == "--dns" {
         return dns_roundtrip(Some(&args[2]));
     }
+    if args.len() == 3 && args[1] == "--dns-tcp" {
+        return dns_demo::run(Some(decode(&args[2])?.as_bytes()));
+    }
     assert_eq!(
         args.len(),
         1,
-        "expected no args, --wire UDP_HEX ARP_REPLY_HEX, or --dns RESPONSE_HEX"
+        "expected no args, --wire UDP_HEX ARP_REPLY_HEX, --dns RESPONSE_HEX, or --dns-tcp RESPONSE_HEX"
     );
     loopback()?;
     ethernet()?;
     filtering()?;
     dns_roundtrip(None)?;
     tcp_stream()?;
+    dns_demo::run(None)?;
     println!(
         "NETWORK_CORE_OK state_bytes={} backend=in_process",
         core::mem::size_of::<Network>()
