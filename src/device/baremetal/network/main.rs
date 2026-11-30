@@ -25,7 +25,8 @@ mod nic;
 use core::{format_args, matches};
 use device::pci::Config;
 use network::{
-    Budget, Endpoint, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, SendOutcome, TransmitStatus,
+    Budget, Endpoint, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, RecordedTransmit,
+    SendOutcome, TransmitStatus, TransmitTracking,
 };
 
 fn pass(name: &str) {
@@ -159,16 +160,18 @@ fn pump(
     budget: &mut Budget,
 ) {
     for _ in 0..4 {
-        match n.transmit_with(id, budget, |bytes| match stack.transmit(index, bytes) {
-            Ok(nic::Transmit::Accepted) => {
-                trace(index, bytes);
-                TransmitStatus::Accepted
+        match n.transmit_recorded_with(id, budget, now, |bytes| {
+            match stack.transmit(index, bytes) {
+                Ok(nic::Transmit::Accepted) => {
+                    trace(index, bytes);
+                    TransmitStatus::Accepted
+                }
+                Ok(nic::Transmit::Backpressured) => TransmitStatus::Backpressured,
+                Err(e) => TransmitStatus::Rejected(e),
             }
-            Ok(nic::Transmit::Backpressured) => TransmitStatus::Backpressured,
-            Err(e) => TransmitStatus::Rejected(e),
         }) {
-            Ok(TransmitStatus::Accepted) => {}
-            Ok(TransmitStatus::Backpressured)
+            Ok(RecordedTransmit::Accepted(_)) => {}
+            Ok(RecordedTransmit::Backpressured)
             | Err(network::Error::WouldBlock | network::Error::BudgetExhausted) => break,
             other => panic!("NIC transmit {other:?}"),
         }
@@ -220,8 +223,9 @@ fn error_exchange(
         let mut budget = Budget::new(65536, 65536, 64);
         pump(stack, 0, a, ai, now, &mut budget);
         pump(stack, 1, b, bi, now, &mut budget);
-        match a.receive_icmp_error(ai) {
-            Ok(error) => {
+        match a.receive_icmp_notification(ai) {
+            Ok(notification) => {
+                let error = notification.error;
                 assert_eq!(
                     error.kind,
                     network::IcmpErrorKind::DestinationUnreachable {
@@ -239,6 +243,14 @@ fn error_exchange(
                     (endpoint(1, 0).address, endpoint(2, 0).address, 17)
                 );
                 assert_eq!(&error.quote.transport_prefix()[..4], &[4, 76, 39, 15]);
+                let network::IcmpAssociation::Candidate(packet) = notification.association else {
+                    panic!("NIC_ERROR_SENT_CANDIDATE {:?}", notification.association);
+                };
+                assert_eq!(packet.origin, network::SentOrigin::Udp(sa));
+                assert_eq!(packet.interface, ai);
+                assert_eq!(packet.quote, error.quote);
+                assert!(packet.accepted_at <= now && now < packet.expires_at);
+                assert_eq!(a.sent_packet(packet.id, now), Ok(packet));
                 break;
             }
             Err(network::Error::WouldBlock) => {}
@@ -246,6 +258,7 @@ fn error_exchange(
         }
     }
     pass("virtio_icmp_port_error_original_quote");
+    pass("virtio_icmp_sent_candidate_original_udp_generation");
     let data = core::array::from_fn::<_, { network::UDP_BYTES }, _>(|n| n as u8);
     assert!(matches!(
         a.send_udp_fragmented(sa, endpoint(2, 9999), &data, io::now())
@@ -254,26 +267,32 @@ fn error_exchange(
     ));
     let began = io::now();
     let mut original = [0; 28];
-    loop {
+    let fragment_sent = loop {
         assert!(io::now() - began < 5000, "NIC_ERROR_FRAGMENT_TRANSMIT");
         let mut budget = Budget::new(65536, 65536, 64);
         match a
-            .transmit_with(ai, &mut budget, |bytes| match stack.transmit(0, bytes) {
-                Ok(nic::Transmit::Accepted) => {
-                    original.copy_from_slice(&bytes[14..42]);
-                    trace(0, bytes);
-                    TransmitStatus::Accepted
+            .transmit_recorded_with(ai, &mut budget, io::now(), |bytes| {
+                match stack.transmit(0, bytes) {
+                    Ok(nic::Transmit::Accepted) => {
+                        original.copy_from_slice(&bytes[14..42]);
+                        trace(0, bytes);
+                        TransmitStatus::Accepted
+                    }
+                    Ok(nic::Transmit::Backpressured) => TransmitStatus::Backpressured,
+                    Err(e) => TransmitStatus::Rejected(e),
                 }
-                Ok(nic::Transmit::Backpressured) => TransmitStatus::Backpressured,
-                Err(e) => TransmitStatus::Rejected(e),
             })
             .unwrap()
         {
-            TransmitStatus::Accepted => break,
-            TransmitStatus::Backpressured => {}
+            RecordedTransmit::Accepted(TransmitTracking::Recorded(packet)) => {
+                assert_eq!(packet.origin, network::SentOrigin::Udp(sa));
+                assert_eq!(packet.quote.as_bytes(), &original);
+                break packet.id;
+            }
+            RecordedTransmit::Backpressured => {}
             other => panic!("NIC_ERROR_FRAGMENT {other:?}"),
         }
-    }
+    };
     assert_eq!(a.purge_udp_transmit(sa, |_| true), Ok(1));
     let began = io::now();
     while b.reassembly_stats().accepted_fragments == 0 {
@@ -291,6 +310,15 @@ fn error_exchange(
         // Refresh the original ARP authority before its lease expires. Advance
         // caller-owned logical time; this is not a real 60-second PIT wait.
         let refresh = io::now() + network::REASSEMBLY_MS - 1000;
+        // Link-down revokes history. Prove the original records have expired
+        // before using that existing ARP-refresh fixture, rather than counting
+        // legitimate link revocations as expirations after the fact.
+        assert_eq!(
+            a.sent_packet(fragment_sent, refresh),
+            Err(network::Error::StaleSentPacket),
+            "NIC_ERROR_HISTORY_EXPIRES_BEFORE_LINK_REVOKE"
+        );
+        assert_eq!(a.sent_stats().expired, 2);
         a.set_link(ai, false).unwrap();
         a.set_link(ai, true).unwrap();
         let began = io::now();
@@ -357,8 +385,18 @@ fn error_exchange(
         let mut budget = Budget::new(65536, 65536, 64);
         pump(stack, 0, a, ai, now, &mut budget);
         pump(stack, 1, b, bi, now, &mut budget);
-        match a.receive_icmp_error(ai) {
-            Ok(error) => {
+        match a.receive_icmp_notification(ai) {
+            Ok(notification) => {
+                let error = notification.error;
+                assert_eq!(
+                    notification.association,
+                    network::IcmpAssociation::Unmatched(network::AssociationMiss::NoRetainedPacket)
+                );
+                assert_eq!(a.sent_stats().expired, 2);
+                assert_eq!(
+                    a.sent_packet(fragment_sent, now),
+                    Err(network::Error::StaleSentPacket)
+                );
                 assert_eq!(
                     error.kind,
                     network::IcmpErrorKind::TimeExceeded { reassembly: true }
@@ -383,6 +421,7 @@ fn error_exchange(
         (0, u64::from(retry))
     );
     pass("virtio_icmp_reassembly_timeout_original_quote_logical_clock");
+    pass("virtio_icmp_expired_sent_history_not_reassociated");
     if let Some(id) = ticket {
         assert_eq!(
             b.take_deferred_error(id),

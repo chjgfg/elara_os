@@ -173,6 +173,32 @@ def independent_icmp(harness):
     return result
 
 
+def independent_history(harness):
+    a,b=bytes([10,0,0,1]),bytes([10,0,0,2])
+    am,bm=bytes([2,0,0,0,0,1]),bytes([2,0,0,0,0,2])
+    arp=(b'\xff'*6+am+b'\x08\x06'+struct.pack('!HHBBH',1,0x800,6,4,1)+am+a+b'\0'*6+b).ljust(60,b'\0')
+    frame=udp_frame(b,a,1200,1300,b'sent\0independent\xff')
+    quote=frame[14:42]
+    routed=bytearray(quote)
+    routed[1],routed[8]=0xab,7
+    routed[10:12]=b'\0\0'
+    routed[10:12]=struct.pack('!H',checksum(bytes(routed[:20])))
+    wrong=bytearray(quote)
+    wrong[27]^=1
+    original=icmp_frame(a,b,3,3,quote)
+    result=run([harness,'--sent-history',arp.hex(),original.hex(),
+                icmp_frame(a,b,3,3,bytes(routed)).hex(),icmp_frame(a,b,3,3,bytes(wrong)).hex()])
+    fields=dict(line.split('=',1) for line in result['output'].splitlines() if line.startswith('SENT_'))
+    require(bytes.fromhex(fields['SENT_FRAME_HEX'])==frame,'independent recorded Ethernet/IPv4/UDP bytes')
+    require(bytes.fromhex(fields['SENT_QUOTE_HEX'])==quote,'record original unmodified IPv4 and transport prefix')
+    require('NETWORK_SENT_WIRE_OK recorded=2 notifications=5 expired=2 mtu_unchanged=1500 backend=in_process'
+            in result['output'],'all independent sent association outcomes')
+    result['vector']={'frame_sha256':hashlib.sha256(frame).hexdigest(),'quote_hex':quote.hex(),
+                      'notifications':5,'recorded':2,'expired':2,'routed_quote_hex':bytes(routed).hex(),
+                      'mismatched_quote_hex':bytes(wrong).hex()}
+    return result
+
+
 def independent_dns(harness):
     name = b"\x07example\x04test\0"
     alias = b"\x05alias\x04test\0"
@@ -336,13 +362,15 @@ def inline_source(sources):
     dns = dns.replace("mod tests;", "mod tests {\n" + sources["dns/tests.rs"] + "\n}")
     module = module.replace("pub mod dns;", "pub mod dns {\n" + dns + "\n}")
     module = module.replace("mod icmp;", "mod icmp {\n" + sources["icmp/mod.rs"] + "\n}")
+    module = module.replace("mod history;", "mod history {\n" + sources["history/mod.rs"] + "\n}")
     for name in ["engine", "filter", "fragment", "queue", "types", "wire"]:
         body = sources[name + ".rs"]
         if name == "engine":
             body = body.replace("mod deferred;", "mod deferred {\n" + sources["engine/deferred.rs"] + "\n}")
+            body = body.replace("mod history;", "mod history {\n" + sources["engine/history.rs"] + "\n}")
         module = module.replace(f"mod {name};", f"mod {name} {{\n" + body + "\n}")
     tests = sources["tests/mod.rs"]
-    for name in ["packets", "lifecycle", "protocols", "filters", "fragments", "icmp_errors", "deferred_errors"]:
+    for name in ["packets", "lifecycle", "protocols", "filters", "fragments", "icmp_errors", "deferred_errors", "sent_history"]:
         tests = tests.replace(f"mod {name};", f"mod {name} {{\n" + sources["tests/" + name + ".rs"] + "\n}")
     module = module.replace("mod tests;", "mod tests {\n" + tests + "\n}")
     return "#![no_std]\n#![forbid(unsafe_code)]\npub mod network {\n" + module + "\n}\n"
@@ -365,7 +393,7 @@ def controls(rust_flags, prefix=None):
         ("queue-backpressure", "queue.rs", "self.len == N", "false", "lifecycle::transmit_queue_backpressure_preserves_fifo"),
         ("direct-onlink-route", "engine.rs", "route.gateway.is_none()", "(route.gateway.is_none() && false)", "protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp"),
         ("driver-backpressure-commit", "engine.rs", "if matches!(status, TransmitStatus::Accepted) {", "if true {", "lifecycle::driver_backpressure_preserves_head_credit_and_stats"),
-        ("driver-budget-preflight", "engine.rs", "budget.check(false, frame.len)?;", "", "lifecycle::driver_is_not_called_without_byte_or_packet_admission"),
+        ("driver-budget-preflight", "engine.rs", "budget.check(false, frame.len)?;", "let _ = budget;", "lifecycle::driver_is_not_called_without_byte_or_packet_admission"),
         ("driver-accepted-commit", "engine.rs", "self.take_transmit(interface, budget)?;", "let _not_committed = ();", "lifecycle::driver_acceptance_dequeues_and_charges_exactly_once"),
         ("filter-ingress", "engine.rs", "if decision.action == Action::Drop {\n            return Ok(Receive::Ignored(Ignore::Filtered));", "if false {\n            return Ok(Receive::Ignored(Ignore::Filtered));", "filters::ingress_denial_charges_received_bytes_without_delivery_or_reply"),
         ("filter-egress-auto-reply", "engine.rs", "if decision.action == Action::Drop {\n            self.interface_mut(at)", "if false {\n            self.interface_mut(at)", "filters::automatic_icmp_reply_cannot_bypass_egress_policy"),
@@ -444,6 +472,25 @@ def controls(rust_flags, prefix=None):
         ("deferred-generation", "engine/deferred.rs", ".checked_add(1)", ".checked_add(0)", "engine::deferred::tests::ticket_generation_exhaustion_never_wraps_or_reserves_another_slot"),
         ("deferred-terminal-ownership", "engine/deferred.rs", "            .state = PendingState::Complete(result);", "            .state = PendingState::Complete(result); self.pending_errors[slot] = None;", "deferred_errors::arp_learning_wakes_owned_quote_before_retry_and_transfers_exactly_once"),
     ]
+    cases += [
+        ("sent-commit", "engine/history.rs", "self.sent_history.commit(prepared)", "{ let _ = prepared; self.sent_history.commit(Prepared::Exempt(TrackingExemption::UnsupportedOrigin)) }", "sent_history::accepted_backend_handoff_is_required_and_exactly_once"),
+        ("sent-backpressure", "engine/history.rs", "TransmitStatus::Backpressured => Ok(RecordedTransmit::Backpressured)", "TransmitStatus::Backpressured => { self.sent_history.commit(prepared); Ok(RecordedTransmit::Backpressured) }", "sent_history::accepted_backend_handoff_is_required_and_exactly_once"),
+        ("sent-capacity", "history/mod.rs", ".ok_or(Error::SentHistoryFull)?", ".unwrap_or(0)", "sent_history::capacity_rejects_before_backend_and_retains_fifo_budget_and_live_ids"),
+        ("sent-expiry", "history/mod.rs", "now >= p.expires_at", "now > p.expires_at", "sent_history::absolute_expiry_and_clock_reversal_cannot_revive_history"),
+        ("sent-deadline", "history/mod.rs", "now.checked_add(SENT_PACKET_MS).ok_or(Error::TimeOverflow)?", "now.checked_add(0).ok_or(Error::TimeOverflow)?", "sent_history::overflow_never_calls_backend_consumes_queue_or_creates_record"),
+        ("sent-instance", "history/mod.rs", "id.instance != instance ||", "(id.instance != instance && false) ||", "sent_history::foreign_packet_ids_cannot_inspect_forget_or_advance_another_history"),
+        ("sent-generation", "history/mod.rs", ".checked_add(1)", ".checked_add(0)", "history::tests::generation_exhaustion_and_forged_slots_never_wrap_or_reserve"),
+        ("sent-interface", "history/mod.rs", "entry.interface == interface", "(entry.interface == interface || true)", "history::tests::generation_exhaustion_and_forged_slots_never_wrap_or_reserve"),
+        ("sent-transport-prefix", "history/mod.rs", "a[12..28] == b[12..28]", "a[12..20] == b[12..20]", "sent_history::immutable_quote_fields_and_all_transport_prefix_bytes_are_required"),
+        ("sent-ip-key", "history/mod.rs", "a[2..8] == b[2..8]", "(a[2..8] == b[2..8] || true)", "sent_history::immutable_quote_fields_and_all_transport_prefix_bytes_are_required"),
+        ("sent-ambiguity", "history/mod.rs", "if count > 1 {", "if count > 1 && false {", "sent_history::duplicate_keys_are_ambiguous_and_never_apply_path_or_tcp_changes"),
+        ("sent-ingest-freeze", "engine/history.rs", "self.interface_mut(at).errors.pop().ok_or(Error::WouldBlock)", "{ let mut notice = self.interface_mut(at).errors.pop().ok_or(Error::WouldBlock)?; notice.association = self.sent_history.associate(id, notice.error.quote, self.now); Ok(notice) }", "sent_history::receive_association_is_frozen_before_later_transmit"),
+        ("sent-untracked", "engine.rs", "self.invalidate_sent(interface);", "if false { self.invalidate_sent(interface); }", "sent_history::raw_handoff_invalidates_potentially_confused_retained_candidates"),
+        ("sent-udp-revoke", "engine.rs", "if owner == socket)", "if owner == socket && false)", "sent_history::close_policy_down_and_remove_revoke_original_ownership"),
+        ("sent-tcp-revoke", "engine.rs", "if transport_epoch == lease.epoch && port.is_none_or(|p| p == local_port))", "if transport_epoch == lease.epoch && false && port.is_none_or(|p| p == local_port))", "tcp::tests::recorded_tcp_origin_is_original_lease_and_abort_revokes_without_applying_error"),
+        ("sent-noninitial-fragment", "engine/history.rs", "if ip.offset != 0 {", "if ip.offset != 0 && false {", "sent_history::only_first_fragment_uses_history_even_when_all_slots_are_live"),
+        ("sent-forget-notice", "engine/history.rs", "if p.id == id)", "if p.id == id && false)", "sent_history::malformed_short_budget_and_notification_full_cannot_replace_live_candidates"),
+    ]
     results = []
     for name, file, old, new, test in cases:
         if prefix is not None and not name.startswith(prefix):
@@ -454,7 +501,7 @@ def controls(rust_flags, prefix=None):
         executable = OUTPUT / ("control-" + name + ".exe")
         compile_result = run(["rustc", "--edition=2021", "--test", "--crate-name", "network_control",
                               "-D", "warnings", *rust_flags, "-", "-o", executable], source=inline_source(changed))
-        test_name = "network::" + test if test.startswith(("dns::", "tcp::", "engine::")) else "network::tests::" + test
+        test_name = "network::" + test if test.startswith(("dns::", "tcp::", "engine::", "history::")) else "network::tests::" + test
         result = run([executable, test_name, "--exact", "--nocapture"], expected=101)
         require("assertion" in result["output"] and "0 passed; 1 failed" in result["output"], "control failed outside expected assertion: " + name)
         results.append({"name": name, "file": "src/network/" + file, "guard": test_name,
@@ -512,6 +559,7 @@ def main():
     dns_tcp = independent_dns_tcp(harness)
     fragments = independent_fragments(harness)
     icmp = independent_icmp(harness)
+    history = independent_history(harness)
     negative = controls(rust_flags)
     if not args.core_only:
         commands.append(run(["cargo", "test", "--offline", "--lib", "network::", "--target-dir", "target/network-cargo", "--", "--test-threads=1"]))
@@ -519,10 +567,10 @@ def main():
         commands.append(run(["cargo", "build", "--offline", "--target-dir", "target/network-cargo"]))
     after = snapshot()
     require(before == after, "source changed during acceptance")
-    receipt = {"schema": "elara.network-core.v8", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
-               "scope": "in-process bounded IPv4 fragmentation/reassembly, ICMP errors/expiry/unverified notifications/rate limits, ARP/UDP/TCP, TX handoff, filtering and DNS with automatic UDP-to-TCP fallback and reusable buffers; no hardware or Ring3 integration",
+    receipt = {"schema": "elara.network-core.v9", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
+               "scope": "in-process bounded IPv4 fragmentation/reassembly, ICMP errors/expiry/advisory sent-packet candidates/rate limits, ARP/UDP/TCP, recorded TX handoff, filtering and DNS with automatic UDP-to-TCP fallback and reusable buffers; no hardware or Ring3 integration",
                "status": "core_only" if args.core_only else "milestone_passed", "unit_tests": unit_count,
-               "negative_controls": negative, "independent_tcp": tcp, "independent_dns_tcp": dns_tcp, "independent_fragments": fragments, "independent_icmp": icmp, "source": after, "commands": commands,
+               "negative_controls": negative, "independent_tcp": tcp, "independent_dns_tcp": dns_tcp, "independent_fragments": fragments, "independent_icmp": icmp, "independent_sent_history": history, "source": after, "commands": commands,
                "host_network_configuration_changes": 0, "host_network_socket_operations": 0,
                "host_network_evidence": "reviewed command set and in-process source boundary, not OS-wide activity monitoring",
                "not_verified": ["physical or virtual NIC driver", "Ring3 network ABI", "Shell commands", "Linux execution", "POSIX TCP accept backlog and OS entropy", "IPv6 connectivity", "IPv4 options, datagrams above 1500 and timed ID recycling", "persistent/pipelined DNS TCP, EDNS/DNSSEC/OS entropy and permissions", "DHCP/TLS"]}

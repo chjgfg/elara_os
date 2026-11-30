@@ -1,6 +1,7 @@
 use super::{
     filter::{self, Action, Direction, FilterStats, Policy},
     fragment::{self, Assembly, Outbound, Reassembly, ReassemblyStats},
+    history::IcmpNotification,
     icmp::{
         self, ErrorReply, ErrorSuppression, ExpiryReport, FragmentExpiry, IcmpErrorKind, IcmpStats,
         UnverifiedIcmpError,
@@ -14,6 +15,7 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 mod deferred;
+mod history;
 static INSTANCES: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy)]
 enum NeighborState {
@@ -33,7 +35,7 @@ struct Neighbor {
     state: NeighborState,
 }
 struct Interface {
-    errors: Queue<UnverifiedIcmpError, QUEUE_DEPTH>,
+    errors: Queue<IcmpNotification, QUEUE_DEPTH>,
     tcp_active: bool,
     tcp_epoch: u64,
     tcp_receive: Queue<Frame, QUEUE_DEPTH>,
@@ -54,6 +56,7 @@ struct Socket {
 /// A caller-owned endpoint stack. No worker, clock source, host socket or hidden
 /// runtime is created. It must be serialized by its eventual owning runtime.
 pub struct Network {
+    sent_history: super::history::History,
     pending_errors: [Option<icmp::PendingError>; icmp::DEFERRED_ERRORS],
     pending_error_generations: [u64; icmp::DEFERRED_ERRORS],
     pending_error_cursor: usize,
@@ -77,6 +80,7 @@ impl Network {
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| Error::IdentityExhausted)?;
         Ok(Self {
+            sent_history: super::history::History::new(),
             pending_errors: [None; icmp::DEFERRED_ERRORS],
             pending_error_generations: [0; icmp::DEFERRED_ERRORS],
             pending_error_cursor: 0,
@@ -165,6 +169,7 @@ impl Network {
     }
     pub fn remove_interface(&mut self, id: InterfaceId) -> Result<(), Error> {
         let at = self.interface_index(id)?;
+        self.sent_history.revoke(id, |_| true, false);
         self.revoke_deferred(id, icmp::ErrorRevocation::InterfaceRemoved);
         self.revoke_errors(at);
         self.reassembly.clear(id, None);
@@ -184,6 +189,7 @@ impl Network {
     pub fn set_link(&mut self, id: InterfaceId, up: bool) -> Result<(), Error> {
         let at = self.interface_index(id)?;
         if !up {
+            self.sent_history.revoke(id, |_| true, false);
             self.revoke_deferred(id, icmp::ErrorRevocation::LinkDown);
             self.revoke_errors(at);
             self.reassembly.clear(id, None);
@@ -217,8 +223,7 @@ impl Network {
         self.icmp_stats
     }
     pub fn receive_icmp_error(&mut self, id: InterfaceId) -> Result<UnverifiedIcmpError, Error> {
-        let at = self.interface_index(id)?;
-        self.interface_mut(at).errors.pop().ok_or(Error::WouldBlock)
+        Ok(self.receive_icmp_notification(id)?.error)
     }
     fn revoke_errors(&mut self, at: usize) {
         self.icmp_stats.notifications_revoked = self
@@ -323,6 +328,7 @@ impl Network {
     /// queued frames, retaining the order of the survivors. Return purged count.
     pub fn set_filter(&mut self, id: InterfaceId, policy: Policy) -> Result<usize, Error> {
         let at = self.interface_index(id)?;
+        self.sent_history.revoke(id, |_| true, false);
         self.revoke_deferred(id, icmp::ErrorRevocation::PolicyChanged);
         self.revoke_errors(at);
         self.reassembly.clear(id, None);
@@ -507,6 +513,11 @@ impl Network {
         port: Option<u16>,
     ) -> Result<usize, Error> {
         let at = self.tcp_index(lease)?;
+        self.revoke_sent_origin(lease.interface, |origin| {
+            matches!(origin,
+            super::history::SentOrigin::Tcp { transport_epoch, local_port }
+                if transport_epoch == lease.epoch && port.is_none_or(|p| p == local_port))
+        });
         self.reassembly.clear(lease.interface, Some(6));
         let i = self.interface_mut(at);
         let mut purged = 0;
@@ -587,6 +598,14 @@ impl Network {
     }
     pub fn close_udp(&mut self, socket: SocketId) -> Result<(), Error> {
         let at = self.socket_index(socket)?;
+        let id = self.sockets[at]
+            .as_ref()
+            .expect("validated socket")
+            .interface;
+        self.revoke_sent_origin(id, |origin| {
+            matches!(origin,
+            super::history::SentOrigin::Udp(owner) if owner == socket)
+        });
         self.purge_udp_transmit(socket, |_| true)?;
         let interface = self.sockets[at]
             .as_ref()
@@ -910,15 +929,7 @@ impl Network {
             })
             .ok_or(Error::NeighborFull)
     }
-    /// The callback must own a copy before returning Accepted. It must not
-    /// publish on Backpressured/Rejected, or unwind after publication.
-    /// The borrowed frame cannot be retained for asynchronous DMA.
-    pub fn transmit_with<E>(
-        &mut self,
-        interface: InterfaceId,
-        budget: &mut Budget,
-        submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
-    ) -> Result<TransmitStatus<E>, Error> {
+    fn transmit_head(&self, interface: InterfaceId, budget: &Budget) -> Result<Frame, Error> {
         let at = self.interface_index(interface)?;
         if !self.interface(at).up {
             return Err(Error::LinkDown);
@@ -930,6 +941,18 @@ impl Network {
             .ok_or(Error::WouldBlock)?
             .next(i.config.link, i.config.mtu);
         budget.check(false, frame.len)?;
+        Ok(frame)
+    }
+    /// The callback must own a copy before returning Accepted. It must not
+    /// publish on Backpressured/Rejected, or unwind after publication.
+    /// The borrowed frame cannot be retained for asynchronous DMA.
+    pub fn transmit_with<E>(
+        &mut self,
+        interface: InterfaceId,
+        budget: &mut Budget,
+        submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
+    ) -> Result<TransmitStatus<E>, Error> {
+        let frame = self.transmit_head(interface, budget)?;
         let status = submit(frame.as_bytes());
         if matches!(status, TransmitStatus::Accepted) {
             self.take_transmit(interface, budget)?;
@@ -938,6 +961,15 @@ impl Network {
     }
 
     pub fn take_transmit(
+        &mut self,
+        interface: InterfaceId,
+        budget: &mut Budget,
+    ) -> Result<Frame, Error> {
+        let frame = self.commit_transmit(interface, budget)?;
+        self.invalidate_sent(interface);
+        Ok(frame)
+    }
+    fn commit_transmit(
         &mut self,
         interface: InterfaceId,
         budget: &mut Budget,
@@ -1309,7 +1341,11 @@ impl Network {
                     return Err(PacketError::Checksum.into());
                 }
                 if matches!(ip.data[0], 3 | 11 | 12) {
-                    let notification = icmp::decode(&ip, config.address)?;
+                    let error = icmp::decode(&ip, config.address)?;
+                    let notification = IcmpNotification {
+                        association: self.sent_history.associate(id, error.quote, self.now),
+                        error,
+                    };
                     if self.interface_mut(at).errors.push(notification).is_err() {
                         self.icmp_stats.notification_overflow =
                             self.icmp_stats.notification_overflow.saturating_add(1);

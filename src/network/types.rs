@@ -176,6 +176,8 @@ pub enum Error {
     ReassemblyFull,
     DeferredErrorFull,
     StaleDeferredError,
+    SentHistoryFull,
+    StaleSentPacket,
     ClockReversed,
     TimeOverflow,
     BudgetExhausted,

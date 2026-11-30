@@ -5,6 +5,7 @@ pub mod dns;
 mod engine;
 mod filter;
 mod fragment;
+mod history;
 mod icmp;
 mod queue;
 pub mod tcp;
@@ -15,6 +16,10 @@ pub use filter::{
     Action, Direction, FilterStats, Matcher, Policy, PortRange, Prefix, Rule, FILTER_RULES,
 };
 pub use fragment::{FragmentProgress, ReassemblyStats, REASSEMBLIES, REASSEMBLY_MS};
+pub use history::{
+    AssociationMiss, IcmpAssociation, IcmpNotification, RecordedTransmit, SentOrigin, SentPacket,
+    SentPacketId, SentStats, TrackingExemption, TransmitTracking, SENT_PACKETS, SENT_PACKET_MS,
+};
 pub use icmp::{
     DeferredErrorCompletion, DeferredErrorEntry, DeferredErrorId, DeferredErrorStatus,
     ErrorPollReport, ErrorReply, ErrorRevocation, ErrorSuppression, ErrorWait, ExpiryReport,

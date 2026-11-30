@@ -53,8 +53,8 @@ def hardware_controls(qemu, zig):
     flags = 'io::write16(base + 128, u16::from(self.mode == CompletionMode::Polled));'
     cases = [
         ('cpu-mask', 'network/main.rs', 'io::restore(true);', 'io::restore(false);', 'NIC_TX_EVENT_'),
-        ('source-dispatch', 'irq.rs', 'increment(&EVENTS[i]);',
-         'if i != 1 { increment(&EVENTS[i]); }', 'NIC_RX_EVENT_DEADLINE'),
+        ('source-dispatch', 'irq.rs', 'if status & 1 != 0 {',
+         'if status & 1 != 0 && !core::ptr::eq(r, &ROUTES[1]) {', 'NIC_RX_EVENT_DEADLINE'),
         ('rx-notification', 'net.rs', flags,
          'io::write16(base + 128, u16::from(self.mode == CompletionMode::Polled || q == 0));',
          'NIC_RX_EVENT_DEADLINE'),

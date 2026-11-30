@@ -94,7 +94,7 @@ def snapshot():
     paths = [p for name in ['src', 'tests'] for p in (ROOT/name).rglob('*')
              if p.is_file() and p.suffix in ['.rs', '.S', '.ld', '.toml', '.lock']]
     paths += list((ROOT/'tools/network').glob('*.py'))
-    paths += [ROOT/p for p in ['Cargo.toml', 'Cargo.lock', 'README.md', 'docs/network.md', 'docs/device-model.md']]
+    paths += [ROOT/p for p in ['Cargo.toml', 'Cargo.lock', 'README.md', 'docs/network.md', 'docs/device-model.md', 'docs/user-runtime.md']]
     entries = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(set(paths))}
     digest = hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return {'sha256': digest, 'files': len(entries), 'entries': entries}
@@ -204,11 +204,14 @@ def inline_policy(changes):
         return changes.get(name, (ROOT/name).read_text(encoding='utf-8'))
     net = read('src/device/net/mod.rs').replace('mod tests;', 'mod tests {\n'+read('src/device/net/tests.rs')+'\n}')
     device = read('src/device/mod.rs').replace('pub mod net;', 'pub mod net {\n'+net+'\n}')
-    for name in ['block','dma','registry']:
-        device = device.replace('mod '+name+';', '#[path = "'+(ROOT/('src/device/'+name+'.rs')).as_posix()+'"] mod '+name+';')
-    for name in ['pci','virtqueue']:
-        device = device.replace('pub mod '+name+';', '#[path = "'+(ROOT/('src/device/'+name+'.rs')).as_posix()+'"] pub mod '+name+';')
-    device = device.replace('mod tests;', '#[path = "'+(ROOT/'src/device/tests.rs').as_posix()+'"] mod tests;')
+    def absolute_module(match):
+        public, name = match.groups()
+        path = ROOT/'src/device'/(name+'.rs')
+        if not path.is_file():
+            path = ROOT/'src/device'/name/'mod.rs'
+        require(path.is_file(), 'real device module source: '+name)
+        return '#[path = '+json.dumps(path.as_posix())+'] '+(public or '')+'mod '+name+';'
+    device = re.sub(r'^(pub )?mod (\w+);$', absolute_module, device, flags=re.M)
     # DMA publication mutations must reach the same production source through
     # an inline module, without changing any file used by the normal build.
     if 'src/device/dma.rs' in changes:
@@ -295,7 +298,7 @@ def main():
     before=snapshot()
     evidence={}
     if not args.development_probe:
-        evidence['format']=run(['rustfmt','--check','--edition','2021',ROOT/'src/device/mod.rs',ROOT/'src/device/baremetal/net.rs',ROOT/'src/device/baremetal/network/main.rs'],env=environment())
+        evidence['format']=run(['rustfmt','--check','--edition','2021','--config','reorder_modules=false',ROOT/'src/device/mod.rs',ROOT/'src/device/baremetal/net.rs',ROOT/'src/device/baremetal/network/main.rs'],env=environment())
         tests=OUT/'device-tests.exe'
         evidence['no_std']=run(['rustc','--edition','2021','-D','warnings','--crate-type','lib',ROOT/'src/device/harness.rs','-o',OUT/'libdevice.rlib'],env=environment())
         evidence['test_build']=run(['rustc','--edition','2021','-D','warnings','--test',ROOT/'src/device/harness.rs','-o',tests],env=environment())

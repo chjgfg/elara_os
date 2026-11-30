@@ -8,6 +8,7 @@ mod icmp_errors;
 mod lifecycle;
 mod packets;
 mod protocols;
+mod sent_history;
 fn network() -> Network {
     Network::new().expect("network namespace")
 }

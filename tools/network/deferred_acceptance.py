@@ -104,7 +104,7 @@ def main():
              'host_network_backend':'QEMU internal hub only; inherited block regressions explicitly disable networking',
              'host_network_evidence':'reviewed closed commands and source; not OS-wide monitoring',
              'not_verified':['unified Runtime TaskKey/IoShaper, Ring3, SMP and full network coverage matrix',
-                             'ICMP sent-packet association, route/PMTU/TCP notification application and ICMPv6',
+                             'route/PMTU/TCP notification application, socket/user-ABI error delivery and ICMPv6',
                              'no hidden worker: caller must poll and take bounded results; initial rate rejection retains no payload',
                              'cancel cannot retract shared ARP or ownership already transferred to original TX/backend']}
     path=(ROOT/args.receipt).resolve()

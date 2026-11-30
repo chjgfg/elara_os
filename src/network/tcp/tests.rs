@@ -23,6 +23,113 @@ fn budget() -> Budget {
     Budget::new(1_000_000, 1_000_000, 10000)
 }
 #[test]
+fn recorded_tcp_origin_is_original_lease_and_abort_revokes_without_applying_error() {
+    use crate::network::{
+        icmp, IcmpAssociation, IcmpErrorKind, RecordedTransmit, SentOrigin, TransmitStatus,
+        TransmitTracking,
+    };
+    let mut storage = [SocketStorage::EMPTY];
+    let (mut rx, mut tx) = ([0; 128], [0; 128]);
+    let mut a = node(1, &mut storage);
+    let id =
+        a.t.connect(
+            &a.n,
+            53000,
+            Endpoint {
+                address: ip(1),
+                port: 80,
+            },
+            &mut rx,
+            &mut tx,
+        )
+        .unwrap();
+    a.t.poll(&mut a.n, 0, 4).unwrap();
+    let lease = a.t.lease;
+    let mut frame = Frame::empty();
+    let handoff =
+        a.n.transmit_recorded_with::<()>(a.i, &mut budget(), 0, |bytes| {
+            frame = Frame::from_bytes(bytes).unwrap();
+            TransmitStatus::Accepted
+        })
+        .unwrap();
+    let RecordedTransmit::Accepted(TransmitTracking::Recorded(packet)) = handoff else {
+        panic!("TCP record required: {handoff:?}");
+    };
+    assert_eq!(
+        packet.origin,
+        SentOrigin::Tcp {
+            transport_epoch: lease.epoch,
+            local_port: 53000
+        }
+    );
+    let control = icmp::packet(
+        IcmpErrorKind::DestinationUnreachable {
+            code: 3,
+            next_hop_mtu: 0,
+        },
+        &frame.as_bytes()[14..],
+    );
+    let control = wire::wrap_ethernet(
+        wire::ipv4(ip(1), ip(1), 1, control.as_bytes()),
+        Mac([2, 0, 0, 0, 0, 1]),
+        Mac([2, 0, 0, 0, 0, 1]),
+    );
+    for _ in 0..2 {
+        a.n.ingest(a.i, control.as_bytes(), 0, &mut budget())
+            .unwrap();
+    }
+    assert_eq!(
+        a.n.receive_icmp_notification(a.i).unwrap().association,
+        IcmpAssociation::Candidate(packet)
+    );
+    assert_eq!(a.t.state(&a.n, id), Ok(State::SynSent));
+    assert_eq!(a.n.config(a.i).unwrap().mtu(), 1500);
+    a.t.retire(&mut a.n, id, Remove::AbortUnconfirmed).unwrap();
+    assert_eq!(a.n.sent_packet(packet.id, 0), Err(Error::StaleSentPacket));
+    assert_eq!(a.n.receive_icmp_notification(a.i), Err(Error::WouldBlock));
+    assert_eq!(a.t.free(53000), Err(Failure::PortUsed));
+    a.t.shutdown(&mut a.n).unwrap();
+    let mut fresh_storage = [SocketStorage::EMPTY];
+    let mut reopened = Service::open(&mut a.n, a.i, &mut fresh_storage, 0, 17, 5000).unwrap();
+    assert_ne!(reopened.lease.epoch, lease.epoch);
+    assert_eq!(a.n.sent_packet(packet.id, 0), Err(Error::StaleSentPacket));
+    let (mut fresh_rx, mut fresh_tx) = ([0; 128], [0; 128]);
+    reopened
+        .connect(
+            &a.n,
+            53000,
+            Endpoint {
+                address: ip(1),
+                port: 80,
+            },
+            &mut fresh_rx,
+            &mut fresh_tx,
+        )
+        .unwrap();
+    reopened.poll(&mut a.n, 0, 4).unwrap();
+    let accepted =
+        a.n.transmit_recorded_with::<()>(a.i, &mut budget(), 0, |_| TransmitStatus::Accepted)
+            .unwrap();
+    assert!(matches!(
+        accepted,
+        RecordedTransmit::Accepted(TransmitTracking::Recorded(_))
+    ));
+    let RecordedTransmit::Accepted(TransmitTracking::Recorded(fresh)) = accepted else {
+        unreachable!();
+    };
+    assert_eq!(
+        fresh.origin,
+        SentOrigin::Tcp {
+            transport_epoch: reopened.lease.epoch,
+            local_port: 53000
+        }
+    );
+    assert_ne!(fresh.id, packet.id);
+    assert_eq!(a.n.sent_packet(fresh.id, 0), Ok(fresh));
+    reopened.shutdown(&mut a.n).unwrap();
+    assert_eq!(a.n.sent_packet(fresh.id, 0), Err(Error::StaleSentPacket));
+}
+#[test]
 fn fragmented_segment_uses_original_tcp_service_and_abort_clears_partial_reassembly() {
     let mut ac = [SocketStorage::EMPTY];
     let mut bc = [SocketStorage::EMPTY];
