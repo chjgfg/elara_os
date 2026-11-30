@@ -2,6 +2,8 @@
 
 设备平台扩展（2026-11-30，32阶段同源验收通过）：新增[异步设备完成](../src/user_runtime/async_io.rs)，复用原Runtime/TaskKey/IoShaper/地址空间与能力门；真实IRQ后唤醒，取消/退出保留设备DMA归属，完成时重新授权和短期pin copyout。INTx/MSI-X/VT-d及AVX/SSE证据由[设备账本](device-model.md#当前平台扩展状态2026-11-30)及[本轮正式回执](device-platform-acceptance-2026-11-30.json)统一管理；本页历史九阶段不自动背书该新源码。
 
+网络共享I/O增量（2026-11-30）：[io_service.rs](../src/user_runtime/io_service.rs)以原Pid/主TaskKey标识可信接口worker，直接使用原Runtime的IoShaper及Scheduler时钟；同步失败/部分完成仍保留全额成本，不新增Runtime或页池。能力、费用、435项共享源码/12项新测试/9项新对照及31次旧硬件兼容启动的唯一账本为[网络账本](network.md#原-runtime-共享-io-的可信接口-worker)和[新正式回执](network-runtime-acceptance-2026-11-30.json)。这还不是用户socket ABI、每socket权限/归属或统一Runtime NIC/DMA、退出清退、IRQ/SMP接线；本页历史用户回执不自动背书这些扩展。
+
 ## 状态与归属
 
 2026-11-30，六项剩余能力已完成并通过九阶段同源验收，整个模块在本账本列明的Elara ABI、硬件规模与容量范围内为 **complete**。本轮开发分支为codex/user-runtime-completion，基线be67e55771ef1a0cfbbc233fc015c854ab22159c。内核线程、多线程exec、ELF版本符号与PT_INTERP的历史回执原样保留，只背书各自快照。用户授权直接落盘、一个模块一个目录，完成验收的里程碑按项目约定交付。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。

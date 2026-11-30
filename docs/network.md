@@ -4,7 +4,21 @@
 
 2026-11-30，从 main 的 aef747a5083e6d7d937dc525048d463f167adb8c 创建独立 worktree，在 codex/network-stack 开发。当前已实现范围为**有界 Ethernet/ARP/IPv4/ICMP/UDP/TCP 协议核心、统一过滤与DNS客户端，以及独立x86-64/QEMU内核中的现代VirtIO网卡、显式轮询/共享PIC INTx完成门、共享物理页DMA和复位回收**。用户已授权继续补齐完整网络子系统；整体仍为 in_progress，完整范围和当前缺项统一列在下方覆盖矩阵，不把局部验收冒充整个模块完成。
 
-本文件是该模块能力和边界的唯一账本。核心入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，核心验收为 [acceptance.py](../tools/network/acceptance.py)。当前正式入口为[已发包关联JSON回执](network-history-acceptance-2026-11-30.json)，内嵌同轮75项设备、184项/105对照核心及原轮询/IRQ NIC、分片、ICMP、待发与旧块设备回归，总计31次启动；其中四次原错误来宾增加发送候选及到期不关联断言，不另加重复启动。[ICMP待发历史回执](network-deferred-acceptance-2026-11-30.json)对应已合main并核对两远端的2aa6a84（168项/88对照、31次启动）；[ICMP错误历史回执](network-icmp-acceptance-2026-11-30.json)对应ae91e75（150项/77对照、29次启动）；[IPv4分片历史回执](network-fragment-acceptance-2026-11-30.json)对应4eb52ae（133项/65对照）；[共享IRQ历史回执](network-irq-acceptance-2026-11-30.json)对应4a5423f（112项/49对照）；[轮询NIC历史回执](network-nic-acceptance-2026-11-30.json)对应f97f3ce，[DNS/TCP回执](network-dns-tcp-acceptance-2026-11-30.json)对应5112615，[TCP历史回执](network-acceptance-2026-11-30.json)对应1350794，七份历史JSON均原样保留。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
+本文件是该模块能力和边界的唯一账本。核心入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，核心验收为 [acceptance.py](../tools/network/acceptance.py)。当前正式入口为[Runtime共享I/O回执](network-runtime-acceptance-2026-11-30.json)，记录435项共享源码测试（含12项新接线测试）、9项新必要性对照及根库同名12项；该回执内嵌同轮重跑的已发包关联及全部下层流程。[已发包关联历史回执](network-history-acceptance-2026-11-30.json)对应已合main并核对两远端的fbf9b97，其冻结验收为75项设备、184项/105对照核心及原轮询/IRQ NIC、分片、ICMP、待发与旧块设备回归，总计31次启动；其中四次原错误来宾增加发送候选及到期不关联断言，不另加重复启动。[ICMP待发历史回执](network-deferred-acceptance-2026-11-30.json)对应已合main并核对两远端的2aa6a84（168项/88对照、31次启动）；[ICMP错误历史回执](network-icmp-acceptance-2026-11-30.json)对应ae91e75（150项/77对照、29次启动）；[IPv4分片历史回执](network-fragment-acceptance-2026-11-30.json)对应4eb52ae（133项/65对照）；[共享IRQ历史回执](network-irq-acceptance-2026-11-30.json)对应4a5423f（112项/49对照）；[轮询NIC历史回执](network-nic-acceptance-2026-11-30.json)对应f97f3ce，[DNS/TCP回执](network-dns-tcp-acceptance-2026-11-30.json)对应5112615，[TCP历史回执](network-acceptance-2026-11-30.json)对应1350794，此前七份历史JSON及已发包关联JSON均原样保留。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
+
+## 原 Runtime 共享 I/O 的可信接口 worker
+
+接线入口为[network_runtime/mod.rs](../src/network_runtime/mod.rs)，可信同步服务门为[io_service.rs](../src/user_runtime/io_service.rs)，测试为[tests.rs](../src/network_runtime/tests.rs)，独立no_std/共享源码入口为[harness.rs](../src/network_runtime/harness.rs)。从原Runtime取得IoOwner，Session::open借用这个Runtime、Network及原InterfaceId；不新建Runtime、IoShaper、MemoryManager、线程或隐藏时钟。IoOwner持有原Pid/主TaskKey，跨Runtime、退出、回收复用或exec替换窗口均拒绝；这是内核可信归属API，不是给用户的设备或socket权限。
+
+- TX先经原接口/时间/FIFO/帧Budget/发送历史预检，再在同一次原后端回调内向原IoShaper准入。Wait/Denied不调用后端、不出队、不扣帧Budget、不新建发送历史；真正调用后端后，无论Accepted、Backpressured还是Rejected都保留该帧全额共享I/O成本，结果枚举逐项返回charged，不能免费重试。只有Accepted走原commit_transmit和记录门。仍继承32槽严格历史满时SentHistoryFull、阻塞队首的代价，不静默绕过。
+- RX先复用同一个核心preflight_ingest做接口/链路/时间/帧额度检查，然后在原IoShaper准入后解析；畸形输入也收费。Processed明确转移本次输入所有权，即使内部result为解析/过滤错误；Wait/Denied保留调用者输入和帧Budget。空畸形输入收1个service byte，completed仍为0，避免零额度请求路径。ARP和其他历史豁免帧仍收真实Ethernet字节；三片实证82+82+60=224，包含末片padding。
+- 核心预检在预算拒绝前仍推进调用者逻辑毫秒，保留原ingest语义；Wait也可能推进协议时钟，TX预检可使旧历史到期，不承诺所有状态不变。共享桶只用原scheduler.now()的tick；网络毫秒不能补充Runtime额度，两种时间单位不暗中互换。Wait.until为Runtime tick提示，不创建自动重试或睡眠worker。
+- service_io同步执行一次并立即结算，失败/部分完成保留完整reservation，复用既有syscall和ManagedBlock规则。IoShaper.completed在这里指同步字节交接，TX Accepted不是物理used完成，RX也不是应用已接收；本层不持有异步permit或用户pin。回调不得重入、在发布后unwind或保留借用帧给DMA。
+- 全接口流量记给明确的可信worker，尚无每socket用户任务归属或共享worker公平排队；owner退出只拒绝新的service调用，不自动清退Network队列，也不停止或回收DMA。真实统一Runtime NIC/DMA、Ring3、能力继承、阻塞取消、退出清退、IRQ/SMP接线仍须分别实现验收。
+
+复现命令为 python -X utf8 -B -u tools/network/runtime_acceptance.py --qemu D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/qemu-20260811/qemu-system-x86_64.exe --zig D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe 。入口先独立严格no_std构建、435项共享源码（内存53、网络184、调度策略42、用户运行时144及本层12）、9项严格编译后指定断言转红的必要性对照，再在根库比较同名12项；这些不重复相加冒充独立覆盖。随后完整重跑历史关联/待发/ICMP/分片/IRQ/NIC与9次块设备，共31次QEMU，75项设备及184/105核心另按原层记录；这些启动仍为原独立NIC/块设备兼容回归，不冒充新Runtime硬件接线。
+
+八份旧网络JSON原样保留，新正式JSON必须同源前后相等并逐字段往返；开发探针不生成正式回执。草稿最初只加独立RX预检，摘除adapter预检后严格编译暴露helper未使用；现将原ingest也提取到同一个预检门，不加allow、不把编译失败算必要性通过，再跑435项正例和指定断言反例。网络整体仍in_progress。
 
 ## 已实现的本轮范围
 
@@ -36,7 +50,7 @@
 - SendOutcome::Resolving 明示 next_hop/retry_at/probes_sent，**不保留 payload**。调用者仍持有原始数据，在学习邻居后显式重试。成功入队和实际发出是不同阶段；Queued.bytes 是 IP 长度，链路 Budget 按包括 Ethernet padding 的真实 frame 长度扣减。
 - take_transmit 只把 frame 所有权交给调用者，tx_frames/tx_bytes 统计该交接；不冒充硬件发送成功。transmit_with 在回调前检查接口和包/字节额度；后端返回 Backpressured 或 Rejected(E) 时保留队首、额度和统计，Accepted 才复用原出队计费路径，恰好提交一次。Accepted 仅表示可信后端已拥有副本，不是物理完成；回调不得在拒收时发布请求，不得在发布后 unwind，也不能将借用 slice 保留给异步 DMA。独立VirtIO后端现已验证轮询/共享INTx used完成与DMA回收，统一Runtime IRQ/睡眠唤醒仍待接入；核心不持有硬件指针。
 - RX 校验失败、非本地、未绑定端口、队列满均保持可观察结果。rx_rejected 包括错误和显式 Ignored；不是“成功交给应用”的计数。
-- 本轮 Budget 是独立 API 的显式调用额度；**尚未接 Runtime 的 TaskKey/IoShaper/MemoryManager**，不宣称已计入任务共同预算。后续集成必须复用发起者 Runtime，禁止创建默认 Runtime 绕过预算。
+- 核心Budget仍是独立API调用额度，不会自动计入Runtime。新增可信接口worker接线须显式借用原Runtime、IoOwner和Network，通过原TaskKey/IoShaper准入；原MemoryManager留在同一Runtime内，不新建默认Runtime、调度器或页池。真实NIC/DMA的任务归属、统一IRQ服务及用户Socket能力仍待接，不据同步接线宣称这些集成完成。
 - 本轮管理 API 在调用者内部可信域内使用；尚未提供用户权限门、跨进程 socket 能力继承或设备服务 ID 映射，不能外推为 OS 级网络隔离。
 
 ### 有界 IPv4 分片、重组与撤销契约
@@ -275,10 +289,10 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
 | TCP | 自有字节链路上的握手/可靠流、重传/乱序/重复、窗口背压、Reno、FIN半关闭、异常RST拒绝和超时清退已有；POSIX监听backlog、Runtime/用户ABI与安全熵待接；真实VirtIO轮询链路已独立验收 | 部分实现 |
 | UDP | IPv4 数据报已有；IPv6、组播、Socket 生命周期集成待接 | 部分实现 |
-| Socket / Runtime / Ring3 | 核心UDP端点和TCP监听/连接/收发已有；能力/权限、原TaskKey和共享预算、用户拷贝、阻塞取消、退出清退及ABI待接 | 部分实现 |
+| Socket / Runtime / Ring3 | 核心UDP/TCP及可信接口worker显式原TaskKey/共享IoShaper接线已有；用户socket能力/权限、每socket任务归属、用户拷贝、阻塞取消、退出清退及ABI待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
-| QoS / 整形 | 网络链路与原 IoShaper 的预算归属、优先级和排队策略 | 未接入 |
+| QoS / 整形 | 可信接口worker可显式复用原全局/主TaskKey桶，按真实帧/失败尝试收费；真实NIC任务归属、每socket整形、优先级和公平排队待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 请求/租期/续租/回退、服务器来源与原配置原子更新 | 未实现 |
@@ -293,7 +307,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 ## 后续连续接入顺序
 
 1. 设备框架及轮询NIC f97f3ce已合main并核对两远端；本轮在原IRQ边界扩为有界来源分发，补独立BSP共享INTx及原轮询分支回归。后续接统一Runtime IRQ控制器/睡眠唤醒、SMP及原用户入口，不将独立内核外推为这些集成已完成。
-2. Runtime 集成 TaskKey、I/O 授权、阻塞/取消、进程退出清退和 socket ABI；需独立 Ring3 与真实后端验收。
+2. 可信接口worker的原TaskKey/共享IoShaper同步接线已落地；继续接统一Runtime真实NIC/DMA、socket能力、阻塞/取消、退出清退及ABI，逐项做Ring3与真实后端验收。
 3. Shell 会话接查询与诊断命令；本轮不增加 ip/ping 等交互命令，不把宿主命令结果当自有协议结果。
 4. TCP剩余系统集成、IPv6、IP分片的大报文/选项/ID持续复用、IP forwarding、ICMP安全错误应用/PMTU及解析扩展、广播/多播、DHCP、DNS剩余项、TLS、其他真实网卡、统一IRQ服务和Linux执行均属于用户已授权的连续补齐范围，按矩阵依赖逐项实施和验收，不再用“另行立项”排除缺项。
 
@@ -307,6 +321,7 @@ VirtIO网络头、MRG_RXBUF协商及num_buffers语义按OASIS官方规范源码�
 
 | 日期 | 修订与实证 |
 |---|---|
+| 2026-11-30 | 已发包关联里程碑fbf9b97已合main并分别推送、ls-remote核对两远端；在其上接可信接口worker的原Pid/主TaskKey和共享IoShaper，同步失败/部分完成保留全额成本，RX复用原预检门。新回执以435项共享源码、12项接线、9项必要性对照及31次旧硬件兼容启动冻结为准；八份旧JSON保留，不外推为用户socket ABI、统一Runtime NIC/DMA或IRQ/SMP完成。 |
 | 2026-11-30 | 待发里程碑2aa6a84已合main并分别推送、ls-remote核对Gitee/GitHub；在其上新增32槽/30000毫秒已发包历史、可信后端Accepted原门记录、ingest时固定候选/歧义及各撤销。原untracked API明确失效代价，候选仍不当认证或自动改PMTU/TCP；关闭origin清退通知补回原撤销计数。正式以184项/105对照、31次启动和关联JSON冻结为准，七份历史JSON保留；完整网络仍in_progress。 |
 | 2026-11-30 | ICMP里程碑ae91e75已合main并分别推送、ls-remote核对Gitee/GitHub；在其上将无载荷Resolving升级为4槽拥有原引用的Deferred，补原ARP/TX/邻居表重试、轮转和绝对到期、显式完成/取消/撤销及终态取走；普通应用发送的Resolving语义未变。原限速摘门的辅助panic改成Pending断言后重跑，未降低验收门；当前以168项/88对照、31次启动及待发JSON冻结为准。完整网络仍in_progress。 |
 | 2026-11-30 | 分片里程碑4eb52ae已合main并分别推送、ls-remote核对Gitee/GitHub；在其上补有界ICMP错误通知/回复、原始首片超时引用及全实例限速。原expire_fragments计数接口升级为逐槽ExpiryReport，未关联输入不用于改PMTU或TCP。开发期裸机Clippy指出非最简布尔表达式，改用is_none_or保留原到期边界；原始引用摘门副本曾因丢失数组类型推导编译失败，固定原始引用为显式28字节数组后重跑，编译错误不计通过；正式以150项/77对照及29次启动冻结回执为准。完整网络仍in_progress。 |

@@ -1038,6 +1038,21 @@ impl Network {
             bytes: data.len,
         })
     }
+    pub(crate) fn preflight_ingest(
+        &mut self,
+        interface: InterfaceId,
+        bytes: usize,
+        now: u64,
+        budget: &Budget,
+    ) -> Result<usize, Error> {
+        let at = self.interface_index(interface)?;
+        if !self.interface(at).up {
+            return Err(Error::LinkDown);
+        }
+        self.time(now)?;
+        budget.check(true, bytes)?;
+        Ok(at)
+    }
     pub fn ingest(
         &mut self,
         interface: InterfaceId,
@@ -1045,11 +1060,7 @@ impl Network {
         now: u64,
         budget: &mut Budget,
     ) -> Result<Receive, Error> {
-        let at = self.interface_index(interface)?;
-        if !self.interface(at).up {
-            return Err(Error::LinkDown);
-        }
-        self.time(now)?;
+        let at = self.preflight_ingest(interface, bytes.len(), now, budget)?;
         // Credit is charged before parsing, including malformed input. Exhausted
         // credit leaves queues and counters untouched; the caller still owns it.
         budget.charge(true, bytes.len())?;

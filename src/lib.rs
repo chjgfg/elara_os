@@ -8,6 +8,7 @@ pub mod initialization;
 pub mod logging;
 pub mod memory;
 pub mod network;
+pub mod network_runtime;
 pub mod permissions;
 pub mod script;
 mod sha256;

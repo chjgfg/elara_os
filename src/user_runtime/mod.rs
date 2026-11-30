@@ -13,6 +13,8 @@ mod exec;
 mod file_calls;
 #[cfg(feature = "memory-host")]
 pub mod host;
+mod io_service;
+pub use io_service::{IoOwner, ServiceIo, ServiceIoError};
 mod ipc;
 pub mod journal;
 mod lifecycle;
