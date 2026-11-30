@@ -1,10 +1,10 @@
 {
-  "schema": "elara.network-core.v1",
+  "schema": "elara.network-core.v2",
   "date": "2026-11-30",
-  "utc": "2026-11-29T19:57:43.042340+00:00",
+  "utc": "2026-11-30T01:44:19.080523+00:00",
   "scope": "in-process IPv4/ARP/ICMP/UDP core, no hardware or Ring3 integration",
   "status": "milestone_passed",
-  "unit_tests": 41,
+  "unit_tests": 48,
   "negative_controls": [
     {
       "name": "ipv4-checksum",
@@ -12,7 +12,7 @@
       "guard": "network::tests::packets::ipv4_checksum_is_required",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::packets::ipv4_checksum_is_required' (24272) panicked at <anon>:1645:5:\nassertion `left == right` failed\n  left: Ok(Udp)\n right: Err(Packet(Checksum))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::packets::ipv4_checksum_is_required ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::packets::ipv4_checksum_is_required\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.03s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::packets::ipv4_checksum_is_required' (40524) panicked at <anon>:1870:5:\nassertion `left == right` failed\n  left: Ok(Udp)\n right: Err(Packet(Checksum))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::packets::ipv4_checksum_is_required ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::packets::ipv4_checksum_is_required\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     },
     {
       "name": "udp-checksum",
@@ -20,7 +20,7 @@
       "guard": "network::tests::packets::udp_payload_corruption_is_rejected",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::packets::udp_payload_corruption_is_rejected' (7412) panicked at <anon>:1673:5:\nassertion `left == right` failed\n  left: Ok(Udp)\n right: Err(Packet(Checksum))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::packets::udp_payload_corruption_is_rejected ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::packets::udp_payload_corruption_is_rejected\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.04s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::packets::udp_payload_corruption_is_rejected' (42868) panicked at <anon>:1898:5:\nassertion `left == right` failed\n  left: Ok(Udp)\n right: Err(Packet(Checksum))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::packets::udp_payload_corruption_is_rejected ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::packets::udp_payload_corruption_is_rejected\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     },
     {
       "name": "icmp-checksum",
@@ -28,7 +28,7 @@
       "guard": "network::tests::packets::icmp_checksum_is_required",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::packets::icmp_checksum_is_required' (42544) panicked at <anon>:1777:5:\nassertion `left == right` failed\n  left: Ok(ReplyQueued)\n right: Err(Packet(Checksum))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::packets::icmp_checksum_is_required ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::packets::icmp_checksum_is_required\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.07s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::packets::icmp_checksum_is_required' (39676) panicked at <anon>:2002:5:\nassertion `left == right` failed\n  left: Ok(ReplyQueued)\n right: Err(Packet(Checksum))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::packets::icmp_checksum_is_required ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::packets::icmp_checksum_is_required\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     },
     {
       "name": "fragment-gate",
@@ -36,7 +36,7 @@
       "guard": "network::tests::packets::fragments_are_rejected_even_with_valid_checksums",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::packets::fragments_are_rejected_even_with_valid_checksums' (42708) panicked at <anon>:1719:9:\nassertion `left == right` failed\n  left: Ok(Udp)\n right: Err(Packet(Fragment))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::packets::fragments_are_rejected_even_with_valid_checksums ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::packets::fragments_are_rejected_even_with_valid_checksums\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.01s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::packets::fragments_are_rejected_even_with_valid_checksums' (40784) panicked at <anon>:1944:9:\nassertion `left == right` failed\n  left: Ok(Udp)\n right: Err(Packet(Fragment))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::packets::fragments_are_rejected_even_with_valid_checksums ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::packets::fragments_are_rejected_even_with_valid_checksums\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     },
     {
       "name": "interface-instance",
@@ -44,7 +44,7 @@
       "guard": "network::tests::lifecycle::foreign_interface_and_socket_ids_are_rejected",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::foreign_interface_and_socket_ids_are_rejected' (15096) panicked at <anon>:1333:5:\nassertion `left == right` failed\n  left: Ok(InterfaceStats { rx_frames: 0, rx_bytes: 0, rx_rejected: 0, tx_frames: 0, tx_bytes: 0, tx_discarded: 0 })\n right: Err(StaleInterface)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::foreign_interface_and_socket_ids_are_rejected ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::foreign_interface_and_socket_ids_are_rejected\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.02s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::foreign_interface_and_socket_ids_are_rejected' (42500) panicked at <anon>:1558:5:\nassertion `left == right` failed\n  left: Ok(InterfaceStats { rx_frames: 0, rx_bytes: 0, rx_rejected: 0, tx_frames: 0, tx_bytes: 0, tx_discarded: 0 })\n right: Err(StaleInterface)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::foreign_interface_and_socket_ids_are_rejected ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::foreign_interface_and_socket_ids_are_rejected\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.01s\n\n"
     },
     {
       "name": "socket-generation",
@@ -52,7 +52,7 @@
       "guard": "network::tests::lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids' (42620) panicked at <anon>:1345:5:\nassertion `left == right` failed\n  left: Ok(())\n right: Err(StaleSocket)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.02s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids' (4972) panicked at <anon>:1570:5:\nassertion `left == right` failed\n  left: Ok(())\n right: Err(StaleSocket)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     },
     {
       "name": "byte-credit",
@@ -60,7 +60,7 @@
       "guard": "network::tests::lifecycle::receive_credit_is_shared_and_malformed_input_still_costs",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::receive_credit_is_shared_and_malformed_input_still_costs' (37600) panicked at <anon>:1455:5:\nassertion `left == right` failed\n  left: BudgetRemaining { receive_bytes: 2, transmit_bytes: 0, packets: 0 }\n right: BudgetRemaining { receive_bytes: 0, transmit_bytes: 0, packets: 0 }\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::receive_credit_is_shared_and_malformed_input_still_costs ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::receive_credit_is_shared_and_malformed_input_still_costs\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.01s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::receive_credit_is_shared_and_malformed_input_still_costs' (36288) panicked at <anon>:1680:5:\nassertion `left == right` failed\n  left: BudgetRemaining { receive_bytes: 2, transmit_bytes: 0, packets: 0 }\n right: BudgetRemaining { receive_bytes: 0, transmit_bytes: 0, packets: 0 }\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::receive_credit_is_shared_and_malformed_input_still_costs ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::receive_credit_is_shared_and_malformed_input_still_costs\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     },
     {
       "name": "packet-credit",
@@ -68,7 +68,7 @@
       "guard": "network::tests::lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces' (19356) panicked at <anon>:1477:5:\nassertion `left == right` failed\n  left: Err(Packet(Truncated))\n right: Err(BudgetExhausted)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.06s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces' (31444) panicked at <anon>:1702:5:\nassertion `left == right` failed\n  left: Err(Packet(Truncated))\n right: Err(BudgetExhausted)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     },
     {
       "name": "arp-sender-binding",
@@ -76,7 +76,7 @@
       "guard": "network::tests::packets::ethernet_source_and_arp_shape_are_checked",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::packets::ethernet_source_and_arp_shape_are_checked' (36292) panicked at <anon>:1800:9:\nassertion `left == right` failed\n  left: Ok(ReplyQueued)\n right: Err(Packet(Source))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::packets::ethernet_source_and_arp_shape_are_checked ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::packets::ethernet_source_and_arp_shape_are_checked\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.05s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::packets::ethernet_source_and_arp_shape_are_checked' (41956) panicked at <anon>:2025:9:\nassertion `left == right` failed\n  left: Ok(ReplyQueued)\n right: Err(Packet(Source))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::packets::ethernet_source_and_arp_shape_are_checked ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::packets::ethernet_source_and_arp_shape_are_checked\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     },
     {
       "name": "longest-prefix",
@@ -84,7 +84,7 @@
       "guard": "network::tests::protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination' (38252) panicked at <anon>:2130:5:\nassertion failed: matches!(n.send_udp(s, destination, b\"x\", 0),\n    Ok(SendOutcome::Resolving { next_hop, .. }) if next_hop == ip(252))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.07s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination' (34776) panicked at <anon>:2355:5:\nassertion failed: matches!(n.send_udp(s, destination, b\"x\", 0),\n    Ok(SendOutcome::Resolving { next_hop, .. }) if next_hop == ip(252))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     },
     {
       "name": "expired-slot-owner",
@@ -92,7 +92,7 @@
       "guard": "network::tests::protocols::neighbor_capacity_and_expiration_are_explicit",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::protocols::neighbor_capacity_and_expiration_are_explicit' (10788) panicked at <anon>:2102:5:\nassertion failed: matches!(n.send_udp(s, endpoint(100, 7), b\"x\", 3000),\n    Ok(SendOutcome::Resolving { probes_sent: 1, .. }))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::protocols::neighbor_capacity_and_expiration_are_explicit ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::protocols::neighbor_capacity_and_expiration_are_explicit\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.04s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::protocols::neighbor_capacity_and_expiration_are_explicit' (39964) panicked at <anon>:2327:5:\nassertion failed: matches!(n.send_udp(s, endpoint(100, 7), b\"x\", 3000),\n    Ok(SendOutcome::Resolving { probes_sent: 1, .. }))\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::protocols::neighbor_capacity_and_expiration_are_explicit ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::protocols::neighbor_capacity_and_expiration_are_explicit\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     },
     {
       "name": "queue-backpressure",
@@ -100,7 +100,7 @@
       "guard": "network::tests::lifecycle::transmit_queue_backpressure_preserves_fifo",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::transmit_queue_backpressure_preserves_fifo' (1420) panicked at <anon>:1498:5:\nassertion `left == right` failed\n  left: Ok(Queued { bytes: 29 })\n right: Err(TransmitFull)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::transmit_queue_backpressure_preserves_fifo ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::transmit_queue_backpressure_preserves_fifo\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.02s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::transmit_queue_backpressure_preserves_fifo' (29212) panicked at <anon>:1723:5:\nassertion `left == right` failed\n  left: Ok(Queued { bytes: 29 })\n right: Err(TransmitFull)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::transmit_queue_backpressure_preserves_fifo ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::transmit_queue_backpressure_preserves_fifo\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     },
     {
       "name": "direct-onlink-route",
@@ -108,19 +108,56 @@
       "guard": "network::tests::protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp",
       "compile_exit": 0,
       "test_exit": 101,
-      "output": "\nrunning 1 test\n\nthread 'network::tests::protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp' (41500) panicked at <anon>:2288:5:\nassertion `left == right` failed\n  left: Err(Packet(Source))\n right: Ok(ReplyQueued)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 40 filtered out; finished in 0.01s\n\n"
+      "output": "\nrunning 1 test\n\nthread 'network::tests::protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp' (38696) panicked at <anon>:2513:5:\nassertion `left == right` failed\n  left: Err(Packet(Source))\n right: Ok(ReplyQueued)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "name": "driver-backpressure-commit",
+      "file": "src/network/engine.rs",
+      "guard": "network::tests::lifecycle::driver_backpressure_preserves_head_credit_and_stats",
+      "compile_exit": 0,
+      "test_exit": 101,
+      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::driver_backpressure_preserves_head_credit_and_stats' (23944) panicked at <anon>:1398:5:\nassertion `left == right` failed\n  left: BudgetRemaining { receive_bytes: 77, transmit_bytes: 67, packets: 1 }\n right: BudgetRemaining { receive_bytes: 77, transmit_bytes: 100, packets: 2 }\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::driver_backpressure_preserves_head_credit_and_stats ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::driver_backpressure_preserves_head_credit_and_stats\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.01s\n\n"
+    },
+    {
+      "name": "driver-budget-preflight",
+      "file": "src/network/engine.rs",
+      "guard": "network::tests::lifecycle::driver_is_not_called_without_byte_or_packet_admission",
+      "compile_exit": 0,
+      "test_exit": 101,
+      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::driver_is_not_called_without_byte_or_packet_admission' (36800) panicked at <anon>:1475:9:\nassertion `left == right` failed\n  left: 1\n right: 0\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::driver_is_not_called_without_byte_or_packet_admission ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::driver_is_not_called_without_byte_or_packet_admission\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "name": "driver-accepted-commit",
+      "file": "src/network/engine.rs",
+      "guard": "network::tests::lifecycle::driver_acceptance_dequeues_and_charges_exactly_once",
+      "compile_exit": 0,
+      "test_exit": 101,
+      "output": "\nrunning 1 test\n\nthread 'network::tests::lifecycle::driver_acceptance_dequeues_and_charges_exactly_once' (42124) panicked at <anon>:1442:5:\nassertion `left == right` failed\n  left: BudgetRemaining { receive_bytes: 77, transmit_bytes: 100, packets: 2 }\n right: BudgetRemaining { receive_bytes: 77, transmit_bytes: 67, packets: 1 }\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest network::tests::lifecycle::driver_acceptance_dequeues_and_charges_exactly_once ... FAILED\n\nfailures:\n\nfailures:\n    network::tests::lifecycle::driver_acceptance_dequeues_and_charges_exactly_once\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s\n\n"
     }
   ],
   "source": {
-    "files": 359,
-    "sha256": "f377c6710ab7922b139995b2298e2168100e0723ef676f2ed8a083c5b2ff01d2",
+    "files": 372,
+    "sha256": "75c2fe8ccabfc975ac12c940b554d94f632bd46c7c974f451104c7de46588262",
     "entries": {
       "Cargo.lock": "d16a6d194fe9ee523bf38674db0441f0d27ad6491eac8cd05cb28cb91ba5e80d",
       "Cargo.toml": "a0ff5aa61c5618757e1c393d142bdfd28215b75728426e62917cddafca826e81",
-      "README.md": "df9c3858022c724705a13ffbd12172dde7c0fd429e3674ea3e954d3540abf381",
-      "docs/network.md": "29349fcaaf172af4ffcf463e566bba665f0d1657c0f4880e315415e39b3694d2",
+      "README.md": "44992deedd9ade51670df44159194556d9e88d491587de8dd872b4a27c8771bf",
+      "docs/network.md": "a1cf7f4fdf1d5c039ec12a2435b2c60ede2aaad982c6e7639670cb1089a51ae5",
       "src/command_line.rs": "ae8e089dca4a92197974c39ca1d26ff15647540b5154c0f24627e07d74a798fa",
       "src/config.rs": "2befdc4ddace02813735df40be054d4498288911e7226da25ddc65e5f3f342b2",
+      "src/device/baremetal/io.rs": "1b653bc47120b2805b7a4ccc839be90d07f4b36fe34dac04ca8bc2322ffd2321",
+      "src/device/baremetal/irq.rs": "dab1acd333790e66ec03d8304cbaf1b3de0a73033b80f47d16fbbe2b5ecbc14a",
+      "src/device/baremetal/main.rs": "3d2b73ba6fab8cc66ab0f0cdd49783d4ac1ab609a8238f4a11ca2ae85e6adc2c",
+      "src/device/baremetal/mod.rs": "0502416cc6ec6cdf1ccafdfa716fd4d835a1182a605fbbdc952afe46365cb124",
+      "src/device/baremetal/virtio.rs": "3a439e85fb8be050c23311542b96d14d4402fcd3ae277e32805fb2df52f8e582",
+      "src/device/block.rs": "a492fbe236f04a161567261bbdb3c58d9cd4a7947c7f0a5d856ea0ebdca999d2",
+      "src/device/dma.rs": "ac08cf94667d96ddc30fc24f388bae1f12c5e42ff5abfa57e93ba0e6f929ab25",
+      "src/device/harness.rs": "0f363c0e4b362aec2b83dd48ff8ea39dc5be7fabb9429c571ec08c8c9ffec685",
+      "src/device/mod.rs": "3ac809e864319b2ab14965f664b33f74176808c88ba8495e638556e47b319d42",
+      "src/device/pci.rs": "de7b003782387cb28e7268f8a2a44178c3617c7408d70749fee8df73798fe0b7",
+      "src/device/registry.rs": "14eb54773673ee390b9a3d549b4c90b5f6a3e37cbed828121d11a0cf2e94e62c",
+      "src/device/tests.rs": "f2cf44e84040185c79332cdcfab785f2e6eb6ae8766438c5a09661a62eefecb9",
+      "src/device/virtqueue.rs": "e0bfc2795eadf648a3bfbb91e5082d0537356bd474c444beb58e01746a8bd9a3",
       "src/filesystem.rs": "714a4b46f0ab5d48a32461c5fabc6f3f5cc4585d649dab17d70edab07901e76c",
       "src/filesystem/access.rs": "c88476a19fc2ccfb459b5918e67e6d055d531cdd680693f3053d727f0612ab13",
       "src/filesystem/access_model.rs": "8ae490b1d4d4084d4086e03c8da7c0fa823acbf89c14b7062a997dcc94a6fd5e",
@@ -224,7 +261,7 @@
       "src/filesystem/vfs/working_set.rs": "d2d47ca9c036904aed32a7485770a3423bc9bb2d63044b809acd2fa4bfe82545",
       "src/filesystem/vfs_bridge.rs": "ce3566ba1c3343b1cbd8c8034bd50cc65448ef2bb78ef4f24ba33e525d6a3e51",
       "src/initialization.rs": "98c40c6827d196f2525eb341de6f9fd2cf76f4da643758dd7aaf66a2963e2d45",
-      "src/lib.rs": "3ac1873e8b03128eb8939a862f3fb19cad0f9ee8550a8de7864ac9de8e257e34",
+      "src/lib.rs": "0fd72b2f296a3444ad8b38ee1474a4cca69dc985496a629186fe10b2711aaad2",
       "src/logging.rs": "150e36be84caa49ff3c7eb79ce6362aa8fd1c9b0dd485a1e4a63acbcd4a8b578",
       "src/main.rs": "ef9565be8c36a6e1a791c98c3c90bcdd7e8bf481cc19de452cdb26867471229b",
       "src/memory/advanced_tests.rs": "4cc53d8a8ff6643fe4a9382f6760c5090fa32e43168c8c82a04f891582e551e0",
@@ -250,16 +287,16 @@
       "src/memory/tests.rs": "ef578d396b8104925fd3dcfe01ccda3576bf6c0d1372e727ab2223b996bd7fcf",
       "src/memory/virtual_memory.rs": "15824deadd66b0dd0fe1a53fde3ff060c4d61eb45934ab3056147eea3509e838",
       "src/memory/virtual_tests.rs": "da1fd00ffc7d9498b889eb3870bdd8bb4d82ef7a35c438e8dddc0e91b9c0d148",
-      "src/network/engine.rs": "e9987de87dac2813f1c40c8fa054d44e19a1b78cf7f0fca03e9025dcddb3f185",
+      "src/network/engine.rs": "23d200ed68bb7961b1f2f3e39492ae7d619182fa94ea22ae4f31afeb4e550f68",
       "src/network/harness.rs": "a025826d1a511906ecb7f4d4ff4610d7192de7dbcbf6a64a372f8bfa20dad3d1",
-      "src/network/mod.rs": "2f2c06abba7df07154509cd3065739c36580cb3cd655b30493a0f0a11d908610",
+      "src/network/mod.rs": "800748970477def9296d527cb7adda6fbab42d2ae937956c453cd086e9b054f2",
       "src/network/queue.rs": "6307445989e6034aa6c82f0fab3586154f7e84e1da760fc2bc8803ebd7891fb7",
       "src/network/standalone.rs": "394d97e2449460bdab02180745e16e6205e7ef85e0ef0a392219f91d86b1de2e",
-      "src/network/tests/lifecycle.rs": "2d8846470cc32bb330d2c9dccec34d6dbfe7b7e190df30502a073db621b73e98",
+      "src/network/tests/lifecycle.rs": "eea9135174107a3583145cea9a74dfc056ae464ceb85206379114f7f64627de0",
       "src/network/tests/mod.rs": "56217b77c738df629bbd2bfc1b7961f86b440a8a2483d218199375b76420f249",
       "src/network/tests/packets.rs": "228c40377778010918f25c177e7782e79c22b78abea66ec57a36c1a28a23887d",
       "src/network/tests/protocols.rs": "a0ba93fd3685ff4a4de754a5064c229424d30e8fc78e58770cf4f44ff0da34ac",
-      "src/network/types.rs": "e4143ccee791e5e20ed02d70609243dedd5b3c7f765d779d149e3d0a9e23d668",
+      "src/network/types.rs": "c979818f5e15f1b43a3e18ba839351f0ed4378614b5f6ebc9abea4af29dce8b6",
       "src/network/wire.rs": "33beb42d913f3d5880b6e2b6b1823237443f33a031853f4bc2222afaba10691b",
       "src/permissions.rs": "76cd620f8d5c4f56d3273553f2fd2be698640cdc11417d5a60926e879e54e374",
       "src/script/access.rs": "b255a1c3531d10b64cb663fd22c0a4b348c2b1f02813032018e414a08f5f9b85",
@@ -308,7 +345,7 @@
       "src/user_runtime/archive.rs": "4d81bbe31bf20bc5a6d017a036833d8fa84d0b8a28dd17716ea7fb44f9f0017f",
       "src/user_runtime/archive_tests.rs": "84f39b59cd371f35ec5632105a002f3a8b13cba345dd11436e360f99cf6a6702",
       "src/user_runtime/baremetal/cpu.rs": "5da175497a8e0a3cf6f31a1dd857873432d8e87b2c6b6125c9f47c8cafbd1791",
-      "src/user_runtime/baremetal/main.rs": "1dca322115855a2b0c867c7b5e0b42079974b890715fd27a44d0d5156aa47130",
+      "src/user_runtime/baremetal/main.rs": "1f6cd506d06296c2beb69ce8e165055fdd5aaabfe9444065adc2f9a8c2769111",
       "src/user_runtime/blocking.rs": "04cc56b62962ac4998cb426367cb234800ba74aaf2c8ba574b9ae2fd49cb6416",
       "src/user_runtime/blocking_tests.rs": "79085f36fcd83f71ba7a0836331068ba169a80d42a5dc5063dded6ce474f2a4f",
       "src/user_runtime/dload.rs": "37a3073b7d36089d1a2e46dda48dc8cde3be80c9f0a75857086e5d4356ad8d73",
@@ -473,7 +510,7 @@
       "tests/task_runtime.rs": "f3de7b97ed759b324a6c8521d98dae71ed0ef4d0bb868a47d794ec1a2114ef66",
       "tests/task_runtime/mod.rs": "c0d360b54c4fe0b87cf28a54e7e2dad40cf5c2f97a81c5f644269596704e4a6a",
       "tests/terminal_pty.rs": "47b8d43307ae943ee850ad3eaf136f9a082618cafd2ab2a58d59f78b1902b81d",
-      "tools/network/acceptance.py": "589beef5ae2be59bbd09389f014320ac0faeb16d01c0496e49a9c35014919125"
+      "tools/network/acceptance.py": "e4fd23846dc5d0443a711cf2341b87c6532d54b9cb0afd6378b15dd757187443"
     }
   },
   "commands": [
@@ -488,7 +525,7 @@
         "C:\\Users\\Administrator\\.codex\\worktrees\\network-stack\\elara_os\\src\\network\\harness.rs"
       ],
       "exit": 0,
-      "seconds": 2.641,
+      "seconds": 0.406,
       "output": ""
     },
     {
@@ -506,7 +543,7 @@
         "C:\\Users\\Administrator\\.codex\\worktrees\\network-stack\\elara_os\\target\\network\\libelara_network.rlib"
       ],
       "exit": 0,
-      "seconds": 2.718,
+      "seconds": 0.75,
       "output": ""
     },
     {
@@ -523,7 +560,7 @@
         "C:\\Users\\Administrator\\.codex\\worktrees\\network-stack\\elara_os\\target\\network\\network-tests.exe"
       ],
       "exit": 0,
-      "seconds": 6.203,
+      "seconds": 1.297,
       "output": ""
     },
     {
@@ -533,8 +570,8 @@
         "--nocapture"
       ],
       "exit": 0,
-      "seconds": 2.282,
-      "output": "\nrunning 41 tests\ntest network::tests::lifecycle::foreign_interface_and_socket_ids_are_rejected ... ok\ntest network::tests::lifecycle::interface_socket_and_route_capacity_are_bounded ... ok\ntest network::tests::lifecycle::invalid_configuration_is_rejected_before_resources_are_taken ... ok\ntest network::tests::lifecycle::link_down_discards_outgoing_state_and_preserves_socket_identity ... ok\ntest network::tests::lifecycle::mtu_and_maximum_payload_are_enforced_before_arp ... ok\ntest network::tests::lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces ... ok\ntest network::tests::lifecycle::receive_credit_is_shared_and_malformed_input_still_costs ... ok\ntest network::tests::lifecycle::receive_queue_and_short_buffer_never_overwrite_or_consume_data ... ok\ntest network::tests::lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids ... ok\ntest network::tests::lifecycle::reversed_and_overflowing_time_cannot_bypass_neighbor_limits ... ok\ntest network::tests::lifecycle::transmit_credit_failure_preserves_packet_and_credit ... ok\ntest network::tests::lifecycle::transmit_queue_backpressure_preserves_fifo ... ok\ntest network::tests::packets::checksum_reference_and_odd_length ... ok\ntest network::tests::packets::deterministic_malformed_frame_sweep_is_bounded_and_panic_free ... ok\ntest network::tests::packets::ethernet_source_and_arp_shape_are_checked ... ok\ntest network::tests::packets::every_udp_truncation_is_rejected_without_delivery ... ok\ntest network::tests::packets::fragments_are_rejected_even_with_valid_checksums ... ok\ntest network::tests::packets::icmp_checksum_is_required ... ok\ntest network::tests::packets::ingress_mtu_and_oversize_frames_are_rejected_after_credit_charge ... ok\ntest network::tests::packets::ipv4_checksum_is_required ... ok\ntest network::tests::packets::ipv4_zero_udp_checksum_and_zero_source_port_are_supported ... ok\ntest network::tests::packets::malformed_ipv4_lengths_ttl_and_options_are_rejected ... ok\ntest network::tests::packets::source_and_destination_filters_prevent_cross_link_delivery ... ok\ntest network::tests::packets::truncation_sweep_cannot_panic_or_accept_partial_arp ... ok\ntest network::tests::packets::udp_checksum_includes_pseudo_header_and_odd_payload ... ok\ntest network::tests::packets::udp_lengths_and_destination_port_are_checked ... ok\ntest network::tests::packets::udp_payload_corruption_is_rejected ... ok\ntest network::tests::packets::udp_zero_computed_checksum_uses_all_ones ... ok\ntest network::tests::protocols::arp_reply_must_match_local_target_and_pending_address ... ok\ntest network::tests::protocols::arp_retries_have_absolute_deadline_and_do_not_queue_extra_probes ... ok\ntest network::tests::protocols::delayed_pending_arp_reply_is_accepted_but_unsolicited_reply_is_not ... ok\ntest network::tests::protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp ... ok\ntest network::tests::protocols::ethernet_arp_udp_and_echo_work_between_independent_stacks ... ok\ntest network::tests::protocols::expired_neighbor_is_resolved_again_and_not_silently_used ... ok\ntest network::tests::protocols::full_transmit_queue_does_not_commit_pending_arp_or_learn_request ... ok\ntest network::tests::protocols::loopback_udp_and_icmp_exchange_real_packet_bytes ... ok\ntest network::tests::protocols::neighbor_capacity_and_expiration_are_explicit ... ok\ntest network::tests::protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination ... ok\ntest network::tests::protocols::route_rejection_deletion_and_interface_retirement_are_consistent ... ok\ntest network::tests::protocols::unsupported_protocol_and_unbound_udp_are_reported_without_fake_success ... ok\ntest network::tests::protocols::zero_length_udp_and_ethernet_padding_preserve_datagram_boundary ... ok\n\ntest result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s\n\n"
+      "seconds": 0.734,
+      "output": "\nrunning 48 tests\ntest network::tests::lifecycle::driver_acceptance_dequeues_and_charges_exactly_once ... ok\ntest network::tests::lifecycle::driver_admission_charges_ethernet_padding ... ok\ntest network::tests::lifecycle::driver_backpressure_preserves_head_credit_and_stats ... ok\ntest network::tests::lifecycle::driver_callback_delivers_real_udp_bytes_to_another_stack ... ok\ntest network::tests::lifecycle::driver_is_not_called_for_foreign_removed_down_or_empty_interface ... ok\ntest network::tests::lifecycle::driver_is_not_called_without_byte_or_packet_admission ... ok\ntest network::tests::lifecycle::driver_rejection_retains_ownership_and_opaque_error ... ok\ntest network::tests::lifecycle::foreign_interface_and_socket_ids_are_rejected ... ok\ntest network::tests::lifecycle::interface_socket_and_route_capacity_are_bounded ... ok\ntest network::tests::lifecycle::invalid_configuration_is_rejected_before_resources_are_taken ... ok\ntest network::tests::lifecycle::link_down_discards_outgoing_state_and_preserves_socket_identity ... ok\ntest network::tests::lifecycle::mtu_and_maximum_payload_are_enforced_before_arp ... ok\ntest network::tests::lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces ... ok\ntest network::tests::lifecycle::receive_credit_is_shared_and_malformed_input_still_costs ... ok\ntest network::tests::lifecycle::receive_queue_and_short_buffer_never_overwrite_or_consume_data ... ok\ntest network::tests::lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids ... ok\ntest network::tests::lifecycle::reversed_and_overflowing_time_cannot_bypass_neighbor_limits ... ok\ntest network::tests::lifecycle::transmit_credit_failure_preserves_packet_and_credit ... ok\ntest network::tests::lifecycle::transmit_queue_backpressure_preserves_fifo ... ok\ntest network::tests::packets::checksum_reference_and_odd_length ... ok\ntest network::tests::packets::deterministic_malformed_frame_sweep_is_bounded_and_panic_free ... ok\ntest network::tests::packets::ethernet_source_and_arp_shape_are_checked ... ok\ntest network::tests::packets::every_udp_truncation_is_rejected_without_delivery ... ok\ntest network::tests::packets::fragments_are_rejected_even_with_valid_checksums ... ok\ntest network::tests::packets::icmp_checksum_is_required ... ok\ntest network::tests::packets::ingress_mtu_and_oversize_frames_are_rejected_after_credit_charge ... ok\ntest network::tests::packets::ipv4_checksum_is_required ... ok\ntest network::tests::packets::ipv4_zero_udp_checksum_and_zero_source_port_are_supported ... ok\ntest network::tests::packets::malformed_ipv4_lengths_ttl_and_options_are_rejected ... ok\ntest network::tests::packets::source_and_destination_filters_prevent_cross_link_delivery ... ok\ntest network::tests::packets::truncation_sweep_cannot_panic_or_accept_partial_arp ... ok\ntest network::tests::packets::udp_checksum_includes_pseudo_header_and_odd_payload ... ok\ntest network::tests::packets::udp_lengths_and_destination_port_are_checked ... ok\ntest network::tests::packets::udp_payload_corruption_is_rejected ... ok\ntest network::tests::packets::udp_zero_computed_checksum_uses_all_ones ... ok\ntest network::tests::protocols::arp_reply_must_match_local_target_and_pending_address ... ok\ntest network::tests::protocols::arp_retries_have_absolute_deadline_and_do_not_queue_extra_probes ... ok\ntest network::tests::protocols::delayed_pending_arp_reply_is_accepted_but_unsolicited_reply_is_not ... ok\ntest network::tests::protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp ... ok\ntest network::tests::protocols::ethernet_arp_udp_and_echo_work_between_independent_stacks ... ok\ntest network::tests::protocols::expired_neighbor_is_resolved_again_and_not_silently_used ... ok\ntest network::tests::protocols::full_transmit_queue_does_not_commit_pending_arp_or_learn_request ... ok\ntest network::tests::protocols::loopback_udp_and_icmp_exchange_real_packet_bytes ... ok\ntest network::tests::protocols::neighbor_capacity_and_expiration_are_explicit ... ok\ntest network::tests::protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination ... ok\ntest network::tests::protocols::route_rejection_deletion_and_interface_retirement_are_consistent ... ok\ntest network::tests::protocols::unsupported_protocol_and_unbound_udp_are_reported_without_fake_success ... ok\ntest network::tests::protocols::zero_length_udp_and_ethernet_padding_preserve_datagram_boundary ... ok\n\ntest result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s\n\n"
     },
     {
       "command": [
@@ -551,7 +588,7 @@
         "C:\\Users\\Administrator\\.codex\\worktrees\\network-stack\\elara_os\\target\\network\\network-demo.exe"
       ],
       "exit": 0,
-      "seconds": 3.047,
+      "seconds": 0.563,
       "output": ""
     },
     {
@@ -559,7 +596,7 @@
         "C:\\Users\\Administrator\\.codex\\worktrees\\network-stack\\elara_os\\target\\network\\network-demo.exe"
       ],
       "exit": 0,
-      "seconds": 1.718,
+      "seconds": 0.562,
       "output": "LOOPBACK_ICMP_UDP_OK tx_frames=4 rx_frames=4 tx_bytes=132 rx_bytes=132\nETHERNET_ARP_UDP_ICMP_OK tx_frames=6 rx_frames=6 tx_bytes=360 rx_bytes=360\nNETWORK_CORE_OK state_bytes=98672 backend=in_process\n"
     },
     {
@@ -570,7 +607,7 @@
         "020000000002020000000001080600010800060400020200000000010a0000010200000000020a000002000000000000000000000000000000000000"
       ],
       "exit": 0,
-      "seconds": 0.235,
+      "seconds": 0.016,
       "output": "RECEIVED_HEX=696e646570656e64656e7400766563746f72ff\nARP_HEX=ffffffffffff020000000002080600010800060400010200000000020a0000020000000000000a000001000000000000000000000000000000000000\nUDP_HEX=02000000000102000000000208004500002f00004000401126bc0a0000020a00000110e104d2001b07a9696e646570656e64656e7400766563746f72ff\nWIRE_ROUNDTRIP_OK bytes=19\n",
       "vector": {
         "input_sha256": "ef8ef4364e67652d1b4e32a60ed5c8715c1df389c273a01d47efcefbaf23bc45",
@@ -591,8 +628,8 @@
         "--test-threads=1"
       ],
       "exit": 0,
-      "seconds": 243.453,
-      "output": "    Blocking waiting for file lock on build directory\n   Compiling elara-os v0.1.3 (C:\\Users\\Administrator\\.codex\\worktrees\\network-stack\\elara_os)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 45s\n     Running unittests src\\lib.rs (target/network-cargo\\debug\\deps\\elara_os-04637fd37d8ceab9.exe)\n\nrunning 41 tests\ntest network::tests::lifecycle::foreign_interface_and_socket_ids_are_rejected ... ok\ntest network::tests::lifecycle::interface_socket_and_route_capacity_are_bounded ... ok\ntest network::tests::lifecycle::invalid_configuration_is_rejected_before_resources_are_taken ... ok\ntest network::tests::lifecycle::link_down_discards_outgoing_state_and_preserves_socket_identity ... ok\ntest network::tests::lifecycle::mtu_and_maximum_payload_are_enforced_before_arp ... ok\ntest network::tests::lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces ... ok\ntest network::tests::lifecycle::receive_credit_is_shared_and_malformed_input_still_costs ... ok\ntest network::tests::lifecycle::receive_queue_and_short_buffer_never_overwrite_or_consume_data ... ok\ntest network::tests::lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids ... ok\ntest network::tests::lifecycle::reversed_and_overflowing_time_cannot_bypass_neighbor_limits ... ok\ntest network::tests::lifecycle::transmit_credit_failure_preserves_packet_and_credit ... ok\ntest network::tests::lifecycle::transmit_queue_backpressure_preserves_fifo ... ok\ntest network::tests::packets::checksum_reference_and_odd_length ... ok\ntest network::tests::packets::deterministic_malformed_frame_sweep_is_bounded_and_panic_free ... ok\ntest network::tests::packets::ethernet_source_and_arp_shape_are_checked ... ok\ntest network::tests::packets::every_udp_truncation_is_rejected_without_delivery ... ok\ntest network::tests::packets::fragments_are_rejected_even_with_valid_checksums ... ok\ntest network::tests::packets::icmp_checksum_is_required ... ok\ntest network::tests::packets::ingress_mtu_and_oversize_frames_are_rejected_after_credit_charge ... ok\ntest network::tests::packets::ipv4_checksum_is_required ... ok\ntest network::tests::packets::ipv4_zero_udp_checksum_and_zero_source_port_are_supported ... ok\ntest network::tests::packets::malformed_ipv4_lengths_ttl_and_options_are_rejected ... ok\ntest network::tests::packets::source_and_destination_filters_prevent_cross_link_delivery ... ok\ntest network::tests::packets::truncation_sweep_cannot_panic_or_accept_partial_arp ... ok\ntest network::tests::packets::udp_checksum_includes_pseudo_header_and_odd_payload ... ok\ntest network::tests::packets::udp_lengths_and_destination_port_are_checked ... ok\ntest network::tests::packets::udp_payload_corruption_is_rejected ... ok\ntest network::tests::packets::udp_zero_computed_checksum_uses_all_ones ... ok\ntest network::tests::protocols::arp_reply_must_match_local_target_and_pending_address ... ok\ntest network::tests::protocols::arp_retries_have_absolute_deadline_and_do_not_queue_extra_probes ... ok\ntest network::tests::protocols::delayed_pending_arp_reply_is_accepted_but_unsolicited_reply_is_not ... ok\ntest network::tests::protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp ... ok\ntest network::tests::protocols::ethernet_arp_udp_and_echo_work_between_independent_stacks ... ok\ntest network::tests::protocols::expired_neighbor_is_resolved_again_and_not_silently_used ... ok\ntest network::tests::protocols::full_transmit_queue_does_not_commit_pending_arp_or_learn_request ... ok\ntest network::tests::protocols::loopback_udp_and_icmp_exchange_real_packet_bytes ... ok\ntest network::tests::protocols::neighbor_capacity_and_expiration_are_explicit ... ok\ntest network::tests::protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination ... ok\ntest network::tests::protocols::route_rejection_deletion_and_interface_retirement_are_consistent ... ok\ntest network::tests::protocols::unsupported_protocol_and_unbound_udp_are_reported_without_fake_success ... ok\ntest network::tests::protocols::zero_length_udp_and_ethernet_padding_preserve_datagram_boundary ... ok\n\ntest result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 1133 filtered out; finished in 6.01s\n\n"
+      "seconds": 95.968,
+      "output": "   Compiling elara-os v0.1.3 (C:\\Users\\Administrator\\.codex\\worktrees\\network-stack\\elara_os)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 27s\n     Running unittests src\\lib.rs (target/network-cargo\\debug\\deps\\elara_os-04637fd37d8ceab9.exe)\n\nrunning 48 tests\ntest network::tests::lifecycle::driver_acceptance_dequeues_and_charges_exactly_once ... ok\ntest network::tests::lifecycle::driver_admission_charges_ethernet_padding ... ok\ntest network::tests::lifecycle::driver_backpressure_preserves_head_credit_and_stats ... ok\ntest network::tests::lifecycle::driver_callback_delivers_real_udp_bytes_to_another_stack ... ok\ntest network::tests::lifecycle::driver_is_not_called_for_foreign_removed_down_or_empty_interface ... ok\ntest network::tests::lifecycle::driver_is_not_called_without_byte_or_packet_admission ... ok\ntest network::tests::lifecycle::driver_rejection_retains_ownership_and_opaque_error ... ok\ntest network::tests::lifecycle::foreign_interface_and_socket_ids_are_rejected ... ok\ntest network::tests::lifecycle::interface_socket_and_route_capacity_are_bounded ... ok\ntest network::tests::lifecycle::invalid_configuration_is_rejected_before_resources_are_taken ... ok\ntest network::tests::lifecycle::link_down_discards_outgoing_state_and_preserves_socket_identity ... ok\ntest network::tests::lifecycle::mtu_and_maximum_payload_are_enforced_before_arp ... ok\ntest network::tests::lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces ... ok\ntest network::tests::lifecycle::receive_credit_is_shared_and_malformed_input_still_costs ... ok\ntest network::tests::lifecycle::receive_queue_and_short_buffer_never_overwrite_or_consume_data ... ok\ntest network::tests::lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids ... ok\ntest network::tests::lifecycle::reversed_and_overflowing_time_cannot_bypass_neighbor_limits ... ok\ntest network::tests::lifecycle::transmit_credit_failure_preserves_packet_and_credit ... ok\ntest network::tests::lifecycle::transmit_queue_backpressure_preserves_fifo ... ok\ntest network::tests::packets::checksum_reference_and_odd_length ... ok\ntest network::tests::packets::deterministic_malformed_frame_sweep_is_bounded_and_panic_free ... ok\ntest network::tests::packets::ethernet_source_and_arp_shape_are_checked ... ok\ntest network::tests::packets::every_udp_truncation_is_rejected_without_delivery ... ok\ntest network::tests::packets::fragments_are_rejected_even_with_valid_checksums ... ok\ntest network::tests::packets::icmp_checksum_is_required ... ok\ntest network::tests::packets::ingress_mtu_and_oversize_frames_are_rejected_after_credit_charge ... ok\ntest network::tests::packets::ipv4_checksum_is_required ... ok\ntest network::tests::packets::ipv4_zero_udp_checksum_and_zero_source_port_are_supported ... ok\ntest network::tests::packets::malformed_ipv4_lengths_ttl_and_options_are_rejected ... ok\ntest network::tests::packets::source_and_destination_filters_prevent_cross_link_delivery ... ok\ntest network::tests::packets::truncation_sweep_cannot_panic_or_accept_partial_arp ... ok\ntest network::tests::packets::udp_checksum_includes_pseudo_header_and_odd_payload ... ok\ntest network::tests::packets::udp_lengths_and_destination_port_are_checked ... ok\ntest network::tests::packets::udp_payload_corruption_is_rejected ... ok\ntest network::tests::packets::udp_zero_computed_checksum_uses_all_ones ... ok\ntest network::tests::protocols::arp_reply_must_match_local_target_and_pending_address ... ok\ntest network::tests::protocols::arp_retries_have_absolute_deadline_and_do_not_queue_extra_probes ... ok\ntest network::tests::protocols::delayed_pending_arp_reply_is_accepted_but_unsolicited_reply_is_not ... ok\ntest network::tests::protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp ... ok\ntest network::tests::protocols::ethernet_arp_udp_and_echo_work_between_independent_stacks ... ok\ntest network::tests::protocols::expired_neighbor_is_resolved_again_and_not_silently_used ... ok\ntest network::tests::protocols::full_transmit_queue_does_not_commit_pending_arp_or_learn_request ... ok\ntest network::tests::protocols::loopback_udp_and_icmp_exchange_real_packet_bytes ... ok\ntest network::tests::protocols::neighbor_capacity_and_expiration_are_explicit ... ok\ntest network::tests::protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination ... ok\ntest network::tests::protocols::route_rejection_deletion_and_interface_retirement_are_consistent ... ok\ntest network::tests::protocols::unsupported_protocol_and_unbound_udp_are_reported_without_fake_success ... ok\ntest network::tests::protocols::zero_length_udp_and_ethernet_padding_preserve_datagram_boundary ... ok\n\ntest result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 1180 filtered out; finished in 0.17s\n\n"
     },
     {
       "command": [
@@ -607,8 +644,8 @@
         "warnings"
       ],
       "exit": 0,
-      "seconds": 99.297,
-      "output": "    Blocking waiting for file lock on build directory\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 30s\n"
+      "seconds": 49.641,
+      "output": "    Checking elara-os v0.1.3 (C:\\Users\\Administrator\\.codex\\worktrees\\network-stack\\elara_os)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 48.05s\n"
     },
     {
       "command": [
@@ -619,8 +656,8 @@
         "target/network-cargo"
       ],
       "exit": 0,
-      "seconds": 140.219,
-      "output": "    Blocking waiting for file lock on package cache\n    Blocking waiting for file lock on package cache\n    Blocking waiting for file lock on package cache\n    Blocking waiting for file lock on build directory\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 19s\n"
+      "seconds": 35.094,
+      "output": "   Compiling elara-os v0.1.3 (C:\\Users\\Administrator\\.codex\\worktrees\\network-stack\\elara_os)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 34.83s\n"
     }
   ],
   "host_network_configuration_changes": 0,

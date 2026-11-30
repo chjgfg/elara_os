@@ -443,6 +443,32 @@ impl Network {
             })
             .ok_or(Error::NeighborFull)
     }
+    /// The callback must own a copy before returning Accepted. It must not
+    /// publish on Backpressured/Rejected, or unwind after publication.
+    /// The borrowed frame cannot be retained for asynchronous DMA.
+    pub fn transmit_with<E>(
+        &mut self,
+        interface: InterfaceId,
+        budget: &mut Budget,
+        submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
+    ) -> Result<TransmitStatus<E>, Error> {
+        let at = self.interface_index(interface)?;
+        if !self.interface(at).up {
+            return Err(Error::LinkDown);
+        }
+        let frame = self
+            .interface(at)
+            .transmit
+            .front()
+            .ok_or(Error::WouldBlock)?;
+        budget.check(false, frame.len)?;
+        let status = submit(frame.as_bytes());
+        if matches!(status, TransmitStatus::Accepted) {
+            self.take_transmit(interface, budget)?;
+        }
+        Ok(status)
+    }
+
     pub fn take_transmit(
         &mut self,
         interface: InterfaceId,

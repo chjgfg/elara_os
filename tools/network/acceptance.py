@@ -122,13 +122,16 @@ def controls():
         ("fragment-gate", "wire.rs", "if word(bytes, 6) & 0xbfff != 0", "if false", "packets::fragments_are_rejected_even_with_valid_checksums"),
         ("interface-instance", "engine.rs", "if id.instance != self.instance\n            || self.interface_generations", "if false\n            || self.interface_generations", "lifecycle::foreign_interface_and_socket_ids_are_rejected"),
         ("socket-generation", "engine.rs", "|| self.socket_generations.get(id.slot) != Some(&id.generation)", "|| false", "lifecycle::reused_interface_and_socket_slots_do_not_revive_old_ids"),
-        ("byte-credit", "types.rs", "*left -= bytes;", "let _uncharged_bytes = bytes;", "lifecycle::receive_credit_is_shared_and_malformed_input_still_costs"),
+        ("byte-credit", "types.rs", "*left -= bytes;", "let _uncharged_bytes = (left, bytes);", "lifecycle::receive_credit_is_shared_and_malformed_input_still_costs"),
         ("packet-credit", "types.rs", "self.remaining.packets -= 1;", "", "lifecycle::one_packet_credit_cannot_be_spent_twice_across_interfaces"),
         ("arp-sender-binding", "engine.rs", "arp.sender_mac != source", "(arp.sender_mac != source && false)", "packets::ethernet_source_and_arp_shape_are_checked"),
         ("longest-prefix", "engine.rs", "route.prefix > prefix ||", "false ||", "protocols::route_longest_prefix_and_metric_select_gateway_without_changing_ip_destination"),
         ("expired-slot-owner", "engine.rs", "address == hop && now < expires", "address != hop || now < expires", "protocols::neighbor_capacity_and_expiration_are_explicit"),
         ("queue-backpressure", "queue.rs", "self.len == N", "false", "lifecycle::transmit_queue_backpressure_preserves_fifo"),
         ("direct-onlink-route", "engine.rs", "route.gateway.is_none()", "(route.gateway.is_none() && false)", "protocols::direct_onlink_route_outside_connected_prefix_exchanges_arp_and_udp"),
+        ("driver-backpressure-commit", "engine.rs", "if matches!(status, TransmitStatus::Accepted) {", "if true {", "lifecycle::driver_backpressure_preserves_head_credit_and_stats"),
+        ("driver-budget-preflight", "engine.rs", "budget.check(false, frame.len)?;", "", "lifecycle::driver_is_not_called_without_byte_or_packet_admission"),
+        ("driver-accepted-commit", "engine.rs", "self.take_transmit(interface, budget)?;", "let _not_committed = ();", "lifecycle::driver_acceptance_dequeues_and_charges_exactly_once"),
     ]
     results = []
     for name, file, old, new, test in cases:
@@ -179,7 +182,7 @@ def main():
         commands.append(run(["cargo", "build", "--offline", "--target-dir", "target/network-cargo"]))
     after = snapshot()
     require(before == after, "source changed during acceptance")
-    receipt = {"schema": "elara.network-core.v1", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
+    receipt = {"schema": "elara.network-core.v2", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
                "scope": "in-process IPv4/ARP/ICMP/UDP core, no hardware or Ring3 integration",
                "status": "core_only" if args.core_only else "milestone_passed", "unit_tests": unit_count,
                "negative_controls": negative, "source": after, "commands": commands,

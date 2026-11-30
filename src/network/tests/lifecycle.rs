@@ -1,4 +1,185 @@
 use super::*;
+
+fn queued_for_driver() -> (Network, InterfaceId) {
+    let mut n = network();
+    let i = n.add_interface(InterfaceConfig::loopback()).unwrap();
+    let s = n.bind_udp(i, 7).unwrap();
+    let destination = Endpoint {
+        address: Ipv4::LOOPBACK,
+        port: 8,
+    };
+    n.send_udp(s, destination, b"first", 0).unwrap();
+    n.send_udp(s, destination, b"second", 0).unwrap();
+    (n, i)
+}
+#[test]
+fn driver_backpressure_preserves_head_credit_and_stats() {
+    let (mut n, i) = queued_for_driver();
+    let mut b = Budget::new(77, 100, 2);
+    let before = b.remaining();
+    let stats = n.stats(i).unwrap();
+    let mut calls = 0;
+    assert_eq!(
+        n.transmit_with(i, &mut b, |bytes| {
+            calls += 1;
+            assert!(bytes.ends_with(b"first"));
+            TransmitStatus::<()>::Backpressured
+        }),
+        Ok(TransmitStatus::Backpressured)
+    );
+    assert_eq!(calls, 1);
+    assert_eq!(b.remaining(), before);
+    assert_eq!(n.stats(i).unwrap(), stats);
+    assert!(n
+        .take_transmit(i, &mut b)
+        .unwrap()
+        .as_bytes()
+        .ends_with(b"first"));
+    assert!(n
+        .take_transmit(i, &mut b)
+        .unwrap()
+        .as_bytes()
+        .ends_with(b"second"));
+}
+#[test]
+fn driver_rejection_retains_ownership_and_opaque_error() {
+    let (mut n, i) = queued_for_driver();
+    let mut b = credit();
+    let before = b.remaining();
+    assert_eq!(
+        n.transmit_with(i, &mut b, |_| TransmitStatus::Rejected(17u8)),
+        Ok(TransmitStatus::Rejected(17))
+    );
+    assert_eq!(b.remaining(), before);
+    assert_eq!(n.stats(i).unwrap().tx_frames, 0);
+    assert!(n
+        .take_transmit(i, &mut b)
+        .unwrap()
+        .as_bytes()
+        .ends_with(b"first"));
+}
+#[test]
+fn driver_acceptance_dequeues_and_charges_exactly_once() {
+    let (mut n, i) = queued_for_driver();
+    let mut b = Budget::new(77, 100, 2);
+    let mut calls = 0;
+    assert_eq!(
+        n.transmit_with(i, &mut b, |bytes| {
+            calls += 1;
+            assert_eq!(bytes.len(), 33);
+            TransmitStatus::<()>::Accepted
+        }),
+        Ok(TransmitStatus::Accepted)
+    );
+    assert_eq!(calls, 1);
+    assert_eq!(
+        b.remaining(),
+        BudgetRemaining {
+            receive_bytes: 77,
+            transmit_bytes: 67,
+            packets: 1
+        }
+    );
+    assert_eq!(
+        (n.stats(i).unwrap().tx_frames, n.stats(i).unwrap().tx_bytes),
+        (1, 33)
+    );
+    assert!(n
+        .take_transmit(i, &mut b)
+        .unwrap()
+        .as_bytes()
+        .ends_with(b"second"));
+    assert_eq!(b.remaining().packets, 0);
+    assert_eq!(
+        n.transmit_with::<()>(i, &mut b, |_| panic!("empty queue reached driver")),
+        Err(Error::WouldBlock)
+    );
+}
+#[test]
+fn driver_is_not_called_without_byte_or_packet_admission() {
+    let (mut n, i) = queued_for_driver();
+    for mut b in [Budget::new(0, 32, 1), Budget::new(0, 100, 0)] {
+        let before = b.remaining();
+        let mut calls = 0;
+        let result = n.transmit_with(i, &mut b, |_| {
+            calls += 1;
+            TransmitStatus::<()>::Accepted
+        });
+        assert_eq!(calls, 0);
+        assert_eq!(result, Err(Error::BudgetExhausted));
+        assert_eq!(b.remaining(), before);
+        assert_eq!(n.stats(i).unwrap().tx_frames, 0);
+    }
+    assert!(n
+        .take_transmit(i, &mut credit())
+        .unwrap()
+        .as_bytes()
+        .ends_with(b"first"));
+}
+#[test]
+fn driver_is_not_called_for_foreign_removed_down_or_empty_interface() {
+    let (mut n, i) = queued_for_driver();
+    let mut other = network();
+    let foreign = other.add_interface(InterfaceConfig::loopback()).unwrap();
+    let mut b = credit();
+    assert_eq!(
+        n.transmit_with::<()>(foreign, &mut b, |_| panic!("foreign")),
+        Err(Error::StaleInterface)
+    );
+    n.set_link(i, false).unwrap();
+    assert_eq!(
+        n.transmit_with::<()>(i, &mut b, |_| panic!("down")),
+        Err(Error::LinkDown)
+    );
+    n.set_link(i, true).unwrap();
+    assert_eq!(
+        n.transmit_with::<()>(i, &mut b, |_| panic!("empty")),
+        Err(Error::WouldBlock)
+    );
+    n.remove_interface(i).unwrap();
+    assert_eq!(
+        n.transmit_with::<()>(i, &mut b, |_| panic!("removed")),
+        Err(Error::StaleInterface)
+    );
+}
+#[test]
+fn driver_callback_delivers_real_udp_bytes_to_another_stack() {
+    let (mut a, ai) = queued_for_driver();
+    let mut b = network();
+    let bi = b.add_interface(InterfaceConfig::loopback()).unwrap();
+    let socket = b.bind_udp(bi, 8).unwrap();
+    let mut tx = credit();
+    let mut rx = credit();
+    assert_eq!(
+        a.transmit_with(ai, &mut tx, |bytes| {
+            assert_eq!(b.ingest(bi, bytes, 0, &mut rx), Ok(Receive::Udp));
+            TransmitStatus::<()>::Accepted
+        }),
+        Ok(TransmitStatus::Accepted)
+    );
+    let mut output = [0; 5];
+    assert_eq!(b.receive_udp(socket, &mut output).unwrap().bytes, 5);
+    assert_eq!(output, *b"first");
+    assert_eq!(a.stats(ai).unwrap().tx_bytes, b.stats(bi).unwrap().rx_bytes);
+}
+#[test]
+fn driver_admission_charges_ethernet_padding() {
+    let mut n = network();
+    let i = n.add_interface(config(1)).unwrap();
+    let s = n.bind_udp(i, 7).unwrap();
+    n.send_udp(s, endpoint(2, 8), b"x", 0).unwrap();
+    let mut b = Budget::new(0, 60, 1);
+    assert_eq!(
+        n.transmit_with(i, &mut b, |bytes| {
+            assert_eq!(bytes.len(), 60);
+            assert_eq!(&bytes[12..14], &[8, 6]);
+            TransmitStatus::<()>::Accepted
+        }),
+        Ok(TransmitStatus::Accepted)
+    );
+    assert_eq!(b.remaining().transmit_bytes, 0);
+    assert_eq!(n.stats(i).unwrap().tx_bytes, 60);
+}
 #[test]
 fn foreign_interface_and_socket_ids_are_rejected() {
     let mut a = network();

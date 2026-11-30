@@ -209,6 +209,15 @@ pub enum SendOutcome {
         probes_sent: u8,
     },
 }
+/// Result of synchronously copying a frame into a trusted backend.
+/// Accepted means backend ownership, not physical transmission completion.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TransmitStatus<E> {
+    Accepted,
+    Backpressured,
+    Rejected(E),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DatagramInfo {
     pub source: Endpoint,
@@ -269,15 +278,24 @@ impl Budget {
     pub fn remaining(&self) -> BudgetRemaining {
         self.remaining
     }
+    pub(crate) fn check(&self, receive: bool, bytes: usize) -> Result<(), Error> {
+        let left = if receive {
+            self.remaining.receive_bytes
+        } else {
+            self.remaining.transmit_bytes
+        };
+        if self.remaining.packets == 0 || left < bytes {
+            return Err(Error::BudgetExhausted);
+        }
+        Ok(())
+    }
     pub(crate) fn charge(&mut self, receive: bool, bytes: usize) -> Result<(), Error> {
+        self.check(receive, bytes)?;
         let left = if receive {
             &mut self.remaining.receive_bytes
         } else {
             &mut self.remaining.transmit_bytes
         };
-        if self.remaining.packets == 0 || *left < bytes {
-            return Err(Error::BudgetExhausted);
-        }
         *left -= bytes;
         self.remaining.packets -= 1;
         Ok(())
