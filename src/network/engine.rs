@@ -27,6 +27,9 @@ struct Neighbor {
     state: NeighborState,
 }
 struct Interface {
+    tcp_active: bool,
+    tcp_epoch: u64,
+    tcp_receive: Queue<Frame, QUEUE_DEPTH>,
     filter: Policy,
     filter_stats: FilterStats,
     config: InterfaceConfig,
@@ -121,6 +124,9 @@ impl Network {
             .checked_add(1)
             .ok_or(Error::IdentityExhausted)?;
         self.interfaces[at] = Some(Interface {
+            tcp_active: false,
+            tcp_epoch: 0,
+            tcp_receive: Queue::new(),
             filter: Policy::new(Action::Allow, Action::Allow),
             filter_stats: FilterStats::default(),
             config,
@@ -161,6 +167,7 @@ impl Network {
                 .tx_discarded
                 .saturating_add(interface.transmit.len() as u64);
             interface.transmit.clear();
+            interface.tcp_receive.clear();
             interface.neighbors.fill(None);
         }
         interface.up = up;
@@ -273,6 +280,136 @@ impl Network {
             }
         }
         best.map(|(_, _, hop)| hop).ok_or(Error::NoRoute)
+    }
+    pub(crate) fn tcp_open(
+        &mut self,
+        id: InterfaceId,
+        now: u64,
+    ) -> Result<super::tcp::Lease, Error> {
+        let at = self.interface_index(id)?;
+        let i = self.interface(at);
+        if i.tcp_active {
+            return Err(Error::TransportInUse);
+        }
+        if !i.up {
+            return Err(Error::LinkDown);
+        }
+        let epoch = i.tcp_epoch.checked_add(1).ok_or(Error::IdentityExhausted)?;
+        self.time(now)?;
+        let i = self.interface_mut(at);
+        i.tcp_epoch = epoch;
+        i.tcp_active = true;
+        Ok(super::tcp::Lease {
+            interface: id,
+            epoch: i.tcp_epoch,
+        })
+    }
+    fn tcp_index(&self, lease: super::tcp::Lease) -> Result<usize, Error> {
+        let at = self.interface_index(lease.interface)?;
+        let i = self.interface(at);
+        if !i.tcp_active || i.tcp_epoch != lease.epoch {
+            return Err(Error::StaleTransport);
+        }
+        Ok(at)
+    }
+    pub(crate) fn tcp_config(&self, lease: super::tcp::Lease) -> Result<InterfaceConfig, Error> {
+        Ok(self.interface(self.tcp_index(lease)?).config)
+    }
+    pub(crate) fn tcp_poll_start(
+        &mut self,
+        lease: super::tcp::Lease,
+        now: u64,
+    ) -> Result<(), Error> {
+        let at = self.tcp_index(lease)?;
+        if !self.interface(at).up {
+            return Err(Error::LinkDown);
+        }
+        self.time(now)
+    }
+    pub(crate) fn tcp_take(&mut self, lease: super::tcp::Lease) -> Result<Frame, Error> {
+        let at = self.tcp_index(lease)?;
+        if !self.interface(at).up {
+            return Err(Error::LinkDown);
+        }
+        self.interface_mut(at)
+            .tcp_receive
+            .pop()
+            .ok_or(Error::WouldBlock)
+    }
+    pub(crate) fn tcp_send(
+        &mut self,
+        lease: super::tcp::Lease,
+        frame: Frame,
+        now: u64,
+    ) -> Result<SendOutcome, Error> {
+        let at = self.tcp_index(lease)?;
+        let ip = wire::ip(frame.as_bytes())?;
+        if ip.protocol != 6 || ip.source != self.interface(at).config.address {
+            return Err(PacketError::Source.into());
+        }
+        wire::tcp(&ip)?;
+        let destination = ip.destination;
+        if frame.len > self.interface(at).config.mtu {
+            return Err(Error::MessageTooLarge);
+        }
+        self.time(now)?;
+        self.send_ip(at, destination, frame, now)
+    }
+    pub(crate) fn tcp_route(
+        &self,
+        lease: super::tcp::Lease,
+        destination: Ipv4,
+    ) -> Result<(), Error> {
+        self.next_hop(self.tcp_index(lease)?, destination)?;
+        Ok(())
+    }
+    pub(crate) fn tcp_purge(
+        &mut self,
+        lease: super::tcp::Lease,
+        port: Option<u16>,
+    ) -> Result<usize, Error> {
+        let at = self.tcp_index(lease)?;
+        let i = self.interface_mut(at);
+        let mut purged = 0;
+        for _ in 0..i.transmit.len() {
+            let frame = i.transmit.pop().expect("bounded queue");
+            let ip_bytes = match i.config.link {
+                Link::Loopback => Some(frame.as_bytes()),
+                Link::Ethernet(_) => wire::ethernet(frame.as_bytes())
+                    .ok()
+                    .and_then(|e| (e.protocol == 0x0800).then_some(e.data)),
+            };
+            let remove = ip_bytes
+                .and_then(|b| wire::ip(b).ok())
+                .filter(|p| p.protocol == 6)
+                .and_then(|p| wire::tcp(&p).ok())
+                .is_some_and(|(source, _)| port.is_none_or(|p| p == source));
+            if remove {
+                purged += 1;
+                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(1);
+            } else {
+                assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
+            }
+        }
+        for _ in 0..i.tcp_receive.len() {
+            let frame = i.tcp_receive.pop().expect("bounded receive queue");
+            let remove = wire::ip(frame.as_bytes())
+                .ok()
+                .and_then(|p| wire::tcp(&p).ok())
+                .is_some_and(|(_, destination)| port.is_none_or(|p| p == destination));
+            if !remove {
+                assert!(i.tcp_receive.push(frame).is_ok(), "vacated receive slot");
+            }
+        }
+        Ok(purged)
+    }
+    pub(crate) fn tcp_close(&mut self, lease: super::tcp::Lease) -> Result<(), Error> {
+        let at = self.tcp_index(lease)?;
+        self.tcp_purge(lease, None)?;
+        let i = self.interface_mut(at);
+        i.tcp_receive.clear();
+        i.tcp_active = false;
+        Ok(())
     }
     pub fn bind_udp(&mut self, interface: InterfaceId, port: u16) -> Result<SocketId, Error> {
         self.interface_index(interface)?;
@@ -806,6 +943,17 @@ impl Network {
             return Ok(Receive::Ignored(Ignore::NotForUs));
         }
         match ip.protocol {
+            6 => {
+                wire::tcp(&ip)?;
+                let i = self.interface_mut(at);
+                if !i.tcp_active {
+                    return Ok(Receive::Ignored(Ignore::UnsupportedProtocol));
+                }
+                i.tcp_receive
+                    .push(Frame::from_bytes(&bytes[..20 + ip.data.len()])?)
+                    .map_err(|_| Error::ReceiveFull)?;
+                Ok(Receive::Tcp)
+            }
             17 => {
                 let udp = wire::udp(&ip)?;
                 let Some(socket) = self

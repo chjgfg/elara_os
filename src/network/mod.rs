@@ -5,6 +5,7 @@ pub mod dns;
 mod engine;
 mod filter;
 mod queue;
+pub mod tcp;
 mod types;
 mod wire;
 pub use engine::Network;

@@ -115,6 +115,30 @@ pub(crate) struct Udp<'a> {
     pub destination: u16,
     pub data: &'a [u8],
 }
+pub(crate) fn tcp(ip: &Ip<'_>) -> Result<(u16, u16), PacketError> {
+    use smoltcp::wire::{IpAddress, TcpPacket};
+    let packet = TcpPacket::new_checked(ip.data).map_err(|_| PacketError::Tcp)?;
+    if packet.src_port() == 0 || packet.dst_port() == 0 {
+        return Err(PacketError::Tcp);
+    }
+    if !packet.verify_checksum(
+        &IpAddress::v4(
+            ip.source.0[0],
+            ip.source.0[1],
+            ip.source.0[2],
+            ip.source.0[3],
+        ),
+        &IpAddress::v4(
+            ip.destination.0[0],
+            ip.destination.0[1],
+            ip.destination.0[2],
+            ip.destination.0[3],
+        ),
+    ) {
+        return Err(PacketError::Checksum);
+    }
+    Ok((packet.src_port(), packet.dst_port()))
+}
 pub(crate) fn udp<'a>(ip: &Ip<'a>) -> Result<Udp<'a>, PacketError> {
     let bytes = ip.data;
     if bytes.len() < 8 {

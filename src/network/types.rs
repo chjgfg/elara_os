@@ -139,6 +139,7 @@ pub struct InterfaceStats {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PacketError {
+    Tcp,
     Truncated,
     Oversize,
     Ethernet,
@@ -153,6 +154,8 @@ pub enum PacketError {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    TransportInUse,
+    StaleTransport,
     InvalidConfig,
     IdentityExhausted,
     InterfaceFull,
@@ -195,6 +198,7 @@ pub enum Ignore {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Receive {
+    Tcp,
     Udp,
     EchoReply,
     ReplyQueued,

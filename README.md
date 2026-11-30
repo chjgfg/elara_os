@@ -2,7 +2,7 @@
 
 2026-11-30，设备模型、总线与驱动框架在独立目录 [src/device](src/device/mod.rs) 和分支 codex/device-model 开发。PCI发现/资源独占、代际生命周期、共享物理池DMA、现代VirtIO Block、既有ATA适配及原用户内核接入已完成既定x86-64/QEMU范围验收：[17阶段正式回执](docs/device-model-acceptance-2026-11-30.json)记录Windows/Linux各342项相关库测试、Windows宿主另37项、9次设备启动、12次用户内核启动及23项必要性对照全部通过。能力、成本、复现命令及未实现项统一见[设备账本](docs/device-model.md)；独立真实INTx与集成Polled分列，未将QEMU有限平台范围外推为全部硬件驱动完成。
 
-2026-11-30，新增独立的有界 Ethernet/ARP/IPv4/ICMP/UDP 基础协议核心，范围为进程内回环与虚拟链路；可执行入口、同源验收及资源边界见[网络账本](docs/network.md)。网络子系统整体仍 in_progress，尚未接真实网卡、Ring3 网络 ABI 或 Shell 网络命令；本轮不修改 Windows 网络配置。
+2026-11-30，新增独立的有界 Ethernet/ARP/IPv4/ICMP/UDP/TCP 协议核心，范围为进程内回环与虚拟链路；可执行入口、同源验收及资源边界见[网络账本](docs/network.md)。网络子系统整体仍 in_progress，尚未接真实网卡、Ring3 网络 ABI 或 Shell 网络命令；本轮不修改 Windows 网络配置。TCP依赖使声明的最低Rust版本提升为1.91，本机实测1.92.0。
 
 2026-11-30，“用户程序运行与系统调用”的六项剩余能力已完成并通过九阶段同源验收，在账本列明的Elara ABI与容量范围内为 **complete**：Ring3 IFUNC与构造/析构、独立dlopen/dlsym/dlclose组、Shell管道/重定向/作业控制、进程信号与pipe/socketpair，以及cwd/持久目录文件环境。共享策略229项、Windows/Linux各254项、Windows宿主集成另37项、AVX/SSE各初启及重启19场景、12项必要性对照全部通过。见[正式回执](docs/user-runtime-completion-acceptance-2026-11-30.json)、[单一能力账本](docs/user-runtime.md)与[复现入口](tools/user_runtime/completion.py)；历史回执仅证明各自快照。
 
@@ -68,7 +68,7 @@
 
 详细文档：
 
-- [网络子系统实现与验收](docs/network.md)：安全 Rust、无堆分配的基础协议核心，回环/虚拟链路、静态路由、有界队列、ARP 重试、可信后端发送交接、接口级包过滤及自有UDP上的有界DNS客户端/TTL缓存；完整范围和逐项缺口统一见账本覆盖矩阵，整体继续开发。
+- [网络子系统实现与验收](docs/network.md)：安全 Rust、无堆分配的协议核心，回环/虚拟链路、静态路由、有界队列、ARP重试、可信后端发送交接、接口级包过滤、自有UDP上的有界DNS/TTL缓存及TCP可靠流/重传/窗口背压/FIN半关闭；完整范围和逐项缺口统一见账本覆盖矩阵，整体继续开发。
 
 - [内存管理实现与验收](docs/memory-management.md)：独立模块的物理页、堆、地址空间、缺页/COW、文件映射、压缩回收及 OOM；SMP/TLB、NUMA、热插拔、显式大页、磁盘 swap、宿主授权适配和同源验收记录。
 - [完整操作系统模块总览](docs/operating-system-modules.md)：25 个主题章节，展开层次、子模块职责、依赖关系、四条典型协作路径与完整性边界，另附术语、官方核验入口和修订记录。

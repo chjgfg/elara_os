@@ -2,7 +2,7 @@
 
 ## 状态、入口与唯一权威
 
-2026-11-30，从 main 的 aef747a5083e6d7d937dc525048d463f167adb8c 创建独立 worktree，在 codex/network-stack 开发。当前已实现范围为**进程内的有界 Ethernet/ARP/IPv4/ICMP/UDP 基础协议核心、可信后端同步发送交接、接口级无状态过滤及自有UDP上的DNS客户端**。用户已授权继续补齐完整网络子系统；整体仍为 in_progress，完整范围和当前缺项统一列在下方覆盖矩阵，不把局部验收冒充整个模块完成。
+2026-11-30，从 main 的 aef747a5083e6d7d937dc525048d463f167adb8c 创建独立 worktree，在 codex/network-stack 开发。当前已实现范围为**进程内的有界 Ethernet/ARP/IPv4/ICMP/UDP/TCP 协议核心、可信后端同步发送交接、接口级无状态过滤及自有UDP上的DNS客户端**。用户已授权继续补齐完整网络子系统；整体仍为 in_progress，完整范围和当前缺项统一列在下方覆盖矩阵，不把局部验收冒充整个模块完成。
 
 本文件是该模块能力和边界的唯一账本。入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，同源验收为 [acceptance.py](../tools/network/acceptance.py)，正式结果见 [JSON 回执](network-acceptance-2026-11-30.json)。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
 
@@ -18,8 +18,9 @@
 | 路由 | 接口绑定的 connected 路由和显式静态路由；最长前缀优先、同前缀较小 metric 优先；网关必须在链路内；不转发 IP 包 |
 | ICMP | Echo Request/Reply，核对 ICMP 校验和、code、完整 payload、identifier 和 sequence；回复进入显式有界队列 |
 | UDP | 固定接口/端口绑定、冲突拒绝、长度与伪首部校验和；生成非零校验和，计算值零编码为 0xffff；IPv4 接收允许 checksum=0、source port=0；支持空 datagram |
+| TCP | 固定版本smoltcp可靠字节流，真实握手、重传、乱序/重复处理、窗口背压、Reno拥塞及FIN半关闭；通过原Network收发门，无宿主socket |
 | 队列 | 接口发送、端点接收、Echo 接收均为有界 FIFO；满时返回显式错误；短输出缓冲不消费原 datagram |
-| 包过滤 | 每接口16条顺序规则，首条匹配；入站/出站默认动作分别显式配置；Any、ARP、IPv4前缀/协议及UDP源/目的端口范围。所有自动回复复用出站门；替换策略清退禁止的旧帧，保留存活帧FIFO次序 |
+| 包过滤 | 每接口16条顺序规则，首条匹配；入站/出站默认动作分别显式配置；Any、ARP、IPv4前缀/协议及TCP/UDP源/目的端口范围。所有自动回复复用出站门；替换策略清退禁止的旧帧，保留存活帧FIFO次序 |
 | 时间 | 调用者传入单调毫秒，倒退和 deadline 加法溢出明确拒绝；ARP 重试由调用者再次调用驱动，无隐藏 worker |
 | 计量 | 调用者持有同一 Budget，按入站/出站 frame 字节和包数扣减；畸形输入也扣入站成本；额度不足不出队、不增加 frame 计数 |
 | 失效 | 删除接口清退对应 socket、route、邻居及队列；旧 ID 无效；link down 丢弃排队发送并记数、清空邻居，已收到的数据可继续读取 |
@@ -40,12 +41,12 @@
 
 ### 无状态过滤契约
 
-- 类型与匹配在 [filter.rs](../src/network/filter.rs)，公共导出仍只走 mod.rs。Policy::new 显式给入站/出站默认动作；现有可信核心接口初建使用 Allow/Allow 保持原 API 语义，这不是面向用户的安全默认配置。Rule 按插入顺序首条匹配，不按前缀长短重新排序。Prefix 必须是0..32位的规范网络地址；PortRange 包含两端，0为真实端口值而非通配。端口条件当前只支持明确的UDP协议17，其他组合显式拒绝。
+- 类型与匹配在 [filter.rs](../src/network/filter.rs)，公共导出仍只走 mod.rs。Policy::new 显式给入站/出站默认动作；现有可信核心接口初建使用 Allow/Allow 保持原 API 语义，这不是面向用户的安全默认配置。Rule 按插入顺序首条匹配，不按前缀长短重新排序。Prefix 必须是0..32位的规范网络地址；PortRange 包含两端，0为真实端口值而非通配。端口条件支持明确的TCP协议6或UDP协议17，其他组合显式拒绝。TCP解析先验证头长/非零端口/伪首部checksum，允许规则不能绕过协议门。
 - 入站先由原 Budget 扣实际收到的帧字节/包额度，再校验可解析字段和过滤；Drop 返回 Ignored(Filtered)，不向 socket 投递、不学习 ARP、不自动回复。字节额度不足连规则计数也不执行。报文校验门复用原解析器，不因规则允许而绕过校验。
 - 主动 IP 发送先检查出站规则，禁止目标不会产生 ARP 探测或 pending 邻居。所有真正排队的帧统一经过 enqueue 出站门，包括 ARP 探测、ARP 回复和 ICMP 自动回复。拒绝返回 Error::Filtered；ARP回复排队失败仍遵守原来的先排队后学习门。
 - set_filter 在唯一 &mut Network 权威内替换整个策略，重置该策略计数，并在固定队列上至多检查QUEUE_DEPTH个旧帧：禁止帧立即清退并增加tx_discarded，允许帧保持FIFO。返回实际清退数量；不会按新规则重新发送已经交给可信后端的副本。接口删除销毁策略；down/up保留原策略，不能借重连恢复默认放行。实例/代际门与其他接口API相同。
 - FilterStats 的 ingress_allowed/egress_allowed 是通过规则的接收/成功入队次数，不代表应用收到或网卡已发送；egress_dropped/drop_bytes 计排队时或策略替换时被禁止的真实帧，包含Ethernet padding。blocked_sends 单列在构造链路帧前被拒绝的IP发送尝试，不能相加成物理包数。rule_hits只计实际入站/入队及旧帧清退的规则命中，不重复累计IP发送预检。所有计数饱和，不增长日志或分配内存。
-- 过滤仅覆盖当前实现的ARP/IPv4入出站链路，是无状态规则；尚无TCP、IPv6、转发、连接跟踪、NAT及用户配置权限门。后续协议和转发必须接同一策略权威，不能据本轮结果宣称这些路径已受保护。
+- 过滤覆盖当前实现的ARP/IPv4（含TCP/UDP）入出站链路，是无状态规则；尚无IPv6、转发、连接跟踪、NAT及用户配置权限门。后续协议和转发必须接同一策略权威，不能据本轮结果宣称这些路径已受保护。
 
 ### DNS 客户端与缓存契约
 
@@ -58,6 +59,19 @@
 - 事务ID与临时端口必须由未来受信运行时的安全熵源提供；本层不内置可预测PRNG或默认固定ID。每Resolver用65536位图阻止本实例生命周期内ID复用；不能把它外推为跨新socket周期的全局不复用保证。运行程序的固定0x1234仅用于可复现夹具，不用于真实服务器。未获安全熵及用户权限验收之前，不对不可信网络宣称完整抗伪造保障。
 - QueryId也校验Resolver实例和不回绕代际。cancel、超时和完成清退仍由本栈拥有的该事务UDP副本，其他查询FIFO保留；Network::close_udp统一清退该socket仍排队的UDP，避免端口复用后旧包继续发出。已交给后端的副本不能撤回，链路级共享ARP也不伪称可按DNS查询撤回。close释放socket并清空查询/缓存；接口已移除返回AlreadyRemoved，外来Network不能消费该Resolver所有权。调用者必须在所属Runtime退出门显式close，Drop不持有Network也不创建后台回收线程。
 - 内联答案与结果枚举体积固定且按值返回；局部large_enum_variant豁免带有禁堆分配的原因，不通过Box把未计量分配藏入核心。内存上界和调用栈仍需在裸机集成时纳入原MemoryManager预算。
+
+### TCP 可靠流与生命周期契约
+
+- 入口 [tcp/mod.rs](../src/network/tcp/mod.rs)，无宿主后端适配 [tcp/device.rs](../src/network/tcp/device.rs)，同源测试 [tcp/tests.rs](../src/network/tcp/tests.rs)。协议引擎固定为smoltcp 0.14.0（0BSD，Cargo.lock记录来源及checksum）；只启用medium-ip/proto-ipv4/socket-tcp/socket-tcp-reno及其socket子feature，禁用默认、std、alloc、raw socket和TUN/TAP功能。上游来源为 https://github.com/smoltcp-rs/smoltcp ，对应版本文档为 https://docs.rs/smoltcp/0.14.0/ 。本轮不修改第三方registry源码。
+- 该依赖要求Rust 1.91，根Cargo.toml的声明从1.89提升至1.91；本机实际使用1.92.0验收，未将此写成已运行1.91工具链。独立no_std严格编译也链接同一Cargo构建的精确rlib，验收从compiler-artifact读取真实feature及库SHA256，避免误选同名旧产物。
+- 一个接口独占一个Service，调用者提供1..4个SocketStorage槽及每socket的RX/TX借用缓冲（各1..65535字节）。Service内嵌4帧staging和65536位本地端口使用图；同一Service内不复用已经使用的端口，不能外推为跨Service重建的全局TIME-WAIT保证。所有元数据和缓存容量固定，无隐藏分配。
+- Service::open显式提供非零ISN种子、单调毫秒和1..600000ms协议超时；真实网络的种子必须由可信安全熵源提供。夹具固定种子仅用于重现，不能冒充安全熵验收。所有操作核对Network/接口实例及代际、TCP服务epoch、socket代际；open的失败时间检查先于发布服务注册，避免失败后占住接口。
+- listen/connect/state/accept/send/receive/close_write/remove提供监听、连接、部分写、读取、FIN半关闭和清退。Read区分Bytes/WouldBlock/EndOfStream；FIN后另一方向仍能发送。accept针对该listener自己的一条连接，不存在通用POSIX backlog或监听端口多连接accept队列；用户socket ABI仍未接入。
+- smoltcp只看到Medium::Ip及本地源地址；原Network继续独占静态路由、ARP、Ethernet封装、接口过滤和最终TX/RX队列。SYN、数据、ACK/FIN/RST均通过同一包门，过滤禁止的发送不会先产生ARP。传输校验通过不表示已获得TaskKey/用户授权。
+- poll每次至多min(work_limit,QUEUE_DEPTH)个入站、协议输出及原队列提交；协议计时另有最多4槽的固定维护。staging仅在原Network接受后出队，ARP Resolving/TransmitFull保留原副本；Rejected返回实际错误，不冒充发送成功。PollReport.queued表示进入原队列；真实帧仍须经过take_transmit/transmit_with的原Budget计费与可信后端接受门，不能重复计费或把staging当硬件完成。
+- 超时维护无输出token，不因原队列背压停摆。维护时先将最多4个socket描述符移出原集合，再逐个单独访问计时器，最后恢复；借用缓冲和协议状态不复制。这个Medium::Ip适配不使用smoltcp的邻居延期元数据，恢复集合不会另建ARP权威。只把已经Closed的socket从引擎移除，清退本端口的staging/原TX/未处理RX，留下Owned::Closed墓碑，state仍可读Closed，其他操作显式ConnectionClosed。
+- remove的OnlyClosed分支不得强制中断；AbortUnconfirmed明确不声称对端已确认RST。两分支均清理仍由本栈拥有的副本并拒绝旧ID；共享ARP及已经交给后端的副本无法按连接撤回。shutdown清退全部传输副本并归还接口注册，接口已移除返回AlreadyRemoved；外来Network不能消费此Service。Drop不持有Network，调用者须在未来Runtime退出门显式shutdown。
+- next_wake仅暴露协议引擎的下一计时提示；调用者还必须处理收包、原队列信用恢复、ARP retry_at和背压事件，不是已经接好的系统睡眠/唤醒调度。尚无NIC、IRQ/DMA、Ring3、完整ICMP关联/PMTU或安全熵/权限接入，因此不据本轮进程内结果声称互联网部署完成。
 
 ## Windows 安全边界
 
@@ -73,7 +87,7 @@
 python -X utf8 -u tools/network/acceptance.py --receipt docs/network-acceptance-2026-11-30.json
 ~~~
 
-该命令依次执行限定文件格式检查、同源 no_std 严格编译、全部网络专项测试、独立运行程序、Python 独立编解码报文及压缩CNAME应答往返、30 项必要性对照、根库网络测试、全目标严格 Clippy 和默认宿主程序构建。首次编译仍取决于本机 Cargo 离线缓存；脚本不自行联网安装工具或依赖。
+该命令依次执行锁定的离线协议依赖构建、限定文件格式检查、同源 no_std 严格编译、全部网络专项测试、独立运行程序、Python 独立编解码报文/压缩CNAME应答/TCP流核对、37 项必要性对照、根库网络测试、全目标严格 Clippy 和默认宿主程序构建。首次编译仍取决于本机 Cargo 离线缓存；脚本不自行联网安装工具或依赖。--core-only仍构建依赖，仅跳过后续Cargo集成回归，不等于完整验收。
 
 快速重跑已经构建的程序：
 
@@ -86,6 +100,8 @@ target/network/network-demo.exe
 必要性对照在内存中摘除一个生产校验，以 stdin 交给 rustc，原文件不改动；每项必须先编译成功，再在指定断言得到恰好一项测试失败。对照涵盖 IPv4/UDP/ICMP 校验和、分片门、实例、代际、字节/包额度、ARP sender 绑定、最长前缀、过期槽位归属、发送背压，以及驱动拒收保留、回调前额度门和接受后实际出队；新增过滤入站门、自动回复出站门、ARP前预检、旧队列清退、源前缀和目的端口匹配6项。编译失败或非预期 panic 不计对照成功。
 
 DNS运行程序实际经本栈UDP查询/应答后再次命中缓存；Python独立构造CNAME加压缩A记录并逐字节核对Rust查询及最终canonical名字。新增8项摘门对照分别针对来源、事务ID、问题、缓存过期、压缩指针、负TTL、查询取消和统一UDP关闭清退；均要求编译成功后指定断言单独转红。
+
+TCP运行程序输出实际交换的Ethernet frame，Python独立核对IPv4/TCP伪首部checksum、MAC/IP/端口绑定、三次握手seq/ack、包含NUL的完整请求、EOF后响应及双方FIN被确认。新增7项摘门分别验证TCP checksum、服务epoch、staging接受后恰好出队、abort清退、timeout清退、TCP端口策略和多连接计时公平；不摘第三方协议源码。
 
 回执记录命令/退出码、对照结果、源码 SHA-256 和前后冻结；JSON 写出后重新解析并逐字段比较。专项与根库的网络测试是同一组测试，不重复累计为两倍覆盖。未运行整树历史功能回归，不借用旧模块验收数量。
 
@@ -103,9 +119,9 @@ DNS运行程序实际经本栈UDP查询/应答后再次命中缓存；Python独�
 | IPv4 / IPv6 | IPv4 固定头本地单播已有；IPv6、分片重组、广播/多播及选项策略待实现 | 部分实现 |
 | 路由与转发 | IPv4 静态最长前缀已有；IPv6 路由、转发与跳数/MTU 错误待实现 | 部分实现 |
 | ICMP 控制与诊断 | IPv4 Echo 已有；完整错误关联、限速、PMTU 和 ICMPv6 待实现 | 部分实现 |
-| TCP | 连接、可靠流、序号窗口、重传、流控/拥塞、关闭及攻击边界 | 未实现 |
+| TCP | 自有字节链路上的握手/可靠流、重传/乱序/重复、窗口背压、Reno、FIN半关闭、异常RST拒绝和超时清退已有；POSIX监听backlog、Runtime/用户ABI、真实NIC与安全熵待接 | 部分实现 |
 | UDP | IPv4 数据报已有；IPv6、组播、Socket 生命周期集成待接 | 部分实现 |
-| Socket / Runtime / Ring3 | 监听连接、能力/权限、原 TaskKey 和共享预算、用户拷贝、阻塞取消、退出清退及 ABI | 未实现 |
+| Socket / Runtime / Ring3 | 核心UDP端点和TCP监听/连接/收发已有；能力/权限、原TaskKey和共享预算、用户拷贝、阻塞取消、退出清退及ABI待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
 | QoS / 整形 | 网络链路与原 IoShaper 的预算归属、优先级和排队策略 | 未接入 |
@@ -125,7 +141,7 @@ DNS运行程序实际经本栈UDP查询/应答后再次命中缓存；Python独�
 1. 设备会话提供稳定网卡接口后，单独接收发和 IRQ/DMA 完成路径；本模块不提前修改设备框架或 user_runtime 的裸机入口。
 2. Runtime 集成 TaskKey、I/O 授权、阻塞/取消、进程退出清退和 socket ABI；需独立 Ring3 与真实后端验收。
 3. Shell 会话接查询与诊断命令；本轮不增加 ip/ping 等交互命令，不把宿主命令结果当自有协议结果。
-4. TCP连接/可靠传输、IPv6、IP分片重组、IP forwarding、完整ICMP错误、广播/多播、DHCP、DNS剩余项、TLS、真实网卡和Linux执行均属于用户已授权的连续补齐范围，按矩阵依赖逐项实施和验收，不再用“另行立项”排除缺项。
+4. TCP剩余系统集成、IPv6、IP分片重组、IP forwarding、完整ICMP错误、广播/多播、DHCP、DNS剩余项、TLS、真实网卡和Linux执行均属于用户已授权的连续补齐范围，按矩阵依赖逐项实施和验收，不再用“另行立项”排除缺项。
 
 本阶段拒绝分片且没有全部 ICMP 错误行为，不宣称完整 RFC 1122 host 合规，更不宣称网络子系统整体 complete。ARP 的来源一致性和 pending 门不能抵抗链路上的主动伪造者，不是密码学认证。
 
@@ -135,7 +151,8 @@ DNS运行程序实际经本栈UDP查询/应答后再次命中缓存；Python独�
 
 | 日期 | 修订与实证 |
 |---|---|
-| 2026-11-30 | 在过滤463aa95基础上接自有UDP上的有界DNS及统一UDP清退。26项DNS测试加原62项为88项；30项必要性对照、独立压缩应答往返及正式冻结以当前JSON回执为准。旧“另行立项”改判为已授权连续范围；DNS的TCP回退、现代扩展与系统权限未验收。 |
+| 2026-11-30 | 在DNS d0d3f7b基础上接固定版本的无分配TCP及原Network统一门；16项TCP加原88项为104项，37项必要性对照和独立TCP字节核对见本页正式JSON。新增多连接背压夹具先证明后槽超时会被首槽待发阻塞，再逐socket维护修复；摘除修复后同一断言转红。首次乱序夹具未形成多个段，读Reno/Nagle门后用真实1460字节收发及ACK预热再做重排，没有改生产窗口或放宽断言。原unsupported-protocol输入从6改为99，保留原不支持断言，因为6现为TCP。 |
+| 2026-11-30 | DNS里程碑d0d3f7b已合main并分别推Gitee/GitHub，均以ls-remote核对。该轮88项和30项必要性对照为历史冻结证据；当前JSON更新为TCP轮。旧“另行立项”已改判为已授权连续范围，DNS的TCP回退、现代扩展与系统权限仍未验收。 |
 | 2026-11-30 | 过滤里程碑463aa95已合main并推Gitee/GitHub，两个远端main均经ls-remote核对；该轮62项及22项必要性对照为历史实证，不冒充后续源码的全量冻结结果。 |
 | 2026-11-30 | 用户授权直接补齐网络模块；新增完整覆盖矩阵。同步发送门候选先通过内存同源 48 项测试和16项必要性对照后落地；正式磁盘源码、Cargo 集成和冻结结果以本页 JSON 回执为准。旧41/13回执为前轮历史，不重复累计。 |
 | 2026-11-30 | 首轮 35 项专项为 34 通过、1 失败：过期 ARP pending 槽位复用于另一地址时继承旧重试次数。读状态机后判定为引擎缺陷，按地址与有效期共同约束继承，未修改测试阈值；增加必要性对照锁定该门。最终结果以本页 JSON 回执为准。 |

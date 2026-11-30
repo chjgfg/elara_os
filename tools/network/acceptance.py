@@ -121,8 +121,68 @@ def independent_dns(harness):
     return result
 
 
+def independent_tcp(output):
+    """Decode captured Ethernet bytes independently of Rust/smoltcp."""
+    packets = []
+    for line in output.splitlines():
+        if not line.startswith("TCP_FRAME_HEX="):
+            continue
+        frame = bytes.fromhex(line.split("=", 1)[1])
+        require(len(frame) >= 60 and frame[12:14] == b"\x08\x00", "TCP Ethernet header")
+        ip = frame[14:]
+        require(ip[0] == 0x45 and ip[9] == 6, "TCP IPv4 fixed header and protocol")
+        length, fragment = struct.unpack_from("!HH", ip, 2)[0], struct.unpack_from("!H", ip, 6)[0]
+        require(40 <= length <= len(ip) and fragment & 0xbfff == 0, "TCP IPv4 length/fragment")
+        require(checksum(ip[:20]) == 0, "independent TCP IPv4 checksum")
+        segment = ip[20:length]
+        require(checksum(ip[12:20] + struct.pack("!BBH", 0, 6, len(segment)) + segment) == 0,
+                "independent TCP pseudoheader checksum")
+        source, destination, seq, ack = struct.unpack_from("!HHII", segment)
+        header, flags = (segment[12] >> 4) * 4, segment[13]
+        require(20 <= header <= len(segment) and not flags & 4, "TCP header and absence of reset")
+        direction = 0 if ip[12:20] == bytes([10, 0, 0, 1, 10, 0, 0, 2]) else 1
+        require(ip[12:20] in (bytes([10, 0, 0, 1, 10, 0, 0, 2]), bytes([10, 0, 0, 2, 10, 0, 0, 1])), "TCP addresses")
+        require((source, destination) == ((53000, 80) if direction == 0 else (80, 53000)), "TCP ports")
+        require(frame[:12] == bytes([2, 0, 0, 0, 0, 2-direction, 2, 0, 0, 0, 0, 1+direction]), "TCP Ethernet endpoint binding")
+        packets.append((direction, seq, ack, flags, segment[header:]))
+    require(len(packets) >= 7, "TCP handshake, streams and close capture")
+    first, second, third = packets[:3]
+    require(first[0] == 0 and first[3] & 0x12 == 2 and not first[4], "client SYN")
+    bases = (first[1], second[1])
+    require(second[0] == 1 and second[3] & 0x12 == 0x12 and second[2] == (bases[0]+1) % 2**32 and not second[4], "server SYN ACK")
+    require(third[0] == 0 and third[3] & 0x12 == 0x10 and third[1] == (bases[0]+1) % 2**32 and third[2] == (bases[1]+1) % 2**32, "third handshake ACK")
+    expected = (b"reliable TCP\0request", b"reply after EOF")
+    assembled, sent, acknowledged, fin = ({}, {}), [0, 0], [0, 0], [False, False]
+    for direction, seq, ack, flags, payload in packets:
+        offset = (seq - bases[direction]) % 2**32
+        if flags & 0x10:
+            seen = (ack - bases[1-direction]) % 2**32
+            require(seen <= sent[1-direction], "ACK cannot acknowledge unsent sequence space")
+            acknowledged[1-direction] = max(acknowledged[1-direction], seen)
+        if flags & 2:
+            require(offset == 0 and not payload, "SYN consumes one sequence byte")
+        if payload:
+            require(1 <= offset and offset + len(payload) <= 1 + len(expected[direction]), "TCP stream sequence bounds")
+            for at, value in enumerate(payload, offset - 1):
+                require(assembled[direction].get(at, value) == value, "TCP retransmission byte identity")
+                assembled[direction][at] = value
+        if flags & 1:
+            require(offset + len(payload) == len(expected[direction])+1, "FIN after exact stream")
+            fin[direction] = True
+        sent[direction] = max(sent[direction], offset + len(payload) + bool(flags & 2) + bool(flags & 1))
+    for direction in (0, 1):
+        require(assembled[direction] == dict(enumerate(expected[direction])), "TCP exact stream without holes")
+        require(fin[direction] and acknowledged[direction] == len(expected[direction])+2, "bidirectional FIN acknowledged")
+    return {"packets": len(packets), "client_bytes": len(expected[0]), "server_bytes": len(expected[1]),
+            "client_sha256": hashlib.sha256(expected[0]).hexdigest(), "server_sha256": hashlib.sha256(expected[1]).hexdigest(),
+            "checks": "independent Ethernet/IPv4/TCP, pseudoheader checksums, handshake sequence/ACK, exact binary streams and acknowledged FIN"}
+
+
 def inline_source(sources):
     module = sources["mod.rs"]
+    tcp = sources["tcp/mod.rs"].replace("mod device;", "mod device {\n" + sources["tcp/device.rs"] + "\n}")
+    tcp = tcp.replace("mod tests;", "mod tests {\n" + sources["tcp/tests.rs"] + "\n}")
+    module = module.replace("pub mod tcp;", "pub mod tcp {\n" + tcp + "\n}")
     dns = sources["dns/mod.rs"].replace("mod wire;", "mod wire {\n" + sources["dns/wire.rs"] + "\n}")
     dns = dns.replace("mod tests;", "mod tests {\n" + sources["dns/tests.rs"] + "\n}")
     module = module.replace("pub mod dns;", "pub mod dns {\n" + dns + "\n}")
@@ -135,7 +195,7 @@ def inline_source(sources):
     return "#![no_std]\n#![forbid(unsafe_code)]\npub mod network {\n" + module + "\n}\n"
 
 
-def controls():
+def controls(rust_flags):
     originals = {path.relative_to(SOURCE).as_posix(): path.read_text(encoding="utf-8") for path in SOURCE.rglob("*.rs")}
     cases = [
         ("ipv4-checksum", "wire.rs", "if checksum(&bytes[..header]) != 0", "if false", "packets::ipv4_checksum_is_required"),
@@ -168,6 +228,13 @@ def controls():
         ("dns-negative-ttl", "dns/wire.rs", "record.ttl.min(ttl(bytes, record.end - 4)?).min(minimum)", "record.ttl.min(minimum)", "dns::tests::soa_negative_ttl_is_minimum_and_unrelated_zone_cannot_cache"),
         ("dns-cancel-purge", "dns/mod.rs", "self.purge(network, self.pending[slot].expect(\"validated query\").nonce)?;", "let _ = network;", "dns::tests::per_query_purge_preserves_other_query_and_unrelated_fifo"),
         ("udp-close-purge", "engine.rs", "self.purge_udp_transmit(socket, |_| true)?;", "", "dns::tests::cancel_and_close_purge_owned_packets_preserve_other_fifo"),
+        ("tcp-checksum", "wire.rs", "if !packet.verify_checksum(", "if false && !packet.verify_checksum(", "tcp::tests::tcp_ingress_checksum_and_budget_are_required_before_delivery"),
+        ("tcp-epoch", "engine.rs", "|| i.tcp_epoch != lease.epoch", "", "tcp::tests::invalid_configuration_clock_and_open_failure_leave_registration_reusable"),
+        ("tcp-staging-commit", "tcp/mod.rs", "self.outgoing.pop();\n                    *queued += 1;", "*queued += 1;", "tcp::tests::accepted_tcp_staging_is_committed_exactly_once"),
+        ("tcp-abort-purge", "tcp/mod.rs", "self.purge_staged(entry.port);\n        if let Owned::Active", "if let Owned::Active", "tcp::tests::abort_purges_staged_and_core_owned_copies_and_rejects_old_id"),
+        ("tcp-timeout-purge", "tcp/mod.rs", "self.purge_staged(entry.port);\n            self.sockets.remove(handle);", "self.sockets.remove(handle);", "tcp::tests::timeout_retires_tcp_copies_even_while_core_output_is_backpressured"),
+        ("tcp-port-policy", "filter.rs", "6 => Some(wire::tcp(&packet)?),", "6 => None,", "tcp::tests::tcp_egress_port_policy_blocks_before_any_arp"),
+        ("tcp-timer-fairness", "tcp/mod.rs", "self.maintain(time, network.tcp_config(self.lease)?.mtu());", "{ let mtu = network.tcp_config(self.lease)?.mtu(); let mut maintenance = device::Device::empty(&mut self.outgoing, mtu); self.interface.poll_egress(time, &mut maintenance, &mut self.sockets); if false { self.maintain(time, mtu); } }", "tcp::tests::busy_first_socket_cannot_starve_another_sockets_expiry"),
     ]
     results = []
     for name, file, old, new, test in cases:
@@ -176,8 +243,8 @@ def controls():
         changed[file] = changed[file].replace(old, new, 1)
         executable = OUTPUT / ("control-" + name + ".exe")
         compile_result = run(["rustc", "--edition=2021", "--test", "--crate-name", "network_control",
-                              "-D", "warnings", "-", "-o", executable], source=inline_source(changed))
-        test_name = "network::" + test if test.startswith("dns::") else "network::tests::" + test
+                              "-D", "warnings", *rust_flags, "-", "-o", executable], source=inline_source(changed))
+        test_name = "network::" + test if test.startswith(("dns::", "tcp::")) else "network::tests::" + test
         result = run([executable, test_name, "--exact", "--nocapture"], expected=101)
         require("assertion" in result["output"] and "0 passed; 1 failed" in result["output"], "control failed outside expected assertion: " + name)
         results.append({"name": name, "file": "src/network/" + file, "guard": test_name,
@@ -185,47 +252,67 @@ def controls():
     return results
 
 
+def protocol_dependency():
+    result = run(["cargo", "build", "--locked", "--offline", "--lib", "--message-format=json", "--target-dir", "target/network-cargo"])
+    artifacts = [json.loads(line) for line in result["output"].splitlines() if line.startswith("{")]
+    artifacts = [a for a in artifacts if a.get("reason") == "compiler-artifact" and a.get("target", {}).get("name") == "smoltcp"]
+    require(len(artifacts) == 1, "one exact smoltcp dependency artifact required")
+    artifact = artifacts[0]
+    require(artifact["package_id"].endswith("#smoltcp@0.14.0"), "pinned protocol dependency")
+    forbidden = {"alloc", "std", "default", "phy-raw_socket", "phy-tuntap_interface"}
+    require(not forbidden.intersection(artifact["features"]), "host networking/allocation features forbidden")
+    libraries = [Path(p) for p in artifact["filenames"] if p.endswith(".rlib")]
+    require(len(libraries) == 1 and libraries[0].is_file(), "compiled protocol library missing")
+    library = libraries[0]
+    result["protocol"] = {"name": "smoltcp", "version": "0.14.0", "features": artifact["features"],
+                           "library_sha256": hashlib.sha256(library.read_bytes()).hexdigest()}
+    return result, ["--extern", "smoltcp=" + str(library), "-L", "dependency=" + str(library.parent)]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--receipt", type=Path, default=Path("target/network/acceptance.json"))
-    parser.add_argument("--core-only", action="store_true", help="skip Cargo integration; never a full integration receipt")
+    parser.add_argument("--core-only", action="store_true", help="still builds the pinned protocol dependency; skips subsequent Cargo integration regression")
     args = parser.parse_args()
     OUTPUT.mkdir(parents=True, exist_ok=True)
     before = snapshot()
     commands = []
+    dependency, rust_flags = protocol_dependency()
+    commands.append(dependency)
     commands.append(run(["rustfmt", "--check", "--edition", "2021", SOURCE / "mod.rs", SOURCE / "standalone.rs", SOURCE / "harness.rs"]))
     library = OUTPUT / "libelara_network.rlib"
     commands.append(run(["rustc", "--edition=2021", "--crate-type", "lib", "--crate-name", "elara_network",
-                         SOURCE / "standalone.rs", "-D", "warnings", "-o", library]))
+                         SOURCE / "standalone.rs", "-D", "warnings", *rust_flags, "-o", library]))
     tests = OUTPUT / "network-tests.exe"
     commands.append(run(["rustc", "--edition=2021", "--test", "--crate-name", "elara_network",
-                         SOURCE / "standalone.rs", "-D", "warnings", "-o", tests]))
+                         SOURCE / "standalone.rs", "-D", "warnings", *rust_flags, "-o", tests]))
     result = run([tests, "--test-threads=1", "--nocapture"])
     require(re.search(r"test result: ok\. (\d+) passed; 0 failed; 0 ignored", result["output"]), "unit test summary missing")
     unit_count = int(re.search(r"test result: ok\. (\d+) passed", result["output"])[1])
     commands.append(result)
     harness = OUTPUT / "network-demo.exe"
     commands.append(run(["rustc", "--edition=2021", "--crate-name", "network_demo", SOURCE / "harness.rs",
-                         "--extern", "elara_network=" + str(library), "-D", "warnings", "-o", harness]))
+                         "--extern", "elara_network=" + str(library), "-D", "warnings", *rust_flags, "-o", harness]))
     result = run([harness])
-    require(all(marker in result["output"] for marker in ["LOOPBACK_ICMP_UDP_OK", "ETHERNET_ARP_UDP_ICMP_OK", "NETWORK_FILTER_OK", "DNS_RESOLVER_OK", "backend=in_process"]), "demo markers missing")
+    require(all(marker in result["output"] for marker in ["LOOPBACK_ICMP_UDP_OK", "ETHERNET_ARP_UDP_ICMP_OK", "NETWORK_FILTER_OK", "DNS_RESOLVER_OK", "TCP_STREAM_OK", "backend=in_process"]), "demo markers missing")
+    tcp = independent_tcp(result["output"])
     commands.append(result)
     commands.append(independent_wire(harness))
     commands.append(independent_dns(harness))
-    negative = controls()
+    negative = controls(rust_flags)
     if not args.core_only:
         commands.append(run(["cargo", "test", "--offline", "--lib", "network::", "--target-dir", "target/network-cargo", "--", "--test-threads=1"]))
         commands.append(run(["cargo", "clippy", "--offline", "--all-targets", "--target-dir", "target/network-cargo", "--", "-D", "warnings"]))
         commands.append(run(["cargo", "build", "--offline", "--target-dir", "target/network-cargo"]))
     after = snapshot()
     require(before == after, "source changed during acceptance")
-    receipt = {"schema": "elara.network-core.v4", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
-               "scope": "in-process IPv4/ARP/ICMP/UDP, TX handoff, filtering and bounded DNS over own UDP; no hardware or Ring3 integration",
+    receipt = {"schema": "elara.network-core.v5", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
+               "scope": "in-process IPv4/ARP/ICMP/UDP/TCP, TX handoff, filtering and bounded DNS over own UDP; no hardware or Ring3 integration",
                "status": "core_only" if args.core_only else "milestone_passed", "unit_tests": unit_count,
-               "negative_controls": negative, "source": after, "commands": commands,
+               "negative_controls": negative, "independent_tcp": tcp, "source": after, "commands": commands,
                "host_network_configuration_changes": 0, "host_network_socket_operations": 0,
                "host_network_evidence": "reviewed command set and in-process source boundary, not OS-wide activity monitoring",
-               "not_verified": ["physical or virtual NIC driver", "Ring3 network ABI", "Shell commands", "Linux execution", "TCP", "IPv6 connectivity", "fragment reassembly", "DNS TCP fallback/EDNS/DNSSEC/OS entropy and permissions", "DHCP/TLS"]}
+               "not_verified": ["physical or virtual NIC driver", "Ring3 network ABI", "Shell commands", "Linux execution", "POSIX TCP accept backlog and OS entropy", "IPv6 connectivity", "fragment reassembly", "DNS TCP fallback/EDNS/DNSSEC/OS entropy and permissions", "DHCP/TLS"]}
     path = ROOT / args.receipt
     require(path.resolve().is_relative_to(ROOT.resolve()), "receipt must stay in this worktree")
     path.parent.mkdir(parents=True, exist_ok=True)

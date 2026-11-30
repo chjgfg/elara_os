@@ -286,7 +286,7 @@ fn route_rejection_deletion_and_interface_retirement_are_consistent() {
 fn unsupported_protocol_and_unbound_udp_are_reported_without_fake_success() {
     let mut n = network();
     let i = n.add_interface(InterfaceConfig::loopback()).unwrap();
-    let frame = wire::ipv4(Ipv4::LOOPBACK, Ipv4::LOOPBACK, 6, &[0; 20]);
+    let frame = wire::ipv4(Ipv4::LOOPBACK, Ipv4::LOOPBACK, 99, &[0; 20]);
     assert_eq!(
         n.ingest(i, frame.as_bytes(), 0, &mut credit()),
         Ok(Receive::Ignored(Ignore::UnsupportedProtocol))

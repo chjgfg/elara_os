@@ -306,6 +306,116 @@ fn dns_roundtrip(input: Option<&str>) -> Result<(), Error> {
     println!("DNS_RESOLVER_OK address=10.9.8.7 ttl_ms=30000 cache_hit=true backend=in_process");
     Ok(())
 }
+fn tcp_link(
+    a: &mut Network,
+    ai: InterfaceId,
+    b: &mut Network,
+    bi: InterfaceId,
+    now: u64,
+) -> Result<(), Error> {
+    let mut budget = credit();
+    loop {
+        match a.take_transmit(ai, &mut budget) {
+            Ok(frame) => {
+                if frame.as_bytes().get(12..14) == Some(&[8, 0])
+                    && frame.as_bytes().get(23) == Some(&6)
+                {
+                    emit("TCP_FRAME_HEX", frame.as_bytes());
+                }
+                b.ingest(bi, frame.as_bytes(), now, &mut budget)?;
+            }
+            Err(Error::WouldBlock) => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+}
+fn tcp_stream() -> Result<(), Error> {
+    let (mut a, mut b) = (Network::new()?, Network::new()?);
+    let (ai, bi) = (a.add_interface(config(1))?, b.add_interface(config(2))?);
+    let (mut ac, mut bc) = ([tcp::SocketStorage::EMPTY], [tcp::SocketStorage::EMPTY]);
+    let (mut ar, mut at, mut br, mut bt) = ([0; 1024], [0; 1024], [0; 1024], [0; 1024]);
+    let mut client = tcp::Service::open(&mut a, ai, &mut ac, 0, 0x12345678, 5000).unwrap();
+    let mut server = tcp::Service::open(&mut b, bi, &mut bc, 0, 0x87654321, 5000).unwrap();
+    let sid = server.listen(&b, 80, &mut br, &mut bt).unwrap();
+    let cid = client
+        .connect(
+            &a,
+            53000,
+            Endpoint {
+                address: Ipv4([10, 0, 0, 2]),
+                port: 80,
+            },
+            &mut ar,
+            &mut at,
+        )
+        .unwrap();
+    let mut now = 0;
+    let mut ready = false;
+    for _ in 0..100 {
+        client.poll(&mut a, now, 4).unwrap();
+        tcp_link(&mut a, ai, &mut b, bi, now)?;
+        server.poll(&mut b, now, 4).unwrap();
+        tcp_link(&mut b, bi, &mut a, ai, now)?;
+        now += 10;
+        if client.state(&a, cid).unwrap() == tcp::State::Established
+            && server.state(&b, sid).unwrap() == tcp::State::Established
+        {
+            ready = true;
+            break;
+        }
+    }
+    assert!(ready, "TCP handshake deadline");
+    let payload = b"reliable TCP\0request";
+    let reply = b"reply after EOF";
+    assert_eq!(client.send(&a, cid, payload).unwrap(), payload.len());
+    client.close_write(&a, cid).unwrap();
+    let (mut inbound, mut outbound) = ([0; 64], [0; 64]);
+    let (mut received, mut echoed) = (0, 0);
+    let (mut server_eof, mut client_eof) = (false, false);
+    for _ in 0..200 {
+        client.poll(&mut a, now, 4).unwrap();
+        tcp_link(&mut a, ai, &mut b, bi, now)?;
+        server.poll(&mut b, now, 4).unwrap();
+        tcp_link(&mut b, bi, &mut a, ai, now)?;
+        if !server_eof {
+            match server.receive(&b, sid, &mut inbound[received..]).unwrap() {
+                tcp::Read::Bytes(n) => received += n,
+                tcp::Read::WouldBlock => {}
+                tcp::Read::EndOfStream => {
+                    server_eof = true;
+                    assert_eq!(&inbound[..received], payload);
+                    assert_eq!(server.send(&b, sid, reply).unwrap(), reply.len());
+                    server.close_write(&b, sid).unwrap();
+                }
+            }
+        }
+        if !client_eof {
+            match client.receive(&a, cid, &mut outbound[echoed..]).unwrap() {
+                tcp::Read::Bytes(n) => echoed += n,
+                tcp::Read::WouldBlock => {}
+                tcp::Read::EndOfStream => client_eof = true,
+            }
+        }
+        now += 10;
+        if server_eof && client_eof {
+            break;
+        }
+    }
+    assert!(server_eof && client_eof);
+    assert_eq!(&outbound[..echoed], reply);
+    for _ in 0..8 {
+        client.poll(&mut a, now, 4).unwrap();
+        tcp_link(&mut a, ai, &mut b, bi, now)?;
+        server.poll(&mut b, now, 4).unwrap();
+        tcp_link(&mut b, bi, &mut a, ai, now)?;
+        now += 10;
+    }
+    assert_eq!(server.state(&b, sid).unwrap(), tcp::State::Closed);
+    client.shutdown(&mut a).unwrap();
+    server.shutdown(&mut b).unwrap();
+    println!("TCP_STREAM_OK sent_bytes={} reply_bytes={} peer_eof=true client_eof=true backend=in_process",received,echoed);
+    Ok(())
+}
 fn main() -> Result<(), Error> {
     let args: Vec<String> = env::args().collect();
     if args.len() == 4 && args[1] == "--wire" {
@@ -323,6 +433,7 @@ fn main() -> Result<(), Error> {
     ethernet()?;
     filtering()?;
     dns_roundtrip(None)?;
+    tcp_stream()?;
     println!(
         "NETWORK_CORE_OK state_bytes={} backend=in_process",
         core::mem::size_of::<Network>()

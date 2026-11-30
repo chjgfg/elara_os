@@ -1,5 +1,6 @@
 //! Ordered, bounded per-interface filtering. This is stateless, not conntrack.
 use super::{wire, Error, Ipv4, Link, PacketError, FRAME_BYTES};
+use core::matches;
 pub const FILTER_RULES: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -87,7 +88,9 @@ impl Policy {
             ..
         } = rule.matcher
         {
-            if (source_port.is_some() || destination_port.is_some()) && protocol != Some(17) {
+            if (source_port.is_some() || destination_port.is_some())
+                && !matches!(protocol, Some(6 | 17))
+            {
                 return Err(Error::InvalidFilter);
             }
         }
@@ -205,11 +208,13 @@ pub(crate) enum View {
 }
 pub(crate) fn ip(bytes: &[u8]) -> Result<View, Error> {
     let packet = wire::ip(bytes)?;
-    let ports = if packet.protocol == 17 {
-        let udp = wire::udp(&packet)?;
-        Some((udp.source, udp.destination))
-    } else {
-        None
+    let ports = match packet.protocol {
+        17 => {
+            let udp = wire::udp(&packet)?;
+            Some((udp.source, udp.destination))
+        }
+        6 => Some(wire::tcp(&packet)?),
+        _ => None,
     };
     Ok(View::Ipv4 {
         source: packet.source,
