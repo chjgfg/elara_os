@@ -43,12 +43,19 @@ enum Mode {
     IrqPoison,
     Fragments,
     IrqFragments,
+    Errors,
+    IrqErrors,
 }
 impl Mode {
     fn interrupt(self) -> bool {
         matches!(
             self,
-            Self::Irq | Self::IrqMissing | Self::IrqTimeout | Self::IrqPoison | Self::IrqFragments
+            Self::Irq
+                | Self::IrqMissing
+                | Self::IrqTimeout
+                | Self::IrqPoison
+                | Self::IrqFragments
+                | Self::IrqErrors
         )
     }
     fn missing(self) -> bool {
@@ -64,7 +71,13 @@ impl Mode {
         matches!(self, Self::Poison | Self::IrqPoison)
     }
     fn fragments(self) -> bool {
-        matches!(self, Self::Fragments | Self::IrqFragments)
+        matches!(
+            self,
+            Self::Fragments | Self::IrqFragments | Self::Errors | Self::IrqErrors
+        )
+    }
+    fn errors(self) -> bool {
+        matches!(self, Self::Errors | Self::IrqErrors)
     }
 }
 fn mode(info: u32) -> Mode {
@@ -105,6 +118,8 @@ fn mode(info: u32) -> Mode {
                     b"irq-poison" => Mode::IrqPoison,
                     b"fragments" => Mode::Fragments,
                     b"irq-fragments" => Mode::IrqFragments,
+                    b"errors" => Mode::Errors,
+                    b"irq-errors" => Mode::IrqErrors,
                     _ => panic!("invalid network boot mode"),
                 };
             }
@@ -164,6 +179,159 @@ fn endpoint(n: u8, port: u16) -> Endpoint {
         address: Ipv4([10, 0, 0, n]),
         port,
     }
+}
+fn error_exchange(
+    stack: &mut nic::Stack,
+    a: &mut Network,
+    ai: InterfaceId,
+    b: &mut Network,
+    bi: InterfaceId,
+) {
+    let sa = a.bind_udp(ai, 1100).unwrap();
+    let began = io::now();
+    let mut sent = false;
+    loop {
+        assert!(io::now() - began < 5000, "NIC_ERROR_PORT_REQUIRED");
+        let now = io::now();
+        if !sent {
+            sent = matches!(
+                a.send_udp(sa, endpoint(2, 9999), b"nic\0closed", now)
+                    .unwrap(),
+                SendOutcome::Queued { .. }
+            );
+        }
+        let mut budget = Budget::new(65536, 65536, 64);
+        pump(stack, 0, a, ai, now, &mut budget);
+        pump(stack, 1, b, bi, now, &mut budget);
+        match a.receive_icmp_error(ai) {
+            Ok(error) => {
+                assert_eq!(
+                    error.kind,
+                    network::IcmpErrorKind::DestinationUnreachable {
+                        code: 3,
+                        next_hop_mtu: 0
+                    },
+                    "NIC_ERROR_PORT_KIND"
+                );
+                assert_eq!(
+                    (
+                        error.quote.source(),
+                        error.quote.destination(),
+                        error.quote.protocol()
+                    ),
+                    (endpoint(1, 0).address, endpoint(2, 0).address, 17)
+                );
+                assert_eq!(&error.quote.transport_prefix()[..4], &[4, 76, 39, 15]);
+                break;
+            }
+            Err(network::Error::WouldBlock) => {}
+            other => panic!("NIC_ERROR_PORT {other:?}"),
+        }
+    }
+    pass("virtio_icmp_port_error_original_quote");
+    let data = core::array::from_fn::<_, { network::UDP_BYTES }, _>(|n| n as u8);
+    assert!(matches!(
+        a.send_udp_fragmented(sa, endpoint(2, 9999), &data, io::now())
+            .unwrap(),
+        SendOutcome::Queued { .. }
+    ));
+    let began = io::now();
+    let mut original = [0; 28];
+    loop {
+        assert!(io::now() - began < 5000, "NIC_ERROR_FRAGMENT_TRANSMIT");
+        let mut budget = Budget::new(65536, 65536, 64);
+        match a
+            .transmit_with(ai, &mut budget, |bytes| match stack.transmit(0, bytes) {
+                Ok(nic::Transmit::Accepted) => {
+                    original.copy_from_slice(&bytes[14..42]);
+                    trace(0, bytes);
+                    TransmitStatus::Accepted
+                }
+                Ok(nic::Transmit::Backpressured) => TransmitStatus::Backpressured,
+                Err(e) => TransmitStatus::Rejected(e),
+            })
+            .unwrap()
+        {
+            TransmitStatus::Accepted => break,
+            TransmitStatus::Backpressured => {}
+            other => panic!("NIC_ERROR_FRAGMENT {other:?}"),
+        }
+    }
+    assert_eq!(a.purge_udp_transmit(sa, |_| true), Ok(1));
+    let began = io::now();
+    while b.reassembly_stats().accepted_fragments == 0 {
+        assert!(io::now() - began < 5000, "NIC_ERROR_FRAGMENT_RECEIVE");
+        let mut budget = Budget::new(65536, 65536, 64);
+        let now = io::now();
+        pump(stack, 0, a, ai, now, &mut budget);
+        pump(stack, 1, b, bi, now, &mut budget);
+    }
+    // Refresh the original ARP authority before its lease expires. Advance
+    // caller-owned logical time; this is not a real 60-second PIT wait.
+    let refresh = io::now() + network::REASSEMBLY_MS - 1000;
+    a.set_link(ai, false).unwrap();
+    a.set_link(ai, true).unwrap();
+    let began = io::now();
+    sent = false;
+    loop {
+        assert!(io::now() - began < 5000, "NIC_ERROR_ARP_REFRESH");
+        if !sent {
+            sent = matches!(
+                a.send_echo(ai, endpoint(2, 0).address, 77, 88, b"refresh", refresh)
+                    .unwrap(),
+                SendOutcome::Queued { .. }
+            );
+        }
+        let mut budget = Budget::new(65536, 65536, 64);
+        pump(stack, 0, a, ai, refresh, &mut budget);
+        pump(stack, 1, b, bi, refresh, &mut budget);
+        match a.receive_echo(ai, &mut [0; 16]) {
+            Ok(_) => break,
+            Err(network::Error::WouldBlock) => {}
+            other => panic!("NIC_ERROR_REFRESH {other:?}"),
+        }
+    }
+    assert_eq!(b.reassembly_stats().expired, 0);
+    let now = refresh + 1001;
+    let report = b.expire_fragments(now).unwrap();
+    assert_eq!(report.expired, 1, "NIC_ERROR_TIMEOUT_EXPIRES");
+    assert_eq!(
+        report.entries[0],
+        network::FragmentExpiry::Removed {
+            interface: bi,
+            reply: network::ErrorReply::Queued { bytes: 56 }
+        },
+        "NIC_ERROR_TIMEOUT_QUEUED"
+    );
+    let began = io::now();
+    loop {
+        assert!(io::now() - began < 5000, "NIC_ERROR_TIMEOUT_REQUIRED");
+        let mut budget = Budget::new(65536, 65536, 64);
+        pump(stack, 0, a, ai, now, &mut budget);
+        pump(stack, 1, b, bi, now, &mut budget);
+        match a.receive_icmp_error(ai) {
+            Ok(error) => {
+                assert_eq!(
+                    error.kind,
+                    network::IcmpErrorKind::TimeExceeded { reassembly: true }
+                );
+                assert_eq!(
+                    error.quote.as_bytes(),
+                    &original,
+                    "NIC_ERROR_TIMEOUT_ORIGINAL_QUOTE"
+                );
+                break;
+            }
+            Err(network::Error::WouldBlock) => {}
+            other => panic!("NIC_ERROR_TIMEOUT {other:?}"),
+        }
+    }
+    assert_eq!(
+        (a.icmp_stats().notifications, b.icmp_stats().queued),
+        (2, 2)
+    );
+    assert_eq!((b.icmp_stats().failed, b.icmp_stats().resolving), (0, 0));
+    pass("virtio_icmp_reassembly_timeout_original_quote_logical_clock");
 }
 fn fragment_exchange(
     stack: &mut nic::Stack,
@@ -526,7 +694,9 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     let sa = a.bind_udp(ai, 1000).unwrap();
     let sb = b.bind_udp(bi, 2000).unwrap();
     receive_credit(&mut stack, &mut b, bi);
-    if selection.fragments() {
+    if selection.errors() {
+        error_exchange(&mut stack, &mut a, ai, &mut b, bi);
+    } else if selection.fragments() {
         fragment_exchange(&mut stack, &mut a, ai, &mut b, bi);
     } else {
         let began = io::now();

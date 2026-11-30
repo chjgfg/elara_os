@@ -77,8 +77,16 @@ pub(super) enum Assembly {
     Pending(FragmentProgress),
     Complete {
         packet: Frame,
+        quote: [u8; 28],
         wire_bytes: usize,
         wire_frames: usize,
+    },
+}
+pub(super) enum Expired {
+    Idle,
+    Removed {
+        interface: InterfaceId,
+        quote: Result<[u8; 28], super::icmp::ErrorSuppression>,
     },
 }
 impl Reassembly {
@@ -91,16 +99,25 @@ impl Reassembly {
     pub fn stats(&self) -> ReassemblyStats {
         self.stats
     }
-    pub fn expire(&mut self, now: u64) -> usize {
-        let mut count = 0;
-        for entry in &mut self.entries {
-            if entry.as_ref().is_some_and(|e| now >= e.deadline) {
-                *entry = None;
-                count += 1;
-            }
+    pub fn expire_at(&mut self, slot: usize, now: u64) -> Expired {
+        if self.entries[slot].as_ref().is_none_or(|e| now < e.deadline) {
+            return Expired::Idle;
         }
-        self.stats.expired = self.stats.expired.saturating_add(count as u64);
-        count
+        let entry = self.entries[slot].take().expect("expired assembly");
+        self.stats.expired = self.stats.expired.saturating_add(1);
+        let quote = if entry.poisoned {
+            Err(super::icmp::ErrorSuppression::PoisonedAssembly)
+        } else if !entry.first {
+            Err(super::icmp::ErrorSuppression::NoFirstFragment)
+        } else {
+            Ok(entry.packet.bytes[..28]
+                .try_into()
+                .expect("first fragment quote"))
+        };
+        Expired::Removed {
+            interface: entry.key.interface,
+            quote,
+        }
     }
     pub fn clear(&mut self, interface: InterfaceId, protocol: Option<u8>) {
         for entry in &mut self.entries {
@@ -192,6 +209,9 @@ impl Reassembly {
         self.stats.accepted_fragments = self.stats.accepted_fragments.saturating_add(1);
         if entry.first && entry.total == Some(entry.received) {
             let entry = self.entries[at].take().expect("complete assembly");
+            let quote: [u8; 28] = entry.packet.bytes[..28]
+                .try_into()
+                .expect("first fragment quote");
             let mut packet = entry.packet;
             packet.len = 20 + entry.received;
             let total = packet.len as u16;
@@ -201,6 +221,7 @@ impl Reassembly {
             self.stats.completed = self.stats.completed.saturating_add(1);
             return Ok(Assembly::Complete {
                 packet,
+                quote,
                 wire_bytes: entry.wire_bytes,
                 wire_frames: entry.wire_frames,
             });

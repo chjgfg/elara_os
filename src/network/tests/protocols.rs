@@ -289,12 +289,18 @@ fn unsupported_protocol_and_unbound_udp_are_reported_without_fake_success() {
     let frame = wire::ipv4(Ipv4::LOOPBACK, Ipv4::LOOPBACK, 99, &[0; 20]);
     assert_eq!(
         n.ingest(i, frame.as_bytes(), 0, &mut credit()),
-        Ok(Receive::Ignored(Ignore::UnsupportedProtocol))
+        Ok(Receive::ErrorReply {
+            reason: Ignore::UnsupportedProtocol,
+            reply: ErrorReply::Queued { bytes: 56 }
+        })
     );
     let frame = udp_frame(Ipv4::LOOPBACK, Ipv4::LOOPBACK, 1, 7, b"x");
     assert_eq!(
         n.ingest(i, frame.as_bytes(), 0, &mut credit()),
-        Ok(Receive::Ignored(Ignore::UnboundPort))
+        Ok(Receive::ErrorReply {
+            reason: Ignore::UnboundPort,
+            reply: ErrorReply::Queued { bytes: 56 }
+        })
     );
 }
 

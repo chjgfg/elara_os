@@ -128,7 +128,7 @@ def main():
              'source':after,'evidence':evidence,'host_network_configuration_changes':0,
              'host_network_backend':'QEMU internal hub only; inherited block regressions explicitly disable networking',
              'host_network_evidence':'reviewed closed command construction and source boundary; not OS-wide activity monitoring',
-             'not_verified':['IPv4 options, datagrams above 1500, timed ID recycling and fragment-expiry ICMP errors',
+             'not_verified':['IPv4 options, datagrams above 1500 and timed ID recycling; ICMP hardware guests belong to icmp_acceptance.py',
                              'unified Runtime TaskKey/IoShaper, Ring3, SMP and physical NIC families',
                              'remaining IPv6, forwarding, DHCP, DNS extensions, TLS and full network coverage matrix']}
     path=ROOT/args.receipt

@@ -200,6 +200,11 @@ pub enum Ignore {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Receive {
+    IcmpError,
+    ErrorReply {
+        reason: Ignore,
+        reply: super::icmp::ErrorReply,
+    },
     FragmentBuffered(FragmentProgress),
     Tcp,
     Udp,

@@ -5,6 +5,7 @@ pub mod dns;
 mod engine;
 mod filter;
 mod fragment;
+mod icmp;
 mod queue;
 pub mod tcp;
 mod types;
@@ -14,6 +15,10 @@ pub use filter::{
     Action, Direction, FilterStats, Matcher, Policy, PortRange, Prefix, Rule, FILTER_RULES,
 };
 pub use fragment::{FragmentProgress, ReassemblyStats, REASSEMBLIES, REASSEMBLY_MS};
+pub use icmp::{
+    ErrorReply, ErrorSuppression, ExpiryReport, FragmentExpiry, IcmpErrorKind, IcmpStats,
+    QuotedPacket, UnverifiedIcmpError, ERROR_BURST, ERROR_REFILL_MS, QUOTE_BYTES,
+};
 pub use types::{
     Budget, BudgetRemaining, DatagramInfo, EchoInfo, Endpoint, Error, Frame, Ignore,
     InterfaceConfig, InterfaceId, InterfaceStats, Ipv4, Link, Mac, PacketError, Receive, Route,

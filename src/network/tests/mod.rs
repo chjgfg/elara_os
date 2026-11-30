@@ -3,6 +3,7 @@ use super::*;
 use core::matches;
 mod filters;
 mod fragments;
+mod icmp_errors;
 mod lifecycle;
 mod packets;
 mod protocols;

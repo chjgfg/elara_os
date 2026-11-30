@@ -1,6 +1,10 @@
 use super::{
     filter::{self, Action, Direction, FilterStats, Policy},
     fragment::{self, Assembly, Outbound, Reassembly, ReassemblyStats},
+    icmp::{
+        self, ErrorReply, ErrorSuppression, ExpiryReport, FragmentExpiry, IcmpErrorKind, IcmpStats,
+        UnverifiedIcmpError,
+    },
     queue::Queue,
     types::*,
     wire,
@@ -28,6 +32,7 @@ struct Neighbor {
     state: NeighborState,
 }
 struct Interface {
+    errors: Queue<UnverifiedIcmpError, QUEUE_DEPTH>,
     tcp_active: bool,
     tcp_epoch: u64,
     tcp_receive: Queue<Frame, QUEUE_DEPTH>,
@@ -48,6 +53,8 @@ struct Socket {
 /// A caller-owned endpoint stack. No worker, clock source, host socket or hidden
 /// runtime is created. It must be serialized by its eventual owning runtime.
 pub struct Network {
+    error_limiter: icmp::Limiter,
+    icmp_stats: IcmpStats,
     instance: u64,
     interfaces: [Option<Interface>; INTERFACES],
     interface_generations: [u64; INTERFACES],
@@ -66,6 +73,8 @@ impl Network {
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| Error::IdentityExhausted)?;
         Ok(Self {
+            error_limiter: icmp::Limiter::new(),
+            icmp_stats: IcmpStats::default(),
             instance,
             interfaces: core::array::from_fn(|_| None),
             interface_generations: [0; INTERFACES],
@@ -127,6 +136,7 @@ impl Network {
             .checked_add(1)
             .ok_or(Error::IdentityExhausted)?;
         self.interfaces[at] = Some(Interface {
+            errors: Queue::new(),
             tcp_active: false,
             tcp_epoch: 0,
             tcp_receive: Queue::new(),
@@ -148,6 +158,7 @@ impl Network {
     }
     pub fn remove_interface(&mut self, id: InterfaceId) -> Result<(), Error> {
         let at = self.interface_index(id)?;
+        self.revoke_errors(at);
         self.reassembly.clear(id, None);
         for slot in &mut self.sockets {
             if slot.as_ref().is_some_and(|s| s.interface == id) {
@@ -165,6 +176,7 @@ impl Network {
     pub fn set_link(&mut self, id: InterfaceId, up: bool) -> Result<(), Error> {
         let at = self.interface_index(id)?;
         if !up {
+            self.revoke_errors(at);
             self.reassembly.clear(id, None);
         }
         let interface = self.interface_mut(at);
@@ -188,9 +200,93 @@ impl Network {
     }
     /// Explicit maintenance for an idle caller; traffic cannot extend a record's
     /// first-fragment deadline. No timer or worker is created.
-    pub fn expire_fragments(&mut self, now: u64) -> Result<usize, Error> {
+    pub fn expire_fragments(&mut self, now: u64) -> Result<ExpiryReport, Error> {
         self.time(now)?;
-        Ok(self.reassembly.expire(now))
+        Ok(self.expire_reassemblies(now))
+    }
+    pub fn icmp_stats(&self) -> IcmpStats {
+        self.icmp_stats
+    }
+    pub fn receive_icmp_error(&mut self, id: InterfaceId) -> Result<UnverifiedIcmpError, Error> {
+        let at = self.interface_index(id)?;
+        self.interface_mut(at).errors.pop().ok_or(Error::WouldBlock)
+    }
+    fn revoke_errors(&mut self, at: usize) {
+        self.icmp_stats.notifications_revoked = self
+            .icmp_stats
+            .notifications_revoked
+            .saturating_add(self.interface(at).errors.len() as u64);
+        self.interface_mut(at).errors.clear();
+    }
+    fn expire_reassemblies(&mut self, now: u64) -> ExpiryReport {
+        let mut report = ExpiryReport {
+            expired: 0,
+            entries: [FragmentExpiry::Idle; super::REASSEMBLIES],
+        };
+        for slot in 0..super::REASSEMBLIES {
+            if let fragment::Expired::Removed { interface, quote } =
+                self.reassembly.expire_at(slot, now)
+            {
+                let reply = match quote {
+                    Ok(quote) => match self.interface_index(interface) {
+                        Ok(at) => self.error_reply(
+                            at,
+                            IcmpErrorKind::TimeExceeded { reassembly: true },
+                            &quote,
+                        ),
+                        Err(error) => {
+                            let reply = ErrorReply::Failed(error);
+                            self.icmp_stats.record(reply);
+                            reply
+                        }
+                    },
+                    Err(reason) => {
+                        let reply = ErrorReply::Suppressed(reason);
+                        self.icmp_stats.record(reply);
+                        reply
+                    }
+                };
+                report.entries[slot] = FragmentExpiry::Removed { interface, reply };
+                report.expired += 1;
+            }
+        }
+        report
+    }
+    fn error_reply(&mut self, at: usize, kind: IcmpErrorKind, quote: &[u8]) -> ErrorReply {
+        let result = self.try_error_reply(at, kind, quote);
+        self.icmp_stats.record(result);
+        result
+    }
+    fn try_error_reply(&mut self, at: usize, kind: IcmpErrorKind, quote: &[u8]) -> ErrorReply {
+        if let Err(reason) = icmp::suppression(quote) {
+            return ErrorReply::Suppressed(reason);
+        }
+        let config = self.interface(at).config;
+        let source = Ipv4(quote[12..16].try_into().expect("IPv4 source"));
+        if !config.host(source) || (config.link != Link::Loopback && source.0[0] == 127) {
+            return ErrorReply::Suppressed(ErrorSuppression::InvalidAddress);
+        }
+        if let Err(retry_after_ms) = self.error_limiter.admit(self.now) {
+            return ErrorReply::RateLimited { retry_after_ms };
+        }
+        let error = icmp::packet(kind, quote);
+        let packet = match output_ip(config, source, 1, error.as_bytes()) {
+            Ok(packet) => packet,
+            Err(error) => return ErrorReply::Failed(error),
+        };
+        match self.send_ip(at, source, packet, self.now) {
+            Ok(SendOutcome::Queued { bytes }) => ErrorReply::Queued { bytes },
+            Ok(SendOutcome::Resolving {
+                next_hop,
+                retry_at,
+                probes_sent,
+            }) => ErrorReply::Resolving {
+                next_hop,
+                retry_at,
+                probes_sent,
+            },
+            Err(error) => ErrorReply::Failed(error),
+        }
     }
     pub fn stats(&self, id: InterfaceId) -> Result<InterfaceStats, Error> {
         Ok(self.interface(self.interface_index(id)?).stats)
@@ -205,6 +301,7 @@ impl Network {
     /// queued frames, retaining the order of the survivors. Return purged count.
     pub fn set_filter(&mut self, id: InterfaceId, policy: Policy) -> Result<usize, Error> {
         let at = self.interface_index(id)?;
+        self.revoke_errors(at);
         self.reassembly.clear(id, None);
         let i = self.interface_mut(at);
         i.filter = policy;
@@ -901,12 +998,13 @@ impl Network {
         // Credit is charged before parsing, including malformed input. Exhausted
         // credit leaves queues and counters untouched; the caller still owns it.
         budget.charge(true, bytes.len())?;
-        self.reassembly.expire(now);
+        self.expire_reassemblies(now);
         let i = self.interface_mut(at);
         i.stats.rx_frames = i.stats.rx_frames.saturating_add(1);
         i.stats.rx_bytes = i.stats.rx_bytes.saturating_add(bytes.len() as u64);
         let result = self.filtered_receive(at, interface, bytes, now);
-        if result.is_err() || matches!(result, Ok(Receive::Ignored(_))) {
+        if result.is_err() || matches!(result, Ok(Receive::Ignored(_) | Receive::ErrorReply { .. }))
+        {
             let stats = &mut self.interface_mut(at).stats;
             stats.rx_rejected = stats.rx_rejected.saturating_add(1);
         }
@@ -960,6 +1058,7 @@ impl Network {
                     Assembly::Pending(progress) => Ok(Receive::FragmentBuffered(progress)),
                     Assembly::Complete {
                         packet,
+                        quote,
                         wire_bytes,
                         wire_frames,
                     } => {
@@ -976,7 +1075,13 @@ impl Network {
                         if decision.action == Action::Drop {
                             Ok(Receive::Ignored(Ignore::Filtered))
                         } else {
-                            self.receive_transport(at, id, packet.as_bytes(), source_mac, true)
+                            self.receive_transport(
+                                at,
+                                id,
+                                packet.as_bytes(),
+                                source_mac,
+                                Some(&quote),
+                            )
                         }
                     }
                 };
@@ -1096,7 +1201,7 @@ impl Network {
         if !self.validate_ip(at, &ip, source_mac)? {
             return Ok(Receive::Ignored(Ignore::NotForUs));
         }
-        self.receive_transport(at, id, bytes, source_mac, false)
+        self.receive_transport(at, id, bytes, source_mac, None)
     }
     fn validate_ip(
         &self,
@@ -1122,7 +1227,7 @@ impl Network {
         id: InterfaceId,
         bytes: &[u8],
         source_mac: Option<Mac>,
-        reassembled: bool,
+        original_quote: Option<&[u8]>,
     ) -> Result<Receive, Error> {
         let ip = wire::ip(bytes)?;
         let config = self.interface(at).config;
@@ -1146,7 +1251,18 @@ impl Network {
                     .flatten()
                     .find(|s| s.interface == id && s.port == udp.destination)
                 else {
-                    return Ok(Receive::Ignored(Ignore::UnboundPort));
+                    let reply = self.error_reply(
+                        at,
+                        IcmpErrorKind::DestinationUnreachable {
+                            code: 3,
+                            next_hop_mtu: 0,
+                        },
+                        original_quote.unwrap_or(bytes),
+                    );
+                    return Ok(Receive::ErrorReply {
+                        reason: Ignore::UnboundPort,
+                        reply,
+                    });
                 };
                 let datagram = Datagram {
                     source: Endpoint {
@@ -1169,6 +1285,16 @@ impl Network {
                 if wire::checksum(ip.data) != 0 {
                     return Err(PacketError::Checksum.into());
                 }
+                if matches!(ip.data[0], 3 | 11 | 12) {
+                    let notification = icmp::decode(&ip, config.address)?;
+                    if self.interface_mut(at).errors.push(notification).is_err() {
+                        self.icmp_stats.notification_overflow =
+                            self.icmp_stats.notification_overflow.saturating_add(1);
+                        return Err(Error::ReceiveFull);
+                    }
+                    self.icmp_stats.notifications = self.icmp_stats.notifications.saturating_add(1);
+                    return Ok(Receive::IcmpError);
+                }
                 if ip.data[1] != 0 {
                     return Err(PacketError::Icmp.into());
                 }
@@ -1179,7 +1305,7 @@ impl Network {
                     8 => {
                         self.next_hop(at, ip.source)?;
                         let echo = wire::echo(0, identifier, sequence, payload);
-                        let packet = if reassembled {
+                        let packet = if original_quote.is_some() {
                             fragment::allow(wire::ipv4(
                                 config.address,
                                 ip.source,
@@ -1215,7 +1341,20 @@ impl Network {
                     _ => Ok(Receive::Ignored(Ignore::UnsupportedProtocol)),
                 }
             }
-            _ => Ok(Receive::Ignored(Ignore::UnsupportedProtocol)),
+            _ => {
+                let reply = self.error_reply(
+                    at,
+                    IcmpErrorKind::DestinationUnreachable {
+                        code: 2,
+                        next_hop_mtu: 0,
+                    },
+                    original_quote.unwrap_or(bytes),
+                );
+                Ok(Receive::ErrorReply {
+                    reason: Ignore::UnsupportedProtocol,
+                    reply,
+                })
+            }
         }
     }
 }

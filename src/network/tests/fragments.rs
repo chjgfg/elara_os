@@ -421,7 +421,11 @@ fn overlap_duplicate_and_terminal_conflict_poison_the_tuple_until_absolute_deadl
             Err(Error::Packet(PacketError::Fragment))
         );
         assert_eq!(n.receive_udp(s, &mut [0; 32]), Err(Error::WouldBlock));
-        assert_eq!(n.expire_fragments(REASSEMBLY_MS), Ok(1));
+        assert_eq!(
+            n.expire_fragments(REASSEMBLY_MS)
+                .map(|report| report.expired),
+            Ok(1)
+        );
         n.ingest(i, first.as_bytes(), REASSEMBLY_MS, &mut credit())
             .unwrap();
         assert_eq!(
@@ -532,7 +536,11 @@ fn fragment_budget_failure_cannot_create_or_expire_state_and_overflow_is_explici
         Err(Error::BudgetExhausted)
     );
     assert_eq!(n.reassembly_stats().expired, 0);
-    assert_eq!(n.expire_fragments(REASSEMBLY_MS), Ok(1));
+    assert_eq!(
+        n.expire_fragments(REASSEMBLY_MS)
+            .map(|report| report.expired),
+        Ok(1)
+    );
     assert_eq!(
         n.ingest(i, f.as_bytes(), u64::MAX, &mut credit()),
         Err(Error::TimeOverflow)

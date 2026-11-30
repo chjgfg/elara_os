@@ -143,6 +143,36 @@ def independent_fragments(harness):
     return result
 
 
+def icmp_frame(source, destination, kind, code, quote, rest=b'\0'*4):
+    message=bytes([kind,code,0,0])+rest+quote
+    message=message[:2]+struct.pack('!H',checksum(message))+message[4:]
+    header=struct.pack('!BBHHHBBH4s4s',0x45,0,20+len(message),0,0x4000,64,1,0,source,destination)
+    header=header[:10]+struct.pack('!H',checksum(header))+header[12:]
+    ethernet=bytes([2,0,0,0,0,destination[-1],2,0,0,0,0,source[-1]])+b'\x08\x00'
+    return (ethernet+header+message).ljust(60,b'\0')
+
+
+def independent_icmp(harness):
+    a,b=bytes([10,0,0,1]),bytes([10,0,0,2])
+    am,bm=bytes([2,0,0,0,0,1]),bytes([2,0,0,0,0,2])
+    arp=(b'\xff'*6+am+b'\x08\x06'+struct.pack('!HHBBH',1,0x800,6,4,1)+am+a+b'\0'*6+b).ljust(60,b'\0')
+    closed=udp_frame(a,b,1100,9999,b'quote\0external\xff')
+    quoted=udp_frame(b,a,1200,1300,b'original outbound')[14:42]
+    notification=icmp_frame(a,b,3,4,quoted,b'\0\0\x05\x00')
+    data=bytes(k%256 for k in range(1472))
+    first=ipv4_fragments(a,b,17,udp_frame(a,b,1100,9999,data)[34:],0x4567)[0]
+    result=run([harness,'--icmp-errors',arp.hex(),closed.hex(),notification.hex(),first.hex()])
+    fields=dict(line.split('=',1) for line in result['output'].splitlines() if line.startswith('ICMP_'))
+    require(bytes.fromhex(fields['ICMP_PORT_HEX'])==icmp_frame(b,a,3,3,closed[14:42]),'exact independent closed-port ICMP quote/checksums/padding')
+    require(bytes.fromhex(fields['ICMP_TIMEOUT_HEX'])==icmp_frame(b,a,11,1,first[14:42]),'exact original first-fragment header in timeout error')
+    require(bytes.fromhex(fields['ICMP_UNVERIFIED_QUOTE_HEX'])==quoted,'exact unverified input quote; no PMTU change')
+    require('NETWORK_ICMP_WIRE_OK notifications=1 generated=2 mtu_unchanged=68 backend=in_process' in result['output'],'complete ICMP vector program')
+    result['vector']={'port_sha256':hashlib.sha256(bytes.fromhex(fields['ICMP_PORT_HEX'])).hexdigest(),
+                      'timeout_sha256':hashlib.sha256(bytes.fromhex(fields['ICMP_TIMEOUT_HEX'])).hexdigest(),
+                      'quote_sha256':hashlib.sha256(quoted).hexdigest(),'outputs':2,'notifications':1}
+    return result
+
+
 def independent_dns(harness):
     name = b"\x07example\x04test\0"
     alias = b"\x05alias\x04test\0"
@@ -305,10 +335,11 @@ def inline_source(sources):
     dns = dns.replace("mod stream;", "mod stream {\n" + sources["dns/stream.rs"] + "\n}")
     dns = dns.replace("mod tests;", "mod tests {\n" + sources["dns/tests.rs"] + "\n}")
     module = module.replace("pub mod dns;", "pub mod dns {\n" + dns + "\n}")
+    module = module.replace("mod icmp;", "mod icmp {\n" + sources["icmp/mod.rs"] + "\n}")
     for name in ["engine", "filter", "fragment", "queue", "types", "wire"]:
         module = module.replace(f"mod {name};", f"mod {name} {{\n" + sources[name + ".rs"] + "\n}")
     tests = sources["tests/mod.rs"]
-    for name in ["packets", "lifecycle", "protocols", "filters", "fragments"]:
+    for name in ["packets", "lifecycle", "protocols", "filters", "fragments", "icmp_errors"]:
         tests = tests.replace(f"mod {name};", f"mod {name} {{\n" + sources["tests/" + name + ".rs"] + "\n}")
     module = module.replace("mod tests;", "mod tests {\n" + tests + "\n}")
     return "#![no_std]\n#![forbid(unsafe_code)]\npub mod network {\n" + module + "\n}\n"
@@ -372,7 +403,7 @@ def controls(rust_flags, prefix=None):
         ("fragment-global-ids", "fragment.rs", "identifier(&IDENTIFIERS)?", "{ let _ = &IDENTIFIERS; 0u16 }", "fragments::non_atomic_ids_are_unique_across_networks_and_exhaustion_never_wraps"),
         ("fragment-overlap", "fragment.rs", "|| (start..end).any(|n| entry.present[n / 8] & (1 << (n % 8)) != 0)", "|| ((start..end).any(|n| entry.present[n / 8] & (1 << (n % 8)) != 0) && false)", "fragments::overlap_duplicate_and_terminal_conflict_poison_the_tuple_until_absolute_deadline"),
         ("fragment-poison", "fragment.rs", "entry.poisoned = true;", "entry.poisoned = false;", "fragments::overlap_duplicate_and_terminal_conflict_poison_the_tuple_until_absolute_deadline"),
-        ("fragment-expiry", "engine.rs", "self.reassembly.expire(now);", "", "fragments::capacity_never_evicts_live_tuples_and_time_is_not_refreshed_by_traffic"),
+        ("fragment-expiry", "engine.rs", "self.expire_reassemblies(now);", "", "fragments::capacity_never_evicts_live_tuples_and_time_is_not_refreshed_by_traffic"),
         ("fragment-key-id", "fragment.rs", "identification: ip.identification,", "identification: ip.identification.wrapping_mul(0),", "fragments::identification_and_protocol_are_part_of_the_reassembly_key"),
         ("fragment-key-protocol", "fragment.rs", "protocol: ip.protocol,", "protocol: 0,", "fragments::identification_and_protocol_are_part_of_the_reassembly_key"),
         ("fragment-source-mac", "fragment.rs", "|| entry.source_mac != source_mac", "|| (entry.source_mac != source_mac && false)", "fragments::full_tuple_and_ethernet_source_bind_each_record"),
@@ -384,6 +415,20 @@ def controls(rust_flags, prefix=None):
         ("fragment-id-exhaustion", "fragment.rs", "n <= u16::MAX as u64", "n < u64::MAX", "fragments::non_atomic_ids_are_unique_across_networks_and_exhaustion_never_wraps"),
         ("fragment-socket-retirement", "engine.rs", "self.reassembly.clear(interface, Some(17));", "let _ = interface;", "fragments::ingress_retirement_on_policy_link_socket_and_interface_changes_is_explicit"),
         ("fragment-port-policy", "engine.rs", "if decision.action == Action::Drop {\n                            Ok(Receive::Ignored(Ignore::Filtered))", "if false {\n                            Ok(Receive::Ignored(Ignore::Filtered))", "fragments::transport_checksum_and_complete_port_policy_are_mandatory_after_reassembly"),
+    ]
+    cases += [
+        ("icmp-error-checksum", "engine.rs", "if wire::checksum(ip.data) != 0", "if false", "icmp_errors::error_checksum_code_and_minimum_quote_are_required"),
+        ("icmp-quote-checksum", "icmp/mod.rs", "|| wire::checksum(&quoted[..20]) != 0", "|| false", "icmp_errors::malformed_or_nonlocal_quotes_cannot_publish_notifications"),
+        ("icmp-quote-local", "icmp/mod.rs", "if quote.source() != local", "if (quote.source() != local && false)", "icmp_errors::malformed_or_nonlocal_quotes_cannot_publish_notifications"),
+        ("icmp-quote-offset", "icmp/mod.rs", "|| wire::word(quoted, 6) & 0x9fff != 0", "|| false", "icmp_errors::malformed_or_nonlocal_quotes_cannot_publish_notifications"),
+        ("icmp-no-recursive-error", "icmp/mod.rs", "if bytes[9] == 1 && is_error(bytes[20])", "if false", "icmp_errors::no_first_poisoned_and_icmp_error_assemblies_expire_without_recursive_reply"),
+        ("icmp-rate-consume", "icmp/mod.rs", "self.tokens -= 1;", "", "icmp_errors::error_rate_limit_is_global_survives_interface_recreation_and_refills_exactly"),
+        ("icmp-rate-refill", "icmp/mod.rs", "let refills = elapsed / ERROR_REFILL_MS;", "let refills = elapsed.wrapping_mul(0);", "icmp_errors::error_rate_limit_is_global_survives_interface_recreation_and_refills_exactly"),
+        ("icmp-expiry-first", "fragment.rs", "} else if !entry.first {", "} else if !entry.first && false {", "icmp_errors::no_first_poisoned_and_icmp_error_assemblies_expire_without_recursive_reply"),
+        ("icmp-expiry-poison", "fragment.rs", "if entry.poisoned {", "if entry.poisoned && false {", "icmp_errors::no_first_poisoned_and_icmp_error_assemblies_expire_without_recursive_reply"),
+        ("icmp-notification-capacity", "engine.rs", "if self.interface_mut(at).errors.push(notification).is_err() {", "if { let _ = notification; false } {", "icmp_errors::notification_fifo_capacity_revocation_and_identity_are_enforced"),
+        ("icmp-notification-revoke", "engine.rs", "self.interface_mut(at).errors.clear();", "", "icmp_errors::notification_fifo_capacity_revocation_and_identity_are_enforced"),
+        ("icmp-original-quote", "fragment.rs", "packet,\n                quote,", "quote: { let _ = quote; packet.bytes[..28].try_into().expect(\"canonical quote\") },\n                packet,", "icmp_errors::reassembled_closed_udp_quotes_original_first_header_not_canonical_header"),
     ]
     results = []
     for name, file, old, new, test in cases:
@@ -452,6 +497,7 @@ def main():
     commands.append(independent_dns(harness))
     dns_tcp = independent_dns_tcp(harness)
     fragments = independent_fragments(harness)
+    icmp = independent_icmp(harness)
     negative = controls(rust_flags)
     if not args.core_only:
         commands.append(run(["cargo", "test", "--offline", "--lib", "network::", "--target-dir", "target/network-cargo", "--", "--test-threads=1"]))
@@ -459,10 +505,10 @@ def main():
         commands.append(run(["cargo", "build", "--offline", "--target-dir", "target/network-cargo"]))
     after = snapshot()
     require(before == after, "source changed during acceptance")
-    receipt = {"schema": "elara.network-core.v7", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
-               "scope": "in-process bounded IPv4 fragmentation/reassembly, ARP/ICMP/UDP/TCP, TX handoff, filtering and DNS with automatic UDP-to-TCP fallback and reusable buffers; no hardware or Ring3 integration",
+    receipt = {"schema": "elara.network-core.v8", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
+               "scope": "in-process bounded IPv4 fragmentation/reassembly, ICMP errors/expiry/unverified notifications/rate limits, ARP/UDP/TCP, TX handoff, filtering and DNS with automatic UDP-to-TCP fallback and reusable buffers; no hardware or Ring3 integration",
                "status": "core_only" if args.core_only else "milestone_passed", "unit_tests": unit_count,
-               "negative_controls": negative, "independent_tcp": tcp, "independent_dns_tcp": dns_tcp, "independent_fragments": fragments, "source": after, "commands": commands,
+               "negative_controls": negative, "independent_tcp": tcp, "independent_dns_tcp": dns_tcp, "independent_fragments": fragments, "independent_icmp": icmp, "source": after, "commands": commands,
                "host_network_configuration_changes": 0, "host_network_socket_operations": 0,
                "host_network_evidence": "reviewed command set and in-process source boundary, not OS-wide activity monitoring",
                "not_verified": ["physical or virtual NIC driver", "Ring3 network ABI", "Shell commands", "Linux execution", "POSIX TCP accept backlog and OS entropy", "IPv6 connectivity", "IPv4 options, datagrams above 1500 and timed ID recycling", "persistent/pipelined DNS TCP, EDNS/DNSSEC/OS entropy and permissions", "DHCP/TLS"]}

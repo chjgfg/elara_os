@@ -5,6 +5,8 @@ use std::{env, matches};
 mod dns_demo;
 #[path = "fragment_harness.rs"]
 mod fragments_demo;
+#[path = "icmp/harness.rs"]
+mod icmp_demo;
 fn credit() -> Budget {
     Budget::new(4096, 4096, 64)
 }
@@ -423,6 +425,9 @@ fn tcp_stream() -> Result<(), Error> {
 }
 fn main() -> Result<(), Error> {
     let args: Vec<String> = env::args().collect();
+    if args.len() == 6 && args[1] == "--icmp-errors" {
+        return icmp_demo::run(&args[2..]);
+    }
     if args.len() >= 5 && args[1] == "--fragments" {
         return fragments_demo::run(&args[2], &args[3..]);
     }
