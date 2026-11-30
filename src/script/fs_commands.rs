@@ -1,6 +1,5 @@
 //! Shared, bounded filesystem command adapter for the real shell and scripts.
 use super::modules::{CommandOutput, InputUse};
-use super::runtime::MAX_OUTPUT;
 use crate::filesystem::{
     BlockStoreAccounting, CleanupStatus, DataRoot, DirectoryDurability, WalkEntry, WalkOptions,
 };
@@ -13,15 +12,8 @@ use std::{format, writeln};
 fn authorized(user: &Account, path: &VirtualPath, access: Access) -> Result<(), String> {
     permissions::check(user, path, access).map_err(|error| error.to_string())
 }
-fn bounded(bytes: &[u8]) -> Result<(), String> {
-    if bytes.len() > MAX_OUTPUT {
-        Err("filesystem command output exceeds 64 KiB; no complete result is available".into())
-    } else {
-        Ok(())
-    }
-}
 fn durable_io(
-    bytes: &mut Vec<u8>,
+    bytes: &mut dyn Write,
     state: &crate::filesystem::DurableIoState,
 ) -> Result<(), String> {
     match state {
@@ -48,7 +40,7 @@ fn durable_io(
     Ok(())
 }
 fn inventory(
-    bytes: &mut Vec<u8>,
+    bytes: &mut dyn Write,
     inventory: &crate::filesystem::HostInventory,
 ) -> Result<(), String> {
     writeln!(bytes, "host_inventory_scope: AllRootNamesIncludingUnknownAndPrivate\nhost_inventory_total: {:?}\nhost_physical_allocation: {}\nhost_physical_scope: NativeAllocationPerUniqueObject", inventory.total, inventory.total.allocated_bytes).map_err(|e|e.to_string())?;
@@ -57,7 +49,7 @@ fn inventory(
     }
     Ok(())
 }
-fn durability(bytes: &mut Vec<u8>, label: &str, state: DirectoryDurability) -> Result<(), String> {
+fn durability(bytes: &mut dyn Write, label: &str, state: DirectoryDurability) -> Result<(), String> {
     if let DirectoryDurability::Unconfirmed(error) = state {
         writeln!(
             bytes,
@@ -76,8 +68,22 @@ pub(super) fn execute(
     args: &[String],
     options: crate::filesystem::CreationOptions<'_>,
 ) -> Result<CommandOutput, String> {
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
+    let mut stdout = super::job_output::Capture(Vec::new());
+    let mut stderr = super::job_output::Capture(Vec::new());
+    let status = execute_to(root, user, cwd, command, args, options, &mut stdout, &mut stderr, None)?;
+    Ok(CommandOutput { status, stdout: stdout.0, stderr: stderr.0, input_use: InputUse::Untouched })
+}
+pub(super) fn handles(name: &str) -> bool {
+    std::matches!(name, "mv" | "cp" | "stat" | "find" | "du" | "fsstat")
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn execute_to(
+    root: &DataRoot, user: &Account, cwd: &VirtualPath, command: &str, args: &[String],
+    options: crate::filesystem::CreationOptions<'_>, stdout: &mut dyn Write, stderr: &mut dyn Write,
+    worker: Option<&super::control::Worker>,
+) -> Result<u8, String> {
+    let mut stdout = CheckedSink { sink: stdout, worker };
+    let mut stderr = CheckedSink { sink: stderr, worker };
     match command {
         "fsstat" if args.len() == 1 && args[0] == "full" => {
             let report=root.full_accounting_as(user).map_err(|e|e.to_string())?;
@@ -220,7 +226,7 @@ pub(super) fn execute(
                     for application in space.applications {
                         writeln!(stdout, "application_version_record_view: {application:?}")
                             .map_err(|error| error.to_string())?;
-                        bounded(&stdout)?;
+
                     }
                 }
             }
@@ -306,7 +312,7 @@ pub(super) fn execute(
                         writeln!(stdout, "block_image_view: path={:?} object={:?} storage_generation={} recovery={:?} block_generation={} space={:?}",
                             image.path, image.object, image.storage_generation, image.recovery, image.block_generation, image.space)
                             .map_err(|error| error.to_string())?;
-                        bounded(&stdout)?;
+
                     }
                 }
             }
@@ -314,18 +320,18 @@ pub(super) fn execute(
                 writeln!(stdout, "resource_view: {:?} path={:?} kind={:?} state={:?} limits={:?} usage={:?}",
                     entry.resource.id, entry.resource.path, entry.resource.kind, entry.resource.state,
                     entry.resource.limits, entry.usage).map_err(|error| error.to_string())?;
-                bounded(&stdout)?;
+
             }
             for entry in snapshot.applications {
                 writeln!(stdout, "application_view_overlaps_resources: {:?} usage={:?}", entry.resource, entry.usage)
                     .map_err(|error| error.to_string())?;
-                bounded(&stdout)?;
+
             }
             for entry in snapshot.mounted.volumes {
                 writeln!(stdout, "mounted_volume: path={:?} kind={:?} id={} native_stats={:?}",
                     entry.mount.path, entry.mount.kind, entry.volume_id, entry.stats)
                     .map_err(|error| error.to_string())?;
-                bounded(&stdout)?;
+
             }
         }
         "mv" | "cp" => {
@@ -403,7 +409,7 @@ pub(super) fn execute(
                             }
                         }
                         .map_err(|error| error.to_string())?;
-                        bounded(&stdout)?;
+
                     }
                 }
                 _ => {
@@ -419,12 +425,16 @@ pub(super) fn execute(
         }
         _ => return Err("unsupported filesystem command".into()),
     }
-    bounded(&stdout)?;
-    bounded(&stderr)?;
-    Ok(CommandOutput {
-        status: 0,
-        stdout,
-        stderr,
-        input_use: InputUse::Untouched,
-    })
+
+
+    Ok(0)
+}
+
+struct CheckedSink<'a> { sink: &'a mut dyn Write, worker: Option<&'a super::control::Worker> }
+impl Write for CheckedSink<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if let Some(worker) = self.worker { worker.checkpoint()?; }
+        self.sink.write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> { self.sink.flush() }
 }

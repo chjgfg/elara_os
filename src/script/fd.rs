@@ -17,6 +17,28 @@ pub struct FdSession {
     scopes: std::collections::HashMap<FileHandle, crate::filesystem::TaskScopeId>,
 }
 impl FdSession {
+    pub(super) fn prepare_transfer(
+        &self, user: &Account, args: &[String], output_limit: Option<usize>,
+    ) -> Result<super::fd_stream::Preparation, String> {
+        use super::fd_stream::{Operation, Preparation, Transfer};
+        if self.owner_uid != user.session_uid() {
+            return Err("descriptor table belongs to another identity; close it on account transition".into());
+        }
+        let (token, operation) = match args {
+            [action, handle, count] if action == "read" => (handle, Operation::Read { count: unsigned(count)?, offset: None }),
+            [action, handle, offset, count] if action == "readat" => (handle, Operation::Read { count: unsigned(count)?, offset: Some(unsigned(offset)?) }),
+            [action, handle] if action == "write" => (handle, Operation::Write { offset: None }),
+            [action, handle, offset] if action == "writeat" => (handle, Operation::Write { offset: Some(unsigned(offset)?) }),
+            _ => return Ok(Preparation::Buffered),
+        };
+        if let Operation::Read { count, offset } = operation {
+            if output_limit.is_some_and(|limit| count > limit as u64) {
+                return Err("fd read exceeds bounded output budget; cursor was not advanced; use a data sink or streaming pipeline".into());
+            }
+            if offset.is_some_and(|offset| offset.checked_add(count).is_none()) { return Err("fd read offset overflow".into()); }
+        }
+        Ok(Preparation::Ready(Transfer { handle: self.handle(token)?, operation }))
+    }
     pub fn new(owner_uid: u32) -> Result<Self, FsError> {
         Ok(Self {
             owner_uid,
@@ -412,3 +434,12 @@ fd close SLOT:GEN
 fd closeall
 Tokens are local to this shell's owner-bound table.
 ";
+
+impl super::fd_stream::FileIo for FdSession {
+    fn read(&mut self, handle: FileHandle, offset: Option<u64>, count: usize) -> Result<Vec<u8>, FsError> {
+        match offset { Some(at) => self.table.read_at(handle, at, count), None => self.table.read(handle, count) }
+    }
+    fn write(&mut self, handle: FileHandle, offset: Option<u64>, bytes: &[u8]) -> Result<usize, FsError> {
+        match offset { Some(at) => self.table.write_at(handle, at, bytes), None => self.table.write(handle, bytes) }
+    }
+}

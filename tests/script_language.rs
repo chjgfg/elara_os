@@ -45,3 +45,15 @@ mod resource_tests;
 
 #[path = "script/application.rs"]
 mod application_tests;
+
+#[path = "script/multiline.rs"]
+mod multiline_tests;
+
+#[path = "script/redirection.rs"]
+mod redirection_tests;
+
+#[path = "script/data_stream.rs"]
+mod data_stream_tests;
+
+#[path = "script/common_profile.rs"]
+mod common_profile_tests;

@@ -4,18 +4,27 @@ mod application;
 mod vfs;
 mod resources;
 pub mod arithmetic;
+pub mod common;
+pub mod contract;
 pub mod control;
 mod count;
 mod expansion;
 pub mod fd;
+mod fd_stream;
 mod fs_commands;
 mod globbing;
 pub mod interactive;
 pub mod jobs;
+mod job_output;
 pub mod lexer;
 pub mod modules;
 mod owned;
+mod output_mux;
 pub mod parser;
+pub mod prompt;
+pub mod editor;
+pub mod data_io;
+pub mod heredoc;
 pub mod pattern;
 pub mod pipe;
 pub mod runtime;
@@ -79,6 +88,11 @@ pub(super) fn prepare(
     if args.len() > 1024 || args.iter().map(String::len).sum::<usize>() > lexer::MAX_BYTES {
         return Err(lexer::Error::new(0, "script argument limit exceeded"));
     }
+    let (args, common_profile) = match args {
+        [flag, profile, rest @ ..] if flag == "--profile" && profile == "common-v1" => (rest, true),
+        [flag, ..] if flag == "--profile" => return Err(lexer::Error::new(0, "unsupported shell profile; use common-v1")),
+        _ => (args, false),
+    };
     let (source, parameters, check, explicit_parameters) = match args {
         [option, source, rest @ ..] if option == "-c" => {
             let mut parameters = rest.to_vec();
@@ -102,13 +116,13 @@ pub(super) fn prepare(
         _ => {
             return Err(lexer::Error::new(
                 0,
-                "Usage: sh [-n] <script> [args...] | sh -c <text> [name [args...]]",
+                "Usage: sh [--profile common-v1] [-n] <script> [args...] | sh [--profile common-v1] -c <text> [name [args...]]",
             ))
         }
     };
     Ok(Prepared {
         identity: PreparedIdentity::Inherit,
-        ast: parser::parse(&source)?,
+        ast: if common_profile { common::parse(&source).map_err(|error| lexer::Error::new(0, error.to_string()))? } else { parser::parse(&source)? },
         parameters,
         check,
         explicit_parameters,

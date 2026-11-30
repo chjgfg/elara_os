@@ -1,5 +1,7 @@
 //! In-process script interpreter. Buffered pipelines are explicit, bounded, and never host processes.
 use super::lexer::{self, Op, Quote, Word};
+use super::data_io::{Input as DataInput, Output as DataOutput};
+use std::io::{Read, Write};
 use super::modules::{Dispatch, InputUse, ModuleCommands, Request};
 use super::parser::{Command, Join, List, Node, Pipeline};
 use crate::filesystem::{DataRoot, EntryKind};
@@ -8,6 +10,9 @@ use crate::users::Account;
 use crate::virtual_path::VirtualPath;
 use std::collections::BTreeMap;
 use std::{format, matches, vec};
+
+#[path = "pipeline_runtime.rs"]
+mod pipeline_runtime;
 
 pub const MAX_OUTPUT: usize = 64 * 1024;
 pub const MAX_STEPS: usize = 4096;
@@ -88,6 +93,9 @@ pub struct Context {
     parameters: Vec<String>,
 }
 impl Context {
+    pub fn function_names(&self) -> impl Iterator<Item = &str> {
+        self.functions.keys().map(String::as_str)
+    }
     fn bind_cwd(&mut self, root: &DataRoot, user: &Account) -> Result<(), String> {
         if let Some(pin) = self.cwd_pin.as_ref().filter(|pin| {
             pin.path() == self.cwd.to_string() && pin.belongs_to(root)
@@ -120,6 +128,15 @@ impl Context {
     }
     pub fn detach_task(&mut self) {
         self.fs_task = std::sync::Arc::new(std::sync::OnceLock::new());
+    }
+    /// End an owned session after its descendants have joined. Ordinary program
+    /// boundaries retain cwd identity; a session must release it before cleanup.
+    pub fn finish_session(
+        &mut self,
+        modules: &mut dyn ModuleCommands,
+    ) -> Result<crate::filesystem::TaskRecovery, String> {
+        self.cwd_pin.take();
+        self.finish_task(modules)
     }
     pub fn finish_task(
         &mut self,
@@ -216,11 +233,35 @@ enum InputOrigin {
     Pipeline,
     Redirected,
 }
+#[derive(Clone)]
+enum Descriptor<'a> {
+    Input(DataInput<'static>),
+    Output(DataOutput<'a>),
+    File(crate::filesystem::OpenFile),
+    Closed,
+}
+impl<'a> Descriptor<'a> {
+    fn clone_open(&self) -> Result<Self, String> {
+        match self { Self::Closed => Err("cannot duplicate a closed descriptor".into()), _ => Ok(self.clone()) }
+    }
+    fn output(&self) -> DataOutput<'a> {
+        match self { Self::Output(output) => output.clone(), Self::File(file) => DataOutput::file(file.clone()), _ => DataOutput::closed() }
+    }
+    fn input(&self) -> DataInput<'static> {
+        match self {
+            Self::Input(input) => input.clone(),
+            Self::File(file) => DataInput::file(file.clone()),
+            Self::Closed | Self::Output(_) => DataInput::closed(),
+        }
+    }
+}
 struct Engine<'work, 'scope, 'env> {
     root: &'env DataRoot,
     user: Account,
     ctx: &'work mut Context,
     report: Report,
+    stdout: DataOutput<'work>,
+    stderr: DataOutput<'work>,
     worker: Option<super::control::Worker>,
     work_class: super::streaming::WorkClass,
     substitution_status: Option<u8>,
@@ -230,7 +271,7 @@ struct Engine<'work, 'scope, 'env> {
     reserved_prefix_bytes: usize,
     reserved_prefix_names: BTreeMap<String, usize>,
     depth: usize,
-    stdin: Vec<u8>,
+    stdin: DataInput<'static>,
     modules: &'work mut dyn ModuleCommands,
     jobs: Option<super::jobs::JobTable<'scope, 'env>>,
     current_job: Option<super::jobs::JobId>,
@@ -743,16 +784,12 @@ impl Engine<'_, '_, '_> {
             Ok(Flow::Exit(code)) => Ok(Flow::Exit(code)),
             Ok(Flow::Next(_)) => result,
             Ok(_) => {
-                append(
-                    &mut self.report.stderr,
-                    b"Error: invalid control flow in EXIT trap\n",
+                self.stderr.write_bytes(b"Error: invalid control flow in EXIT trap\n",
                 )?;
                 result
             }
             Err(error) => {
-                append(
-                    &mut self.report.stderr,
-                    format!("Error: EXIT trap: {error}\n").as_bytes(),
+                self.stderr.write_bytes(format!("Error: EXIT trap: {error}\n").as_bytes(),
                 )?;
                 result
             }
@@ -765,15 +802,20 @@ impl Engine<'_, '_, '_> {
         let ast = super::parser::parse(source).map_err(|e| e.to_string())?;
         let saved = self.ctx.clone();
         self.ctx.exit_trap = None;
-        let stdout = std::mem::take(&mut self.report.stdout);
+        let stdout = std::mem::replace(&mut self.stdout, DataOutput::capture(MAX_OUTPUT));
         let previous_stdin = self.stdin.clone();
         self.depth += 1;
         let result = self.list(&ast);
         let result = self.finish_trap(result);
         self.depth -= 1;
-        let out = std::mem::replace(&mut self.report.stdout, stdout);
+        let captured = std::mem::replace(&mut self.stdout, stdout);
+        let out = captured.take();
         // stdin consumption and real module operations persist; variables/cwd do not.
         *self.ctx = saved;
+        if captured.failure() == super::data_io::Failure::Capacity {
+            self.abort_expansion = true;
+            return Err("64 KiB command substitution output limit exceeded".into());
+        }
         let status = match result? {
             Flow::Next(code) | Flow::Exit(code) | Flow::Abort(code) => code,
             _ => {
@@ -846,9 +888,7 @@ impl Engine<'_, '_, '_> {
                     Some(worker) => jobs.spawn_child(self.root, &self.user, request, self.modules, worker),
                     None => jobs.spawn(self.root, &self.user, request, self.modules),
                 }?;
-                append(
-                    &mut self.report.stdout,
-                    format!("[{}] started job: {label}\n", id.number()).as_bytes(),
+                self.stdout.write_bytes(format!("[{}] started job: {label}\n", id.number()).as_bytes(),
                 )?;
                 Ok(Flow::Next(0))
             }
@@ -951,7 +991,7 @@ impl Engine<'_, '_, '_> {
                     "find", "du", "fsstat", "owned", "vfs", "app", "cache", "umask", "chmod", "chgrp",
                     "getfacl", "setfacl", "groupadd", "groupmem", "groups", "id", "sh", "exec",
                     "source", ".", "su", "passwd", "useradd", "clear", "help", "info", "local",
-                    "unset", "set", "trap", "jobs", "fg", "bg", "kill",
+                    "unset", "set", "trap", "jobs", "fg", "bg", "kill", "status",
                 ]
                 .contains(&name.as_str())
                 {
@@ -1017,10 +1057,10 @@ impl Engine<'_, '_, '_> {
         };
     }
     fn attempt_stream(&mut self, pipeline: &Pipeline) -> Result<PipelineAttempt, String> {
-        use super::streaming::{self, Plan, Stage, StageOutcome, Strategy, Trace};
+        use super::streaming::{self, Plan, Stage};
         match streaming::plan(pipeline) {
             Plan::Streaming => {}
-            Plan::Buffered(reason) => return Ok(PipelineAttempt::Buffered(reason)),
+            Plan::Buffered(_) => return self.attempt_interpreter_stream(pipeline),
         }
         let reservation = match streaming::reserve(pipeline.commands.len(), self.work_class) {
             Ok(reservation) => reservation,
@@ -1068,24 +1108,29 @@ impl Engine<'_, '_, '_> {
         for _ in &stages {
             self.tick()?;
         }
-        let completion = streaming::execute(
+        let mut sink = self.stdout.clone();
+        let mut errors = self.stderr.clone();
+        let completion = streaming::execute_io_to(
             stages,
             self.root,
             &self.user,
-            &self.stdin,
+            self.stdin.clone(),
             self.worker.as_ref(),
-            MAX_OUTPUT.saturating_sub(self.report.stdout.len()),
+            &mut sink,
+            &mut errors,
             reservation,
         )
         .map_err(|e| e.to_string())?;
+        self.finish_stream(pipeline, completion)
+    }
+    fn finish_stream(&mut self, pipeline: &Pipeline, completion: super::streaming::Completion) -> Result<PipelineAttempt, String> {
+        use super::streaming::{self, StageOutcome, Strategy, Trace};
         let (output, failure) = match completion {
             streaming::Completion::Complete(output) => (output, None),
             streaming::Completion::Failed { error, partial } => (partial, Some(error)),
         };
-        if output.consumed > self.stdin.len() {
-            return Err("invalid streaming stdin consumption".into());
-        }
-        self.stdin.drain(..output.consumed);
+        self.report.steps += output.steps;
+        for trace in output.nested { self.record_pipeline(trace); }
         let status = match output.statuses.last() {
             Some(StageOutcome::Exited(code)) => *code,
             _ => 125,
@@ -1100,12 +1145,10 @@ impl Engine<'_, '_, '_> {
             queues: output.queues,
             inherited_input_consumed: output.consumed,
         });
-        append(&mut self.report.stdout, &output.stdout)?;
-        append(&mut self.report.stderr, &output.stderr)?;
+        self.stdout.write_bytes(&output.stdout)?;
+        self.stderr.write_bytes(&output.stderr)?;
         if let Some(error) = failure {
-            append(
-                &mut self.report.stderr,
-                format!("Error: {error}\n").as_bytes(),
+            self.stderr.write_bytes(format!("Error: {error}\n").as_bytes(),
             )?;
             return Ok(PipelineAttempt::Executed(
                 if error.kind() == std::io::ErrorKind::ConnectionAborted {
@@ -1127,12 +1170,16 @@ impl Engine<'_, '_, '_> {
         } else {
             None
         };
-        let before_input = self.stdin.len();
+        let saved_stdout = self.stdout.clone();
+        let result = (|| {
+        let before_input = self.stdin.consumed();
         let mut statuses =
             vec![super::streaming::StageOutcome::NotStarted; pipeline.commands.len()];
         let mut input = self.stdin.clone();
         let mut flow = Flow::Next(0);
+        let inherited_stdout = self.stdout.clone();
         for (stage, command) in pipeline.commands.iter().enumerate() {
+            self.stdout = if stage + 1 == pipeline.commands.len() { inherited_stdout.clone() } else { DataOutput::capture(MAX_OUTPUT) };
             self.tick()?;
             let saved = if pipeline.commands.len() > 1 {
                 Some(self.ctx.clone())
@@ -1148,14 +1195,12 @@ impl Engine<'_, '_, '_> {
                     InputOrigin::Pipeline
                 },
             ) {
-                Ok((result, bytes)) => {
+                Ok((result, _)) => {
                     flow = result;
-                    input = bytes;
+                    input = if stage + 1 == pipeline.commands.len() { DataInput::default() } else { DataInput::bytes(self.stdout.take()) };
                 }
                 Err(message) => {
-                    append(
-                        &mut self.report.stderr,
-                        format!("Error: {message}\n").as_bytes(),
+                    self.stderr.write_bytes(format!("Error: {message}\n").as_bytes(),
                     )?;
                     flow = if self.cancellation_observed() {
                         Flow::Abort(130)
@@ -1165,7 +1210,7 @@ impl Engine<'_, '_, '_> {
                         Flow::Next(1)
                     };
                     self.abort_expansion = false;
-                    input.clear();
+                    input = DataInput::default();
                 }
             }
             if let Some(saved) = saved {
@@ -1196,16 +1241,19 @@ impl Engine<'_, '_, '_> {
                 },
                 stage_statuses: statuses,
                 queues: Vec::new(),
-                inherited_input_consumed: before_input.saturating_sub(self.stdin.len()),
+                inherited_input_consumed: self.stdin.consumed().saturating_sub(before_input),
             });
         }
-        append(&mut self.report.stdout, &input)?;
+        self.stdout = inherited_stdout;
         Ok(flow)
+        })();
+        self.stdout = saved_stdout;
+        result
     }
     fn command(
         &mut self,
         command: &Command,
-        input: &[u8],
+        input: &DataInput<'static>,
         origin: InputOrigin,
     ) -> Result<(Flow, Vec<u8>), String> {
         self.substitution_status = None;
@@ -1214,7 +1262,7 @@ impl Engine<'_, '_, '_> {
         let names_before = self.reserved_prefix_names.clone();
         let temporary = command.words.iter().any(|word| assignment(word).is_none());
         let saved_stdin = if matches!(origin, InputOrigin::Pipeline) {
-            Some(std::mem::replace(&mut self.stdin, input.to_vec()))
+            Some(std::mem::replace(&mut self.stdin, input.clone()))
         } else {
             None
         };
@@ -1283,73 +1331,107 @@ impl Engine<'_, '_, '_> {
                 extend_arguments(&mut arguments, self.expand(word)?)?;
             }
         }
-        let mut redirected_input = None;
-        let mut output_path = None;
-        for redirect in &command.redirects {
-            let names = self.expand(&redirect.path)?;
-            let [name] = names.as_slice() else {
-                return Err("redirection requires exactly one path".into());
-            };
-            if redirect.op == Op::Input {
-                let path = self.path(name, Access::Read)?;
-                redirected_input = Some(
-                    self.root
-                        .read_file_as(&self.user, &path, MAX_OUTPUT as u64)
-                        .map_err(|e| e.to_string())?,
-                );
-            } else {
-                let path = self.path(name, Access::Write)?;
-                let behavior = if redirect.op == Op::Output {
-                    crate::filesystem::FileBehavior::Truncate
+        let saved_stdout = self.stdout.clone();
+        let saved_stderr = self.stderr.clone();
+        let mut descriptors: Vec<Descriptor<'_>> = (0..10).map(|_| Descriptor::Closed).collect();
+        descriptors[0] = Descriptor::Input(self.stdin.clone());
+        descriptors[1] = Descriptor::Output(self.stdout.clone());
+        descriptors[2] = Descriptor::Output(self.stderr.clone());
+        let previous_input = self.stdin.clone();
+        let mut redirected = false;
+        let result = (|| {
+            for redirect in &command.redirects {
+                let fd = usize::from(redirect.fd);
+                let description = if let Some(body) = &redirect.here {
+                    Descriptor::Input(DataInput::bytes(self.expand_value(body)?.into_bytes()))
+                } else if matches!(redirect.op, Op::InputDup | Op::OutputDup) {
+                    match redirect.path.bare().expect("validated descriptor") {
+                        "-" => Descriptor::Closed,
+                        number => descriptors[number.parse::<usize>().map_err(|_| "invalid descriptor")?].clone_open()?,
+                    }
                 } else {
-                    crate::filesystem::FileBehavior::Append
+                    let names = self.expand(&redirect.path)?;
+                    let [name] = names.as_slice() else { return Err("redirection requires exactly one path".into()); };
+                    let path = self.path(name, if redirect.op == Op::Input { Access::Read } else { Access::Write })?;
+                    let mode = if redirect.op == Op::Input { crate::filesystem::FileMode::READ } else {
+                        crate::filesystem::FileMode::new(crate::filesystem::FileAccess::WriteOnly,
+                            crate::filesystem::FileCreation::IfMissing,
+                            if redirect.op == Op::Output { crate::filesystem::FileBehavior::Truncate } else { crate::filesystem::FileBehavior::Append })
+                            .map_err(|e| e.to_string())?
+                    };
+                    let file = if redirect.op == Op::Input {
+                        self.root.open_file_as(&self.user, &path, mode)
+                    } else {
+                        self.root.open_file_with_options(&self.user, &path, mode, self.ctx.creation(self.root, &self.user)?)
+                    }.map_err(|e| e.to_string())?;
+                    Descriptor::File(file)
                 };
-                let mode = crate::filesystem::FileMode::new(
-                    crate::filesystem::FileAccess::WriteOnly,
-                    crate::filesystem::FileCreation::IfMissing,
-                    behavior,
-                )
-                .map_err(|e| e.to_string())?;
-                let file = self
-                    .root
-                    .open_file_with_options(
-                        &self.user,
-                        &path,
-                        mode,
-                        self.ctx.creation(self.root, &self.user)?,
-                    )
-                    .map_err(|e| e.to_string())?;
-                output_path = Some(file);
+                descriptors[fd] = description;
+                if fd == 0 { redirected = true; }
+                self.stdout = descriptors[1].output();
+                self.stderr = descriptors[2].output();
             }
-        }
-        let inherited_input = self.stdin.clone();
-        let result = self.builtin(
-            &arguments,
-            redirected_input.as_deref().unwrap_or(&inherited_input),
-            if redirected_input.is_some() {
-                InputOrigin::Redirected
+            // The implicit 2>&1 of |& is applied after explicit redirects.
+            if command.pipe_stderr { self.stderr = self.stdout.clone(); }
+            let input = descriptors[0].input();
+            self.stdin = input.clone();
+            let (flow, bytes) = if let Some(body) = &command.group {
+                if self.depth >= 32 { return Err("call depth exceeds 32".into()); }
+                let saved = self.ctx.clone();
+                self.ctx.exit_trap = None;
+                self.depth += 1;
+                let previous_stdin = std::mem::replace(&mut self.stdin, input);
+                let result = self.list(body);
+                let result = self.finish_trap(result);
+                self.stdin = previous_stdin;
+                self.depth -= 1;
+                *self.ctx = saved;
+                let flow = match result? {
+                    Flow::Next(code) | Flow::Exit(code) | Flow::Abort(code) => {
+                        if code == 130 && self.cancellation_observed() { Flow::Abort(code) } else { Flow::Next(code) }
+                    }
+                    _ => return Err("invalid control flow across subshell boundary".into()),
+                };
+                (flow, Vec::new())
             } else {
-                origin
-            },
-        );
-        let (flow, mut bytes) = result?;
-        if let Some(file) = output_path {
-            let mut written = 0;
-            while written < bytes.len() {
-                let n = file.write(&bytes[written..]).map_err(|e| e.to_string())?;
-                if n == 0 {
-                    return Err("short redirection write".into());
+                self.builtin(&arguments, &input, if redirected { InputOrigin::Redirected } else { origin })?
+            };
+            self.stdout.write_bytes(&bytes)?;
+            Ok((flow, Vec::new()))
+        })();
+        let result = match result {
+            Err(message) => {
+                let flow = if self.cancellation_observed() { Flow::Abort(130) }
+                    else if self.abort_expansion || self.stdout.failure() == super::data_io::Failure::Capacity
+                        || self.stderr.failure() == super::data_io::Failure::Capacity { Flow::Abort(2) }
+                    else if matches!(self.stdout.failure(), super::data_io::Failure::Io(_)) { Flow::Abort(1) }
+                    else { Flow::Next(1) };
+                self.abort_expansion = false;
+                let diagnostic = if self.stdout.failure() == super::data_io::Failure::Io(std::io::ErrorKind::BrokenPipe) {
+                    // The consumer intentionally closed its pipe. The stage
+                    // status reports this; live stderr must not emit then retract.
+                    Ok(())
+                } else {
+                    self.stderr.write_bytes(format!("Error: {message}\n").as_bytes())
+                };
+                match diagnostic {
+                    Ok(()) => Ok((flow, Vec::new())),
+                    Err(_) if self.stderr.failure() == super::data_io::Failure::Closed => Ok((flow, Vec::new())),
+                    Err(error) => Err(error),
                 }
-                written += n;
             }
-            bytes.clear();
-        }
-        Ok((flow, bytes))
+            success => success,
+        };
+        self.stdout = saved_stdout;
+        self.stderr = saved_stderr;
+        self.stdin = previous_input;
+        result
     }
+
     fn builtin(
         &mut self,
         args: &[String],
-        input: &[u8],
+        input: &DataInput<'static>,
         origin: InputOrigin,
     ) -> Result<(Flow, Vec<u8>), String> {
         let Some((command, arguments)) = args.split_first() else {
@@ -1378,7 +1460,11 @@ impl Engine<'_, '_, '_> {
                     append(&mut out, b"\n")?;
                 }
             }
-            "printf" => out = print_format(arguments)?,
+            "printf" => super::streaming::format_to(arguments, &mut self.stdout.clone()).map_err(|e| e.to_string())?,
+            "status" => {
+                if !arguments.is_empty() { return Err("status takes no arguments".into()); }
+                self.stdout.write_bytes(format!("{}\n", self.ctx.last).as_bytes())?;
+            }
             "pwd" => {
                 if !arguments.is_empty() {
                     return Err("pwd takes no arguments".into());
@@ -1431,24 +1517,27 @@ impl Engine<'_, '_, '_> {
                 self.ctx.cwd = VirtualPath::strict(pin.path()).map_err(|e| e.to_string())?;
                 self.ctx.cwd_pin = Some(pin);
             }
-            "cat" => {
-                if arguments.is_empty() {
-                    append(&mut out, input)?;
-                    if matches!(origin, InputOrigin::Inherited) {
-                        self.stdin.clear();
-                    }
-                } else {
-                    for path in arguments {
-                        let path = self.path(path, Access::Read)?;
-                        append(
-                            &mut out,
-                            &self
-                                .root
-                                .read_file_as(&self.user, &path, MAX_OUTPUT as u64)
-                                .map_err(|e| e.to_string())?,
-                        )?;
+            "cat" | "wc" => {
+                let (count_mode, paths) = if command == "wc" { super::count::options(arguments) }
+                    else { (super::count::Mode::Bytes, arguments) };
+                let mut counter = super::count::Counter::new(count_mode);
+                let mut sources = Vec::new();
+                if paths.is_empty() { sources.push(input.clone()); }
+                else { for path in paths {
+                    let path = self.path(path, Access::Read)?;
+                    sources.push(DataInput::file(self.root.open_file_as(&self.user, &path, crate::filesystem::FileMode::READ).map_err(|e| e.to_string())?));
+                } }
+                for mut source in sources {
+                    let mut bytes = [0; 4096];
+                    loop {
+                        if let Some(worker) = &self.worker { worker.checkpoint().map_err(|e| e.to_string())?; }
+                        let n = source.read(&mut bytes).map_err(|e| e.to_string())?;
+                        if n == 0 { break; }
+                        if command == "wc" { counter.feed(&bytes[..n])?; }
+                        else { self.stdout.write_bytes(&bytes[..n])?; }
                     }
                 }
+                if command == "wc" { append(&mut out, format!("{}\n", counter.value()).as_bytes())?; }
             }
             "ls" => {
                 let path = match arguments {
@@ -1668,8 +1757,8 @@ impl Engine<'_, '_, '_> {
                     params.extend_from_slice(arguments);
                     let previous = std::mem::replace(&mut self.ctx.parameters, params);
                     self.depth += 1;
-                    let stdout = std::mem::take(&mut self.report.stdout);
-                    let previous_stdin = std::mem::replace(&mut self.stdin, input.to_vec());
+                    // Inherit the current output description, including enclosing redirects.
+                    let previous_stdin = std::mem::replace(&mut self.stdin, input.clone());
                     self.ctx.local_frames.push(BTreeMap::new());
                     let result = self.list(&body);
                     let frame = self.ctx.local_frames.pop().expect("function scope exists");
@@ -1686,7 +1775,7 @@ impl Engine<'_, '_, '_> {
                     } else {
                         previous_stdin
                     };
-                    out = std::mem::replace(&mut self.report.stdout, stdout);
+                    out = Vec::new();
                     self.depth -= 1;
                     self.ctx.parameters = previous;
                     return Ok((
@@ -1706,34 +1795,47 @@ impl Engine<'_, '_, '_> {
                 } else {
                     self.ctx.creation_current()
                 };
+                let mut stdout = self.stdout.clone();
+                let mut stderr = self.stderr.clone();
+                let (input_policy, output_limit) = match self.modules.execute_stream_as(&self.user, super::modules::StreamRequest {
+                    cwd: &self.ctx.cwd, creation,
+                    name: command, args: arguments, input: input.clone(), stdout: &mut stdout, stderr: &mut stderr,
+                    output_limit: self.stdout.remaining(), worker: self.worker.as_ref(),
+                })? {
+                    super::modules::StreamDispatch::Handled(status) => return Ok((Flow::Next(status), Vec::new())),
+                    super::modules::StreamDispatch::Buffered { input, output_limit } => (input, output_limit),
+                };
+                if output_limit > MAX_OUTPUT { return Err("invalid module output buffering budget".into()); }
+                let buffered_input = match input_policy {
+                    super::modules::InputPolicy::Unused => Vec::new(),
+                    super::modules::InputPolicy::Buffered { byte_limit } if byte_limit <= MAX_OUTPUT => input.peek_bounded(byte_limit)?,
+                    super::modules::InputPolicy::Buffered { .. } => return Err("invalid module buffering budget".into()),
+                };
                 match self.modules.execute_as(
                     &self.user,
                     Request {
                         creation,
                         name: command,
                         args: arguments,
-                        stdin: input,
+                        stdin: &buffered_input,
                         cwd: &self.ctx.cwd,
                     },
                 )? {
                     Dispatch::Handled(result) => {
+                        if result.stdout.len() > output_limit || result.stderr.len() > output_limit { return Err("module exceeded declared output buffering budget".into()); }
                         if let InputUse::Consumed(count) = result.input_use {
-                            if count > input.len() {
+                            if count > buffered_input.len() {
                                 return Err("module reported invalid stdin consumption".into());
                             }
-                            if matches!(origin, InputOrigin::Inherited) {
-                                self.stdin.drain(..count);
-                            }
+                            input.consume(count)?;
                         }
-                        append(&mut self.report.stderr, &result.stderr)?;
+                        self.stderr.write_bytes(&result.stderr)?;
                         append(&mut out, &result.stdout)?;
                         return Ok((Flow::Next(result.status), out));
                     }
                     Dispatch::Unsupported => {}
                 }
-                append(
-                    &mut self.report.stderr,
-                    format!("Unknown script command: {command}\n").as_bytes(),
+                self.stderr.write_bytes(format!("Unknown script command: {command}\n").as_bytes(),
                 )?;
                 status = 127;
             }
@@ -1818,10 +1920,10 @@ impl Engine<'_, '_, '_> {
         if name == "fg" {
             jobs.resume(uid, id)?;
         }
-        match jobs.wait(uid, id, self.current_job, self.worker.as_ref())? {
+        match jobs.wait_to(uid, id, self.current_job, self.worker.as_ref(), &mut self.stdout.clone(), &mut self.stderr.clone())? {
             Waited::Finished { report, cancelled } => {
                 let status = report.status;
-                append(&mut self.report.stderr, &report.stderr)?;
+                self.stderr.write_bytes(&report.stderr)?;
                 for trace in report.pipelines {
                     self.record_pipeline(trace);
                 }
@@ -1846,7 +1948,7 @@ impl Engine<'_, '_, '_> {
         &mut self,
         name: &str,
         args: &[String],
-        input: &[u8],
+        input: &DataInput<'static>,
         origin: InputOrigin,
     ) -> Result<(Flow, Vec<u8>), String> {
         if self.depth >= 32 {
@@ -1859,9 +1961,7 @@ impl Engine<'_, '_, '_> {
         } {
             Ok(prepared) => prepared,
             Err(error) => {
-                append(
-                    &mut self.report.stderr,
-                    format!("Error: {error}\n").as_bytes(),
+                self.stderr.write_bytes(format!("Error: {error}\n").as_bytes(),
                 )?;
                 return Ok((Flow::Next(2), Vec::new()));
             }
@@ -1892,8 +1992,8 @@ impl Engine<'_, '_, '_> {
             self.ctx.parameters = prepared.parameters;
             // Route through the same command input/output boundary as sh/source:
             // nested output must reach the caller's redirect, not report.stdout.
-            let stdout = std::mem::take(&mut self.report.stdout);
-            let previous_stdin = std::mem::replace(&mut self.stdin, input.to_vec());
+            // Inherit the current output description, including enclosing redirects.
+            let previous_stdin = std::mem::replace(&mut self.stdin, input.clone());
             self.depth += 1;
             let result = self.list(&prepared.ast);
             let result = self.finish_trap(result);
@@ -1904,7 +2004,7 @@ impl Engine<'_, '_, '_> {
             } else {
                 previous_stdin
             };
-            let out = std::mem::replace(&mut self.report.stdout, stdout);
+            let out = Vec::new();
             let cleanup = self.ctx.finish_task(self.modules);
             self.ctx.fs_task = old_task;
             self.ctx.functions = old_functions;
@@ -1913,18 +2013,14 @@ impl Engine<'_, '_, '_> {
             self.user = old_actor;
             match cleanup {
                 Ok(report) if report.deferred == 0 => {}
-                Ok(report) => append(
-                    &mut self.report.stderr,
-                    format!(
+                Ok(report) => self.stderr.write_bytes(format!(
                         "Warning: exec cleanup deferred: {}
 ",
                         report.deferred
                     )
                     .as_bytes(),
                 )?,
-                Err(error) => append(
-                    &mut self.report.stderr,
-                    format!(
+                Err(error) => self.stderr.write_bytes(format!(
                         "Warning: exec cleanup: {error}
 "
                     )
@@ -1936,17 +2032,13 @@ impl Engine<'_, '_, '_> {
                 Ok(Flow::Abort(130)) if self.cancellation_observed() => Flow::Abort(130),
                 Ok(Flow::Abort(code)) => Flow::Exit(code),
                 Ok(Flow::Return(_) | Flow::Break | Flow::Continue) => {
-                    append(
-                        &mut self.report.stderr,
-                        b"Error: return/break/continue outside executable context
+                    self.stderr.write_bytes(b"Error: return/break/continue outside executable context
 ",
                     )?;
                     Flow::Exit(2)
                 }
                 Err(error) => {
-                    append(
-                        &mut self.report.stderr,
-                        format!(
+                    self.stderr.write_bytes(format!(
                             "Error: {error}
 "
                         )
@@ -1972,8 +2064,8 @@ impl Engine<'_, '_, '_> {
             }
         }
         let previous_parameters = std::mem::replace(&mut self.ctx.parameters, parameters);
-        let stdout = std::mem::take(&mut self.report.stdout);
-        let previous_stdin = std::mem::replace(&mut self.stdin, input.to_vec());
+        // Inherit the current output description, including enclosing redirects.
+        let previous_stdin = std::mem::replace(&mut self.stdin, input.clone());
         let before = self.report.steps;
         self.depth += 1;
         // Deliberately reuse this engine: steps, call depth, stderr and modules
@@ -1996,7 +2088,7 @@ impl Engine<'_, '_, '_> {
         } else {
             previous_stdin
         };
-        let out = std::mem::replace(&mut self.report.stdout, stdout);
+        let out = Vec::new();
         self.ctx.parameters = previous_parameters;
         if let Some(saved) = saved {
             *self.ctx = saved;
@@ -2010,16 +2102,12 @@ impl Engine<'_, '_, '_> {
             Ok(Flow::Exit(code)) => Flow::Next(code),
             Ok(Flow::Return(code)) if source => Flow::Next(code),
             Ok(Flow::Return(_) | Flow::Break | Flow::Continue) => {
-                append(
-                    &mut self.report.stderr,
-                    b"Error: return/break/continue outside their context\n",
+                self.stderr.write_bytes(b"Error: return/break/continue outside their context\n",
                 )?;
                 Flow::Next(2)
             }
             Err(error) => {
-                append(
-                    &mut self.report.stderr,
-                    format!("Error: {error}\n").as_bytes(),
+                self.stderr.write_bytes(format!("Error: {error}\n").as_bytes(),
                 )?;
                 Flow::Next(2)
             }
@@ -2029,9 +2117,7 @@ impl Engine<'_, '_, '_> {
             _ => 2,
         };
         if status != 0 {
-            append(
-                &mut self.report.stderr,
-                format!("Script exited with status {status}.\n").as_bytes(),
+            self.stderr.write_bytes(format!("Script exited with status {status}.\n").as_bytes(),
             )?;
         }
         if let Err(error) = self.modules.script_finished(
@@ -2040,9 +2126,7 @@ impl Engine<'_, '_, '_> {
             self.report.steps - before,
             &self.report.mode,
         ) {
-            append(
-                &mut self.report.stderr,
-                format!("Warning: log write failed: {error}\n").as_bytes(),
+            self.stderr.write_bytes(format!("Warning: log write failed: {error}\n").as_bytes(),
             )?;
         }
         Ok((flow, out))
@@ -2083,22 +2167,6 @@ impl Engine<'_, '_, '_> {
     }
 }
 
-fn print_format(args: &[String]) -> Result<Vec<u8>, String> {
-    struct Buffer(Vec<u8>);
-    impl std::io::Write for Buffer {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            append(&mut self.0, bytes).map_err(std::io::Error::other)?;
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut output = Buffer(Vec::new());
-    super::streaming::format_to(args, &mut output).map_err(|e| e.to_string())?;
-    Ok(output.0)
-}
-
 pub fn session_words(
     root: &DataRoot,
     user: &Account,
@@ -2125,7 +2193,9 @@ pub fn session_words(
         reserved_prefix_bytes: 0,
         reserved_prefix_names: BTreeMap::new(),
         depth: 0,
-        stdin: Vec::new(),
+        stdin: DataInput::default(),
+        stdout: DataOutput::capture(MAX_OUTPUT),
+        stderr: DataOutput::capture(MAX_OUTPUT),
         report: Report {
             completion: Completion::Finished,
             pipelines: Vec::new(),
@@ -2167,6 +2237,7 @@ pub fn execute_interactive(
 #[derive(Clone, Copy)]
 enum Boundary {
     Program,
+    Job,
     Application,
     PromptLine,
 }
@@ -2202,10 +2273,21 @@ pub fn execute_job<'scope, 'env>(
     modules: &mut dyn ModuleCommands,
     job: JobRun<'scope, 'env>,
 ) -> Report {
+    execute_job_to(list, root, user, context, modules, job, None)
+}
+pub(crate) fn execute_job_to<'scope, 'env>(
+    list: &List,
+    root: &'env DataRoot,
+    user: &Account,
+    context: &mut Context,
+    modules: &mut dyn ModuleCommands,
+    job: JobRun<'scope, 'env>,
+    outputs: Option<(&mut dyn Write, &mut dyn Write)>,
+) -> Report {
     context.exit_trap = None;
     context.detach_task();
     let parameters = context.parameters.clone();
-    execute_entry(
+    execute_entry_io(
         list,
         root,
         user,
@@ -2213,12 +2295,13 @@ pub fn execute_job<'scope, 'env>(
         &parameters,
         modules,
         Entry {
-            boundary: Boundary::Program,
+            boundary: Boundary::Job,
             jobs: Some(job.jobs),
             worker: Some(job.worker),
             id: Some(job.id),
             budget: job.budget,
         },
+        outputs.map(|(stdout, stderr)| (DataOutput::sink(stdout), DataOutput::sink(stderr))),
     )
 }
 /// Application programs run EXIT traps even on normal EOF. Their caller joins
@@ -2280,13 +2363,83 @@ fn entry_failure(error: impl std::fmt::Display) -> Report {
         mode: ExecutionMode::InProcessBuffered { byte_limit: MAX_OUTPUT } }
 }
 fn execute_entry<'scope, 'env>(
+    list: &List, root: &'env DataRoot, user: &Account, context: &mut Context,
+    parameters: &[String], modules: &mut dyn ModuleCommands, entry: Entry<'scope, 'env>,
+) -> Report {
+    execute_entry_io(list, root, user, context, parameters, modules, entry, None)
+}
+
+/// Data delivery is explicit: report captures stay bounded and sinks expose actual writes.
+#[derive(Debug)]
+pub struct SinkReport {
+    pub report: Report,
+    pub stdout_written: u64,
+    pub stderr_written: u64,
+}
+struct CountingSink<'a> { writer: &'a mut dyn Write, written: u64 }
+impl Write for CountingSink<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let count = self.writer.write(bytes)?;
+        self.written = self.written.saturating_add(count as u64);
+        Ok(count)
+    }
+    fn flush(&mut self) -> std::io::Result<()> { self.writer.flush() }
+}
+// Mirrors execute() and adds separate stdout/stderr; keep the capability-bearing
+// arguments explicit rather than hiding borrowed authority in ambient state.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_to(
+    list: &List, root: &DataRoot, user: &Account, context: &mut Context,
+    parameters: &[String], modules: &mut dyn ModuleCommands,
+    stdout: &mut dyn Write, stderr: &mut dyn Write,
+) -> SinkReport {
+    let mut out = CountingSink { writer: stdout, written: 0 };
+    let mut err = CountingSink { writer: stderr, written: 0 };
+    let report = execute_entry_io(list, root, user, context, parameters, modules,
+        Entry::new(Boundary::Program), Some((DataOutput::sink(&mut out), DataOutput::sink(&mut err))));
+    SinkReport { report, stdout_written: out.written, stderr_written: err.written }
+}
+#[allow(clippy::too_many_arguments)]
+pub fn execute_in_session_to<'scope, 'env>(
+    list: &List, root: &'env DataRoot, user: &Account, context: &mut Context,
+    modules: &mut dyn ModuleCommands, jobs: super::jobs::JobTable<'scope, 'env>,
+    stdout: &mut dyn Write, stderr: &mut dyn Write,
+) -> SinkReport {
+    context.prepare_identity(user);
+    let parameters = context.parameters.clone();
+    let mut entry = Entry::new(Boundary::PromptLine); entry.jobs = Some(jobs);
+    let mut out = CountingSink { writer: stdout, written: 0 };
+    let mut err = CountingSink { writer: stderr, written: 0 };
+    let report = execute_entry_io(list, root, user, context, &parameters, modules, entry,
+        Some((DataOutput::sink(&mut out), DataOutput::sink(&mut err))));
+    SinkReport { report, stdout_written: out.written, stderr_written: err.written }
+}
+/// Compatibility for the transcript/interactive UI that explicitly merges its displays.
+pub fn execute_in_session_merged<'scope, 'env>(
+    list: &List, root: &'env DataRoot, user: &Account, context: &mut Context,
+    modules: &mut dyn ModuleCommands, jobs: super::jobs::JobTable<'scope, 'env>,
+    output: &mut dyn Write,
+) -> SinkReport {
+    struct SharedSink<'a>(std::rc::Rc<std::cell::RefCell<&'a mut dyn Write>>);
+    impl Write for SharedSink<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> { self.0.borrow_mut().write(bytes) }
+        fn flush(&mut self) -> std::io::Result<()> { self.0.borrow_mut().flush() }
+    }
+    let shared = std::rc::Rc::new(std::cell::RefCell::new(output));
+    execute_in_session_to(list, root, user, context, modules, jobs,
+        &mut SharedSink(shared.clone()), &mut SharedSink(shared))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_entry_io<'io, 'scope, 'env>(
     list: &List,
     root: &'env DataRoot,
     user: &Account,
-    context: &mut Context,
+    context: &'io mut Context,
     parameters: &[String],
-    modules: &mut dyn ModuleCommands,
+    modules: &'io mut dyn ModuleCommands,
     entry: Entry<'scope, 'env>,
+    outputs: Option<(DataOutput<'io>, DataOutput<'io>)>,
 ) -> Report {
     if parameters.len() > 1024 || parameters.iter().map(String::len).sum::<usize>() > MAX_OUTPUT {
         return Report {
@@ -2348,6 +2501,7 @@ fn execute_entry<'scope, 'env>(
     } else {
         super::streaming::WorkClass::Foreground
     };
+    let (stdout, stderr) = outputs.unwrap_or_else(|| (DataOutput::capture(MAX_OUTPUT), DataOutput::capture(MAX_OUTPUT)));
     let mut engine = Engine {
         root,
         user: user.clone(),
@@ -2365,7 +2519,9 @@ fn execute_entry<'scope, 'env>(
         reserved_prefix_bytes: 0,
         reserved_prefix_names: BTreeMap::new(),
         depth: 0,
-        stdin: Vec::new(),
+        stdin: DataInput::default(),
+        stdout,
+        stderr,
         report: Report {
             completion: Completion::Finished,
             pipelines: Vec::new(),
@@ -2380,7 +2536,7 @@ fn execute_entry<'scope, 'env>(
     };
     let result = engine.list(list);
     let result =
-        if matches!(entry.boundary, Boundary::Program | Boundary::Application) || matches!(result, Ok(Flow::Exit(_))) {
+        if matches!(entry.boundary, Boundary::Program | Boundary::Job | Boundary::Application) || matches!(result, Ok(Flow::Exit(_))) {
             engine.finish_trap(result)
         } else {
             result
@@ -2392,28 +2548,27 @@ fn execute_entry<'scope, 'env>(
             code
         }
         Ok(Flow::Return(_) | Flow::Break | Flow::Continue) => {
-            let _ = append(
-                &mut engine.report.stderr,
-                b"Error: return/break/continue outside their context\n",
+            let _ = engine.stderr.write_bytes(b"Error: return/break/continue outside their context\n",
             );
             2
         }
         Err(error) => {
-            let _ = append(
-                &mut engine.report.stderr,
-                format!("Error: {error}\n").as_bytes(),
+            let _ = engine.stderr.write_bytes(format!("Error: {error}\n").as_bytes(),
             );
             2
         }
     };
     engine.ctx.last = engine.report.status;
-    if matches!(entry.boundary, Boundary::Program) {
-        match engine.ctx.finish_task(engine.modules) {
+    if matches!(entry.boundary, Boundary::Program | Boundary::Job) {
+        let cleanup = if matches!(entry.boundary, Boundary::Job) {
+            engine.ctx.finish_session(engine.modules)
+        } else {
+            engine.ctx.finish_task(engine.modules)
+        };
+        match cleanup {
             Ok(report) if report.deferred == 0 => {}
             Ok(report) => {
-                let _ = append(
-                    &mut engine.report.stderr,
-                    format!(
+                let _ = engine.stderr.write_bytes(format!(
                         "Warning: task cleanup deferred for {} objects
 ",
                         report.deferred
@@ -2422,9 +2577,7 @@ fn execute_entry<'scope, 'env>(
                 );
             }
             Err(error) => {
-                let _ = append(
-                    &mut engine.report.stderr,
-                    format!(
+                let _ = engine.stderr.write_bytes(format!(
                         "Warning: task cleanup: {error}
 "
                     )
@@ -2433,5 +2586,7 @@ fn execute_entry<'scope, 'env>(
             }
         }
     }
+    engine.report.stdout = engine.stdout.take();
+    engine.report.stderr = engine.stderr.take();
     engine.report
 }

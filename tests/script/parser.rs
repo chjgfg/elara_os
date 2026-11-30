@@ -20,12 +20,8 @@ fn invalid_script_is_rejected_as_a_whole() {
         "echo ok; if true; echo bad",
         "echo ${x",
         "echo ${x@unknown}",
-        "echo x |& y",
         "cat |",
         "echo x &&",
-        "echo x 2>f",
-        "echo x >a >b",
-        "(echo x)",
         "echo prefix\"$@\"",
     ] {
         assert!(parse(source).is_err(), "{source}");
@@ -47,4 +43,20 @@ fn malformed_for_and_function_definitions_fail() {
     ] {
         assert!(parse(source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn implemented_redirection_stderr_pipeline_and_subshell_syntax_has_structured_ast() {
+    let ast = parse("(echo x) 2>f >a >b |& cat").unwrap();
+    let Node::Chain { first, .. } = &ast[0] else {
+        std::panic!("chain")
+    };
+    assert_eq!(first.commands.len(), 2);
+    let command = &first.commands[0];
+    assert!(command.group.is_some());
+    assert!(command.pipe_stderr);
+    assert_eq!(
+        command.redirects.iter().map(|r| r.fd).collect::<Vec<_>>(),
+        std::vec![2, 1, 1]
+    );
 }

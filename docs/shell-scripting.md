@@ -4,7 +4,7 @@
 
 ## 1. 入口与职责
 
-- 建立日期：2026-11-07；最近核对：2026-11-08。
+- 建立日期：2026-11-07；最近核对：2026-11-30。本轮四项范围、最终同源验收与交付状态统一见 [Shell改进账本](shell-improvements.md)；下方M1–M5数字属于历史。
 - [README](../README.md)：工程入口；[命令账本](ubuntu-style-commands.md)：命令可用性单一账本；[模块总览](operating-system-modules.md)：§19 Shell、§9 程序接口、§10 IPC、§13 文件系统。
 - [script/mod.rs](../src/script/mod.rs)：选项、授权读取、UTF-8 验证和脚本入口。
 - [lexer.rs](../src/script/lexer.rs)、[parser.rs](../src/script/parser.rs)：保留引用/转义信息、完整程序预解析、递归下降 AST。提示符与脚本共用前端。
@@ -13,6 +13,7 @@
 - [runtime.rs](../src/script/runtime.rs)：环境、控制流、展开、输入消费、状态、流式策略与显式缓冲回退。
 - [pipe.rs](../src/script/pipe.rs)、[streaming.rs](../src/script/streaming.rs)、[count.rs](../src/script/count.rs)：有界字节队列、并发阶段、逐块文件读取；流式/缓冲 wc 共用计数器，printf 共用格式器。
 - [control.rs](../src/script/control.rs)、[jobs.rs](../src/script/jobs.rs)：合作式暂停/取消、实际 ACK、作用域作业、等待与 join。不是宿主信号或内核调度器。
+- [output_mux.rs](../src/script/output_mux.rs)：最终stdout/stderr标签队列，调用线程实时消费及取消；[job_output.rs](../src/script/job_output.rs)：后台授权spool、应用capture回退与消费后回收。
 - [modules.rs](../src/script/modules.rs)、[shared.rs](../src/script/shared.rs)：模块桥与真实资源共享；不建立空的假任务表或假 FD 表。
 - [fd.rs](../src/script/fd.rs)：句柄薄适配；模式、代际、IO 进度与身份边界见[句柄专题](file-descriptors.md)。
 - [shell.rs](../src/shell.rs)：提示符、认证 UI、身份切换与结束作用域；[src/lib.rs](../src/lib.rs)：真实二进制和测试共用模块库。
@@ -37,7 +38,8 @@ source /tmp/context.sh
 - `sh -n FILE`：解析整份程序，不执行、不改变变量、目录或文件。
 - `source` / `.` 也接受 `-c/-n`；变量、函数和目录变化保留，包括错误前已经成功的变化。无参数继承调用者位置参数；有参数临时替换 `$1...`，保留调用者 `$0`；结束后恢复参数。
 - `sh` 隔离变量、函数、参数和目录变化；真实 FS、任务、FD、日志资源仍共享。子脚本 `fd close` 会关闭外层可见句柄。
-- 提示符可直接输入赋值、if/for/while/case、函数、重定向、管道和 `&`。目前每次仍要求完整单行程序，未实现多行续行 UI。
+- 提示符可直接输入赋值、if/for/while/case、函数、重定向、管道和 `&`。不完整的引用、展开、heredoc及复合语句可续行，整段解析通过前无前缀效果；非法语法与不完整输入按类型区分。终端编辑、多行与资源边界见 §3.4。
+- `sh --profile common-v1 -c TEXT` / `source --profile common-v1 -c TEXT` 选择与Ring3共用的有界语法；前者隔离子环境，后者保留当前环境。也接受单物理命令文件及 `-n` 检查，末尾可有一组LF/CRLF。共同命令、容量与平台差异见[共同契约](shell-improvements.md#语言与平台profile)。
 - 提示符 `exit [N]` 结束程序并返回 0–255；省略 N 使用 `$?`。管道阶段的 exit 不关闭调用者；sh 的 exit 只结束子脚本；source 的 exit 结束当前调用环境，return 只结束 source/函数调用。
 - `#!/bin/sh` 按注释处理，不启动宿主 `/bin/sh`，也不支持直接执行 `./script.sh`。
 
@@ -60,8 +62,9 @@ source /tmp/context.sh
 | case | `case WORD in p1\|p2) commands ;; *) commands ;; esac` | 首个匹配分支；引用影响模式；无 `;& / ;;&` |
 | 选项/退出 | `set -e/-u/+e/+u`、`trap 'commands' EXIT`、`trap - EXIT` | -e 区分条件位置；正常 exit/EOF 执行 EXIT 一次；已观察的合作式取消不再执行 handler 的模块效果 |
 | 控制 | break、continue、exit/return `[0..255]` | 无层数参数；错误上下文失败 |
-| 重定向 | `< / > / >>` | 一输入一输出；目标先验证/打开；输出重定向使用缓冲回退，非多文件事务 |
-| 管道 | `a | b` | 适用阶段真实并发流式，其余显式有界缓冲；见 §3.2 |
+| 重定向 | `< / > / >>`、`<< / <<-`、`2>`、`2>&1`、`3<&0`、`3>&-` | FD为0..9，静态单数字复制/关闭；重复重定向按源码顺序，复制绑定当时目标；非多文件事务 |
+| 子Shell | `(list)` | 隔离环境/cwd/退出处理，共享已授权文件能力、Runtime与预算 |
+| 管道 | `a | b`、`a |& b` | 适用阶段真实并发流式，stderr可合流；其余显式有界缓冲，见 §3.2 |
 | 后台/作业 | `program &`、jobs、bg、fg、wait、kill | 解释器作用域 worker，%ID；非宿主进程组/信号；见 §3.3 |
 
 ### 3.1 内建与模块命令
@@ -70,7 +73,9 @@ source /tmp/context.sh
 
 - printf：`%s/%d/%%`、`\n/\t/\\`，按参数重复格式；无宽度、精度等扩展。
 - wc：`-c/-l/-w`；缺省字节数，只有计数输出，不是 GNU 全格式。逐块保持跨块/文件的单词状态。
-- cat：原始字节，不补换行；无文件参数使用当前阶段输入，不读取外层提示符/密码。最终 stdout 与缓冲路径仍限 64 KiB；适用流式管道的中间文件数据可超过此值。
+- cat：原始字节，不补换行；无文件参数使用当前阶段输入，不读取外层提示符/密码。最终sink及文件重定向逐块写，可传多MiB；报告capture、命令替换与显式缓冲中间数据仍各限64KiB。
+- status：输出调用前的最后状态；供共同profile无需变量展开即可取得状态，随后status本身成功为0。
+- heredoc：未引用delimiter的正文展开参数/命令/算术，引用delimiter保留正文；`<<-`只剥离行首Tab，多正文按源码顺序绑定。复杂展开delimiter及反引号不支持；正文里的引号、括号和分号不重新变成外层语法。
 - cd 无参数使用 HOME 初值，仍按实际账户授权；修改 USER 不改变身份。
 - touch 已存在报错，不更新时间戳；多路径按顺序执行，不是事务；没有递归删除。
 - test：空/非空、`! / -n / -z / -f / -d`、字符串 `= / !=`、整数 `-eq/-ne/-lt/-le/-gt/-ge`。
@@ -78,7 +83,7 @@ source /tmp/context.sh
 
 ### 3.2 真正流式管道与回退
 
-**流式阶段仅限** echo、printf、cat、wc、pwd、whoami、true、false、`:`。名字必须静态可识别，参数为允许的简单展开；命令替换/复杂参数展开、模块命令/函数、输出重定向等不走此路径。输入重定向可以流式。
+原有静态内建快路径覆盖echo、printf、cat、wc、pwd、whoami、true、false、`:`。其他阶段尝试共用执行器中的解释器worker：函数、子Shell、复杂展开与重定向可并发；可fork的真实模块继承同一Runtime/预算。准备失败在读取和效果前返回类型化回退，已启动后失败不会顺序重跑。模块数据路径仍须具备流接口；默认有界adapter不能伪装为任意大数据支持。
 
 ```text
 cat /tmp/large | wc -c
@@ -86,6 +91,8 @@ printf '%s\n' a b | wc -l
 ```
 
 - 每阶段真正并发，队列有背压、EOF 和读端关闭唤醒；不是先收集整个中间 stdout 再执行下一阶段。
+- stdout/stderr共用最终8×4096字节标签队列，调用线程实时送sink；stderr不等阶段结束才收集。sink失败取消整条管道并join所有worker。
+- 文件系统mv/cp/stat/find/du/fsstat和FD流式接口直接写sink；未实现流接口的其他模块继续使用有界adapter。find沿用文件系统有界遍历快照，不宣称枚举零内存。
 - 文件源调用真实 `OpenFile`，以 READ 模式逐次最多 4096 字节读取；打开时 length 是该次读取上限，后续追加不会导致永不 EOF。这不是内容一致性快照，已有范围内并发修改仍按后端语义。
 - 末阶段状态为管道状态；`StageOutcome::Exited/Panicked/NotStarted` 保留每阶段结果。上游读端早关兼容状态 141，取消兼容 130，但不表示发送了真实 SIGPIPE/信号。
 - `Report.mode` 明确 Buffered / Streaming / Mixed；每条多阶段管道的 `Trace` 保存 `Strategy`、阶段状态、队列真实统计和继承输入实际消费量。
@@ -93,10 +100,11 @@ printf '%s\n' a b | wc -l
 
 | BufferedReason | 回退原因 | 实际代价/边界 |
 |---|---|---|
-| InterpreterCommand | 模块命令、函数或非静态内建名 | 顺序解释；中间数据最多 64 KiB；仍使用真实模块 |
-| ComplexExpansion | 命令替换或复杂参数展开 | 不预先求值后再重放，保持一次性效果；顺序缓冲 |
+| InterpreterCommand | 内建快路径不接受的阶段 | 优先尝试解释器并发stage；真正回退时中间数据最多64KiB |
+| ComplexExpansion | 内建快路径不接受的复杂展开 | 转解释器stage执行一次，不预展开后重放；命令替换自身capture仍64KiB |
 | ExpansionPreflight | 简单参数准备失败 | 转原解释器给出既有诊断；未启动流式 worker |
-| AtomicOutputRedirect | `>` 或 `>>` | 保留现有 FS 接口与 64 KiB 子集；不伪装为大文件流式原子提交 |
+| AtomicOutputRedirect | 内建快路径不处理的输出重定向 | 解释器stage可逐块写已授权OpenFile；不承诺整份大文件的多文件原子事务 |
+| ModuleIsolation | 模块不能fork且无法证明纯解释器 | 在启动/消费前明确回退；64KiB有界代价，不绕过模块能力 |
 | StageQuota | 超过 16 阶段 | 原有顺序有界解释，不超额启动线程 |
 | WorkerQuota | 进程总池/Utility 名额不足 | 不等待抢占前台名额，显式回退；大输出可能因 64 KiB 上限失败 |
 | WorkerPoolPoisoned | 池锁不可用 | 明确回退原因，不宣称资源预留成功 |
@@ -120,7 +128,8 @@ fg %2
 这里 %1/%2 只适用于新会话，实际使用按打印 ID：
 
 - `&` 可包裹一条连接链/复合节点；worker 环境副本隔离变量、函数、参数和 cwd，真实模块资源共享。后台 stdin 为 EOF，不抢提示符或密码输入。
-- stdout/stderr 有界收集，wait/fg 合并返回；未 wait 的输出保留在作业记录，不自动丢弃或打印完整脚本文本。
+- 登录域stdout/stderr写入原DataRoot/Account授权的0600任务临时spool，每次最多4096字节，两通道共享64MiB磁盘预算；wait/fg分块写最终sink，兼容顺序为先stderr、再stdout、再作业状态，不承诺作业生成时的跨通道总序；未wait的输出保留在作业记录，shutdown取消/join后丢弃并回收。应用域缺少/tmp授权，显式回退到64KiB capture；旧wait报告API也保持64KiB预算。不是完整POSIX异步FD继承。
+- 会话最终退出先join后代，再释放自身cwd/FD并精确回收；后台Job最终边界同样释放自己的cwd。可复用Program仍保留cwd身份，外部仍持有的对象按文件系统既有Deferred恢复契约处理。
 - jobs 显示 Running/PauseRequested/Stopped/Resuming/Cancelling/Cancelled/Exited/Panicked。Stopped 必须所有已注册 worker 实际 ACK；Cancelled 必须 worker 实际观察取消，晚到请求不改写已完成成功。
 - `bg %ID` / `kill -CONT %ID` 请求恢复；`fg %ID` 恢复并等待；`wait %ID` 等待、取结果、移除记录并 join。wait/fg 回收后旧 ID 失败；不能等待自身。
 - `kill [-STOP|-CONT|-TERM|-INT] %ID` 仅合作式控制本解释环境，不操作宿主 PID。暂停时间不计入 sleep 的活动等待时间。
@@ -131,6 +140,14 @@ fg %2
 - 旧 `sleep N bg / ps / wait ID` 仍是 TaskTable 接口；数字 ID 与作用域 `%ID` 是两个命名空间。后台 worker 不允许创建 detached 旧计时器或阻塞等待旧 TaskTable；应使用作用域 `& / wait %ID`。这不等于旧任务模块已经拥有一般进程调度能力。
 - [任务运行时V1](task-lifecycle.md#task-runtime-v1-2026-11-29)已接真实执行门：前台/管道继承QoS，后台子任务不得自行提升；timer、作业和同步应用共用worker/grant预算。额度等待检查暂停/取消，管道全部worker准入后才启动；失败释放名额。runtime只读计量，ps/jobs追加上下文；内核抢占与物理内存仍未实现。
 
+### 3.4 交互编辑与输入生命周期
+
+真实终端支持上下历史与草稿恢复、左右Unicode光标、Backspace/Delete、Home/End、Ctrl-A/E/U/K及Tab命令/虚拟路径补全；补全复用Account与DataRoot授权，不枚举宿主路径。水平视口按Unicode显示宽度重画，终端尺寸只在进入/Resize时查询。
+
+历史仅存内存，最多128条/64KiB；身份/密码控制、含敏感关键字等输入不保存，身份及密码UI前清空历史。关键字过滤不能识别任意自定义秘密。认证继续独立隐藏输入；编辑器raw mode覆盖整段多行，Ctrl-C取消整段并置130，空行Ctrl-D/Z为EOF。多行最多64KiB/1024物理行；损坏或超限续行结束会话，不能把剩余尾行当新命令执行。普通重定向stdin不使用行编辑或历史。
+
+Tab同时补当前用户函数、内建命令和已授权虚拟路径，识别管道后的命令位置。文件名中的空格、美元符等以安全字面转义写回，不执行文件名内容；复杂动态展开不尝试猜测。多候选显示列表，最多128项/8192字节，截断时停止自动扩展，避免将不完整集合误当公共前缀或唯一候选。
+
 ## 4. 跨模块命令契约
 
 `ModuleCommands::execute(Request)` 是稳定入口，后续模块不需要改词法和 AST：
@@ -138,16 +155,17 @@ fg %2
 - Request：命令名、已展开参数、虚拟 cwd、实际缓冲 stdin，不传宿主 Shell 指令字符串。
 - Dispatch：Handled(CommandOutput) / Unsupported，执行失败另用 Result；不以 Option 混掉失败与未注册。
 - CommandOutput：status、stdout、stderr、InputUse::Untouched/Consumed(N)。解释器验证消费量并真正推进输入。
+- 流接口为StreamRequest/StreamDispatch::Handled或Buffered；InputPolicy明确Unused或Buffered额度。兼容预读有界且失败不提交消费。FD的read/readat/write/writeat已接分块通道；大read进入capture前先拒绝，避免提前移动游标。
 - SystemModules 直接调用真实模块；SharedModules 使用同一任务/FD/log 资源的 Arc/Mutex，共用授予的 DataRoot 和实际 Account。固定 tasks→files 锁顺序；受控 sleep/旧 wait 不持有 FD 锁。
 - 文件写入仍受 FS 类别/对象权限/事务规则约束，运行时错误不是整个脚本回滚。
 
 ## 5. 明确未支持
 
-完整 POSIX/Bash、heredoc、子Shell分组、stderr管道、数字 FD 重定向、多重同方向重定向、数组、算术赋值/自增/位运算、完整模式替换、非 EXIT trap、eval/exec、外部程序/ELF 装载、内核 ABI/进程组/抢占式调度、多行续行、history/Tab/行编辑、完整文件名行列诊断。
+宿主未支持完整POSIX/Bash、动态或多位FD、复杂heredoc delimiter、反引号、数组、算术赋值/自增/位运算、完整模式替换、非EXIT trap、eval、宿主外部程序/ELF及宿主真实进程组/抢占式调度、完整文件名行列诊断。宿主exec只执行已授权虚拟脚本；Ring3的ELF/内核信号能力见用户运行账本，不与宿主混算。
 
 - 不支持的语法整份预解析拒绝，前面命令不会先执行。未注册命令在求值时状态 127；默认无 errexit，后续仍可执行。
 - IFS 空值不切分，未设为默认空格/Tab/LF；非空白分隔符保留中间空字段；不影响语法操作符或安全身份。
-- 真实并发仅限 §3.2 的阶段；作用域线程不是独立进程地址隔离或 OS 安全沙箱。
+- 真实并发按 §3.2 的能力和准入门选择；作用域线程不是独立进程地址隔离或OS安全沙箱。异步输出仍是有界job报告，不等于完整POSIX重定向继承。
 
 ## 6. 资源与安全契约
 
@@ -156,7 +174,9 @@ fg %2
 | 文本 / token | 64 KiB / 4096 |
 | 解析/展开/总调用深度 | 各 32 层；函数、sh、source 共用调用深度 |
 | 执行预算 | 每 invocation 4096 步，同步及异步后代共享 |
-| 最终 stdout / stderr / 缓冲管道 / 展开词 | 各 64 KiB；不是流式中间数据总量上限 |
+| 报告capture / 命令替换 / 缓冲管道 / 展开词 | 各64KiB；最终数据sink和文件重定向不受报告capture总量门限制 |
+| 登录域后台输出 | stdout/stderr共享64MiB授权磁盘spool；应用域无spool授权时64KiB capture；仍受文件系统配额约束 |
+| 交互多行 / 历史 | 整段64KiB/1024物理行；内存历史128条/64KiB |
 | 流式队列 | 块 4096 字节、排队 8 块，每队列 payload 最多 32768 字节；端点 pending/argv/输出等另外有界，**不是整个进程 RSS 上限** |
 | stream worker 池 | 单宿主进程最多 16，Utility 最多 8；Foreground/Utility 名额策略，不是宿主线程优先级或内核 QoS |
 | 作业记录 | 每 Shell 作用域最多 16，完成未 wait 也占槽 |
@@ -214,6 +234,8 @@ cargo run --offline --target-dir target/shell-build
 
 ### 8.2 最新执行与历史快照
 
+2026-11-30四项改进的当前同源结果与源码身份仅由[Shell改进账本](shell-improvements.md)维护；本节以下数字和Clippy失败均保留其历史日期，不作为当前源码通过或失败的判据。新增用例为[multiline.rs](../tests/script/multiline.rs)、[redirection.rs](../tests/script/redirection.rs)、[data_stream.rs](../tests/script/data_stream.rs)、[common_profile.rs](../tests/script/common_profile.rs)、[共同fixture](../tests/script/common-v1.json)及[ConPTY](../tests/terminal_pty.rs)。
+
 - M4 历史稳定快照：152 模块单元 + 118 脚本功能 + 5 实际进程/ConPTY = **275 通过**，当时严格 Clippy 通过，源码/测试前后一致。此数不是 M5 当前工作树的全量结果。
 - 最新稳定全量（2026-11-08）：`cargo test --offline --target-dir target/shell-build -- --test-threads=1 --nocapture`，**169 模块单元 + 145 脚本功能 + 6 实际进程/ConPTY = 320 全部通过，exit 0**。145 包含原118及 pipe8、stream7、jobs12；6 为 FD、文件桥、日志、对象归属、脚本真实进程及 ConPTY，不叠加历史批次。源码/测试前后 SHA-256 一致：`961b66b74116bbe0ca5356d39d90f6e78d266318fb0d0b792b5ef08e03dad19c`。
 - 同批严格 Clippy **未通过，exit 101**：`src/filesystem/ownership.rs:293` collapsible_if；`src/filesystem/ownership_model.rs:66` manual_is_multiple_of、`:102` write_with_newline。均为并行 FS 增量，本会话未改其业务/守卫、未加 allow、未放宽门槛；不能把测试通过写成全仓质量门全绿。
@@ -224,7 +246,9 @@ cargo run --offline --target-dir target/shell-build
 - M3 236（152+79+5）、更早 190（133+54+3）、128/126/101 等为历史，不叠加。FD14、FS 批次已包含在对应总数中。
 - Ubuntu/Linux 原生、真实断电、全部 Windows 终端、全部敌对并发未测。Windows ConPTY 不外推为所有终端通过。
 
-## 9. 已批准开发顺序
+<a id="9-已批准开发顺序"></a>
+
+## 9. M1–M5历史开发顺序
 
 | 顺序 | 状态 | 边界 |
 |---|---|---|

@@ -1,0 +1,3770 @@
+{
+  "source": {
+    "count": 427,
+    "files": [
+      {
+        "path": "Cargo.lock",
+        "bytes": 24011,
+        "sha256": "a6ca58ef6a1604973fec579bf39a8493073194344102a17cb18009c14099e454"
+      },
+      {
+        "path": "Cargo.toml",
+        "bytes": 547,
+        "sha256": "5adc88aac502620862d64774ce650cfdc106394601386e5cbd5885be4e37e672"
+      },
+      {
+        "path": "src/command_line.rs",
+        "bytes": 5451,
+        "sha256": "ae8e089dca4a92197974c39ca1d26ff15647540b5154c0f24627e07d74a798fa"
+      },
+      {
+        "path": "src/config.rs",
+        "bytes": 8127,
+        "sha256": "2befdc4ddace02813735df40be054d4498288911e7226da25ddc65e5f3f342b2"
+      },
+      {
+        "path": "src/filesystem.rs",
+        "bytes": 5611,
+        "sha256": "714a4b46f0ab5d48a32461c5fabc6f3f5cc4585d649dab17d70edab07901e76c"
+      },
+      {
+        "path": "src/filesystem/access.rs",
+        "bytes": 67964,
+        "sha256": "c88476a19fc2ccfb459b5918e67e6d055d531cdd680693f3053d727f0612ab13"
+      },
+      {
+        "path": "src/filesystem/access_model.rs",
+        "bytes": 16083,
+        "sha256": "8ae490b1d4d4084d4086e03c8da7c0fa823acbf89c14b7062a997dcc94a6fd5e"
+      },
+      {
+        "path": "src/filesystem/access_replace.rs",
+        "bytes": 4378,
+        "sha256": "9d7f187f275e15d5c107824429e517a819c596b2dd4088c5318d63081e7c8714"
+      },
+      {
+        "path": "src/filesystem/accounting.rs",
+        "bytes": 21407,
+        "sha256": "975068a34051af764d54373d86d832f88e4355c27b065db7f541103c781f7a4d"
+      },
+      {
+        "path": "src/filesystem/accounting_blocks.rs",
+        "bytes": 5116,
+        "sha256": "53de04de1166fa3eec6c17bc36b4255d1385fe8e9ee44261c25d21ab74d3c95f"
+      },
+      {
+        "path": "src/filesystem/accounting_grant.rs",
+        "bytes": 1918,
+        "sha256": "32db2d0ce91fef50e42602bdfb5680028dabc4be7798957d39d5675c2ed2ebb3"
+      },
+      {
+        "path": "src/filesystem/accounting_inventory.rs",
+        "bytes": 8995,
+        "sha256": "63a65463fdc77fd29cdb8df3dbffce100303f3e3938e3e59a44f546af3685491"
+      },
+      {
+        "path": "src/filesystem/accounting_lease_space.rs",
+        "bytes": 4267,
+        "sha256": "8cbe58091c2bb2df2b25e9103b8c1c78f70fa851e292aa85c1115a5a84cf665c"
+      },
+      {
+        "path": "src/filesystem/accounting_log_space.rs",
+        "bytes": 4773,
+        "sha256": "1f58c00c79a150c5e125c0db1d411e8bff52429a069c5ab7f6274ef7d31ae3f0"
+      },
+      {
+        "path": "src/filesystem/accounting_namespace.rs",
+        "bytes": 3847,
+        "sha256": "11b75210587ee3b1a913015f8402c6f774c8e37169d4efd18d67b686128c9d43"
+      },
+      {
+        "path": "src/filesystem/accounting_persistent.rs",
+        "bytes": 17739,
+        "sha256": "879f7d3d32b6fa64907708fe299d71a2c820441e9ffd04d0df5b2d303687b8f2"
+      },
+      {
+        "path": "src/filesystem/accounting_pools.rs",
+        "bytes": 4218,
+        "sha256": "fafe531b09d5c4193f0187387347426eccc71c7e6bc1f6c08b05377bf03b2526"
+      },
+      {
+        "path": "src/filesystem/accounting_space.rs",
+        "bytes": 4727,
+        "sha256": "9733601abeac2545091393cbb6622390bdcad633ffd82f068ea182e0a4a228c8"
+      },
+      {
+        "path": "src/filesystem/accounting_task_space.rs",
+        "bytes": 2831,
+        "sha256": "cf38b869856c5acddfb676f957d213c689223ae97794d59c6ad9b4ae05253701"
+      },
+      {
+        "path": "src/filesystem/accounting_transaction_space.rs",
+        "bytes": 2912,
+        "sha256": "28372b169e9fae26bc5444213eab2f112c6ebb1d3bebb7acdb6144dce6cd8e16"
+      },
+      {
+        "path": "src/filesystem/accounting_version_space.rs",
+        "bytes": 4718,
+        "sha256": "9ac317eee1ef7cd69d3a4a5486be2b054122c9502acbdcd5e1d3f69cbb5505d1"
+      },
+      {
+        "path": "src/filesystem/application.rs",
+        "bytes": 7041,
+        "sha256": "7d9a8d9449a074e43e7cc23b33cf4819a14436874f135f3387ed2c74dc980c19"
+      },
+      {
+        "path": "src/filesystem/application_dependencies.rs",
+        "bytes": 4923,
+        "sha256": "5a7426d24a2a0a53863328cdd1f3bc158c0aed28c641c7e1d65fff472a3ff91a"
+      },
+      {
+        "path": "src/filesystem/application_dependencies/format.rs",
+        "bytes": 18009,
+        "sha256": "93497336fad451f49701501dcc015c01e2f49c1539cc7a6a8e53553a7afb1f29"
+      },
+      {
+        "path": "src/filesystem/application_quota.rs",
+        "bytes": 4808,
+        "sha256": "d75283250031cc12aface6ab576b3897fa49f924b6af287539dfa9b51a1c8f36"
+      },
+      {
+        "path": "src/filesystem/application_update.rs",
+        "bytes": 76159,
+        "sha256": "72a62ff7ea15f07a2bf4ca6f282b774c8a7555fd0aafcc2e1f6fea8b80f4b4d6"
+      },
+      {
+        "path": "src/filesystem/application_update/archives.rs",
+        "bytes": 6670,
+        "sha256": "6d6ce9c88e91fdd7e7d76378c7e47cd65df27cdeaf41e64e002795df61408eff"
+      },
+      {
+        "path": "src/filesystem/application_update/commit.rs",
+        "bytes": 3485,
+        "sha256": "ddaad0ea88650304fb025544834f13e76586fb712c8891d4707ee5a4af3bea20"
+      },
+      {
+        "path": "src/filesystem/application_update/tree.rs",
+        "bytes": 39167,
+        "sha256": "42fbe432a80f0e082b27fd964f39e924a47367b7df3b8c2dcad4d149468dbe0a"
+      },
+      {
+        "path": "src/filesystem/backend.rs",
+        "bytes": 17389,
+        "sha256": "11a3f86a0aaec40e9d13b704d5ddf4d6326936a80c9e13e1a5a897b9894cde93"
+      },
+      {
+        "path": "src/filesystem/binding.rs",
+        "bytes": 4774,
+        "sha256": "b91bd7bc42d7b3646623cda14bd68e689894c3ffa914b4af7d5d0ee54e3dc98e"
+      },
+      {
+        "path": "src/filesystem/block_images.rs",
+        "bytes": 14215,
+        "sha256": "5a79c977873c9cd02036fb377a575f7160fd74c77b9d2001889d1438bf259a88"
+      },
+      {
+        "path": "src/filesystem/cache_pressure.rs",
+        "bytes": 20006,
+        "sha256": "455e06e038092ef36be5eba664b41ee2fa7b1a5d1f8d2a5d34c83a8b5882d98f"
+      },
+      {
+        "path": "src/filesystem/dependency_install_tests.rs",
+        "bytes": 6050,
+        "sha256": "c04843f2de22214b53c63715639475dfc370ec147fecf1a78887f86c09b4edca"
+      },
+      {
+        "path": "src/filesystem/dependency_update_tests.rs",
+        "bytes": 16824,
+        "sha256": "2f7051c3b7f48b8d65d722704e3aebc76c0b9072e30ea9c375426d2a04434d8f"
+      },
+      {
+        "path": "src/filesystem/diagnostics.rs",
+        "bytes": 2910,
+        "sha256": "e2a9c42fde3e61847a6c57321d237851646dcf1631f116e765de67f6d32a73e5"
+      },
+      {
+        "path": "src/filesystem/directory.rs",
+        "bytes": 9554,
+        "sha256": "be0ce76aa05dfafd062a2c55e6db488de3842d307ad329abf4020c99ed93fe47"
+      },
+      {
+        "path": "src/filesystem/directory_model.rs",
+        "bytes": 3660,
+        "sha256": "b23b846df47939fe0fecb7d481e3bdeb18192d66f98bcc4b025dba3b6a09c8a6"
+      },
+      {
+        "path": "src/filesystem/execution.rs",
+        "bytes": 8145,
+        "sha256": "a30d5b7191e4066d66c89f52fdb83ffafa41376424ca7d1bbed8c6f104939149"
+      },
+      {
+        "path": "src/filesystem/handles.rs",
+        "bytes": 8726,
+        "sha256": "b9b1ea7cdd5f1a95a17e8b9290295f2fbfc651a2e394dad5c3eafbec8c3c29a6"
+      },
+      {
+        "path": "src/filesystem/host_boundary.rs",
+        "bytes": 3003,
+        "sha256": "1e644fb0f3d9f00965806c1db483f2749915795c7f5912e92a66f08832a6e2eb"
+      },
+      {
+        "path": "src/filesystem/host_cwd.rs",
+        "bytes": 4085,
+        "sha256": "344965773f99da33b6dfb2aaf668aa5ed5ce0663c7ba056ea1edf5141529bec5"
+      },
+      {
+        "path": "src/filesystem/host_directory.rs",
+        "bytes": 3486,
+        "sha256": "1cf774563dc0aa1f00de405190f0e1a92d23c25949370158099cbc44fb5cd73c"
+      },
+      {
+        "path": "src/filesystem/host_locks.rs",
+        "bytes": 31050,
+        "sha256": "6d7518a41ef36610a4007c3619e88493475b4f1ce21b200a40f6d334eb7d3b44"
+      },
+      {
+        "path": "src/filesystem/host_space.rs",
+        "bytes": 2438,
+        "sha256": "24fe034c4ff5e3ac8ef5d62a43228876836f4a579674fa5f8d439aba1d496951"
+      },
+      {
+        "path": "src/filesystem/host_symlinks.rs",
+        "bytes": 2829,
+        "sha256": "d9309c94d084f63e4220d1c7d8ff384e33229b6dd221df0cd4894fc99c0e1b73"
+      },
+      {
+        "path": "src/filesystem/inode_table.rs",
+        "bytes": 2287,
+        "sha256": "30bf14fb42b7ea337ef4849dffd328e097c51a342753c6c20418401c444e7a4f"
+      },
+      {
+        "path": "src/filesystem/install.rs",
+        "bytes": 11937,
+        "sha256": "0a15006ada0377d5896963ed0a0d074463d5ff71e3390ed095623aac47dcdce1"
+      },
+      {
+        "path": "src/filesystem/install/bundle.rs",
+        "bytes": 23219,
+        "sha256": "fbb9c409c78ca6f4710509b9a5dcda9ff7248b689239d7b2185b27590b23bd1c"
+      },
+      {
+        "path": "src/filesystem/install/capture.rs",
+        "bytes": 6295,
+        "sha256": "561d7c17025db4b203d82e8b12c6553c7255a93ab0e418e23d2a85e565f670e8"
+      },
+      {
+        "path": "src/filesystem/install/package_digest.rs",
+        "bytes": 3680,
+        "sha256": "373ef954d8f7dfe32e65894b5307900b66cba2952384eeb8dfe0b5acaf11f971"
+      },
+      {
+        "path": "src/filesystem/install/protocol.rs",
+        "bytes": 5169,
+        "sha256": "1b0d86532d516657ca6100bc365f017d3415d8aeea6e7e515d9be4242674fe16"
+      },
+      {
+        "path": "src/filesystem/log_store.rs",
+        "bytes": 36322,
+        "sha256": "7cf8a71190d3301b00b3e1c25b235f6d66386181d2cdaa80bd7a963a87e54970"
+      },
+      {
+        "path": "src/filesystem/maintenance.rs",
+        "bytes": 7105,
+        "sha256": "97e43e11fbcdd736a563b2a6bb3a29b1c8346c96aab012fa24b1c95202b48b71"
+      },
+      {
+        "path": "src/filesystem/metadata.rs",
+        "bytes": 7396,
+        "sha256": "668a405a36236e2a13f3c333a513bff2d91bb08ff6b36d745b76ee677c781189"
+      },
+      {
+        "path": "src/filesystem/modes.rs",
+        "bytes": 1917,
+        "sha256": "9f8da834a7aa1824a5d7c7001c97d92c59cdeeb1fad2dafcf76b1fcf0984b52c"
+      },
+      {
+        "path": "src/filesystem/namespace.rs",
+        "bytes": 4164,
+        "sha256": "83dfd6e0076510e071b27cdbc141db00fc6b7ffa26c9b21781ead89ad46f8c9b"
+      },
+      {
+        "path": "src/filesystem/namespace_access.rs",
+        "bytes": 4521,
+        "sha256": "4ea8a10d18171ffcf81892959ec68ff9022e0a8b283942dbc016dd57b9ca0d0f"
+      },
+      {
+        "path": "src/filesystem/namespace_catalog.rs",
+        "bytes": 18518,
+        "sha256": "526c149a5503776596bd1432f98c04d055814b2a136c4679da309839bf00c0a3"
+      },
+      {
+        "path": "src/filesystem/namespace_resolution.rs",
+        "bytes": 7594,
+        "sha256": "720e750983e508a39cec9581bdef844d7e77ea58c0d019b109061eee26ffa5f4"
+      },
+      {
+        "path": "src/filesystem/network_fs.rs",
+        "bytes": 25070,
+        "sha256": "30c32311605692d90001e5ab6eddce9757b1c76345bf0a5d3f346bc575382d55"
+      },
+      {
+        "path": "src/filesystem/objects.rs",
+        "bytes": 23878,
+        "sha256": "57b7e17ddbfe2b525de305cfdf4d0f4bb63411449eb200cc36abd0c8838776bc"
+      },
+      {
+        "path": "src/filesystem/open.rs",
+        "bytes": 4772,
+        "sha256": "0c45e26d1ddfa27ce006c85717d2e18292632428f73ec20271abedc1b783455b"
+      },
+      {
+        "path": "src/filesystem/owned_access.rs",
+        "bytes": 21473,
+        "sha256": "c95b0633e961ee9ed52bec411c28b29eb5c95b665a3a1312f5d14e0a545c072b"
+      },
+      {
+        "path": "src/filesystem/ownership.rs",
+        "bytes": 60532,
+        "sha256": "9b45b54b24e50b69cef81d8776f3659aa2964c82ec09dfbbe1b3e7d1fbcd522c"
+      },
+      {
+        "path": "src/filesystem/ownership_model.rs",
+        "bytes": 21928,
+        "sha256": "245f53430d704cfed1333fe120979a1d626e93e2d0032bf014fd6f324c881d19"
+      },
+      {
+        "path": "src/filesystem/ownership_replace.rs",
+        "bytes": 8630,
+        "sha256": "69c6df25afef8fd9e256bcb50bd8c9d5e7be09bb570a7c47d65b9df76a20e316"
+      },
+      {
+        "path": "src/filesystem/policy.rs",
+        "bytes": 2743,
+        "sha256": "d9e874d3f31537c4fc13d17798911f4e00527e77efdd5debf7cb2e492e946c2d"
+      },
+      {
+        "path": "src/filesystem/privilege.rs",
+        "bytes": 1689,
+        "sha256": "8b90a72bc2a3d7eb80a8db43a634d1f98eb1e317e77efcc277a1f61829ce0bdd"
+      },
+      {
+        "path": "src/filesystem/recovery.rs",
+        "bytes": 2422,
+        "sha256": "4aa28c37d39c238dc44c9158612289011691d7b56809e45d28d49646444ad8a9"
+      },
+      {
+        "path": "src/filesystem/resource_model.rs",
+        "bytes": 8374,
+        "sha256": "8d4d8ddfbdbd2d3081418c8a50a7e607da8e053d1d034e2d5c9ed5fddbf9c6a5"
+      },
+      {
+        "path": "src/filesystem/resources.rs",
+        "bytes": 21223,
+        "sha256": "52b4cc2558a92cb6800bce8de3ef28d7b9b7aaae06ef66356afea4181ff197a2"
+      },
+      {
+        "path": "src/filesystem/runtime_executions.rs",
+        "bytes": 2232,
+        "sha256": "c0c63b78f7ccd069bde231713876c481c3a78cc972dac5a86b7fe72dfba34ca8"
+      },
+      {
+        "path": "src/filesystem/runtime_jobs.rs",
+        "bytes": 3207,
+        "sha256": "ceabb2bdc56fbbd4f3a6352591b3d43791b4f6d12ab040e49b42aae4206c623e"
+      },
+      {
+        "path": "src/filesystem/scope.rs",
+        "bytes": 12594,
+        "sha256": "b844257fc551fd06571a2d231b0d2496b551fc186b8064e166a9e40c12928adc"
+      },
+      {
+        "path": "src/filesystem/sealed_images.rs",
+        "bytes": 5025,
+        "sha256": "fa4065c3615abb16f134125d99622cd49e059ef2381df16333b82463a83ed55b"
+      },
+      {
+        "path": "src/filesystem/secure_domain.rs",
+        "bytes": 24312,
+        "sha256": "eb3d7a8d0b272efdf234524315463d20336d0148511c28cb1c68683cdc7b8f04"
+      },
+      {
+        "path": "src/filesystem/secure_domain/portable.rs",
+        "bytes": 6984,
+        "sha256": "8d2bcadade5c06fb38fce8867cfbfee65243c6b37aafae455b5ce441e9c666a4"
+      },
+      {
+        "path": "src/filesystem/shared_device.rs",
+        "bytes": 3844,
+        "sha256": "849e6a124f9f6135f36dbbd98ede1b38ac774ffb0758bcd6e9d6e70821c3af55"
+      },
+      {
+        "path": "src/filesystem/shared_images.rs",
+        "bytes": 15709,
+        "sha256": "49a11a26388d3ad5f05a59c1a873b3a0de9a6d95bfb62269ca7e524a12112022"
+      },
+      {
+        "path": "src/filesystem/system_providers.rs",
+        "bytes": 3210,
+        "sha256": "7e7ecfda348d532cd4f4f7918d010a6da3e75862d6cb83167176228fe1c07f58"
+      },
+      {
+        "path": "src/filesystem/task_status.rs",
+        "bytes": 3862,
+        "sha256": "54fb62b5d2ff51fcb2aeff2205442986512fe32d39defd593e80c3967e64e724"
+      },
+      {
+        "path": "src/filesystem/transaction.rs",
+        "bytes": 23461,
+        "sha256": "a9581f0248db25349f37a345f12169d2981cca9ca28481c76e00ada74c1caa5c"
+      },
+      {
+        "path": "src/filesystem/traversal.rs",
+        "bytes": 6457,
+        "sha256": "0842f7dabe3752eb169dc931e8576e35cf08b6bb39ce59efd8e07b4995888712"
+      },
+      {
+        "path": "src/filesystem/types.rs",
+        "bytes": 16679,
+        "sha256": "cf43d10166df9b438e1c24118f4371dcc4a2a400e04c9ca5ba04773e688347e2"
+      },
+      {
+        "path": "src/filesystem/vfs/accounting.rs",
+        "bytes": 1460,
+        "sha256": "ad98cc14de0abb23541c1eea80d514c216fb54136cb74ac1ddb9d61c0ad007f3"
+      },
+      {
+        "path": "src/filesystem/vfs/archive.rs",
+        "bytes": 2153,
+        "sha256": "8cc11a6a68a1130468f7f81efdfb6990542db910da8475c0e90240a1a6d62a70"
+      },
+      {
+        "path": "src/filesystem/vfs/block_store.rs",
+        "bytes": 20840,
+        "sha256": "15b6c4cebbdb21ad3352c4c72985de42bff49b51afd048850a7093455daf8057"
+      },
+      {
+        "path": "src/filesystem/vfs/block_volume.rs",
+        "bytes": 5250,
+        "sha256": "9ec89d922f4bb4104fb26342b413122ebb3f510da2b9bb946a0d7181afbf76cc"
+      },
+      {
+        "path": "src/filesystem/vfs/data.rs",
+        "bytes": 10233,
+        "sha256": "ad172ef731b57040df9a236408aa3cd5065832145f28ee88ba268a7a0adb1d3e"
+      },
+      {
+        "path": "src/filesystem/vfs/dedup.rs",
+        "bytes": 2265,
+        "sha256": "e151e8c2b5e6b62ba56afc6c342587cc6665be692d4e50c407ac951bc3a2abc3"
+      },
+      {
+        "path": "src/filesystem/vfs/domain_store.rs",
+        "bytes": 15181,
+        "sha256": "390c5dff57f60611ee5f0ed00ec990020f9a33093f3990e640507caacce045b1"
+      },
+      {
+        "path": "src/filesystem/vfs/image.rs",
+        "bytes": 8439,
+        "sha256": "efdc36e4c594274dde5a27e12c36796076101f192e916c591ebb7fe1ef3b4caa"
+      },
+      {
+        "path": "src/filesystem/vfs/mod.rs",
+        "bytes": 1066,
+        "sha256": "a3698df54ad88290adb476f69ce69e302224fb592bb6a7e726ad537de3f4b857"
+      },
+      {
+        "path": "src/filesystem/vfs/model.rs",
+        "bytes": 15834,
+        "sha256": "8cb7a4153a5651b96fd235159e6b15e05f1868b9c789bd689b55e78e3f467601"
+      },
+      {
+        "path": "src/filesystem/vfs/overlay.rs",
+        "bytes": 5544,
+        "sha256": "df81e98a49515064397a124ee29ace02fe10efe13018007b4197e0c871fb5943"
+      },
+      {
+        "path": "src/filesystem/vfs/persistence.rs",
+        "bytes": 8857,
+        "sha256": "48b6fdd3cc80ce6622870248bae41d6b5672c6ddbb0ac18b2fc62273bdfc6624"
+      },
+      {
+        "path": "src/filesystem/vfs/pseudo.rs",
+        "bytes": 4195,
+        "sha256": "9e45f1df1d98ec86782d7d074b9c41cc4190421c05ae2801e96807a1af26c0c3"
+      },
+      {
+        "path": "src/filesystem/vfs/registry.rs",
+        "bytes": 10674,
+        "sha256": "f77942613d86260e50819b64f0829f3622982bf5d78167529ca745062f1fa79e"
+      },
+      {
+        "path": "src/filesystem/vfs/resolution.rs",
+        "bytes": 4571,
+        "sha256": "038c670ad14e3afbe9dbe70dcdb4fb54c831d073fe17a258b4c9df4e5a8bc9b1"
+      },
+      {
+        "path": "src/filesystem/vfs/sealed.rs",
+        "bytes": 21293,
+        "sha256": "d30b75e66bbe38b615c97120100f2017479fccaae7a096f428cf1ed1e186a6d8"
+      },
+      {
+        "path": "src/filesystem/vfs/shared_catalog.rs",
+        "bytes": 6337,
+        "sha256": "eb8e606e7cdd4c5decf88c7ec0fdbe3a04aad5880b352cafef86ffb184022649"
+      },
+      {
+        "path": "src/filesystem/vfs/shared_store.rs",
+        "bytes": 14088,
+        "sha256": "65e2487d7649b8153fa7662cb2b516a16fc6607a6428c4bdf2d043b5682a003a"
+      },
+      {
+        "path": "src/filesystem/vfs/volume.rs",
+        "bytes": 47260,
+        "sha256": "7d531287c8bf6489b89662fdb663ad208a587875b9802113cc085ffc0ba387fe"
+      },
+      {
+        "path": "src/filesystem/vfs/working_set.rs",
+        "bytes": 3652,
+        "sha256": "d2d47ca9c036904aed32a7485770a3423bc9bb2d63044b809acd2fa4bfe82545"
+      },
+      {
+        "path": "src/filesystem/vfs_bridge.rs",
+        "bytes": 16039,
+        "sha256": "ce3566ba1c3343b1cbd8c8034bd50cc65448ef2bb78ef4f24ba33e525d6a3e51"
+      },
+      {
+        "path": "src/initialization.rs",
+        "bytes": 12212,
+        "sha256": "98c40c6827d196f2525eb341de6f9fd2cf76f4da643758dd7aaf66a2963e2d45"
+      },
+      {
+        "path": "src/lib.rs",
+        "bytes": 442,
+        "sha256": "3c209e720e877b41adbd073fea8d5c2f6fbf3f14f2be5d9fe7a88871dda1b4f7"
+      },
+      {
+        "path": "src/logging.rs",
+        "bytes": 4883,
+        "sha256": "150e36be84caa49ff3c7eb79ce6362aa8fd1c9b0dd485a1e4a63acbcd4a8b578"
+      },
+      {
+        "path": "src/main.rs",
+        "bytes": 1438,
+        "sha256": "e0138d5df873bef4800163c0ba68c2675ce943c939165cd7dd9f15621e198314"
+      },
+      {
+        "path": "src/memory/advanced_tests.rs",
+        "bytes": 19715,
+        "sha256": "4cc53d8a8ff6643fe4a9382f6760c5090fa32e43168c8c82a04f891582e551e0"
+      },
+      {
+        "path": "src/memory/backend.rs",
+        "bytes": 3059,
+        "sha256": "a17de01eea58377364d90f7c5bce88b54b58d41b67a9ae30ffc9809dcc217ca4"
+      },
+      {
+        "path": "src/memory/baremetal/Cargo.lock",
+        "bytes": 170,
+        "sha256": "44e5a1bb18bd980e5eb0a98f81de5e852571f17359100f4ce9775448efcb1cca"
+      },
+      {
+        "path": "src/memory/baremetal/Cargo.toml",
+        "bytes": 554,
+        "sha256": "8f742a48d780afd09c37699e76a31cb0adc4eda56023a8178f54e35c9a0eddef"
+      },
+      {
+        "path": "src/memory/baremetal/acpi.rs",
+        "bytes": 2184,
+        "sha256": "b50f6273e74e4eca6e2f164e8598988e5fefef70cb28d8793ace26616adcfdc9"
+      },
+      {
+        "path": "src/memory/baremetal/allocator.rs",
+        "bytes": 4278,
+        "sha256": "07e082431f93d1fe2110b2fa367bd8fc130240a2fcc46372769ce22d4d8e78db"
+      },
+      {
+        "path": "src/memory/baremetal/ap.S",
+        "bytes": 1579,
+        "sha256": "ccdf6138e147ce0519ef0f3edfc14928922c22c4a997f6180f8ee893da6717f9"
+      },
+      {
+        "path": "src/memory/baremetal/boot.S",
+        "bytes": 3094,
+        "sha256": "ff5f609508b52f5b3fdd30dce572840c84deb23dda1ee8206f9bf18148be04da"
+      },
+      {
+        "path": "src/memory/baremetal/disk.rs",
+        "bytes": 6672,
+        "sha256": "c7b3139ebf91722941f850cf1b33fbb22bbf5456a97810dc42a64f96ddfb86fb"
+      },
+      {
+        "path": "src/memory/baremetal/extended.rs",
+        "bytes": 8673,
+        "sha256": "9196a4e8774fbd32443e857f785a1d877a032a11f121efc30b136c57581b9f63"
+      },
+      {
+        "path": "src/memory/baremetal/link.ld",
+        "bytes": 544,
+        "sha256": "e95db32b8e09fbebedc4257e808052d3cb38ae3de1dd227938afc620dfd4fb1c"
+      },
+      {
+        "path": "src/memory/baremetal/machine.rs",
+        "bytes": 9740,
+        "sha256": "3ef144c8b940f58cc43c729a0c4b51e91e6093459319807490b9f12aef90699d"
+      },
+      {
+        "path": "src/memory/baremetal/main.rs",
+        "bytes": 16642,
+        "sha256": "c785b0664b93f3742869cf904e18efccd10a5ba806be9cf4553a3cdb791e2913"
+      },
+      {
+        "path": "src/memory/baremetal/paging.rs",
+        "bytes": 10916,
+        "sha256": "2f9e4e81d402f621565d363b5d3f25471fb9881a1c30376f2ef7afbeb0caba79"
+      },
+      {
+        "path": "src/memory/baremetal/smp.rs",
+        "bytes": 10478,
+        "sha256": "b8f454033a5f1e5cb990fb9586b4e87b206df3d8b587070d59057055ec4d242c"
+      },
+      {
+        "path": "src/memory/compression.rs",
+        "bytes": 1351,
+        "sha256": "1eec7b837981977469ee331a3c58d64fa861026aaff8ac5e951a4c883dc75da0"
+      },
+      {
+        "path": "src/memory/extensions.rs",
+        "bytes": 11889,
+        "sha256": "b95d622c176f2ca53c83f383340505f8f5dba419a3b74da2b1b02e76ea7a365c"
+      },
+      {
+        "path": "src/memory/file_backend.rs",
+        "bytes": 9353,
+        "sha256": "82993d04a20e2fdb1f75d971e72a0860bba8a828107bfe883c8d1e082f18adf9"
+      },
+      {
+        "path": "src/memory/file_tests.rs",
+        "bytes": 6888,
+        "sha256": "2463ebbde039034b4fcd459024f55e41e0229ce0b54591db83e05270f863b490"
+      },
+      {
+        "path": "src/memory/harness.rs",
+        "bytes": 289,
+        "sha256": "5759fb1897d6b7f3656ed8412ec1db4d125571c97714332b6041fd0358060da0"
+      },
+      {
+        "path": "src/memory/heap.rs",
+        "bytes": 8480,
+        "sha256": "11b661594493a774d497e1b500c2b9eea9b87127922abd235c8dde6b66f96210"
+      },
+      {
+        "path": "src/memory/mod.rs",
+        "bytes": 1585,
+        "sha256": "964b858656d48c47115be492c36cb79d756270f5fd40c193f872c86c8c6404f2"
+      },
+      {
+        "path": "src/memory/numa.rs",
+        "bytes": 12549,
+        "sha256": "0bb17a635b7b37e459fa26a3ccee906ad9687aa5b71fbc0d9a97c7374aae3ef7"
+      },
+      {
+        "path": "src/memory/physical.rs",
+        "bytes": 22588,
+        "sha256": "d5daf7f4fc37f3d87c0f3e0a4a5f10ecc57e3d81b592dd3b5cfc9437254a8514"
+      },
+      {
+        "path": "src/memory/swap.rs",
+        "bytes": 13895,
+        "sha256": "b40e4d6c8c6e479e0e74878786982d748949a650b8750b47742b694ccad26cc6"
+      },
+      {
+        "path": "src/memory/tests.rs",
+        "bytes": 4893,
+        "sha256": "ef578d396b8104925fd3dcfe01ccda3576bf6c0d1372e727ab2223b996bd7fcf"
+      },
+      {
+        "path": "src/memory/virtual_memory.rs",
+        "bytes": 50681,
+        "sha256": "15824deadd66b0dd0fe1a53fde3ff060c4d61eb45934ab3056147eea3509e838"
+      },
+      {
+        "path": "src/memory/virtual_tests.rs",
+        "bytes": 23968,
+        "sha256": "da1fd00ffc7d9498b889eb3870bdd8bb4d82ef7a35c438e8dddc0e91b9c0d148"
+      },
+      {
+        "path": "src/permissions.rs",
+        "bytes": 6098,
+        "sha256": "76cd620f8d5c4f56d3273553f2fd2be698640cdc11417d5a60926e879e54e374"
+      },
+      {
+        "path": "src/script/access.rs",
+        "bytes": 9979,
+        "sha256": "b255a1c3531d10b64cb663fd22c0a4b348c2b1f02813032018e414a08f5f9b85"
+      },
+      {
+        "path": "src/script/application.rs",
+        "bytes": 3200,
+        "sha256": "b61e7b1a495bb513e76dfd1ae469bef5619a3e4d1e67c339f028c599b7955d2d"
+      },
+      {
+        "path": "src/script/arithmetic.rs",
+        "bytes": 6403,
+        "sha256": "cef49628d748fe37fa4e948f31737c7ef5bc2fd90871dc91496cfaf0dc7acf3b"
+      },
+      {
+        "path": "src/script/common.rs",
+        "bytes": 2128,
+        "sha256": "02fd63767313fe918563a6ebc589647e8730846b18b36f577d08306e0365cc5c"
+      },
+      {
+        "path": "src/script/contract/Cargo.toml",
+        "bytes": 136,
+        "sha256": "6de9323334e0c776e69b34cc89c0eb2ea0edcd8776bab80d7bdaa1fafd76d94c"
+      },
+      {
+        "path": "src/script/contract/abi.c",
+        "bytes": 471,
+        "sha256": "937f470eb39c04112dcd36cb284c0f2eeea20c743c464bf3efb800e93b9bf260"
+      },
+      {
+        "path": "src/script/contract/baremetal/Cargo.lock",
+        "bytes": 273,
+        "sha256": "88c20a32a42b76b9bfc85d28ee7e6760d08731258763842d4ebf8197cc1b5553"
+      },
+      {
+        "path": "src/script/contract/baremetal/Cargo.toml",
+        "bytes": 289,
+        "sha256": "7aa265ba360ceac9a2c71a9dc38999cabe60561da7a616c59d88383d98ea61bd"
+      },
+      {
+        "path": "src/script/contract/baremetal/lib.rs",
+        "bytes": 990,
+        "sha256": "dfa039730c9399ffb9eacbe801be84de10491b2860bb77cfffffa3f5d4e82980"
+      },
+      {
+        "path": "src/script/contract/contract.h",
+        "bytes": 760,
+        "sha256": "9a6a1edf0c65a63c4329fed30a9aa52dc4af695033e217c6341a3abb45c1f6f6"
+      },
+      {
+        "path": "src/script/contract/lib.rs",
+        "bytes": 92,
+        "sha256": "e99e2b5d68986c891bc9648f79810e0d85c49a9c90267156d3cd36efde1168bf"
+      },
+      {
+        "path": "src/script/contract/mod.rs",
+        "bytes": 9972,
+        "sha256": "ad065eda6204704a5ca5d4441fa79bf491b8ba6bc1f81f15c3ecef5ee7927531"
+      },
+      {
+        "path": "src/script/contract/shell-exports.ld",
+        "bytes": 39,
+        "sha256": "be6296323623c66512f2de1b0748c772f1c0ef0c512029054aa9ab99e997934b"
+      },
+      {
+        "path": "src/script/control.rs",
+        "bytes": 10407,
+        "sha256": "86eedb6d1b0b818099bce2a0a8e7d609ad416e112511096338c76e2b9e131516"
+      },
+      {
+        "path": "src/script/count.rs",
+        "bytes": 1659,
+        "sha256": "5421ec0b3ae7bc55751aee7b1f39db6671862097f76b418ce095903316e85840"
+      },
+      {
+        "path": "src/script/data_io.rs",
+        "bytes": 10718,
+        "sha256": "e674b13861841f9c6be5e755271f72596a19f243b706a494757c890310d7c92c"
+      },
+      {
+        "path": "src/script/editor.rs",
+        "bytes": 17825,
+        "sha256": "f00fbe7a5cff739f4180f5bc4cdf9259bffdfd8ab9aa068b05f559cb1c2abb19"
+      },
+      {
+        "path": "src/script/expansion.rs",
+        "bytes": 10120,
+        "sha256": "8463a2676a03d3df8db3889352f874c4caa151ec7e1ec9b99fbed511363baa92"
+      },
+      {
+        "path": "src/script/fd.rs",
+        "bytes": 18890,
+        "sha256": "f0d64038d2ced691cdc65489f60d926807bf971f2c6b390b3e60541340e22e32"
+      },
+      {
+        "path": "src/script/fd_stream.rs",
+        "bytes": 6318,
+        "sha256": "487d628ea9e58514bcd83fc304879a3b5b19a3f31463d896310890603867815d"
+      },
+      {
+        "path": "src/script/fs_commands.rs",
+        "bytes": 23189,
+        "sha256": "9cedcf13602f5afe1b0bb658cb88dfe7ffbe1db0bab316d9de59bc01ab267f62"
+      },
+      {
+        "path": "src/script/globbing.rs",
+        "bytes": 4755,
+        "sha256": "e0075409c42383a6e7a1d705df23711f148dfa0c5103362a9e7fc555157772b2"
+      },
+      {
+        "path": "src/script/heredoc.rs",
+        "bytes": 5894,
+        "sha256": "9e5141ba5548ede33155eaf136e563e60c973cfbf1185948543d46e06e3c1290"
+      },
+      {
+        "path": "src/script/interactive.rs",
+        "bytes": 6392,
+        "sha256": "72f7db400cbfe401d876ad5ff37bbe6be8ca1b2515f54b0c023d586dee2039ff"
+      },
+      {
+        "path": "src/script/jobs.rs",
+        "bytes": 24144,
+        "sha256": "67b8187dd25b68750881e52f25dc1690c36bfde2bf1c92be5a6cdc5103ea89ea"
+      },
+      {
+        "path": "src/script/lexer.rs",
+        "bytes": 14379,
+        "sha256": "30c5bba8bed96b528a94c268c7aa74c013a5ab4bd2f863f6c32400a7e9b039e8"
+      },
+      {
+        "path": "src/script/mod.rs",
+        "bytes": 6346,
+        "sha256": "70a65dc5e91a89de67e329a7068b809d29d4f744ae12e5c19eabcf9f26af48e0"
+      },
+      {
+        "path": "src/script/modules.rs",
+        "bytes": 16693,
+        "sha256": "f1d4955981c490ba799f67bd62c66c18e6177859808b83e934a24bfbaaf97783"
+      },
+      {
+        "path": "src/script/owned.rs",
+        "bytes": 6201,
+        "sha256": "cce0245993fbb4ca469fa3cb725490a21af38750829ca7043074a72637db12a2"
+      },
+      {
+        "path": "src/script/parser.rs",
+        "bytes": 15586,
+        "sha256": "2c25808591b16c35d566d87922966a9bb899b39a063440fdb8d5d5a48547f6cf"
+      },
+      {
+        "path": "src/script/pattern.rs",
+        "bytes": 4849,
+        "sha256": "b363093b6de6e1c40c241547644fcff4ec2e094677b8ae82b5b1e04a5361aabf"
+      },
+      {
+        "path": "src/script/pipe.rs",
+        "bytes": 6838,
+        "sha256": "64fb441780bd7404cf8b654024243293dbef6958dff23d687589a0087aa6783e"
+      },
+      {
+        "path": "src/script/pipeline_runtime.rs",
+        "bytes": 9985,
+        "sha256": "67a13f5d70a1acdb4743cc3d94c0bdeca75f35751866036f7c2f4facf3e46d97"
+      },
+      {
+        "path": "src/script/prompt.rs",
+        "bytes": 4664,
+        "sha256": "95972bdf791799c4b23462419fcb638095571bd3f6375dbae20f1376c6c2414f"
+      },
+      {
+        "path": "src/script/resources.rs",
+        "bytes": 10285,
+        "sha256": "4eae5e6818e833c4534da3e68f6761d1671972f61aa31e29482355c1e797b5b0"
+      },
+      {
+        "path": "src/script/runtime.rs",
+        "bytes": 105450,
+        "sha256": "3adccccb2773c5a27186020accfa456f3aae932c643a08a30a6df478b7c238b4"
+      },
+      {
+        "path": "src/script/shared.rs",
+        "bytes": 14415,
+        "sha256": "d162c904d22e758d712dc4a82a9803e21fac56ddc2437ae36bdde1e8f9c05aa9"
+      },
+      {
+        "path": "src/script/streaming.rs",
+        "bytes": 22926,
+        "sha256": "911c123a2c61f96d62f3a7a234434a4fcb2ed445147c47b86f42f01989303b8d"
+      },
+      {
+        "path": "src/script/vfs.rs",
+        "bytes": 27406,
+        "sha256": "8d9f52eff1e9e131cd7e3664762bbb5ab15b7a22871c3beeb31358caf3bd60c0"
+      },
+      {
+        "path": "src/sha256.rs",
+        "bytes": 4411,
+        "sha256": "97aa28d177f46b29610ae6049418d620fd0b86a99393cfaa1eb6437b354fe4f4"
+      },
+      {
+        "path": "src/shell.rs",
+        "bytes": 51751,
+        "sha256": "0517afb7201edf28edb16c3501306d5951be15434610510723821bdd4908ab94"
+      },
+      {
+        "path": "src/task_runtime/baremetal/Cargo.lock",
+        "bytes": 171,
+        "sha256": "f2bdadd2f8c842910a0f53ecd09fa1152270a3f1c0fad0a8c35379bcca956786"
+      },
+      {
+        "path": "src/task_runtime/baremetal/Cargo.toml",
+        "bytes": 292,
+        "sha256": "867bb0ce005b11dbecad917293c6d47a8925f594e6cbac0b3b284ef192a576a6"
+      },
+      {
+        "path": "src/task_runtime/baremetal/boot.S",
+        "bytes": 2181,
+        "sha256": "ac6c94d2d81549c0dc75df5e1df026f332c28fa7563429d90a4130a08c0bf2fc"
+      },
+      {
+        "path": "src/task_runtime/baremetal/link.ld",
+        "bytes": 438,
+        "sha256": "6bedccabc5b0503f3edcae63b8651ecd69ea02625268b097e5ed89311e44759b"
+      },
+      {
+        "path": "src/task_runtime/baremetal/machine.rs",
+        "bytes": 11294,
+        "sha256": "99c9065a84964c5ab2d201d0f80ba9eaa557accd4ac2fb0794f5523960068537"
+      },
+      {
+        "path": "src/task_runtime/baremetal/main.rs",
+        "bytes": 28019,
+        "sha256": "825d07689a9e3469e84de0f1acd6c86ed59515d6fa27bddef4501a75cd5147a5"
+      },
+      {
+        "path": "src/task_runtime/mod.rs",
+        "bytes": 446,
+        "sha256": "06f7e6bb5eaf68ab6f904da0bbae7b4cec5bd786992c57c56224817312161489"
+      },
+      {
+        "path": "src/task_runtime/policy/bandwidth.rs",
+        "bytes": 6161,
+        "sha256": "15c45276511ae323a605542047c92bc9dc02367c52383c24f6d8e9ca6cefd989"
+      },
+      {
+        "path": "src/task_runtime/policy/memory.rs",
+        "bytes": 5741,
+        "sha256": "d0e8fdfef63329443437234979dff49a51a8ce1df50b31bdc7c6a96d4f4baea6"
+      },
+      {
+        "path": "src/task_runtime/policy/mod.rs",
+        "bytes": 963,
+        "sha256": "fd7ddb565add785e1b358fb28a47c765a88c519ed8bf92526f895c0ff9a0be8c"
+      },
+      {
+        "path": "src/task_runtime/policy/preempt.rs",
+        "bytes": 19935,
+        "sha256": "41687ce1b9e1b18950aeef9b9650e1023f4a8c8b6d87c61057a51f923331caab"
+      },
+      {
+        "path": "src/task_runtime/policy/tests.rs",
+        "bytes": 24370,
+        "sha256": "83db670892bbac00b9334bafe4c2910bd65fbb360e9d436da32229ece9ee5f31"
+      },
+      {
+        "path": "src/task_runtime/policy/wheel.rs",
+        "bytes": 5191,
+        "sha256": "c50bb3ed259319c9cdb578a8ef940a31d6a290b71d3f5030382c09427ae9100f"
+      },
+      {
+        "path": "src/task_runtime/qos.rs",
+        "bytes": 847,
+        "sha256": "1a063cb782ccea1ffcfaed333180782829c8b5e22be67674f7ec9697ed05de63"
+      },
+      {
+        "path": "src/task_runtime/ready_queue.rs",
+        "bytes": 2494,
+        "sha256": "12db887000ceb07a24c993ab8bd53614ac741066beaa43ce35eaa2daf210bb3d"
+      },
+      {
+        "path": "src/task_runtime/scheduler.rs",
+        "bytes": 13894,
+        "sha256": "eb111b9f481c4287682231c440744eb0ce12d22b2cbb0334e377ac9e5e584cce"
+      },
+      {
+        "path": "src/task_runtime/scheduler_tests.rs",
+        "bytes": 6662,
+        "sha256": "adf370469ed3829985d3b30028c6ecdd2b7484f139e02af9022a7eee7b1c47b8"
+      },
+      {
+        "path": "src/task_runtime/tests.rs",
+        "bytes": 4738,
+        "sha256": "539c80b58592d9f83c1f7f21934ee6de60e8f4f230a1b59045f1fa4435fe9b2d"
+      },
+      {
+        "path": "src/tasks.rs",
+        "bytes": 22372,
+        "sha256": "15b25c2c9dfef71276107a156eaeeb07c2a140b7c16152ed322407d3a959e7b0"
+      },
+      {
+        "path": "src/terminal.rs",
+        "bytes": 5023,
+        "sha256": "15726ee57f5c55ea63a68eb7e09161d70737c2e174b3e39980fdc0acc2c07c4f"
+      },
+      {
+        "path": "src/test_support.rs",
+        "bytes": 1184,
+        "sha256": "a86d19a723e3ed6af4cdb84010b3f829a5c96a1703879a9da7b495ae4a10bb96"
+      },
+      {
+        "path": "src/user_runtime/apps/Cargo.lock",
+        "bytes": 169,
+        "sha256": "496392d6fbc000d80d2394d889c5c6b88681c817fe0b5daf0814f87326c9e578"
+      },
+      {
+        "path": "src/user_runtime/apps/Cargo.toml",
+        "bytes": 214,
+        "sha256": "ab17c83eb50222b6631644ac4c121bd4321a81317c7ff2354311102125631b61"
+      },
+      {
+        "path": "src/user_runtime/apps/completion.c",
+        "bytes": 3490,
+        "sha256": "e92f09bba4f9df4ee14d89d995a5b700510a2dafea876a557d988386d34dcf92"
+      },
+      {
+        "path": "src/user_runtime/apps/exec_threads.c",
+        "bytes": 5043,
+        "sha256": "a194141426c26ed6086bf42549f0667e69485d0750af4c496329e404f15eacd1"
+      },
+      {
+        "path": "src/user_runtime/apps/extra.c",
+        "bytes": 232,
+        "sha256": "8d709025c2eda25f02e41ba20707070f5304726498fe5b0755f7e5d0d793cc95"
+      },
+      {
+        "path": "src/user_runtime/apps/interpreter.S",
+        "bytes": 327,
+        "sha256": "84904fb0f4a77ea4715618b3579662affa141cfa5610c475ae77cc57e0b7a3e4"
+      },
+      {
+        "path": "src/user_runtime/apps/interpreter.c",
+        "bytes": 1918,
+        "sha256": "67b86d43fcfdde1e41b2debcc1b39c76876032415e8e7986711a98e9a3b86a32"
+      },
+      {
+        "path": "src/user_runtime/apps/kthreads.c",
+        "bytes": 4592,
+        "sha256": "3df9f02067dd1c196a8b95fd09d2784f9b1501402098051757f98069e322b6df"
+      },
+      {
+        "path": "src/user_runtime/apps/library-versions.ld",
+        "bytes": 117,
+        "sha256": "a59be4012cfb3e28bbd7e1838e13a6446684822af370ac67795652092fc71657"
+      },
+      {
+        "path": "src/user_runtime/apps/library.c",
+        "bytes": 349,
+        "sha256": "e869647de11b9cc12c104018cf50893c5c8d47b8ffce3a37b355f354eb28fc78"
+      },
+      {
+        "path": "src/user_runtime/apps/life_library.c",
+        "bytes": 398,
+        "sha256": "ea92bcbe6dbd5ba13d796b8a2ab7a6532f51f57a279a41a05a3c1c24c30dd6fd"
+      },
+      {
+        "path": "src/user_runtime/apps/link.ld",
+        "bytes": 317,
+        "sha256": "fa4cd2ccf020ec4e8d4f86993b9439bc5b6643c5163caf4e1fef39f013d43056"
+      },
+      {
+        "path": "src/user_runtime/apps/linked.c",
+        "bytes": 2599,
+        "sha256": "05eccca2651301a61ecdfe7d15fc4e04c77fa8823fe24b72a2e8e33f85ac7d49"
+      },
+      {
+        "path": "src/user_runtime/apps/main.rs",
+        "bytes": 201,
+        "sha256": "7a51ff62f25bb7762b27db8f0bee9c42703d069a32b35152ee13eec4ba81ed44"
+      },
+      {
+        "path": "src/user_runtime/apps/plugin.c",
+        "bytes": 1153,
+        "sha256": "001aec79bbc12d65e845ab03c3107e0726421abd6b309e1f87e9d6f5f1d7fde8"
+      },
+      {
+        "path": "src/user_runtime/apps/program.S",
+        "bytes": 7820,
+        "sha256": "6180dd386e4f5af7d7bb272ba81729acabd193389ad3bd07815965011e387679"
+      },
+      {
+        "path": "src/user_runtime/apps/sdk.c",
+        "bytes": 5592,
+        "sha256": "f87423c529f535e61328170561ac2cc44e9ad5de72cd2ba17d6cf79b03965457"
+      },
+      {
+        "path": "src/user_runtime/apps/second-versions.ld",
+        "bytes": 52,
+        "sha256": "38aa8a335029d8854f02cd427436ca6f6f2104daf2b1f0b954cdd0bd02859022"
+      },
+      {
+        "path": "src/user_runtime/apps/second.c",
+        "bytes": 40,
+        "sha256": "7fc35c70a6783e84840b7a024eba8b59ac13a3840c506583478175cb3393f369"
+      },
+      {
+        "path": "src/user_runtime/apps/shell.c",
+        "bytes": 29,
+        "sha256": "fe3af69dff9bb091935caca32ec0b1a6519c4c8b7f24c902ed06495e134848f7"
+      },
+      {
+        "path": "src/user_runtime/apps/shell_pipeline.c",
+        "bytes": 12343,
+        "sha256": "52099bfbbdf133c23110a4ca2f9ed6a89db4ca2d2f474808a30f5a5fcfa72851"
+      },
+      {
+        "path": "src/user_runtime/archive.rs",
+        "bytes": 27478,
+        "sha256": "4d81bbe31bf20bc5a6d017a036833d8fa84d0b8a28dd17716ea7fb44f9f0017f"
+      },
+      {
+        "path": "src/user_runtime/archive_tests.rs",
+        "bytes": 6807,
+        "sha256": "84f39b59cd371f35ec5632105a002f3a8b13cba345dd11436e360f99cf6a6702"
+      },
+      {
+        "path": "src/user_runtime/baremetal/Cargo.lock",
+        "bytes": 168,
+        "sha256": "f841d88fbc9574ef21a6c362dd1a4337ecec0e035f12ab67e27e669cb76beae4"
+      },
+      {
+        "path": "src/user_runtime/baremetal/Cargo.toml",
+        "bytes": 371,
+        "sha256": "76c6620ce4a00e43019adf33fdfd084f2b366f44507f220f923721fcd9982b7e"
+      },
+      {
+        "path": "src/user_runtime/baremetal/context.S",
+        "bytes": 3081,
+        "sha256": "e06ed898731b638917774f8ca13117298a49323bd844de4bef1c631d5ed4c711"
+      },
+      {
+        "path": "src/user_runtime/baremetal/cpu.rs",
+        "bytes": 3607,
+        "sha256": "5da175497a8e0a3cf6f31a1dd857873432d8e87b2c6b6125c9f47c8cafbd1791"
+      },
+      {
+        "path": "src/user_runtime/baremetal/main.rs",
+        "bytes": 43913,
+        "sha256": "1dca322115855a2b0c867c7b5e0b42079974b890715fd27a44d0d5156aa47130"
+      },
+      {
+        "path": "src/user_runtime/blocking.rs",
+        "bytes": 7805,
+        "sha256": "04cc56b62962ac4998cb426367cb234800ba74aaf2c8ba574b9ae2fd49cb6416"
+      },
+      {
+        "path": "src/user_runtime/blocking_tests.rs",
+        "bytes": 10642,
+        "sha256": "79085f36fcd83f71ba7a0836331068ba169a80d42a5dc5063dded6ce474f2a4f"
+      },
+      {
+        "path": "src/user_runtime/dload.rs",
+        "bytes": 15340,
+        "sha256": "37a3073b7d36089d1a2e46dda48dc8cde3be80c9f0a75857086e5d4356ad8d73"
+      },
+      {
+        "path": "src/user_runtime/dload_tests.rs",
+        "bytes": 5638,
+        "sha256": "30592e813498a10537feab7650b22ddbaf04f0533d321af0dc6a68c9ec8b27b0"
+      },
+      {
+        "path": "src/user_runtime/dynamic.rs",
+        "bytes": 8864,
+        "sha256": "fed61ca41d1de89f72082aa190c64e2ddee806ada5d4ca7c1d3c96c34d5d9fd3"
+      },
+      {
+        "path": "src/user_runtime/elf.rs",
+        "bytes": 17076,
+        "sha256": "56a51b5481025db7d0654bd48cdd41aacf0ca469aef19131823a66d7fb66bfdf"
+      },
+      {
+        "path": "src/user_runtime/environment.rs",
+        "bytes": 9874,
+        "sha256": "4b18b6312c6bb7f29f00dfa4bd4a6208ffe0caac331497d23537abab0a744056"
+      },
+      {
+        "path": "src/user_runtime/environment_tests.rs",
+        "bytes": 2531,
+        "sha256": "adcf51386072fc099781d4571b09ba9040e6656bcf012b6cd52d94718dfe7aa9"
+      },
+      {
+        "path": "src/user_runtime/exec.rs",
+        "bytes": 8938,
+        "sha256": "26bf1120fd6298152f13f79e2d303a197ac6600bfef76e725d63fde52ef40efe"
+      },
+      {
+        "path": "src/user_runtime/exec_tests.rs",
+        "bytes": 13492,
+        "sha256": "295eebfcaac2327b3bfdb4bf470aefe955ea97ded39d7371f6d9772a92b3e399"
+      },
+      {
+        "path": "src/user_runtime/file_calls.rs",
+        "bytes": 6692,
+        "sha256": "35984b586361c6d405b580c874d856e2e64f3b0ca27e9001e93d444ce17ecec0"
+      },
+      {
+        "path": "src/user_runtime/harness.rs",
+        "bytes": 264,
+        "sha256": "979b5abf91e789fa4b25db695c3615da7f75d65e6cca2c29bb37c5e6cfa35b6d"
+      },
+      {
+        "path": "src/user_runtime/host.rs",
+        "bytes": 15930,
+        "sha256": "9cb3a8ba515561afe1f3e95245547b47b98d2fd7fa283b97b363512b1063daf5"
+      },
+      {
+        "path": "src/user_runtime/host_tests.rs",
+        "bytes": 12102,
+        "sha256": "9bd7d68f7b65afe2a46c5316e15b218ee549739d1718ec27464141b438134452"
+      },
+      {
+        "path": "src/user_runtime/interpreter_tests.rs",
+        "bytes": 14681,
+        "sha256": "7dfd824d992eb634bf23298ec11b98fb2190cf0c87ff485bcb08cd4d7410098d"
+      },
+      {
+        "path": "src/user_runtime/ipc.rs",
+        "bytes": 7935,
+        "sha256": "cb26395117ad0c5cd6d9646be42706f5b13a461204e4f4b2663baaf957435cbe"
+      },
+      {
+        "path": "src/user_runtime/ipc_tests.rs",
+        "bytes": 5758,
+        "sha256": "53787a150014d0379601d577f0a89b98cd31868dfe102ad7b90df031cc008e1b"
+      },
+      {
+        "path": "src/user_runtime/journal.rs",
+        "bytes": 15476,
+        "sha256": "e7680dd9ecd88eae5270775a7dc6a2498201f622116038957b84093267acbe67"
+      },
+      {
+        "path": "src/user_runtime/journal_tests.rs",
+        "bytes": 13641,
+        "sha256": "95dea4b0339b3d9a4d444a521d83be28055bbe048097b9ee96dbe68c706273c6"
+      },
+      {
+        "path": "src/user_runtime/lifecycle.rs",
+        "bytes": 6656,
+        "sha256": "1985bf0683da7aa16bbaa1562141575f7df648c0c2237ec58a5b4d9e1216e1da"
+      },
+      {
+        "path": "src/user_runtime/lifecycle_tests.rs",
+        "bytes": 4082,
+        "sha256": "7f82df2866eb95cdb009bd1b8cec58f1e95bb56432333d2f467ab303ee237d60"
+      },
+      {
+        "path": "src/user_runtime/link_tests.rs",
+        "bytes": 9905,
+        "sha256": "98eb8dbf08a6f2f313ed91966db573290c3b701b217608777a09bfc071018cd5"
+      },
+      {
+        "path": "src/user_runtime/linker.rs",
+        "bytes": 28062,
+        "sha256": "53d681b58e2f44a4c1a0f305274488d947a19278ac9ef78ee11ba56b9405d971"
+      },
+      {
+        "path": "src/user_runtime/mod.rs",
+        "bytes": 1330,
+        "sha256": "831b81a2fe60a34fcfba7c560e93332ba088aeabe43e285752ba860d8c6d2a55"
+      },
+      {
+        "path": "src/user_runtime/process.rs",
+        "bytes": 32405,
+        "sha256": "cdd45122c4aee89f0dc0a93ce2e1883290116cf5c8b292c6967cbc0db29dd7df"
+      },
+      {
+        "path": "src/user_runtime/program.rs",
+        "bytes": 12513,
+        "sha256": "9216c22bc464e358cc812e25368ab72dd227fd24c4d824306d9f8beb4ddbb347"
+      },
+      {
+        "path": "src/user_runtime/sdk/elara.h",
+        "bytes": 9007,
+        "sha256": "5904fd74b3c430d47a93dd02702200605d7c4485aae3a4971232caab9be28e7a"
+      },
+      {
+        "path": "src/user_runtime/sdk/runtime.c",
+        "bytes": 5045,
+        "sha256": "a5aba1011c2f85b87eb597276e07fbd1dab470aef33e4f5ee5a6467cc11e0f4b"
+      },
+      {
+        "path": "src/user_runtime/sdk/start.S",
+        "bytes": 444,
+        "sha256": "4721023170f66c279a86273bb332eea41371c8fd44cc230ecfe10d136a12ea28"
+      },
+      {
+        "path": "src/user_runtime/sdk/thread.S",
+        "bytes": 1198,
+        "sha256": "c7eb0bacc49a477c677b6b0f02bf143ef0a639b659b17d4dbfe0f2cac0c16280"
+      },
+      {
+        "path": "src/user_runtime/sdk/threads.c",
+        "bytes": 5622,
+        "sha256": "cdb056793dfbf9c4647e35ccef299dfe86fcd4987c91e0e4ca89c405b607c88e"
+      },
+      {
+        "path": "src/user_runtime/service_tests.rs",
+        "bytes": 23243,
+        "sha256": "566f9d7b2eba70c35d4f8377937cfd39405e773a74b7e83cfd05f9391bc26882"
+      },
+      {
+        "path": "src/user_runtime/services.rs",
+        "bytes": 5641,
+        "sha256": "ecc4fcda7ea5bc7d5fd7365e05a2e832617150d4fd8a750997c382a649a15607"
+      },
+      {
+        "path": "src/user_runtime/signal_tests.rs",
+        "bytes": 5088,
+        "sha256": "6451aaacd23e409d49bc7c381004238073f507089e614500e25254e1b8450939"
+      },
+      {
+        "path": "src/user_runtime/signals.rs",
+        "bytes": 18494,
+        "sha256": "24059878c4996efd4f1437f3883dd97793d329c07ed647e44ddef63ac0133901"
+      },
+      {
+        "path": "src/user_runtime/syscall.rs",
+        "bytes": 14145,
+        "sha256": "f7ee9b0deca3f85658a8b965d46ede16ef7b1b8422a90e66ef826459351e27b2"
+      },
+      {
+        "path": "src/user_runtime/tests.rs",
+        "bytes": 20698,
+        "sha256": "16677e637daadcc04d76f8ce7e7b19c93d73e5c7dc54ba8dd15f14907d14c5c1"
+      },
+      {
+        "path": "src/user_runtime/thread_tests.rs",
+        "bytes": 14382,
+        "sha256": "7671ab9090ffec8310987e2a0f0adf64fa2694910fb2e638a13f8701c014de34"
+      },
+      {
+        "path": "src/user_runtime/threads.rs",
+        "bytes": 15397,
+        "sha256": "04df17ada98b2c6c64c64078674a617ea0a5cd73fced306e1c34266cd2024aaf"
+      },
+      {
+        "path": "src/user_runtime/version_tests.rs",
+        "bytes": 18810,
+        "sha256": "c331aba915eba5632e873dd8210e0c9892f0599ba0a9ed26d515982767266573"
+      },
+      {
+        "path": "src/user_runtime/versions.rs",
+        "bytes": 11067,
+        "sha256": "480b6fc1e546e769555096fbce9b2462fb518db39b3ec9561201cd2456fff8ab"
+      },
+      {
+        "path": "src/users.rs",
+        "bytes": 17044,
+        "sha256": "c7097a54eb8259f1db3bc531064b8241d9cb16a500bedbc5d9bf1e374602f7bb"
+      },
+      {
+        "path": "src/virtual_path.rs",
+        "bytes": 7397,
+        "sha256": "e9292547f4eb18f40e4acd3a839bb5a34be0026ec2af94e14e628a3d5351271d"
+      },
+      {
+        "path": "tests/accounting_cli.rs",
+        "bytes": 55562,
+        "sha256": "dd5ea310faf362d2355ec624f30134601a7be24faa2e456e5eafaa840e6ffc95"
+      },
+      {
+        "path": "tests/accounting_global_cli.rs",
+        "bytes": 8043,
+        "sha256": "6e805c5c154ae4142bbff7dc5c460a64fa7092d592d1ae156de7d981715c69c3"
+      },
+      {
+        "path": "tests/cache_pressure_cli.rs",
+        "bytes": 7684,
+        "sha256": "d81ebf46037b2db4417744629d8a875a29b782a9ab5225c360a8ee46f57c4b26"
+      },
+      {
+        "path": "tests/default_acl_cli.rs",
+        "bytes": 5211,
+        "sha256": "3b6e84460926830bed7aca446246cc10274a95d20998c4025b8584fd474de7fd"
+      },
+      {
+        "path": "tests/dependency_cli.rs",
+        "bytes": 6925,
+        "sha256": "058aa2b3f22ff3651e13a77ea9ee9639b081b15d5f43b46f2a3e257d4e884b94"
+      },
+      {
+        "path": "tests/domain_network_cli.rs",
+        "bytes": 8219,
+        "sha256": "e23c8f84757950b17c1010acb17ac9ac1b2e21b349dbf1e4ca4b99d55df9673e"
+      },
+      {
+        "path": "tests/execution_cli.rs",
+        "bytes": 73921,
+        "sha256": "572b79a95433ca6c7e2177557b9cb1cb25896983217d71480adf01bcdc7697fc"
+      },
+      {
+        "path": "tests/fd_cli.rs",
+        "bytes": 19357,
+        "sha256": "628fdd0dd31d704a184e33b5c9b7a6e1201f1cbd8e77dd84d5731390bca2750d"
+      },
+      {
+        "path": "tests/filesystem/access.rs",
+        "bytes": 30815,
+        "sha256": "8bb3afdee14f67e9fddf8c2241265de6905e9e1d47248a312ea429660d031af7"
+      },
+      {
+        "path": "tests/filesystem/accounting.rs",
+        "bytes": 20971,
+        "sha256": "293b3075cb56140b3e32e23184120c4411bcd42de10ca9de144f4c6f4d1ecaa5"
+      },
+      {
+        "path": "tests/filesystem/accounting_blocks.rs",
+        "bytes": 9457,
+        "sha256": "eef11b2095e0c99f23ba123cab293da7245038d3691724210942514300c49534"
+      },
+      {
+        "path": "tests/filesystem/accounting_bootstrap.rs",
+        "bytes": 5948,
+        "sha256": "e633254e71352aa95f643f816a5bfa9d583c3e691e2f39961610bc264c494c76"
+      },
+      {
+        "path": "tests/filesystem/accounting_catalog.rs",
+        "bytes": 14248,
+        "sha256": "a51f7e9bab7de436685d37ad1db155f730b825db4278e36c39cf2a29e0f977c6"
+      },
+      {
+        "path": "tests/filesystem/accounting_counters.rs",
+        "bytes": 3535,
+        "sha256": "919bfa3af6b0baf45c747c8a5e7fb1ebdd8aa94927127da666cdbdfd8901dbfb"
+      },
+      {
+        "path": "tests/filesystem/accounting_directory_markers.rs",
+        "bytes": 6936,
+        "sha256": "c4e671cb5655149e827550552305fee9a90bbc02fcdd2f37d543550d0fd8cd67"
+      },
+      {
+        "path": "tests/filesystem/accounting_install_intents.rs",
+        "bytes": 1915,
+        "sha256": "2ff850646209a7f3069a49f56c4cc5f36a2ae10f916157dd3e861b579f3434f7"
+      },
+      {
+        "path": "tests/filesystem/accounting_intents.rs",
+        "bytes": 11275,
+        "sha256": "bbd799faa97d53c825a81b17cdc60a6bfd4d0401ba7a60b3390f6aae9fe41f01"
+      },
+      {
+        "path": "tests/filesystem/accounting_inventory.rs",
+        "bytes": 8714,
+        "sha256": "3a7d02612e459b09affa683e1df5ef2096fe98bbfde711fcdfa6989a1093dda1"
+      },
+      {
+        "path": "tests/filesystem/accounting_keys.rs",
+        "bytes": 4169,
+        "sha256": "040ba52b7b40b6aabbdc62b96c2b6f117e1d2c2a353e5e40e8df6b71e81ca0b9"
+      },
+      {
+        "path": "tests/filesystem/accounting_lease_space.rs",
+        "bytes": 19692,
+        "sha256": "d8b704f6d6b1f7faae1bd2b43d43f5d71eb71ac991ca3288ef5cbeed527e52e4"
+      },
+      {
+        "path": "tests/filesystem/accounting_leases.rs",
+        "bytes": 14359,
+        "sha256": "f69f9dc56fb32d7b10f8aaa5d0a3c4b2a38ac753012b54e5538036cafe09b9f4"
+      },
+      {
+        "path": "tests/filesystem/accounting_log_metadata.rs",
+        "bytes": 9810,
+        "sha256": "61f585eb8a84ed2eed8b22b0df172e7e4ef7b304f908d286f500cab091b0c8e1"
+      },
+      {
+        "path": "tests/filesystem/accounting_log_space.rs",
+        "bytes": 14274,
+        "sha256": "f68cc0f19034151df29ab217c143a396cc151f205f23ed143e9aee440fedf8bc"
+      },
+      {
+        "path": "tests/filesystem/accounting_logs.rs",
+        "bytes": 9958,
+        "sha256": "c209c64b4976b85f8299ce8bce6c9589cb92a449044229f8edd99780ceb5f755"
+      },
+      {
+        "path": "tests/filesystem/accounting_markers.rs",
+        "bytes": 11115,
+        "sha256": "68990c0753ba794bcf94998c46b584d1716849f6bef976da32961c88e769e74e"
+      },
+      {
+        "path": "tests/filesystem/accounting_namespace.rs",
+        "bytes": 10613,
+        "sha256": "292a991b2439e5fac20272a3a767cea96bdfcaf61212e0a3c94e62a99acc6c8e"
+      },
+      {
+        "path": "tests/filesystem/accounting_persistent.rs",
+        "bytes": 16050,
+        "sha256": "afb4fab37dd1d415049c4bcb96e6f00d62992e575c65cc407921fb5c9554baf8"
+      },
+      {
+        "path": "tests/filesystem/accounting_pools.rs",
+        "bytes": 3711,
+        "sha256": "7c41cb65e3443f3ab234844581dc8ea65d920594a8499842a1b69b9e81a088b3"
+      },
+      {
+        "path": "tests/filesystem/accounting_retention.rs",
+        "bytes": 4145,
+        "sha256": "841e61bfaef73cc4a1808fd34626161469688b132a8d254b9b9c6432854e9cae"
+      },
+      {
+        "path": "tests/filesystem/accounting_root_grants.rs",
+        "bytes": 7159,
+        "sha256": "6ecc52551bbc0db9226017226b5f0934f802cb3f7dcc1b6b4d7d14e9aad10799"
+      },
+      {
+        "path": "tests/filesystem/accounting_space.rs",
+        "bytes": 6703,
+        "sha256": "e9605bafa56eb3823c040ff7c2bf8a869fdf18f24b3cf04ba07e619bffe1f24c"
+      },
+      {
+        "path": "tests/filesystem/accounting_task_space.rs",
+        "bytes": 14806,
+        "sha256": "7e266f79fef5cbbbd15848de6cbb49b010d3f3b9ca0b6963999be9fa70d79743"
+      },
+      {
+        "path": "tests/filesystem/accounting_transaction_space.rs",
+        "bytes": 10270,
+        "sha256": "03ea59dca8089aa49e4c2e311a631a4877e35d908006fbc1c618f5d0a7bb9509"
+      },
+      {
+        "path": "tests/filesystem/accounting_transactions.rs",
+        "bytes": 4369,
+        "sha256": "3e15058f0e668a6a8cec9b31868390a2fa169118083f48a182c9ddbfb0d6b56f"
+      },
+      {
+        "path": "tests/filesystem/accounting_update_intents.rs",
+        "bytes": 3255,
+        "sha256": "717eb043bee3fecd5da2464bf3ff7bc2f058df1cec88a5e7646bf034d9c215f5"
+      },
+      {
+        "path": "tests/filesystem/accounting_update_markers.rs",
+        "bytes": 8547,
+        "sha256": "f6769e28fee84e2a5346be27d05601b6cbe1ae1f80b5c139314a06a7b5a16e60"
+      },
+      {
+        "path": "tests/filesystem/accounting_version_space.rs",
+        "bytes": 15740,
+        "sha256": "e288e8c979813f45e63db3b4058874d6fdfe44411ead608b995f3ad44ccca8ee"
+      },
+      {
+        "path": "tests/filesystem/accounting_versions.rs",
+        "bytes": 16465,
+        "sha256": "8fb10a3164f4f69629b5307e69f3d62c1347987df256ab8cbaa380af1bb7d7d0"
+      },
+      {
+        "path": "tests/filesystem/application_quota.rs",
+        "bytes": 21219,
+        "sha256": "32e5d8a9f8a17b7de8d7e31f3d009e04296cfb86e8ca7cd3197534c44d6203f3"
+      },
+      {
+        "path": "tests/filesystem/application_update.rs",
+        "bytes": 44902,
+        "sha256": "2e812df5e9100ad99bb49e9aae2a7f2b806182a590095f48e2225b8df4f58dcb"
+      },
+      {
+        "path": "tests/filesystem/application_update_format.rs",
+        "bytes": 13306,
+        "sha256": "70fdbb6f2513a429d2ac9b413dcb0eeed87cbab13679bffc7aa37c515ecc38f5"
+      },
+      {
+        "path": "tests/filesystem/binding.rs",
+        "bytes": 8390,
+        "sha256": "e99d887226731c2232672693eeae6d4c1b9348988b6781aa4bf54f6bd492a50d"
+      },
+      {
+        "path": "tests/filesystem/block_store.rs",
+        "bytes": 17277,
+        "sha256": "f954d1ab78ac07039d1dec22e59672e53dbbba0f2e44ff7c320c96b41d51ff41"
+      },
+      {
+        "path": "tests/filesystem/boundary.rs",
+        "bytes": 1878,
+        "sha256": "4efc6512c1a24b1c4e907a906e389ae7da30172cb50970478457eb033fd84758"
+      },
+      {
+        "path": "tests/filesystem/cache_pressure.rs",
+        "bytes": 31898,
+        "sha256": "cf9c40c740a0abcb1beaf4e0ed193df112287278e9d52f1588cd80a643fb51ae"
+      },
+      {
+        "path": "tests/filesystem/default_acl.rs",
+        "bytes": 23488,
+        "sha256": "a64969da8e50c1210dae71d85df983899304f719f28e70fcba80dea2aebe6123"
+      },
+      {
+        "path": "tests/filesystem/diagnostics.rs",
+        "bytes": 1936,
+        "sha256": "54abad9d0237a0ae58ce4fb40208d831c23cc8c6d6ea8f39cb22f64c12db607d"
+      },
+      {
+        "path": "tests/filesystem/directory.rs",
+        "bytes": 5712,
+        "sha256": "5b274b5ee3e14b49a7cb4d611a40dc60cde12948a869d86d6a25063de0e78c73"
+      },
+      {
+        "path": "tests/filesystem/directory_model.rs",
+        "bytes": 2790,
+        "sha256": "1cccabdfb50117ec368d19672f0094509a028a946091e7ebbca00b0e776c8381"
+      },
+      {
+        "path": "tests/filesystem/domain_faults.rs",
+        "bytes": 6876,
+        "sha256": "cb1915839a271b22360a862327dcbd844980f2cb5529b3c91090a353259abff7"
+      },
+      {
+        "path": "tests/filesystem/domain_powercut.rs",
+        "bytes": 5921,
+        "sha256": "e5bd197ec2ca003a6c150094aee5412a1ec66886db2ec1530d80135cf247b486"
+      },
+      {
+        "path": "tests/filesystem/execution.rs",
+        "bytes": 8251,
+        "sha256": "e5866eabc4723a92f2c5762d0133cdff99281ea55160468909bae84c8f0b11b7"
+      },
+      {
+        "path": "tests/filesystem/handles.rs",
+        "bytes": 6688,
+        "sha256": "1d9cf6d5e833bfc4e7fb0cac9cb4f49db389f5c3df0793ceb8a54e6238183650"
+      },
+      {
+        "path": "tests/filesystem/host_boundary.rs",
+        "bytes": 5721,
+        "sha256": "7118dcc78778d52eb81db7f3b1dcda0528db7c696c41c937aaabca4a35b35d91"
+      },
+      {
+        "path": "tests/filesystem/host_links.rs",
+        "bytes": 12657,
+        "sha256": "4a8c60b12ccd32fd3500afa70a00782a0b48fc50e53fb29988737e34eca89d7e"
+      },
+      {
+        "path": "tests/filesystem/host_locks.rs",
+        "bytes": 26949,
+        "sha256": "af68a0833884b40c2d8c5bab213cacf6bb395a994fbf8af12fbc33bc2059dc88"
+      },
+      {
+        "path": "tests/filesystem/host_rename.rs",
+        "bytes": 15189,
+        "sha256": "e6123e6763526a50b6624bace92d2797c0e5c3c5cd7488ea8e20dd1725d22e19"
+      },
+      {
+        "path": "tests/filesystem/host_symlinks.rs",
+        "bytes": 21848,
+        "sha256": "d0212ac1bee4c51057d0f07f4741f045b45212c348b48b611481946efb87ece8"
+      },
+      {
+        "path": "tests/filesystem/install.rs",
+        "bytes": 14919,
+        "sha256": "9cac9bab7a5605c5fe567e979d47674f36a4049233d00a6b80048baef6ed8257"
+      },
+      {
+        "path": "tests/filesystem/io.rs",
+        "bytes": 6280,
+        "sha256": "f5c79ff6c266aa89ed45ffb0c8200cdd036c7d839aa31922ae7aeeeb5d0b0eb9"
+      },
+      {
+        "path": "tests/filesystem/log_store.rs",
+        "bytes": 15246,
+        "sha256": "fec576ed39c6043bc6afe749ead8fee1fe4cb29ec9b062b1870d54ce70ddcd9a"
+      },
+      {
+        "path": "tests/filesystem/metadata.rs",
+        "bytes": 7201,
+        "sha256": "47e0768007b0fea95c00acf5a8e1d53491e44fb2803e6956e79502b1eec6f371"
+      },
+      {
+        "path": "tests/filesystem/mod.rs",
+        "bytes": 1085,
+        "sha256": "a67513e90dc2072560716ffe924fa8acfd62325c406e7d3601a0c912b0006f6c"
+      },
+      {
+        "path": "tests/filesystem/modes.rs",
+        "bytes": 1571,
+        "sha256": "290ad2237be9bb3acd4cf420f7b42fe0f9bd1158faadd4422d3d920f3a66c8ad"
+      },
+      {
+        "path": "tests/filesystem/namespace.rs",
+        "bytes": 8023,
+        "sha256": "1ce8e431ec56cf12374f005ab8aa3533f35b9a6c986d08510c62bf015cffaeb8"
+      },
+      {
+        "path": "tests/filesystem/namespace_catalog.rs",
+        "bytes": 23337,
+        "sha256": "0f5ac8fb0679a9b372d97aaa803b91df75a6920b422d5787d01d0047362619fe"
+      },
+      {
+        "path": "tests/filesystem/network_fs.rs",
+        "bytes": 11106,
+        "sha256": "0be6d756fcd8b1a00c75baada9d27e0ea86699271cd47e3e4ea94d32f429efb3"
+      },
+      {
+        "path": "tests/filesystem/objects.rs",
+        "bytes": 8067,
+        "sha256": "da54b81f671437f8ece356769c7f4ab03cdff4dfff0f91dd321f7faec136502c"
+      },
+      {
+        "path": "tests/filesystem/open.rs",
+        "bytes": 7343,
+        "sha256": "5ff715df4a2ce64f5eb4cec41ab481492296e4443ecd57353577e9e60a5c89d8"
+      },
+      {
+        "path": "tests/filesystem/owned_open.rs",
+        "bytes": 15504,
+        "sha256": "0c5dbade5005019f49b04db41118069f4021052896da796dad936d5ee28c4555"
+      },
+      {
+        "path": "tests/filesystem/ownership.rs",
+        "bytes": 15921,
+        "sha256": "2ac58a0a0641dd89ed167f0f20abda3fcec3905f187c8c9922efca9a1fe2630b"
+      },
+      {
+        "path": "tests/filesystem/ownership_model.rs",
+        "bytes": 6400,
+        "sha256": "64e3ebfc48a8bcb8e99443d07dfe747352ab559068a5a6c52f51934c7444fdea"
+      },
+      {
+        "path": "tests/filesystem/ownership_replace_model.rs",
+        "bytes": 2193,
+        "sha256": "6ba1511d2954b9bcdcf3eb7bf517bed37a21e02cc786499792e73f26a7c593c4"
+      },
+      {
+        "path": "tests/filesystem/policy.rs",
+        "bytes": 2440,
+        "sha256": "6c962073fc122ef0efe23f60c47f2a2f780ff471e55ed414c00f1d6a0e5dc275"
+      },
+      {
+        "path": "tests/filesystem/privilege.rs",
+        "bytes": 9003,
+        "sha256": "1399b6703d81b871e8d83bd4a0182bfe9ae3da8c9118f11510332127572be751"
+      },
+      {
+        "path": "tests/filesystem/recovery.rs",
+        "bytes": 3300,
+        "sha256": "27250e16dc7b88f315cac189aaa23c7c2d93fd2deda69f772d8824cb853a26ee"
+      },
+      {
+        "path": "tests/filesystem/resources.rs",
+        "bytes": 54483,
+        "sha256": "0902a3c0d377f1d67a9e3fc5cf1aa30d8a906a927629296772a47b15e435e414"
+      },
+      {
+        "path": "tests/filesystem/sealed_shared.rs",
+        "bytes": 13092,
+        "sha256": "ce5acfc545f22c0a63243b78805ef3d7c5d7d345c96a4a4ac7a86c8c7b7b0e34"
+      },
+      {
+        "path": "tests/filesystem/secure_domain.rs",
+        "bytes": 12810,
+        "sha256": "6e51584f60790ac2c15119721d24b4b136b02bcefdbe831b4f207df1a7d3569c"
+      },
+      {
+        "path": "tests/filesystem/shared_domain.rs",
+        "bytes": 2235,
+        "sha256": "8ff8d51e5ca6a407991bd8a8b682be9695ab594e94c88ae06e991280389cfce1"
+      },
+      {
+        "path": "tests/filesystem/shared_live.rs",
+        "bytes": 12499,
+        "sha256": "3d5f2cc3d4fd4d6e3450fddbe1202701e59c2ceaeaa94b9ca5ca523e7eb58f3e"
+      },
+      {
+        "path": "tests/filesystem/shared_store.rs",
+        "bytes": 13884,
+        "sha256": "46b5f36b7a21e0362e0baf081997b25292a1c0f54e97ae330017773593ebf564"
+      },
+      {
+        "path": "tests/filesystem/special_permissions.rs",
+        "bytes": 16380,
+        "sha256": "79d241f1e7cb7f14d7e0c82ab38d0c1055e285aa661173c4e4d3610e1883f851"
+      },
+      {
+        "path": "tests/filesystem/sticky.rs",
+        "bytes": 19240,
+        "sha256": "a639943f6760248e93487133eec09e648ba45c445165d74a37bb213385be71bb"
+      },
+      {
+        "path": "tests/filesystem/system_providers.rs",
+        "bytes": 22555,
+        "sha256": "206ae6e595ab116926bf78906bafb739dc82d9a6c7470cd3e531bfb95bf51725"
+      },
+      {
+        "path": "tests/filesystem/transaction.rs",
+        "bytes": 10212,
+        "sha256": "5bdd776b0df2f16d342a8624d286e16064c098ce7664f83fc1f08a97bcdae6e9"
+      },
+      {
+        "path": "tests/filesystem/traversal.rs",
+        "bytes": 3621,
+        "sha256": "87ecc252eb5ab49cbb603579a93687113ca9ba7cbf910ec0db280658ccd78e1c"
+      },
+      {
+        "path": "tests/filesystem/vfs.rs",
+        "bytes": 47098,
+        "sha256": "663e5e04e521437a6afc16623e12f70eb613a8059a77349a3a5139efa0f54b47"
+      },
+      {
+        "path": "tests/filesystem_cli.rs",
+        "bytes": 2793,
+        "sha256": "42f64c97101f83ab39b1602a5fded73547b70cee590ce67c53f5197e31532ac4"
+      },
+      {
+        "path": "tests/host_boundary_cli.rs",
+        "bytes": 5537,
+        "sha256": "4486d46b7edc679f7b35e3cddea0bf1e5b3829a753f2910871b6e43de7c8c4f3"
+      },
+      {
+        "path": "tests/logging_cli.rs",
+        "bytes": 4440,
+        "sha256": "bd068541f090e8ca52770ba1550015f7259c17568f6bf50d108fe12576c0b28b"
+      },
+      {
+        "path": "tests/ownership_cli.rs",
+        "bytes": 3588,
+        "sha256": "062d6c1c01b45b0c9a6ddfdf28dfa2654d940b98fdab4f6f81f67f94de1ce47b"
+      },
+      {
+        "path": "tests/quota_cli.rs",
+        "bytes": 4976,
+        "sha256": "3729430f80e81a690ccf641208d727bcb40bfc2aea4c5dac26916b5c149c24d1"
+      },
+      {
+        "path": "tests/script/access.rs",
+        "bytes": 936,
+        "sha256": "9e81b3d9b9f7ad21895105ed6ce33fa83e77ecb4fe820c9dcaf71de9120e0bdc"
+      },
+      {
+        "path": "tests/script/application.rs",
+        "bytes": 7963,
+        "sha256": "77804e4a3816f33e8aacdc1453d3e3081edd984b4fe84a4773c2d08faab7b658"
+      },
+      {
+        "path": "tests/script/case.rs",
+        "bytes": 2657,
+        "sha256": "33e08799a1bc5b5acf3d7c1218489b39b7502fdd030e6c095446c56c573db6c1"
+      },
+      {
+        "path": "tests/script/common-v1.json",
+        "bytes": 2427,
+        "sha256": "1691647e6c70dd0aa5c6fd520d0c67af9f1381a4eb640b47e48a2a59dc766078"
+      },
+      {
+        "path": "tests/script/common_profile.rs",
+        "bytes": 2135,
+        "sha256": "bd547597eb15e40664ebc246ea0147977f3857b342948d45b9eb3a6fcbbc4c8d"
+      },
+      {
+        "path": "tests/script/control.rs",
+        "bytes": 3729,
+        "sha256": "02c5a1e4d76171e4ddff1283eded3918b668dba6c3b9ca448655c1f253c63191"
+      },
+      {
+        "path": "tests/script/data_stream.rs",
+        "bytes": 6234,
+        "sha256": "7d2a598981f1162529b475d81afb7de6ed10424434b6a5a84c4f2565aca88eb2"
+      },
+      {
+        "path": "tests/script/declarations.rs",
+        "bytes": 9193,
+        "sha256": "5fd7100e14c8ab7f293de61e119627db25300f145c61c0b7adf8f19a9d751afd"
+      },
+      {
+        "path": "tests/script/execution.rs",
+        "bytes": 8418,
+        "sha256": "73be8eb842b7a36bb45c0ed29b8dc84eb5530f2986e4dc81553e99758acca52e"
+      },
+      {
+        "path": "tests/script/expansions.rs",
+        "bytes": 5834,
+        "sha256": "14d5871df1d62780e9c753bce70cc3d2561c135e2eebf5d0fe0343e43b56cbe1"
+      },
+      {
+        "path": "tests/script/fd.rs",
+        "bytes": 13254,
+        "sha256": "b4d7212e51588ee2e64002bcaef46d4e764d42ea2821a553cf01251e4f5e8854"
+      },
+      {
+        "path": "tests/script/fs_commands.rs",
+        "bytes": 31672,
+        "sha256": "fa4df95fb83580598d7154d67eda67b84dc173e3c406236519f1f8f46acc9f54"
+      },
+      {
+        "path": "tests/script/globbing.rs",
+        "bytes": 6137,
+        "sha256": "0bfec12c70334c538d79f169fa5af219e2a18b88ccb140cce44cf6723689eb37"
+      },
+      {
+        "path": "tests/script/interactive.rs",
+        "bytes": 5560,
+        "sha256": "f948258ed4e1160be969913edaa8eb6c3b6103f35e18329fd0e1a02294272080"
+      },
+      {
+        "path": "tests/script/jobs.rs",
+        "bytes": 21811,
+        "sha256": "a825fb04bcccb8d3d637ae7491ae78b73d5f917fef7629e8d82394e4e5b0b052"
+      },
+      {
+        "path": "tests/script/lexer.rs",
+        "bytes": 2214,
+        "sha256": "c48441e2b552c27c4aa828e381cfac0e54702a94b4dc6375b8f2db25aec656da"
+      },
+      {
+        "path": "tests/script/multiline.rs",
+        "bytes": 3203,
+        "sha256": "82e68932100113b8f615bdaf66acb1d49dffaa2f04261ef75c67edfc2d32a9d3"
+      },
+      {
+        "path": "tests/script/nested.rs",
+        "bytes": 5655,
+        "sha256": "9cba7621b6de04fa765f68dd4c3ce9055c8a58a8e9de95602149a938fb3f8893"
+      },
+      {
+        "path": "tests/script/parser.rs",
+        "bytes": 1699,
+        "sha256": "daff937e58301182d43372b112b9a1141e8fba9206c693feeefc8d2c31087f30"
+      },
+      {
+        "path": "tests/script/pipe.rs",
+        "bytes": 7262,
+        "sha256": "cf11ca52a6da9e69b6b242fb944b7ee6147b89de47d4f27ad6d55dce6507623b"
+      },
+      {
+        "path": "tests/script/privilege.rs",
+        "bytes": 8743,
+        "sha256": "30f39a465f6e622a07ad8202b0c97b8f71d9ed8e589a56422481b66262305bc4"
+      },
+      {
+        "path": "tests/script/progress.rs",
+        "bytes": 1777,
+        "sha256": "a5f8bdf5ecb105d06c138e56cbc9c088ce9cf3b8c2761f7d319ab47a01fced10"
+      },
+      {
+        "path": "tests/script/redirection.rs",
+        "bytes": 4853,
+        "sha256": "73376353a0c844117130fd4d4026eb6411b29b98ee34099e45a1ac6ebee03bb8"
+      },
+      {
+        "path": "tests/script/resources.rs",
+        "bytes": 7178,
+        "sha256": "c2900b40f3cbf1b2c90ba0d22d29f987889bed982cde4e5e10b86eb3daf70c02"
+      },
+      {
+        "path": "tests/script/runtime.rs",
+        "bytes": 12263,
+        "sha256": "498ac478cacd6926685acd066dbee9359ad26975d18c1e09a695d7d796d0d317"
+      },
+      {
+        "path": "tests/script/shell.rs",
+        "bytes": 1995,
+        "sha256": "c59cfbce13f48b19a12967c5695b8da71484c87d9ef26a0918439856e1a851d2"
+      },
+      {
+        "path": "tests/script/streaming.rs",
+        "bytes": 6579,
+        "sha256": "002e0337f8bebf71c25f523e73e56002fb2c4b99d9f74eca439577aaf70dabcb"
+      },
+      {
+        "path": "tests/script/support.rs",
+        "bytes": 3424,
+        "sha256": "71efd5777034a4829af6b5b5352c50b551bb15cc907786ffd0e1e45075b78662"
+      },
+      {
+        "path": "tests/script/vfs.rs",
+        "bytes": 22274,
+        "sha256": "8c2beab78f658e5dc1e39e3e9bd5f505a4f273a645eb95a81c6734eb144dfee6"
+      },
+      {
+        "path": "tests/script_cli.rs",
+        "bytes": 8502,
+        "sha256": "649f77ff035cad2b056f5be21e1c16c5b5519f569aad23d7f1145e2410242009"
+      },
+      {
+        "path": "tests/script_language.rs",
+        "bytes": 1389,
+        "sha256": "82fbfdd38accd759eeacf2c7c0150fa4133a02ff189d3c6dc3b6afc2a04a07c0"
+      },
+      {
+        "path": "tests/sealed_shared_cli.rs",
+        "bytes": 3968,
+        "sha256": "8f494ae3055e7c2c5bb0ce149a22a6649e25a0ce757bec25a0bdcec296f0323f"
+      },
+      {
+        "path": "tests/setgid_cli.rs",
+        "bytes": 3489,
+        "sha256": "adecf2b3a8c9c5de22615421a33265918fe0f0562536af29df33cb04e442e388"
+      },
+      {
+        "path": "tests/shell_input.rs",
+        "bytes": 10084,
+        "sha256": "9f609efcc4119d698d7509f71e3441678504f07e33c78ab02e85eb61d0a86e7b"
+      },
+      {
+        "path": "tests/sticky_cli.rs",
+        "bytes": 4888,
+        "sha256": "9a451a6ad57514779e16545c21151dbaba7bf8cde9b578b756a2b7a6190390d0"
+      },
+      {
+        "path": "tests/task_lifecycle_cli.rs",
+        "bytes": 2505,
+        "sha256": "f71b89aa3d4c631ce859310da11dd1d97d8b50707a9ea7c81cf7aecc66f2ad65"
+      },
+      {
+        "path": "tests/task_runtime.rs",
+        "bytes": 199,
+        "sha256": "f3de7b97ed759b324a6c8521d98dae71ed0ef4d0bb868a47d794ec1a2114ef66"
+      },
+      {
+        "path": "tests/task_runtime/mod.rs",
+        "bytes": 13440,
+        "sha256": "c0d360b54c4fe0b87cf28a54e7e2dad40cf5c2f97a81c5f644269596704e4a6a"
+      },
+      {
+        "path": "tests/terminal_pty.rs",
+        "bytes": 12744,
+        "sha256": "5f1acae6271a63bfcc72964a7eb0ba940b47222c120d29fd4fd7770c4f46c2c3"
+      },
+      {
+        "path": "tools/linux_acceptance.py",
+        "bytes": 22480,
+        "sha256": "42235c161669f938e98f3c9b254d59b2aaca117b47a1d441b2c81756e27c75cc"
+      },
+      {
+        "path": "tools/memory/acceptance.py",
+        "bytes": 7321,
+        "sha256": "f9ec0e2bf4ffab5a0d3941325722e2fada4c568b1aebbedf6e85560a1c9e41f3"
+      },
+      {
+        "path": "tools/memory/extended.py",
+        "bytes": 7615,
+        "sha256": "2bb371a6d53b7221aa5dcd83a08ad6312dd53a4b899b3d2aed3fbed5ba55d5fd"
+      },
+      {
+        "path": "tools/memory/extended_report.py",
+        "bytes": 4440,
+        "sha256": "ad06778abc55c1ac5dedfaf9265686377dde6fedfd47454fb02af7206a122f4d"
+      },
+      {
+        "path": "tools/memory/linux.py",
+        "bytes": 4958,
+        "sha256": "07336b14c8839eeaad198e4eea8c1fd4d2e96b58190da9650013686d338c309a"
+      },
+      {
+        "path": "tools/memory/negative.py",
+        "bytes": 8457,
+        "sha256": "14fa63e36c297c7c91bbeab5e69d00c73e277b204dc47753b6f22365a98de18f"
+      },
+      {
+        "path": "tools/memory/report.py",
+        "bytes": 3230,
+        "sha256": "b669a803a51f6125c448415fd212f98a87f1c7deb9486eb731cc9addfab73895"
+      },
+      {
+        "path": "tools/shell/acceptance.py",
+        "bytes": 12233,
+        "sha256": "24a831eebeb1193718a0f5157ca3d6581c0e62072bdac8b8d501c740fd5456ac"
+      },
+      {
+        "path": "tools/task_runtime/acceptance.py",
+        "bytes": 13160,
+        "sha256": "5450735c53702eb9afb69a909e3b224ea2fcd04fc03551a8fe2ff1a306e11987"
+      },
+      {
+        "path": "tools/task_runtime/linux.py",
+        "bytes": 7175,
+        "sha256": "626d5972646ac63c508a1882c193bb046b549756225a90084439fef43ac31360"
+      },
+      {
+        "path": "tools/task_runtime/negative.py",
+        "bytes": 8520,
+        "sha256": "5c15a21d483d7d562d8b48f3c598a667024624849640b221d5b1540074bb8257"
+      },
+      {
+        "path": "tools/task_runtime/report.py",
+        "bytes": 4942,
+        "sha256": "783fce0e8171ad6273432fdcb663712ecba3ef32d34a86e5e4a3a8cc99e23378"
+      },
+      {
+        "path": "tools/user_runtime/acceptance.py",
+        "bytes": 19149,
+        "sha256": "01cf37c29afd90f1947fa9ae671442936f31c3a029f7c6c1a69012f668b90e48"
+      },
+      {
+        "path": "tools/user_runtime/ata_delay.py",
+        "bytes": 7038,
+        "sha256": "075e18daec6ae38b85be6f50cd10e5efcd9314c4bc5f076277fd0ba45afb124e"
+      },
+      {
+        "path": "tools/user_runtime/completion.py",
+        "bytes": 17690,
+        "sha256": "71a1f8a986b0fe751bc7a3c7ee0704115a42645be0fae2fc4d95c7b781814a3f"
+      },
+      {
+        "path": "tools/user_runtime/exception_boot.S",
+        "bytes": 2920,
+        "sha256": "99733027cbbdd85e76ff4150971cb0b880fc3209b85c5d42769ee4daaa73e5a2"
+      },
+      {
+        "path": "tools/user_runtime/exceptions.py",
+        "bytes": 17405,
+        "sha256": "0915cfa57ca4a30a8907df62b5820b8f145bcc7e12142466acdbec79461663a5"
+      },
+      {
+        "path": "tools/user_runtime/interpreter.py",
+        "bytes": 12596,
+        "sha256": "29b6874aa801a8c843ea6d24d4d84ab1a462c23c02cbb1b571077700ee828ca8"
+      },
+      {
+        "path": "tools/user_runtime/kernel_threads.py",
+        "bytes": 9588,
+        "sha256": "3d63ff1bd31391bbac32a8adb9af5718e382ee21a540438433f62dfa79dbc422"
+      },
+      {
+        "path": "tools/user_runtime/multithread_exec.py",
+        "bytes": 8547,
+        "sha256": "c40b53e0d3dba86d5494ae0de280a2f759f5ee667423dc836f20ff2e128b8cc2"
+      },
+      {
+        "path": "tools/user_runtime/negative.py",
+        "bytes": 10987,
+        "sha256": "be3cea6447ca089bd329deb2939b8b091401b8ad9a934d19b10656804c3d2d99"
+      },
+      {
+        "path": "tools/user_runtime/report.py",
+        "bytes": 6066,
+        "sha256": "aff29871cf4da36d7cff3b837c08991b517988ddedd335f9b34c4fb3146ce9bc"
+      },
+      {
+        "path": "tools/user_runtime/symbol_versions.py",
+        "bytes": 12154,
+        "sha256": "b27f8bf2d1ca9f0b9ebbece48c5c62843701311923e6c4aaa08c58d92b5bf86b"
+      }
+    ],
+    "sha256": "2f83af42244baea4b071e2f283097892b82cb28b0e01929b41f77600a0e437ea"
+  },
+  "profile": "elara-shell/common-v1",
+  "cases": [
+    {
+      "id": "words",
+      "stdout": "a b x\\q a b\n",
+      "status": 0
+    },
+    {
+      "id": "literal",
+      "stdout": "$X;|&$(no)\n",
+      "status": 0
+    },
+    {
+      "id": "unicode",
+      "stdout": "中文🙂\n",
+      "status": 0
+    },
+    {
+      "id": "pipe",
+      "stdout": "common-pipe\n",
+      "status": 0
+    },
+    {
+      "id": "last-zero",
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "id": "last-one",
+      "stdout": "",
+      "status": 1
+    },
+    {
+      "id": "redirect",
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "id": "append",
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "id": "read",
+      "stdout": "common-one\ncommon-two\n",
+      "status": 0
+    },
+    {
+      "id": "no-prefix",
+      "stdout": "",
+      "status": 2
+    },
+    {
+      "id": "no-fd-reinterpret",
+      "stdout": "",
+      "status": 2
+    },
+    {
+      "id": "no-heredoc-reinterpret",
+      "stdout": "",
+      "status": 2
+    },
+    {
+      "id": "no-group-reinterpret",
+      "stdout": "",
+      "status": 2
+    },
+    {
+      "id": "empty-word",
+      "stdout": " a b\n",
+      "status": 0
+    },
+    {
+      "id": "tab-separator",
+      "stdout": "tab-kept\n",
+      "status": 0
+    },
+    {
+      "id": "stage-exit",
+      "stdout": "",
+      "status": 7
+    },
+    {
+      "id": "cd-root",
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "id": "pwd-root",
+      "stdout": "/\n",
+      "status": 0
+    }
+  ],
+  "evidence": {
+    "host": {
+      "build": {
+        "command": [
+          "cargo",
+          "--config",
+          "build.incremental=false",
+          "build",
+          "--offline",
+          "--locked",
+          "-j",
+          "1",
+          "--bin",
+          "elara-host"
+        ],
+        "exit_code": 0,
+        "seconds": 68.719,
+        "stdout": "   Compiling elara-os v0.1.3 (C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 08s\n"
+      },
+      "executable_sha256": "0b7bd9e8553b2395fa5e0583185e8f449a7e2bb889943430182f755dbc018ff0",
+      "cases": [
+        {
+          "id": "words",
+          "stdout": "a b x\\q a b\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "literal",
+          "stdout": "$X;|&$(no)\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "unicode",
+          "stdout": "中文🙂\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "pipe",
+          "stdout": "common-pipe\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "last-zero",
+          "stdout": "",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "last-one",
+          "stdout": "",
+          "status": 1,
+          "controls": []
+        },
+        {
+          "id": "redirect",
+          "stdout": "",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "append",
+          "stdout": "",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "read",
+          "stdout": "common-one\ncommon-two\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "no-prefix",
+          "stdout": "",
+          "status": 2,
+          "controls": []
+        },
+        {
+          "id": "no-fd-reinterpret",
+          "stdout": "",
+          "status": 2,
+          "controls": []
+        },
+        {
+          "id": "no-heredoc-reinterpret",
+          "stdout": "",
+          "status": 2,
+          "controls": []
+        },
+        {
+          "id": "no-group-reinterpret",
+          "stdout": "",
+          "status": 2,
+          "controls": []
+        },
+        {
+          "id": "empty-word",
+          "stdout": " a b\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "tab-separator",
+          "stdout": "tab-kept\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "stage-exit",
+          "stdout": "",
+          "status": 7,
+          "controls": []
+        },
+        {
+          "id": "cd-root",
+          "stdout": "",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "pwd-root",
+          "stdout": "/\n",
+          "status": 0,
+          "controls": []
+        }
+      ],
+      "stdout": "Initialization: CreatedNewRoot (24 directories)\nElaraOS host prototype v0.1.3\nHosted mode: not a standalone kernel.\nData root: \\\\?\\C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\shell-improvements\\host-1796004092086556300\\data\nroot has no password yet. Without one, regular users can never switch back to root.\nEnter a new password twice, or press Enter once to skip. After startup you can also use 'passwd root'.\nNew password for root: Skipped; root still has no password.\nType 'help' for commands.\nSHELL_COMMON_BEGIN_0\na b x\\q a b\n0\nSHELL_COMMON_END_0\nSHELL_COMMON_BEGIN_1\n$X;|&$(no)\n0\nSHELL_COMMON_END_1\nSHELL_COMMON_BEGIN_2\n中文🙂\n0\nSHELL_COMMON_END_2\nSHELL_COMMON_BEGIN_3\ncommon-pipe\n0\nSHELL_COMMON_END_3\nSHELL_COMMON_BEGIN_4\n0\nSHELL_COMMON_END_4\nSHELL_COMMON_BEGIN_5\n1\nSHELL_COMMON_END_5\nSHELL_COMMON_BEGIN_6\n0\nSHELL_COMMON_END_6\nSHELL_COMMON_BEGIN_7\n0\nSHELL_COMMON_END_7\nSHELL_COMMON_BEGIN_8\ncommon-one\ncommon-two\n0\nSHELL_COMMON_END_8\nSHELL_COMMON_BEGIN_9\n2\nSHELL_COMMON_END_9\nSHELL_COMMON_BEGIN_10\n2\nSHELL_COMMON_END_10\nSHELL_COMMON_BEGIN_11\n2\nSHELL_COMMON_END_11\nSHELL_COMMON_BEGIN_12\n2\nSHELL_COMMON_END_12\nSHELL_COMMON_BEGIN_13\n a b\n0\nSHELL_COMMON_END_13\nSHELL_COMMON_BEGIN_14\ntab-kept\n0\nSHELL_COMMON_END_14\nSHELL_COMMON_BEGIN_15\n7\nSHELL_COMMON_END_15\nSHELL_COMMON_BEGIN_16\n0\nSHELL_COMMON_END_16\nSHELL_COMMON_BEGIN_17\n/\n0\nSHELL_COMMON_END_17\nBye.\n",
+      "stderr": "Script exited with status 1.\nError: script byte 0: unsupported by the selected shell profile\nError: script byte 0: unsupported by the selected shell profile\nError: script byte 0: unsupported by the selected shell profile\nError: script byte 0: unsupported by the selected shell profile\nScript exited with status 7.\n",
+      "exit_code": 0
+    },
+    "ring3": {
+      "cases": [
+        {
+          "id": "words",
+          "stdout": "a b x\\q a b\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "literal",
+          "stdout": "$X;|&$(no)\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "unicode",
+          "stdout": "中文🙂\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "pipe",
+          "stdout": "common-pipe\n",
+          "status": 0,
+          "controls": [
+            "foreground=65"
+          ]
+        },
+        {
+          "id": "last-zero",
+          "stdout": "",
+          "status": 0,
+          "controls": [
+            "foreground=68"
+          ]
+        },
+        {
+          "id": "last-one",
+          "stdout": "",
+          "status": 1,
+          "controls": [
+            "foreground=70"
+          ]
+        },
+        {
+          "id": "redirect",
+          "stdout": "",
+          "status": 0,
+          "controls": [
+            "foreground=72"
+          ]
+        },
+        {
+          "id": "append",
+          "stdout": "",
+          "status": 0,
+          "controls": [
+            "foreground=73"
+          ]
+        },
+        {
+          "id": "read",
+          "stdout": "common-one\ncommon-two\n",
+          "status": 0,
+          "controls": [
+            "foreground=74"
+          ]
+        },
+        {
+          "id": "no-prefix",
+          "stdout": "",
+          "status": 2,
+          "controls": []
+        },
+        {
+          "id": "no-fd-reinterpret",
+          "stdout": "",
+          "status": 2,
+          "controls": []
+        },
+        {
+          "id": "no-heredoc-reinterpret",
+          "stdout": "",
+          "status": 2,
+          "controls": []
+        },
+        {
+          "id": "no-group-reinterpret",
+          "stdout": "",
+          "status": 2,
+          "controls": []
+        },
+        {
+          "id": "empty-word",
+          "stdout": " a b\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "tab-separator",
+          "stdout": "tab-kept\n",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "stage-exit",
+          "stdout": "",
+          "status": 7,
+          "controls": [
+            "foreground=75"
+          ]
+        },
+        {
+          "id": "cd-root",
+          "stdout": "",
+          "status": 0,
+          "controls": []
+        },
+        {
+          "id": "pwd-root",
+          "stdout": "/\n",
+          "status": 0,
+          "controls": []
+        }
+      ],
+      "checked": {
+        "boot": {
+          "cases": [
+            {
+              "id": "words",
+              "stdout": "a b x\\q a b\n",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "literal",
+              "stdout": "$X;|&$(no)\n",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "unicode",
+              "stdout": "中文🙂\n",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "pipe",
+              "stdout": "common-pipe\n",
+              "status": 0,
+              "controls": [
+                "foreground=65"
+              ]
+            },
+            {
+              "id": "last-zero",
+              "stdout": "",
+              "status": 0,
+              "controls": [
+                "foreground=68"
+              ]
+            },
+            {
+              "id": "last-one",
+              "stdout": "",
+              "status": 1,
+              "controls": [
+                "foreground=70"
+              ]
+            },
+            {
+              "id": "redirect",
+              "stdout": "",
+              "status": 0,
+              "controls": [
+                "foreground=72"
+              ]
+            },
+            {
+              "id": "append",
+              "stdout": "",
+              "status": 0,
+              "controls": [
+                "foreground=73"
+              ]
+            },
+            {
+              "id": "read",
+              "stdout": "common-one\ncommon-two\n",
+              "status": 0,
+              "controls": [
+                "foreground=74"
+              ]
+            },
+            {
+              "id": "no-prefix",
+              "stdout": "",
+              "status": 2,
+              "controls": []
+            },
+            {
+              "id": "no-fd-reinterpret",
+              "stdout": "",
+              "status": 2,
+              "controls": []
+            },
+            {
+              "id": "no-heredoc-reinterpret",
+              "stdout": "",
+              "status": 2,
+              "controls": []
+            },
+            {
+              "id": "no-group-reinterpret",
+              "stdout": "",
+              "status": 2,
+              "controls": []
+            },
+            {
+              "id": "empty-word",
+              "stdout": " a b\n",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "tab-separator",
+              "stdout": "tab-kept\n",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "stage-exit",
+              "stdout": "",
+              "status": 7,
+              "controls": [
+                "foreground=75"
+              ]
+            },
+            {
+              "id": "cd-root",
+              "stdout": "",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "pwd-root",
+              "stdout": "/\n",
+              "status": 0,
+              "controls": []
+            }
+          ],
+          "guard": "error=2\n1\n"
+        },
+        "reboot": {
+          "cases": [
+            {
+              "id": "words",
+              "stdout": "a b x\\q a b\n",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "literal",
+              "stdout": "$X;|&$(no)\n",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "unicode",
+              "stdout": "中文🙂\n",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "pipe",
+              "stdout": "common-pipe\n",
+              "status": 0,
+              "controls": [
+                "foreground=65"
+              ]
+            },
+            {
+              "id": "last-zero",
+              "stdout": "",
+              "status": 0,
+              "controls": [
+                "foreground=68"
+              ]
+            },
+            {
+              "id": "last-one",
+              "stdout": "",
+              "status": 1,
+              "controls": [
+                "foreground=70"
+              ]
+            },
+            {
+              "id": "redirect",
+              "stdout": "",
+              "status": 0,
+              "controls": [
+                "foreground=72"
+              ]
+            },
+            {
+              "id": "append",
+              "stdout": "",
+              "status": 0,
+              "controls": [
+                "foreground=73"
+              ]
+            },
+            {
+              "id": "read",
+              "stdout": "common-one\ncommon-two\n",
+              "status": 0,
+              "controls": [
+                "foreground=74"
+              ]
+            },
+            {
+              "id": "no-prefix",
+              "stdout": "",
+              "status": 2,
+              "controls": []
+            },
+            {
+              "id": "no-fd-reinterpret",
+              "stdout": "",
+              "status": 2,
+              "controls": []
+            },
+            {
+              "id": "no-heredoc-reinterpret",
+              "stdout": "",
+              "status": 2,
+              "controls": []
+            },
+            {
+              "id": "no-group-reinterpret",
+              "stdout": "",
+              "status": 2,
+              "controls": []
+            },
+            {
+              "id": "empty-word",
+              "stdout": " a b\n",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "tab-separator",
+              "stdout": "tab-kept\n",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "stage-exit",
+              "stdout": "",
+              "status": 7,
+              "controls": [
+                "foreground=75"
+              ]
+            },
+            {
+              "id": "cd-root",
+              "stdout": "",
+              "status": 0,
+              "controls": []
+            },
+            {
+              "id": "pwd-root",
+              "stdout": "/\n",
+              "status": 0,
+              "controls": []
+            }
+          ],
+          "guard": "error=2\n1\n"
+        }
+      },
+      "result": {
+        "boot": {
+          "command": [
+            "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\platform-tools\\qemu-20260811\\qemu-system-x86_64.exe",
+            "-machine",
+            "pc",
+            "-accel",
+            "tcg",
+            "-cpu",
+            "qemu64",
+            "-smp",
+            "2",
+            "-m",
+            "20M",
+            "-object",
+            "memory-backend-ram,id=mem0,size=10M",
+            "-object",
+            "memory-backend-ram,id=mem1,size=10M",
+            "-numa",
+            "node,nodeid=0,cpus=0,memdev=mem0",
+            "-numa",
+            "node,nodeid=1,cpus=1,memdev=mem1",
+            "-numa",
+            "dist,src=0,dst=1,val=21",
+            "-drive",
+            "file=C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\shell-improvements\\ring3\\swap.raw,format=raw,if=ide,index=0,cache=writeback",
+            "-display",
+            "none",
+            "-serial",
+            "chardev:uart",
+            "-monitor",
+            "none",
+            "-no-reboot",
+            "-net",
+            "none",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+            "-kernel",
+            "C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\shell-improvements\\ring3\\kernel.bin",
+            "-chardev",
+            "socket,id=uart,host=127.0.0.1,port=55174"
+          ],
+          "exit_code": 33,
+          "seconds": 16.297,
+          "stdout": "ELARA_USER_BOOT\nMEMORY_MAP entries=7 reserved_end=0xede000 tracked_pages=32768\nACPI_NUMA mask=3 cpus=2 affinities=3 distance01=21\nSMP_ONLINE cpus=2\nCONTEXT_MODE fxsave-sse\nDATA_RECOVERY Some(Empty)\nPASS unified_boot_pool\nPASS static_elf_stack\nUSER_FAULT mode=3 vector=14 error=7 address=0x40001698\nUSER_FAULT mode=5 vector=14 error=5 address=0x100000\nUSER_FAULT mode=7 vector=14 error=6 address=0x407fbfff\nUSER_FAULT mode=8 vector=13 error=0 address=0x4000138b\nUSER_FAULT mode=10 vector=1 error=0 address=0x4000139d\nUSER_FAULT mode=11 vector=3 error=0 address=0x400013a3\nUSER_FAULT mode=12 vector=0 error=0 address=0x400013b1\nUSER_FAULT mode=14 vector=16 error=0 address=0x400013dd\nUNVERIFIED mode=15 reason=exception_not_delivered_by_backend\nUSER_FAULT mode=4 vector=14 error=21 address=0x40002000\nUSER_FAULT mode=6 vector=6 error=0 address=0x40001377\nUNVERIFIED mode=13 reason=exception_not_delivered_by_backend\nUSER_OK\nPASS ring3_syscalls\nPASS parent_wait_exit\nPASS wx_nx_supervisor_guard_iopl_ud\nPASS irq_gpr_fx_isolation\nPASS usercopy_capability_gate\nPASS offcpu_full_reclaim\nUSER_FAULT mode=16 vector=13 error=0 address=0x40001404\nPASS noncanonical_stack_isolation\nPASS disk_path_spawn_wait_exec\nPASS smp_ring3_preemption_migration_reclaim\nSYMBOL_VERSIONS_DEFAULT_LEGACY_TLS_OK\nUSER_FAULT mode=2 vector=14 error=7 address=0x40004a88\nPASS dynamic_pie_dependencies_relocations_relro_tls\nINTERPRETER_PHDR_HANDOFF_EXEC_TLS_OK\nUSER_FAULT mode=1080037320 vector=14 error=7 address=0x40004b60\nPASS interpreter_phdr_auxv_entry_exec_fork_tls_relro\nSDK_BEGIN\nSDK_ALLOC_OK\nSDK_THREADS_OK\nSDK_RESTART_OK\nATA_FLUSH_ISSUED\nDATA_CREATED\nSDK_DATA_OK\nPASS sdk_allocator_user_threads_interrupt_restart\nPASS durable_data_volume\nKTHREAD_CPU_TLS_FP_OK\nKTHREAD_INDEPENDENT_SLEEP_OK\nKTHREAD_CAPACITY_CANCEL_JOIN_OK\nKTHREAD_GROUP_EXIT_OK\nPASS kernel_threads_shared_vm_irq_tls_group_reclaim\nMEXEC_FAILED_LOAD_KEEPS_SIBLINGS_OK\nMEXEC_LEADER_COMMIT_OK\nMEXEC_NONLEADER_COMMIT_OK\nMEXEC_REEXEC_CAPACITY_OK\nMEXEC_PARENT_CHILD_STATUS_OK\nPASS multithread_exec_offcpu_commit_tid_budget_cloexec\nUSER_FAULT mode=21 vector=14 error=6 address=0x406d3000\nRING3_OOM victims=1 survivors=2 retries=1 completed=0x7 free=1218\nPASS ring3_physical_exhaustion_oom_stop_offcpu_retry\nELARA_SHELL_READY\nshell>\nhello shell\nshell>\nforeground=56\ndisk-input!\nshell>\nforeground=57\nerror=2\nshell>\nforeground=58\nshell>\nforeground=59\nshell>\nforeground=60\nhello data\nagain\nshell>\nforeground=61\nstatus=47\nshell>\nELARA_SHELL_READY\nshell>\nshell>\nSHELL_COMMON_BEGIN_0\nshell>\na b x\\q a b\nshell>\n0\nshell>\nSHELL_COMMON_END_0\nshell>\nSHELL_COMMON_BEGIN_1\nshell>\n$X;|&$(no)\nshell>\n0\nshell>\nSHELL_COMMON_END_1\nshell>\nSHELL_COMMON_BEGIN_2\nshell>\n中文🙂\nshell>\n0\nshell>\nSHELL_COMMON_END_2\nshell>\nSHELL_COMMON_BEGIN_3\nshell>\nforeground=65\ncommon-pipe\nshell>\n0\nshell>\nSHELL_COMMON_END_3\nshell>\nSHELL_COMMON_BEGIN_4\nshell>\nforeground=68\nshell>\n0\nshell>\nSHELL_COMMON_END_4\nshell>\nSHELL_COMMON_BEGIN_5\nshell>\nforeground=70\nshell>\n1\nshell>\nSHELL_COMMON_END_5\nshell>\nSHELL_COMMON_BEGIN_6\nshell>\nforeground=72\nshell>\n0\nshell>\nSHELL_COMMON_END_6\nshell>\nSHELL_COMMON_BEGIN_7\nshell>\nforeground=73\nshell>\n0\nshell>\nSHELL_COMMON_END_7\nshell>\nSHELL_COMMON_BEGIN_8\nshell>\nforeground=74\ncommon-one\ncommon-two\nshell>\n0\nshell>\nSHELL_COMMON_END_8\nshell>\nSHELL_COMMON_BEGIN_9\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_9\nshell>\nSHELL_COMMON_BEGIN_10\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_10\nshell>\nSHELL_COMMON_BEGIN_11\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_11\nshell>\nSHELL_COMMON_BEGIN_12\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_12\nshell>\nSHELL_COMMON_BEGIN_13\nshell>\n a b\nshell>\n0\nshell>\nSHELL_COMMON_END_13\nshell>\nSHELL_COMMON_BEGIN_14\nshell>\ntab-kept\nshell>\n0\nshell>\nSHELL_COMMON_END_14\nshell>\nSHELL_COMMON_BEGIN_15\nshell>\nforeground=75\nshell>\n7\nshell>\nSHELL_COMMON_END_15\nshell>\nSHELL_COMMON_BEGIN_16\nshell>\nshell>\n0\nshell>\nSHELL_COMMON_END_16\nshell>\nSHELL_COMMON_BEGIN_17\nshell>\n/\nshell>\n0\nshell>\nSHELL_COMMON_END_17\nshell>\nSHELL_COMMON_GUARD_BEGIN\nshell>\nforeground=77\nerror=2\nshell>\n1\nshell>\nSHELL_COMMON_GUARD_END\nshell>\nPASS interactive_user_shell_uart_cat_spawn_exec\nUSER_ACCEPTANCE_OK ticks=1387 switches=315 faults=1830 free=1218 cpu-irqs=[260, 209] migrations=7\n",
+          "uart_commands": [
+            "echo \"hello shell\"",
+            "cat /home/input",
+            "cat /missing",
+            "put /data/shell \"hello data\"",
+            "append /data/shell again",
+            "cat /data/shell",
+            "run /bin/linked",
+            "exec /bin/shell --common",
+            "cd /data",
+            "echo SHELL_COMMON_BEGIN_0",
+            "echo 'a b' \"x\\q\" a\\ b",
+            "status",
+            "echo SHELL_COMMON_END_0",
+            "echo SHELL_COMMON_BEGIN_1",
+            "echo '$X;|&$(no)'",
+            "status",
+            "echo SHELL_COMMON_END_1",
+            "echo SHELL_COMMON_BEGIN_2",
+            "echo '中文🙂'",
+            "status",
+            "echo SHELL_COMMON_END_2",
+            "echo SHELL_COMMON_BEGIN_3",
+            "echo common-pipe|cat|cat",
+            "status",
+            "echo SHELL_COMMON_END_3",
+            "echo SHELL_COMMON_BEGIN_4",
+            "false|true",
+            "status",
+            "echo SHELL_COMMON_END_4",
+            "echo SHELL_COMMON_BEGIN_5",
+            "true|false",
+            "status",
+            "echo SHELL_COMMON_END_5",
+            "echo SHELL_COMMON_BEGIN_6",
+            "echo common-one > common-v1",
+            "status",
+            "echo SHELL_COMMON_END_6",
+            "echo SHELL_COMMON_BEGIN_7",
+            "echo common-two >> common-v1",
+            "status",
+            "echo SHELL_COMMON_END_7",
+            "echo SHELL_COMMON_BEGIN_8",
+            "cat < common-v1",
+            "status",
+            "echo SHELL_COMMON_END_8",
+            "echo SHELL_COMMON_BEGIN_9",
+            "echo forbidden > profile-guard | cat $X",
+            "status",
+            "echo SHELL_COMMON_END_9",
+            "echo SHELL_COMMON_BEGIN_10",
+            "echo forbidden 2>profile-guard",
+            "status",
+            "echo SHELL_COMMON_END_10",
+            "echo SHELL_COMMON_BEGIN_11",
+            "cat <<END",
+            "status",
+            "echo SHELL_COMMON_END_11",
+            "echo SHELL_COMMON_BEGIN_12",
+            "(echo forbidden)",
+            "status",
+            "echo SHELL_COMMON_END_12",
+            "echo SHELL_COMMON_BEGIN_13",
+            "echo '' 'a b'",
+            "status",
+            "echo SHELL_COMMON_END_13",
+            "echo SHELL_COMMON_BEGIN_14",
+            "echo\ttab-kept",
+            "status",
+            "echo SHELL_COMMON_END_14",
+            "echo SHELL_COMMON_BEGIN_15",
+            "echo ignored | exit 7",
+            "status",
+            "echo SHELL_COMMON_END_15",
+            "echo SHELL_COMMON_BEGIN_16",
+            "cd /",
+            "status",
+            "echo SHELL_COMMON_END_16",
+            "echo SHELL_COMMON_BEGIN_17",
+            "pwd",
+            "status",
+            "echo SHELL_COMMON_END_17",
+            "echo SHELL_COMMON_GUARD_BEGIN",
+            "cat /data/profile-guard",
+            "status",
+            "echo SHELL_COMMON_GUARD_END",
+            "exit 47"
+          ],
+          "uart_controls": []
+        },
+        "reboot": {
+          "command": [
+            "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\platform-tools\\qemu-20260811\\qemu-system-x86_64.exe",
+            "-machine",
+            "pc",
+            "-accel",
+            "tcg",
+            "-cpu",
+            "qemu64",
+            "-smp",
+            "2",
+            "-m",
+            "20M",
+            "-object",
+            "memory-backend-ram,id=mem0,size=10M",
+            "-object",
+            "memory-backend-ram,id=mem1,size=10M",
+            "-numa",
+            "node,nodeid=0,cpus=0,memdev=mem0",
+            "-numa",
+            "node,nodeid=1,cpus=1,memdev=mem1",
+            "-numa",
+            "dist,src=0,dst=1,val=21",
+            "-drive",
+            "file=C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\shell-improvements\\ring3\\swap.raw,format=raw,if=ide,index=0,cache=writeback",
+            "-display",
+            "none",
+            "-serial",
+            "chardev:uart",
+            "-monitor",
+            "none",
+            "-no-reboot",
+            "-net",
+            "none",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+            "-kernel",
+            "C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\shell-improvements\\ring3\\kernel.bin",
+            "-chardev",
+            "socket,id=uart,host=127.0.0.1,port=55412"
+          ],
+          "exit_code": 33,
+          "seconds": 12.891,
+          "stdout": "ELARA_USER_BOOT\nMEMORY_MAP entries=7 reserved_end=0xede000 tracked_pages=32768\nACPI_NUMA mask=3 cpus=2 affinities=3 distance01=21\nSMP_ONLINE cpus=2\nCONTEXT_MODE fxsave-sse\nDATA_RECOVERY Some(Committed { sequence: 15 })\nPASS unified_boot_pool\nPASS static_elf_stack\nUSER_FAULT mode=3 vector=14 error=7 address=0x40001698\nUSER_FAULT mode=5 vector=14 error=5 address=0x100000\nUSER_FAULT mode=6 vector=6 error=0 address=0x40001377\nUSER_FAULT mode=8 vector=13 error=0 address=0x4000138b\nUSER_FAULT mode=10 vector=1 error=0 address=0x4000139d\nUSER_FAULT mode=11 vector=3 error=0 address=0x400013a3\nUSER_FAULT mode=12 vector=0 error=0 address=0x400013b1\nUSER_FAULT mode=14 vector=16 error=0 address=0x400013dd\nUNVERIFIED mode=15 reason=exception_not_delivered_by_backend\nUSER_FAULT mode=4 vector=14 error=21 address=0x40002000\nUSER_FAULT mode=7 vector=14 error=6 address=0x407fbfff\nUNVERIFIED mode=13 reason=exception_not_delivered_by_backend\nUSER_OK\nPASS ring3_syscalls\nPASS parent_wait_exit\nPASS wx_nx_supervisor_guard_iopl_ud\nPASS irq_gpr_fx_isolation\nPASS usercopy_capability_gate\nPASS offcpu_full_reclaim\nUSER_FAULT mode=16 vector=13 error=0 address=0x40001404\nPASS noncanonical_stack_isolation\nPASS disk_path_spawn_wait_exec\nPASS smp_ring3_preemption_migration_reclaim\nSYMBOL_VERSIONS_DEFAULT_LEGACY_TLS_OK\nUSER_FAULT mode=2 vector=14 error=7 address=0x40004a88\nPASS dynamic_pie_dependencies_relocations_relro_tls\nINTERPRETER_PHDR_HANDOFF_EXEC_TLS_OK\nUSER_FAULT mode=1080037320 vector=14 error=7 address=0x40004b60\nPASS interpreter_phdr_auxv_entry_exec_fork_tls_relro\nSDK_BEGIN\nSDK_ALLOC_OK\nSDK_THREADS_OK\nSDK_RESTART_OK\nDATA_RETAINED\nATA_FLUSH_ISSUED\nSDK_DATA_OK\nPASS sdk_allocator_user_threads_interrupt_restart\nPASS durable_data_volume\nKTHREAD_CPU_TLS_FP_OK\nKTHREAD_INDEPENDENT_SLEEP_OK\nKTHREAD_CAPACITY_CANCEL_JOIN_OK\nKTHREAD_GROUP_EXIT_OK\nPASS kernel_threads_shared_vm_irq_tls_group_reclaim\nMEXEC_FAILED_LOAD_KEEPS_SIBLINGS_OK\nMEXEC_LEADER_COMMIT_OK\nMEXEC_NONLEADER_COMMIT_OK\nMEXEC_REEXEC_CAPACITY_OK\nMEXEC_PARENT_CHILD_STATUS_OK\nPASS multithread_exec_offcpu_commit_tid_budget_cloexec\nUSER_FAULT mode=21 vector=14 error=6 address=0x406d3000\nRING3_OOM victims=1 survivors=2 retries=1 completed=0x7 free=1218\nPASS ring3_physical_exhaustion_oom_stop_offcpu_retry\nELARA_SHELL_READY\nshell>\nhello shell\nshell>\nforeground=56\ndisk-input!\nshell>\nforeground=57\nerror=2\nshell>\nforeground=58\nshell>\nforeground=59\nshell>\nforeground=60\nhello data\nagain\nshell>\nforeground=61\nstatus=47\nshell>\nELARA_SHELL_READY\nshell>\nshell>\nSHELL_COMMON_BEGIN_0\nshell>\na b x\\q a b\nshell>\n0\nshell>\nSHELL_COMMON_END_0\nshell>\nSHELL_COMMON_BEGIN_1\nshell>\n$X;|&$(no)\nshell>\n0\nshell>\nSHELL_COMMON_END_1\nshell>\nSHELL_COMMON_BEGIN_2\nshell>\n中文🙂\nshell>\n0\nshell>\nSHELL_COMMON_END_2\nshell>\nSHELL_COMMON_BEGIN_3\nshell>\nforeground=65\ncommon-pipe\nshell>\n0\nshell>\nSHELL_COMMON_END_3\nshell>\nSHELL_COMMON_BEGIN_4\nshell>\nforeground=68\nshell>\n0\nshell>\nSHELL_COMMON_END_4\nshell>\nSHELL_COMMON_BEGIN_5\nshell>\nforeground=70\nshell>\n1\nshell>\nSHELL_COMMON_END_5\nshell>\nSHELL_COMMON_BEGIN_6\nshell>\nforeground=72\nshell>\n0\nshell>\nSHELL_COMMON_END_6\nshell>\nSHELL_COMMON_BEGIN_7\nshell>\nforeground=73\nshell>\n0\nshell>\nSHELL_COMMON_END_7\nshell>\nSHELL_COMMON_BEGIN_8\nshell>\nforeground=74\ncommon-one\ncommon-two\nshell>\n0\nshell>\nSHELL_COMMON_END_8\nshell>\nSHELL_COMMON_BEGIN_9\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_9\nshell>\nSHELL_COMMON_BEGIN_10\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_10\nshell>\nSHELL_COMMON_BEGIN_11\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_11\nshell>\nSHELL_COMMON_BEGIN_12\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_12\nshell>\nSHELL_COMMON_BEGIN_13\nshell>\n a b\nshell>\n0\nshell>\nSHELL_COMMON_END_13\nshell>\nSHELL_COMMON_BEGIN_14\nshell>\ntab-kept\nshell>\n0\nshell>\nSHELL_COMMON_END_14\nshell>\nSHELL_COMMON_BEGIN_15\nshell>\nforeground=75\nshell>\n7\nshell>\nSHELL_COMMON_END_15\nshell>\nSHELL_COMMON_BEGIN_16\nshell>\nshell>\n0\nshell>\nSHELL_COMMON_END_16\nshell>\nSHELL_COMMON_BEGIN_17\nshell>\n/\nshell>\n0\nshell>\nSHELL_COMMON_END_17\nshell>\nSHELL_COMMON_GUARD_BEGIN\nshell>\nforeground=77\nerror=2\nshell>\n1\nshell>\nSHELL_COMMON_GUARD_END\nshell>\nPASS interactive_user_shell_uart_cat_spawn_exec\nUSER_ACCEPTANCE_OK ticks=1124 switches=276 faults=1829 free=1218 cpu-irqs=[226, 167] migrations=8\n",
+          "uart_commands": [
+            "echo \"hello shell\"",
+            "cat /home/input",
+            "cat /missing",
+            "put /data/shell \"hello data\"",
+            "append /data/shell again",
+            "cat /data/shell",
+            "run /bin/linked",
+            "exec /bin/shell --common",
+            "cd /data",
+            "echo SHELL_COMMON_BEGIN_0",
+            "echo 'a b' \"x\\q\" a\\ b",
+            "status",
+            "echo SHELL_COMMON_END_0",
+            "echo SHELL_COMMON_BEGIN_1",
+            "echo '$X;|&$(no)'",
+            "status",
+            "echo SHELL_COMMON_END_1",
+            "echo SHELL_COMMON_BEGIN_2",
+            "echo '中文🙂'",
+            "status",
+            "echo SHELL_COMMON_END_2",
+            "echo SHELL_COMMON_BEGIN_3",
+            "echo common-pipe|cat|cat",
+            "status",
+            "echo SHELL_COMMON_END_3",
+            "echo SHELL_COMMON_BEGIN_4",
+            "false|true",
+            "status",
+            "echo SHELL_COMMON_END_4",
+            "echo SHELL_COMMON_BEGIN_5",
+            "true|false",
+            "status",
+            "echo SHELL_COMMON_END_5",
+            "echo SHELL_COMMON_BEGIN_6",
+            "echo common-one > common-v1",
+            "status",
+            "echo SHELL_COMMON_END_6",
+            "echo SHELL_COMMON_BEGIN_7",
+            "echo common-two >> common-v1",
+            "status",
+            "echo SHELL_COMMON_END_7",
+            "echo SHELL_COMMON_BEGIN_8",
+            "cat < common-v1",
+            "status",
+            "echo SHELL_COMMON_END_8",
+            "echo SHELL_COMMON_BEGIN_9",
+            "echo forbidden > profile-guard | cat $X",
+            "status",
+            "echo SHELL_COMMON_END_9",
+            "echo SHELL_COMMON_BEGIN_10",
+            "echo forbidden 2>profile-guard",
+            "status",
+            "echo SHELL_COMMON_END_10",
+            "echo SHELL_COMMON_BEGIN_11",
+            "cat <<END",
+            "status",
+            "echo SHELL_COMMON_END_11",
+            "echo SHELL_COMMON_BEGIN_12",
+            "(echo forbidden)",
+            "status",
+            "echo SHELL_COMMON_END_12",
+            "echo SHELL_COMMON_BEGIN_13",
+            "echo '' 'a b'",
+            "status",
+            "echo SHELL_COMMON_END_13",
+            "echo SHELL_COMMON_BEGIN_14",
+            "echo\ttab-kept",
+            "status",
+            "echo SHELL_COMMON_END_14",
+            "echo SHELL_COMMON_BEGIN_15",
+            "echo ignored | exit 7",
+            "status",
+            "echo SHELL_COMMON_END_15",
+            "echo SHELL_COMMON_BEGIN_16",
+            "cd /",
+            "status",
+            "echo SHELL_COMMON_END_16",
+            "echo SHELL_COMMON_BEGIN_17",
+            "pwd",
+            "status",
+            "echo SHELL_COMMON_END_17",
+            "echo SHELL_COMMON_GUARD_BEGIN",
+            "cat /data/profile-guard",
+            "status",
+            "echo SHELL_COMMON_GUARD_END",
+            "exit 47"
+          ],
+          "uart_controls": []
+        }
+      }
+    },
+    "negative": {
+      "removed_gate": "unquoted dollar refusal in the shared grammar",
+      "caught": {
+        "boot": {
+          "error": "profile did not reject no-prefix",
+          "guard": "shell>\nforeground=79\nforbidden\nshell>\n0\nshell>\n"
+        },
+        "reboot": {
+          "error": "profile did not reject no-prefix",
+          "guard": "shell>\nforeground=79\nforbidden\nshell>\n0\nshell>\n"
+        }
+      },
+      "result": {
+        "boot": {
+          "command": [
+            "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\platform-tools\\qemu-20260811\\qemu-system-x86_64.exe",
+            "-machine",
+            "pc",
+            "-accel",
+            "tcg",
+            "-cpu",
+            "qemu64",
+            "-smp",
+            "2",
+            "-m",
+            "20M",
+            "-object",
+            "memory-backend-ram,id=mem0,size=10M",
+            "-object",
+            "memory-backend-ram,id=mem1,size=10M",
+            "-numa",
+            "node,nodeid=0,cpus=0,memdev=mem0",
+            "-numa",
+            "node,nodeid=1,cpus=1,memdev=mem1",
+            "-numa",
+            "dist,src=0,dst=1,val=21",
+            "-drive",
+            "file=C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\shell-improvements\\negative-1796003489581593700\\swap.raw,format=raw,if=ide,index=0,cache=writeback",
+            "-display",
+            "none",
+            "-serial",
+            "chardev:uart",
+            "-monitor",
+            "none",
+            "-no-reboot",
+            "-net",
+            "none",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+            "-kernel",
+            "C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\shell-improvements\\negative-1796003489581593700\\kernel.bin",
+            "-chardev",
+            "socket,id=uart,host=127.0.0.1,port=56221"
+          ],
+          "exit_code": 33,
+          "seconds": 11.469,
+          "stdout": "ELARA_USER_BOOT\nMEMORY_MAP entries=7 reserved_end=0xede000 tracked_pages=32768\nACPI_NUMA mask=3 cpus=2 affinities=3 distance01=21\nSMP_ONLINE cpus=2\nCONTEXT_MODE fxsave-sse\nDATA_RECOVERY Some(Empty)\nPASS unified_boot_pool\nPASS static_elf_stack\nUSER_FAULT mode=3 vector=14 error=7 address=0x40001698\nUSER_FAULT mode=4 vector=14 error=21 address=0x40002000\nUSER_FAULT mode=5 vector=14 error=5 address=0x100000\nUSER_FAULT mode=6 vector=6 error=0 address=0x40001377\nUSER_FAULT mode=8 vector=13 error=0 address=0x4000138b\nUSER_FAULT mode=10 vector=1 error=0 address=0x4000139d\nUSER_FAULT mode=11 vector=3 error=0 address=0x400013a3\nUSER_FAULT mode=12 vector=0 error=0 address=0x400013b1\nUNVERIFIED mode=13 reason=exception_not_delivered_by_backend\nUNVERIFIED mode=15 reason=exception_not_delivered_by_backend\nUSER_FAULT mode=7 vector=14 error=6 address=0x407fbfff\nUSER_FAULT mode=14 vector=16 error=0 address=0x400013dd\nUSER_OK\nPASS ring3_syscalls\nPASS parent_wait_exit\nPASS wx_nx_supervisor_guard_iopl_ud\nPASS irq_gpr_fx_isolation\nPASS usercopy_capability_gate\nPASS offcpu_full_reclaim\nUSER_FAULT mode=16 vector=13 error=0 address=0x40001404\nPASS noncanonical_stack_isolation\nPASS disk_path_spawn_wait_exec\nPASS smp_ring3_preemption_migration_reclaim\nSYMBOL_VERSIONS_DEFAULT_LEGACY_TLS_OK\nUSER_FAULT mode=2 vector=14 error=7 address=0x40004a88\nPASS dynamic_pie_dependencies_relocations_relro_tls\nINTERPRETER_PHDR_HANDOFF_EXEC_TLS_OK\nUSER_FAULT mode=1080037320 vector=14 error=7 address=0x40004b60\nPASS interpreter_phdr_auxv_entry_exec_fork_tls_relro\nSDK_BEGIN\nSDK_ALLOC_OK\nSDK_THREADS_OK\nSDK_RESTART_OK\nATA_FLUSH_ISSUED\nDATA_CREATED\nSDK_DATA_OK\nPASS sdk_allocator_user_threads_interrupt_restart\nPASS durable_data_volume\nKTHREAD_CPU_TLS_FP_OK\nKTHREAD_INDEPENDENT_SLEEP_OK\nKTHREAD_CAPACITY_CANCEL_JOIN_OK\nKTHREAD_GROUP_EXIT_OK\nPASS kernel_threads_shared_vm_irq_tls_group_reclaim\nMEXEC_FAILED_LOAD_KEEPS_SIBLINGS_OK\nMEXEC_LEADER_COMMIT_OK\nMEXEC_NONLEADER_COMMIT_OK\nMEXEC_REEXEC_CAPACITY_OK\nMEXEC_PARENT_CHILD_STATUS_OK\nPASS multithread_exec_offcpu_commit_tid_budget_cloexec\nUSER_FAULT mode=21 vector=14 error=6 address=0x406d3000\nRING3_OOM victims=1 survivors=2 retries=1 completed=0x7 free=1218\nPASS ring3_physical_exhaustion_oom_stop_offcpu_retry\nELARA_SHELL_READY\nshell>\nhello shell\nshell>\nforeground=56\ndisk-input!\nshell>\nforeground=57\nerror=2\nshell>\nforeground=58\nshell>\nforeground=59\nshell>\nforeground=60\nhello data\nagain\nshell>\nforeground=61\nstatus=47\nshell>\nELARA_SHELL_READY\nshell>\nshell>\nSHELL_COMMON_BEGIN_0\nshell>\na b x\\q a b\nshell>\n0\nshell>\nSHELL_COMMON_END_0\nshell>\nSHELL_COMMON_BEGIN_1\nshell>\n$X;|&$(no)\nshell>\n0\nshell>\nSHELL_COMMON_END_1\nshell>\nSHELL_COMMON_BEGIN_2\nshell>\n中文🙂\nshell>\n0\nshell>\nSHELL_COMMON_END_2\nshell>\nSHELL_COMMON_BEGIN_3\nshell>\nforeground=65\ncommon-pipe\nshell>\n0\nshell>\nSHELL_COMMON_END_3\nshell>\nSHELL_COMMON_BEGIN_4\nshell>\nforeground=68\nshell>\n0\nshell>\nSHELL_COMMON_END_4\nshell>\nSHELL_COMMON_BEGIN_5\nshell>\nforeground=70\nshell>\n1\nshell>\nSHELL_COMMON_END_5\nshell>\nSHELL_COMMON_BEGIN_6\nshell>\nforeground=72\nshell>\n0\nshell>\nSHELL_COMMON_END_6\nshell>\nSHELL_COMMON_BEGIN_7\nshell>\nforeground=73\nshell>\n0\nshell>\nSHELL_COMMON_END_7\nshell>\nSHELL_COMMON_BEGIN_8\nshell>\nforeground=74\ncommon-one\ncommon-two\nshell>\n0\nshell>\nSHELL_COMMON_END_8\nshell>\nSHELL_COMMON_BEGIN_9\nshell>\nforeground=75\nerror=2\nshell>\n1\nshell>\nSHELL_COMMON_END_9\nshell>\nSHELL_COMMON_BEGIN_10\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_10\nshell>\nSHELL_COMMON_BEGIN_11\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_11\nshell>\nSHELL_COMMON_BEGIN_12\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_12\nshell>\nSHELL_COMMON_BEGIN_13\nshell>\n a b\nshell>\n0\nshell>\nSHELL_COMMON_END_13\nshell>\nSHELL_COMMON_BEGIN_14\nshell>\ntab-kept\nshell>\n0\nshell>\nSHELL_COMMON_END_14\nshell>\nSHELL_COMMON_BEGIN_15\nshell>\nforeground=77\nshell>\n7\nshell>\nSHELL_COMMON_END_15\nshell>\nSHELL_COMMON_BEGIN_16\nshell>\nshell>\n0\nshell>\nSHELL_COMMON_END_16\nshell>\nSHELL_COMMON_BEGIN_17\nshell>\n/\nshell>\n0\nshell>\nSHELL_COMMON_END_17\nshell>\nSHELL_COMMON_GUARD_BEGIN\nshell>\nforeground=79\nforbidden\nshell>\n0\nshell>\nSHELL_COMMON_GUARD_END\nshell>\nPASS interactive_user_shell_uart_cat_spawn_exec\nUSER_ACCEPTANCE_OK ticks=979 switches=302 faults=1839 free=1218 cpu-irqs=[205, 160] migrations=8\n",
+          "uart_commands": [
+            "echo \"hello shell\"",
+            "cat /home/input",
+            "cat /missing",
+            "put /data/shell \"hello data\"",
+            "append /data/shell again",
+            "cat /data/shell",
+            "run /bin/linked",
+            "exec /bin/shell --common",
+            "cd /data",
+            "echo SHELL_COMMON_BEGIN_0",
+            "echo 'a b' \"x\\q\" a\\ b",
+            "status",
+            "echo SHELL_COMMON_END_0",
+            "echo SHELL_COMMON_BEGIN_1",
+            "echo '$X;|&$(no)'",
+            "status",
+            "echo SHELL_COMMON_END_1",
+            "echo SHELL_COMMON_BEGIN_2",
+            "echo '中文🙂'",
+            "status",
+            "echo SHELL_COMMON_END_2",
+            "echo SHELL_COMMON_BEGIN_3",
+            "echo common-pipe|cat|cat",
+            "status",
+            "echo SHELL_COMMON_END_3",
+            "echo SHELL_COMMON_BEGIN_4",
+            "false|true",
+            "status",
+            "echo SHELL_COMMON_END_4",
+            "echo SHELL_COMMON_BEGIN_5",
+            "true|false",
+            "status",
+            "echo SHELL_COMMON_END_5",
+            "echo SHELL_COMMON_BEGIN_6",
+            "echo common-one > common-v1",
+            "status",
+            "echo SHELL_COMMON_END_6",
+            "echo SHELL_COMMON_BEGIN_7",
+            "echo common-two >> common-v1",
+            "status",
+            "echo SHELL_COMMON_END_7",
+            "echo SHELL_COMMON_BEGIN_8",
+            "cat < common-v1",
+            "status",
+            "echo SHELL_COMMON_END_8",
+            "echo SHELL_COMMON_BEGIN_9",
+            "echo forbidden > profile-guard | cat $X",
+            "status",
+            "echo SHELL_COMMON_END_9",
+            "echo SHELL_COMMON_BEGIN_10",
+            "echo forbidden 2>profile-guard",
+            "status",
+            "echo SHELL_COMMON_END_10",
+            "echo SHELL_COMMON_BEGIN_11",
+            "cat <<END",
+            "status",
+            "echo SHELL_COMMON_END_11",
+            "echo SHELL_COMMON_BEGIN_12",
+            "(echo forbidden)",
+            "status",
+            "echo SHELL_COMMON_END_12",
+            "echo SHELL_COMMON_BEGIN_13",
+            "echo '' 'a b'",
+            "status",
+            "echo SHELL_COMMON_END_13",
+            "echo SHELL_COMMON_BEGIN_14",
+            "echo\ttab-kept",
+            "status",
+            "echo SHELL_COMMON_END_14",
+            "echo SHELL_COMMON_BEGIN_15",
+            "echo ignored | exit 7",
+            "status",
+            "echo SHELL_COMMON_END_15",
+            "echo SHELL_COMMON_BEGIN_16",
+            "cd /",
+            "status",
+            "echo SHELL_COMMON_END_16",
+            "echo SHELL_COMMON_BEGIN_17",
+            "pwd",
+            "status",
+            "echo SHELL_COMMON_END_17",
+            "echo SHELL_COMMON_GUARD_BEGIN",
+            "cat /data/profile-guard",
+            "status",
+            "echo SHELL_COMMON_GUARD_END",
+            "exit 47"
+          ],
+          "uart_controls": []
+        },
+        "reboot": {
+          "command": [
+            "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\platform-tools\\qemu-20260811\\qemu-system-x86_64.exe",
+            "-machine",
+            "pc",
+            "-accel",
+            "tcg",
+            "-cpu",
+            "qemu64",
+            "-smp",
+            "2",
+            "-m",
+            "20M",
+            "-object",
+            "memory-backend-ram,id=mem0,size=10M",
+            "-object",
+            "memory-backend-ram,id=mem1,size=10M",
+            "-numa",
+            "node,nodeid=0,cpus=0,memdev=mem0",
+            "-numa",
+            "node,nodeid=1,cpus=1,memdev=mem1",
+            "-numa",
+            "dist,src=0,dst=1,val=21",
+            "-drive",
+            "file=C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\shell-improvements\\negative-1796003489581593700\\swap.raw,format=raw,if=ide,index=0,cache=writeback",
+            "-display",
+            "none",
+            "-serial",
+            "chardev:uart",
+            "-monitor",
+            "none",
+            "-no-reboot",
+            "-net",
+            "none",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+            "-kernel",
+            "C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\shell-improvements\\negative-1796003489581593700\\kernel.bin",
+            "-chardev",
+            "socket,id=uart,host=127.0.0.1,port=56297"
+          ],
+          "exit_code": 33,
+          "seconds": 12.687,
+          "stdout": "ELARA_USER_BOOT\nMEMORY_MAP entries=7 reserved_end=0xede000 tracked_pages=32768\nACPI_NUMA mask=3 cpus=2 affinities=3 distance01=21\nSMP_ONLINE cpus=2\nCONTEXT_MODE fxsave-sse\nDATA_RECOVERY Some(Committed { sequence: 18 })\nPASS unified_boot_pool\nPASS static_elf_stack\nUSER_FAULT mode=3 vector=14 error=7 address=0x40001698\nUSER_FAULT mode=4 vector=14 error=21 address=0x40002000\nUSER_FAULT mode=5 vector=14 error=5 address=0x100000\nUSER_FAULT mode=6 vector=6 error=0 address=0x40001377\nUSER_FAULT mode=7 vector=14 error=6 address=0x407fbfff\nUSER_FAULT mode=8 vector=13 error=0 address=0x4000138b\nUSER_FAULT mode=10 vector=1 error=0 address=0x4000139d\nUSER_FAULT mode=11 vector=3 error=0 address=0x400013a3\nUSER_FAULT mode=12 vector=0 error=0 address=0x400013b1\nUSER_FAULT mode=14 vector=16 error=0 address=0x400013dd\nUNVERIFIED mode=15 reason=exception_not_delivered_by_backend\nUNVERIFIED mode=13 reason=exception_not_delivered_by_backend\nUSER_OK\nPASS ring3_syscalls\nPASS parent_wait_exit\nPASS wx_nx_supervisor_guard_iopl_ud\nPASS irq_gpr_fx_isolation\nPASS usercopy_capability_gate\nPASS offcpu_full_reclaim\nUSER_FAULT mode=16 vector=13 error=0 address=0x40001404\nPASS noncanonical_stack_isolation\nPASS disk_path_spawn_wait_exec\nPASS smp_ring3_preemption_migration_reclaim\nSYMBOL_VERSIONS_DEFAULT_LEGACY_TLS_OK\nUSER_FAULT mode=2 vector=14 error=7 address=0x40004a88\nPASS dynamic_pie_dependencies_relocations_relro_tls\nINTERPRETER_PHDR_HANDOFF_EXEC_TLS_OK\nUSER_FAULT mode=1080037320 vector=14 error=7 address=0x40004b60\nPASS interpreter_phdr_auxv_entry_exec_fork_tls_relro\nSDK_BEGIN\nSDK_ALLOC_OK\nSDK_THREADS_OK\nSDK_RESTART_OK\nDATA_RETAINED\nATA_FLUSH_ISSUED\nSDK_DATA_OK\nPASS sdk_allocator_user_threads_interrupt_restart\nPASS durable_data_volume\nKTHREAD_CPU_TLS_FP_OK\nKTHREAD_INDEPENDENT_SLEEP_OK\nKTHREAD_CAPACITY_CANCEL_JOIN_OK\nKTHREAD_GROUP_EXIT_OK\nPASS kernel_threads_shared_vm_irq_tls_group_reclaim\nMEXEC_FAILED_LOAD_KEEPS_SIBLINGS_OK\nMEXEC_LEADER_COMMIT_OK\nMEXEC_NONLEADER_COMMIT_OK\nMEXEC_REEXEC_CAPACITY_OK\nMEXEC_PARENT_CHILD_STATUS_OK\nPASS multithread_exec_offcpu_commit_tid_budget_cloexec\nUSER_FAULT mode=21 vector=14 error=6 address=0x406d3000\nRING3_OOM victims=1 survivors=2 retries=1 completed=0x7 free=1218\nPASS ring3_physical_exhaustion_oom_stop_offcpu_retry\nELARA_SHELL_READY\nshell>\nhello shell\nshell>\nforeground=56\ndisk-input!\nshell>\nforeground=57\nerror=2\nshell>\nforeground=58\nshell>\nforeground=59\nshell>\nforeground=60\nhello data\nagain\nshell>\nforeground=61\nstatus=47\nshell>\nELARA_SHELL_READY\nshell>\nshell>\nSHELL_COMMON_BEGIN_0\nshell>\na b x\\q a b\nshell>\n0\nshell>\nSHELL_COMMON_END_0\nshell>\nSHELL_COMMON_BEGIN_1\nshell>\n$X;|&$(no)\nshell>\n0\nshell>\nSHELL_COMMON_END_1\nshell>\nSHELL_COMMON_BEGIN_2\nshell>\n中文🙂\nshell>\n0\nshell>\nSHELL_COMMON_END_2\nshell>\nSHELL_COMMON_BEGIN_3\nshell>\nforeground=65\ncommon-pipe\nshell>\n0\nshell>\nSHELL_COMMON_END_3\nshell>\nSHELL_COMMON_BEGIN_4\nshell>\nforeground=68\nshell>\n0\nshell>\nSHELL_COMMON_END_4\nshell>\nSHELL_COMMON_BEGIN_5\nshell>\nforeground=70\nshell>\n1\nshell>\nSHELL_COMMON_END_5\nshell>\nSHELL_COMMON_BEGIN_6\nshell>\nforeground=72\nshell>\n0\nshell>\nSHELL_COMMON_END_6\nshell>\nSHELL_COMMON_BEGIN_7\nshell>\nforeground=73\nshell>\n0\nshell>\nSHELL_COMMON_END_7\nshell>\nSHELL_COMMON_BEGIN_8\nshell>\nforeground=74\ncommon-one\ncommon-two\nshell>\n0\nshell>\nSHELL_COMMON_END_8\nshell>\nSHELL_COMMON_BEGIN_9\nshell>\nforeground=75\nerror=2\nshell>\n1\nshell>\nSHELL_COMMON_END_9\nshell>\nSHELL_COMMON_BEGIN_10\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_10\nshell>\nSHELL_COMMON_BEGIN_11\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_11\nshell>\nSHELL_COMMON_BEGIN_12\nshell>\nsyntax error\nshell>\n2\nshell>\nSHELL_COMMON_END_12\nshell>\nSHELL_COMMON_BEGIN_13\nshell>\n a b\nshell>\n0\nshell>\nSHELL_COMMON_END_13\nshell>\nSHELL_COMMON_BEGIN_14\nshell>\ntab-kept\nshell>\n0\nshell>\nSHELL_COMMON_END_14\nshell>\nSHELL_COMMON_BEGIN_15\nshell>\nforeground=77\nshell>\n7\nshell>\nSHELL_COMMON_END_15\nshell>\nSHELL_COMMON_BEGIN_16\nshell>\nshell>\n0\nshell>\nSHELL_COMMON_END_16\nshell>\nSHELL_COMMON_BEGIN_17\nshell>\n/\nshell>\n0\nshell>\nSHELL_COMMON_END_17\nshell>\nSHELL_COMMON_GUARD_BEGIN\nshell>\nforeground=79\nforbidden\nshell>\n0\nshell>\nSHELL_COMMON_GUARD_END\nshell>\nPASS interactive_user_shell_uart_cat_spawn_exec\nUSER_ACCEPTANCE_OK ticks=1156 switches=289 faults=1838 free=1218 cpu-irqs=[226, 168] migrations=8\n",
+          "uart_commands": [
+            "echo \"hello shell\"",
+            "cat /home/input",
+            "cat /missing",
+            "put /data/shell \"hello data\"",
+            "append /data/shell again",
+            "cat /data/shell",
+            "run /bin/linked",
+            "exec /bin/shell --common",
+            "cd /data",
+            "echo SHELL_COMMON_BEGIN_0",
+            "echo 'a b' \"x\\q\" a\\ b",
+            "status",
+            "echo SHELL_COMMON_END_0",
+            "echo SHELL_COMMON_BEGIN_1",
+            "echo '$X;|&$(no)'",
+            "status",
+            "echo SHELL_COMMON_END_1",
+            "echo SHELL_COMMON_BEGIN_2",
+            "echo '中文🙂'",
+            "status",
+            "echo SHELL_COMMON_END_2",
+            "echo SHELL_COMMON_BEGIN_3",
+            "echo common-pipe|cat|cat",
+            "status",
+            "echo SHELL_COMMON_END_3",
+            "echo SHELL_COMMON_BEGIN_4",
+            "false|true",
+            "status",
+            "echo SHELL_COMMON_END_4",
+            "echo SHELL_COMMON_BEGIN_5",
+            "true|false",
+            "status",
+            "echo SHELL_COMMON_END_5",
+            "echo SHELL_COMMON_BEGIN_6",
+            "echo common-one > common-v1",
+            "status",
+            "echo SHELL_COMMON_END_6",
+            "echo SHELL_COMMON_BEGIN_7",
+            "echo common-two >> common-v1",
+            "status",
+            "echo SHELL_COMMON_END_7",
+            "echo SHELL_COMMON_BEGIN_8",
+            "cat < common-v1",
+            "status",
+            "echo SHELL_COMMON_END_8",
+            "echo SHELL_COMMON_BEGIN_9",
+            "echo forbidden > profile-guard | cat $X",
+            "status",
+            "echo SHELL_COMMON_END_9",
+            "echo SHELL_COMMON_BEGIN_10",
+            "echo forbidden 2>profile-guard",
+            "status",
+            "echo SHELL_COMMON_END_10",
+            "echo SHELL_COMMON_BEGIN_11",
+            "cat <<END",
+            "status",
+            "echo SHELL_COMMON_END_11",
+            "echo SHELL_COMMON_BEGIN_12",
+            "(echo forbidden)",
+            "status",
+            "echo SHELL_COMMON_END_12",
+            "echo SHELL_COMMON_BEGIN_13",
+            "echo '' 'a b'",
+            "status",
+            "echo SHELL_COMMON_END_13",
+            "echo SHELL_COMMON_BEGIN_14",
+            "echo\ttab-kept",
+            "status",
+            "echo SHELL_COMMON_END_14",
+            "echo SHELL_COMMON_BEGIN_15",
+            "echo ignored | exit 7",
+            "status",
+            "echo SHELL_COMMON_END_15",
+            "echo SHELL_COMMON_BEGIN_16",
+            "cd /",
+            "status",
+            "echo SHELL_COMMON_END_16",
+            "echo SHELL_COMMON_BEGIN_17",
+            "pwd",
+            "status",
+            "echo SHELL_COMMON_END_17",
+            "echo SHELL_COMMON_GUARD_BEGIN",
+            "cat /data/profile-guard",
+            "status",
+            "echo SHELL_COMMON_GUARD_END",
+            "exit 47"
+          ],
+          "uart_controls": []
+        }
+      }
+    },
+    "windows": {
+      "clippy": {
+        "command": [
+          "cargo",
+          "--config",
+          "build.incremental=false",
+          "clippy",
+          "--offline",
+          "--locked",
+          "-j",
+          "1",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "seconds": 95.578,
+        "stdout": "    Checking elara-os v0.1.3 (C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 34s\n"
+      },
+      "results": {
+        "script-unit": {
+          "command": [
+            "cargo",
+            "--config",
+            "build.incremental=false",
+            "test",
+            "--offline",
+            "--locked",
+            "-j",
+            "1",
+            "--lib",
+            "script::",
+            "--",
+            "--test-threads=1",
+            "--nocapture"
+          ],
+          "exit_code": 0,
+          "seconds": 150.875,
+          "stdout": "   Compiling elara-os v0.1.3 (C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 25s\n     Running unittests src\\lib.rs (target\\debug\\deps\\elara_os-05e9a75a124d26e4.exe)\n\nrunning 20 tests\ntest script::access::tests::acl_bits_reject_non_octal_signs_unicode_and_out_of_range_with_acl_specific_error ... ok\ntest script::access::tests::basic_named_and_mask_entries_parse_the_exact_bounded_literals ... ok\ntest script::control::tests::cancellation_reaches_children_and_grandchildren_without_crossing_to_independent_roots ... ok\ntest script::control::tests::child_cancellation_does_not_cancel_parent_or_sibling ... ok\ntest script::control::tests::local_pipeline_interrupt_keeps_its_existing_non_job_cancel_semantics ... ok\ntest script::control::tests::nested_pipeline_interrupt_keeps_its_ancestors_and_does_not_cancel_independent_work ... ok\ntest script::control::tests::parent_cancellation_interrupts_descendant_sleep ... ok\ntest script::control::tests::parent_cancellation_wakes_a_paused_descendant ... ok\ntest script::data_io::tests::duplicate_binds_existing_destination_and_capture_never_grows_past_limit ... ok\ntest script::data_io::tests::external_sink_receives_large_data_without_capture_and_closed_fd_fails ... ok\ntest script::data_io::tests::failed_lookahead_keeps_bytes_and_shared_offset_without_replay ... ok\ntest script::data_io::tests::lookahead_read_error_retains_already_fetched_bytes ... ok\ntest script::editor::tests::completion_uses_only_authorized_virtual_paths_and_safe_word_suffixes ... ok\ntest script::editor::tests::history_restores_draft_and_has_two_independent_quotas ... ok\ntest script::editor::tests::line_capacity_control_characters_and_viewport_are_bounded ... ok\ntest script::editor::tests::secrets_opt_out_duplicates_and_identity_clear_do_not_persist ... ok\ntest script::editor::tests::unicode_movement_insertion_and_deletion_preserve_boundaries ... ok\ntest script::fd_stream::tests::unconfirmed_write_reports_progress_once_and_never_retries ... ok\ntest script::jobs::observation_tests::cancellation_join_includes_descendants_transferred_to_reaping ... ok\ntest script::jobs::observation_tests::proc_jobs_observer_requires_pause_ack_and_keeps_terminal_state ... \nthread 'script::jobs::observation_tests::proc_jobs_observer_requires_pause_ack_and_keeps_terminal_state' (26460) panicked at src\\script\\jobs.rs:670:13:\ntest worker panic\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nok\n\ntest result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 1124 filtered out; finished in 0.50s\n\n",
+          "passed": 20,
+          "failed": 0,
+          "ignored": 0,
+          "test_names": [
+            "script::access::tests::acl_bits_reject_non_octal_signs_unicode_and_out_of_range_with_acl_specific_error",
+            "script::access::tests::basic_named_and_mask_entries_parse_the_exact_bounded_literals",
+            "script::control::tests::cancellation_reaches_children_and_grandchildren_without_crossing_to_independent_roots",
+            "script::control::tests::child_cancellation_does_not_cancel_parent_or_sibling",
+            "script::control::tests::local_pipeline_interrupt_keeps_its_existing_non_job_cancel_semantics",
+            "script::control::tests::nested_pipeline_interrupt_keeps_its_ancestors_and_does_not_cancel_independent_work",
+            "script::control::tests::parent_cancellation_interrupts_descendant_sleep",
+            "script::control::tests::parent_cancellation_wakes_a_paused_descendant",
+            "script::data_io::tests::duplicate_binds_existing_destination_and_capture_never_grows_past_limit",
+            "script::data_io::tests::external_sink_receives_large_data_without_capture_and_closed_fd_fails",
+            "script::data_io::tests::failed_lookahead_keeps_bytes_and_shared_offset_without_replay",
+            "script::data_io::tests::lookahead_read_error_retains_already_fetched_bytes",
+            "script::editor::tests::completion_uses_only_authorized_virtual_paths_and_safe_word_suffixes",
+            "script::editor::tests::history_restores_draft_and_has_two_independent_quotas",
+            "script::editor::tests::line_capacity_control_characters_and_viewport_are_bounded",
+            "script::editor::tests::secrets_opt_out_duplicates_and_identity_clear_do_not_persist",
+            "script::editor::tests::unicode_movement_insertion_and_deletion_preserve_boundaries",
+            "script::fd_stream::tests::unconfirmed_write_reports_progress_once_and_never_retries",
+            "script::jobs::observation_tests::cancellation_join_includes_descendants_transferred_to_reaping",
+            "script::jobs::observation_tests::proc_jobs_observer_requires_pause_ack_and_keeps_terminal_state"
+          ]
+        },
+        "shell_input": {
+          "command": [
+            "cargo",
+            "--config",
+            "build.incremental=false",
+            "test",
+            "--offline",
+            "--locked",
+            "-j",
+            "1",
+            "--test",
+            "shell_input",
+            "--",
+            "--test-threads=1",
+            "--nocapture"
+          ],
+          "exit_code": 0,
+          "seconds": 90.406,
+          "stdout": "   Compiling elara-os v0.1.3 (C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 28s\n     Running tests\\shell_input.rs (target\\debug\\deps\\shell_input-f40c6f7c63cc75ff.exe)\n\nrunning 10 tests\ntest common_profile_generated_inputs_preserve_all_published_abi_bounds ... ok\ntest common_profile_is_a_shared_bounded_grammar_and_never_reinterprets_rich_syntax ... ok\ntest complete_incomplete_and_invalid_inputs_are_distinct ... ok\ntest continuation_is_bounded_by_total_bytes_and_physical_lines ... ok\ntest continuation_prompt_is_emitted_only_when_waiting_for_more_input ... ok\ntest heredoc_bytes_are_never_lexed_as_commands_and_fd_order_is_retained ... ok\ntest heredoc_inside_substitution_keeps_quote_and_parenthesis_data_out_of_the_grammar ... ok\ntest invalid_single_line_recovers_but_damaged_continuation_closes ... ok\ntest lexer_and_parser_preserve_typed_incomplete_reasons ... ok\ntest prompt_output_failure_does_not_consume_the_next_line ... ok\n\ntest result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s\n\n",
+          "passed": 10,
+          "failed": 0,
+          "ignored": 0,
+          "test_names": [
+            "common_profile_generated_inputs_preserve_all_published_abi_bounds",
+            "common_profile_is_a_shared_bounded_grammar_and_never_reinterprets_rich_syntax",
+            "complete_incomplete_and_invalid_inputs_are_distinct",
+            "continuation_is_bounded_by_total_bytes_and_physical_lines",
+            "continuation_prompt_is_emitted_only_when_waiting_for_more_input",
+            "heredoc_bytes_are_never_lexed_as_commands_and_fd_order_is_retained",
+            "heredoc_inside_substitution_keeps_quote_and_parenthesis_data_out_of_the_grammar",
+            "invalid_single_line_recovers_but_damaged_continuation_closes",
+            "lexer_and_parser_preserve_typed_incomplete_reasons",
+            "prompt_output_failure_does_not_consume_the_next_line"
+          ]
+        },
+        "script_language": {
+          "command": [
+            "cargo",
+            "--config",
+            "build.incremental=false",
+            "test",
+            "--offline",
+            "--locked",
+            "-j",
+            "1",
+            "--test",
+            "script_language",
+            "--",
+            "--test-threads=1",
+            "--nocapture"
+          ],
+          "exit_code": 0,
+          "seconds": 267.485,
+          "stdout": "   Compiling elara-os v0.1.3 (C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.19s\n     Running tests\\script_language.rs (target\\debug\\deps\\script_language-5d0d84839554e510.exe)\n\nrunning 229 tests\ntest application_tests::background_application_cancels_entered_descendants_joins_and_releases_version_lease ... ok\ntest application_tests::cancellation_of_parent_job_reaches_live_descendant_before_table_shutdown ... ok\ntest case_tests::case_depth_and_comment_parentheses_in_substitution_are_bounded_and_correct ... ok\ntest case_tests::case_selects_first_matching_alternative_and_preserves_quote_metadata ... ok\ntest case_tests::case_word_and_patterns_are_not_field_split_or_filesystem_globbed ... ok\ntest case_tests::invalid_case_is_preflighted_and_session_controls_in_arms_cannot_read_passwords ... ok\ntest case_tests::nested_case_control_flow_and_command_substitution_use_the_same_grammar ... ok\ntest common_profile_tests::common_profile_never_trims_a_second_command_or_falls_back_to_rich_grammar ... ok\ntest common_profile_tests::common_profile_stored_line_endings_preserve_literal_words_and_check_only ... ok\ntest data_stream_tests::final_sinks_and_function_redirects_deliver_mebibytes_without_report_capture ... ok\ntest data_stream_tests::functions_groups_and_redirects_use_bounded_concurrent_pipes ... ok\ntest data_stream_tests::interpreter_producer_early_close_terminates_without_replay ... ok\ntest data_stream_tests::shared_module_descriptor_streams_do_not_hold_the_table_across_pipe_waits ... ok\ntest data_stream_tests::short_writes_and_sink_failure_preserve_exact_progress_and_stop_effects ... ok\ntest declaration_tests::aggregate_expansions_are_bounded_before_commands_and_loop_bodies ... ok\ntest declaration_tests::declarations_and_options_cannot_be_shadowed_or_silently_ignored ... ok\ntest declaration_tests::direct_runtime_api_checks_arguments_before_cloning_or_executing ... ok\ntest declaration_tests::errexit_does_not_trigger_in_conditions_or_unexecuted_and_or_tails ... ok\ntest declaration_tests::exit_traps_run_once_keep_status_and_use_real_modules ... ok\ntest declaration_tests::function_locals_restore_on_return_exit_and_nested_calls ... ok\ntest declaration_tests::ifs_applies_to_unquoted_positionals_and_function_local_scope_restores_it ... ok\ntest declaration_tests::ifs_field_burst_hits_the_limit_before_commands_can_have_side_effects ... ok\ntest declaration_tests::ifs_splits_only_unquoted_expansion_and_preserves_nonwhitespace_empty_fields ... ok\ntest declaration_tests::local_and_export_assignment_values_are_not_field_split ... ok\ntest declaration_tests::local_and_temporary_saved_bindings_cannot_escape_the_storage_quota_on_restore ... ok\ntest declaration_tests::nounset_aborts_only_the_current_program_and_defaults_still_work ... ok\ntest declaration_tests::options_can_be_disabled_and_sh_does_not_change_parent_options ... ok\ntest declaration_tests::prompt_keeps_exit_trap_until_explicit_exit_or_eof ... ok\ntest execution_tests::execution_denial_does_not_replace_caller_and_sh_remains_read_based ... ok\ntest execution_tests::execution_in_job_observes_shared_pause_cancel_and_no_later_effects ... ok\ntest execution_tests::execution_nested_boundary_and_shared_budget_cannot_be_reset ... ok\ntest execution_tests::execution_only_permission_runs_without_disclosing_source_or_changing_actor ... ok\ntest execution_tests::execution_preflights_encoding_syntax_and_unknown_files ... ok\ntest execution_tests::execution_preserves_fd_capability_and_task_cleanup ... ok\ntest execution_tests::execution_redirected_input_and_output_use_the_existing_command_boundary ... ok\ntest execution_tests::execution_replaces_boundary_preserves_arguments_and_discards_old_trap ... ok\ntest expansion_tests::arithmetic_precedence_unary_variables_comparisons_and_short_circuit_are_real ... ok\ntest expansion_tests::command_substitution_is_real_nested_quoted_and_strips_only_trailing_newlines ... ok\ntest expansion_tests::invalid_expansions_are_preflighted_before_any_file_side_effect ... ok\ntest expansion_tests::literal_parameter_replacement_supports_first_all_and_deletion_without_mutating_variable ... ok\ntest expansion_tests::parameter_defaults_assignments_alternates_and_lengths_preserve_semantics ... ok\ntest expansion_tests::parameter_trim_uses_quote_aware_shortest_and_longest_patterns ... ok\ntest expansion_tests::replacement_rejects_unsupported_wildcards_and_overflow_before_redirect_side_effects ... ok\ntest expansion_tests::substitution_still_obeys_output_encoding_and_file_authorization ... ok\ntest expansion_tests::substitutions_do_not_reparse_values_as_commands_and_assignment_keeps_status ... ok\ntest expansion_tests::substitutions_obey_stage_stdin_and_consume_it_only_once ... ok\ntest expansion_tests::unused_defaults_do_not_run_side_effects_and_required_parameters_fail ... ok\ntest fd_tests::close_and_drop_release_handles_but_do_not_delete_user_data ... ok\ntest fd_tests::documented_command_sequence_keeps_handles_live_until_last_use ... ok\ntest fd_tests::duplicate_shares_position_and_generation_reuse_rejects_stale_tokens ... ok\ntest fd_tests::fd_write_text_is_not_copied_into_system_logs ... ok\ntest fd_tests::full_table_does_not_truncate_target_and_read_limits_do_not_consume_data ... ok\ntest fd_tests::malformed_tokens_offsets_and_requests_are_rejected ... ok\ntest fd_tests::open_authorization_and_owner_transition_prevent_root_capability_inheritance ... ok\ntest fd_tests::open_stream_io_seek_stat_truncate_and_sync_delegate_to_real_handles ... ok\ntest fd_tests::opened_identity_command_compares_live_handles_and_rejects_stale_tokens ... ok\ntest fd_tests::oversized_stream_writes_are_rejected_before_any_bytes_are_written ... ok\ntest fd_tests::owner_reset_closes_capabilities_instead_of_only_changing_the_uid_label ... ok\ntest fd_tests::partial_write_reporting_preserves_progress_and_consumption_without_retry ... ok\ntest fd_tests::positioned_io_preserves_position_and_append_rejects_writeat ... ok\ntest fd_tests::readonly_writeonly_and_open_modes_have_no_silent_permission_fallback ... ok\ntest fd_tests::shell_scripts_share_the_table_and_fd_write_does_not_leak_into_logs ... ok\ntest fs_command_tests::accounting_blocks_fsstat_later_invalid_image_does_not_publish_partial_report ... ok\ntest fs_command_tests::accounting_blocks_fsstat_resolves_relative_images_and_rejects_arity_before_io ... ok\ntest fs_command_tests::accounting_fsstat_detached_alias_does_not_publish_partial_space_or_io ... ok\ntest fs_command_tests::accounting_fsstat_script_reports_scopes_and_refuses_shadowing ... ok\ntest fs_command_tests::accounting_lease_space_fsstat_invalid_catalog_returns_no_partial_stdout ... ok\ntest fs_command_tests::accounting_lease_space_fsstat_is_explicit_exact_and_rejects_extra_arguments ... ok\ntest fs_command_tests::accounting_log_space_fsstat_is_explicit_exact_and_complete_or_error ... ok\ntest fs_command_tests::accounting_registered_space_invalid_optional_catalog_has_no_partial_stdout ... ok\ntest fs_command_tests::accounting_root_grant_fsstat_reports_frozen_provenance_in_all_modes ... ok\ntest fs_command_tests::accounting_task_space_fsstat_reports_exact_fields_and_registered_selection ... ok\ntest fs_command_tests::accounting_transaction_space_fsstat_is_explicit_and_rejects_extra_arguments ... ok\ntest fs_command_tests::accounting_version_space_fsstat_is_explicit_exact_and_rejects_extra_arguments ... ok\ntest fs_command_tests::checked_walk_authorizes_before_stat_or_directory_enumeration ... ok\ntest fs_command_tests::command_copy_is_independent_and_existing_targets_are_not_overwritten ... ok\ntest fs_command_tests::commands_keep_system_readonly_and_user_authorization_gates ... ok\ntest fs_command_tests::diagnostic_commands_do_not_create_remove_or_replace_data ... ok\ntest fs_command_tests::failed_recursive_diagnostics_do_not_publish_a_partial_tree_or_usage ... ok\ntest fs_command_tests::new_command_arity_errors_do_not_change_data ... ok\ntest fs_command_tests::new_system_commands_cannot_be_shadowed_by_functions ... ok\ntest fs_command_tests::sealed_block_store_command_roundtrip_and_wrong_key_stays_unmounted ... ok\ntest fs_command_tests::shell_and_scripts_move_copy_and_inspect_relative_quoted_paths ... ok\ntest glob_tests::directory_globs_and_literal_suffixes_only_return_real_matches ... ok\ntest glob_tests::glob_does_not_enumerate_forbidden_directories_or_modify_data_on_expansion_failure ... ok\ntest glob_tests::glob_has_an_explicit_path_limit_before_command_side_effects ... ok\ntest glob_tests::glob_uses_the_virtual_directory_and_preserves_quoted_literals_and_unmatched_patterns ... ok\ntest glob_tests::host_cwd_tilde_unknown_directory_is_refused_without_adoption ... ok\ntest glob_tests::mixed_quote_segments_and_expanded_globs_keep_their_provenance ... ok\ntest glob_tests::tilde_uses_home_without_field_splitting_and_cannot_change_identity ... ok\ntest glob_tests::wildcard_matching_is_bounded_unicode_aware_and_quote_aware ... ok\ntest interactive_tests::assignments_and_source_text_do_not_leak_to_logs ... ok\ntest interactive_tests::compound_session_controls_are_rejected_before_any_side_effect ... ok\ntest interactive_tests::exit_requests_stop_the_prompt_and_preserve_process_status ... ok\ntest interactive_tests::oversized_and_invalid_utf8_prompt_input_never_executes_a_partial_line ... ok\ntest interactive_tests::pipeline_exit_is_isolated_and_session_statuses_are_not_stale ... ok\ntest interactive_tests::prompt_compound_control_flow_and_functions_work_without_sh_wrapper ... ok\ntest interactive_tests::prompt_direct_redirection_and_relative_paths_use_real_modules ... ok\ntest interactive_tests::prompt_line_limits_drain_the_entire_rejected_command_and_recover ... ok\ntest interactive_tests::prompt_uses_persistent_script_variables_conditions_and_pipelines ... ok\ntest interactive_tests::session_controls_share_the_parser_but_are_not_script_stdin_consumers ... ok\ntest job_tests::asynchronous_descendants_cannot_reset_the_shared_invocation_budget ... ok\ntest job_tests::background_scripts_are_real_isolated_workers_with_shared_modules_and_exit_status ... ok\ntest job_tests::cancellation_crosses_nested_sh_source_and_conditionals_without_running_traps ... ok\ntest job_tests::cancellation_prevents_later_effects_and_wait_reports_observed_cancellation ... CANCEL_TRANSCRIPT_ELAPSED=166.7313ms\nok\ntest job_tests::exit_cancels_and_joins_unfinished_jobs_instead_of_leaving_detached_work ... EXIT_JOIN_TRANSCRIPT_ELAPSED=139.7763ms\nok\ntest job_tests::full_job_table_refuses_before_module_fork_and_foreground_commands_still_run ... ok\ntest job_tests::identity_change_joins_old_jobs_closes_capabilities_and_discards_private_output ... ok\ntest job_tests::jobs_cannot_wait_on_themselves_and_authentication_never_uses_worker_stdin ... ok\ntest job_tests::legacy_timer_kill_from_worker_is_refused_and_owner_can_still_join ... ok\ntest job_tests::legacy_timer_kill_joins_preserves_proc_wait_and_scoped_id_boundaries ... ok\ntest job_tests::module_fork_refusal_does_not_publish_a_fake_job ... ok\ntest job_tests::nested_background_jobs_share_real_descriptors_and_inherit_empty_stdin ... ok\ntest job_tests::proc_executions_exec_streams_errors_and_scoped_workers_keep_their_boundaries ... ok\ntest job_tests::proc_executions_tracks_real_foreground_invocation_and_not_background_or_private_text ... ok\ntest job_tests::proc_jobs_commands_show_acknowledged_stop_and_reap_without_exposing_labels ... ok\ntest job_tests::proc_legacy_identity_switch_retires_old_tasks_without_reusing_ids ... ok\ntest job_tests::proc_legacy_timers_publish_terminal_state_without_ps_or_wait_refresh ... ok\ntest job_tests::side_effect_witnesses_survive_program_and_job_cleanup ... ok\ntest job_tests::stopped_is_acknowledged_bg_resumes_and_fg_reaps ... ok\ntest job_tests::total_job_records_are_bounded_and_reaping_does_not_reuse_old_ids ... ok\ntest lexer_tests::bounds_and_keyword_quotes ... ok\ntest lexer_tests::empty_quotes_and_adjacent_segments_are_preserved ... ok\ntest lexer_tests::literal_dollars_and_double_quote_escapes_keep_their_semantics ... ok\ntest lexer_tests::operators_and_comments ... ok\ntest lexer_tests::quoting_and_offsets ... ok\ntest lexer_tests::stderr_pipe_and_descriptor_copy_are_distinct_operators ... ok\ntest multiline_tests::damaged_continuation_ends_session_without_executing_its_tail ... ok\ntest multiline_tests::incomplete_eof_rejects_the_entire_program_without_prefix_effects ... ok\ntest multiline_tests::multiline_prompt_quotes_blocks_and_pipeline_execute_as_whole_programs ... ok\ntest multiline_tests::multiline_session_controls_are_rejected_before_any_prefix_effect ... ok\ntest multiline_tests::oversized_multiline_program_never_executes_its_prefix_or_tail ... ok\ntest nested_tests::combined_function_and_script_recursion_is_bounded ... ok\ntest nested_tests::exit_and_return_obey_the_actual_call_boundary ... ok\ntest nested_tests::nested_calls_consume_inherited_input_once_without_consuming_redirected_parent_input ... ok\ntest nested_tests::nested_calls_share_step_budget_instead_of_resetting_it ... ok\ntest nested_tests::nested_check_encoding_permissions_and_runtime_failure_preserve_their_contracts ... ok\ntest nested_tests::nested_parameters_restore_and_source_without_args_inherits ... ok\ntest nested_tests::nested_scripts_share_fd_capabilities_and_never_log_source_text ... ok\ntest nested_tests::nested_sh_isolates_context_while_source_retains_it ... ok\ntest nested_tests::source_in_a_pipeline_is_isolated_but_uses_real_files ... ok\ntest parser_tests::control_flow_and_functions ... ok\ntest parser_tests::implemented_redirection_stderr_pipeline_and_subshell_syntax_has_structured_ast ... ok\ntest parser_tests::invalid_script_is_rejected_as_a_whole ... ok\ntest parser_tests::malformed_for_and_function_definitions_fail ... ok\ntest parser_tests::nested_syntax_has_a_hard_limit ... ok\ntest pipe_tests::bounded_pipe_backpressure_is_real_and_binary_bytes_round_trip ... ok\ntest pipe_tests::cancellation_wakes_a_paused_worker_and_a_long_timer ... ok\ntest pipe_tests::cancelled_empty_input_wakes_a_reader_instead_of_looking_like_eof ... ok\ntest pipe_tests::closed_reader_wakes_a_backpressured_writer_without_hanging ... ok\ntest pipe_tests::invalid_pipe_budgets_are_rejected_before_endpoint_allocation ... ok\ntest pipe_tests::pause_is_only_stopped_after_worker_ack_and_resume_releases_it ... ok\ntest pipe_tests::write_all_cancellation_is_nonretryable_even_while_backpressured ... ok\ntest pipe_tests::writer_drop_is_real_eof_and_does_not_flush_or_retry_pending_bytes ... ok\ntest privilege_tests::privilege_exec_does_not_import_caller_functions_into_elevated_image ... ok\ntest privilege_tests::privilege_exec_setuid_changes_virtual_actor_and_restores_nested_caller ... ok\ntest privilege_tests::privilege_jobs_pipes_modules_and_fds_share_session_not_effective_uid ... ok\ntest privilege_tests::privilege_setgid_drives_acl_creation_and_keeps_real_user_and_groups ... ok\ntest privilege_tests::privilege_sh_source_and_nonexecutable_images_never_elevate ... ok\ntest redirection_tests::closed_input_is_lazy_and_closed_stderr_does_not_escape_to_parent ... ok\ntest redirection_tests::descriptors_bind_in_source_order_and_nested_output_retains_event_order ... ok\ntest redirection_tests::heredoc_quote_removal_expansion_multiple_bodies_and_tab_stripping_are_distinct ... ok\ntest redirection_tests::incomplete_heredoc_and_forbidden_controls_have_no_prefix_effects ... ok\ntest redirection_tests::repeated_redirects_stderr_pipes_and_temporary_numeric_descriptors_work ... ok\ntest redirection_tests::subshell_environment_status_exit_trap_and_pipeline_boundaries_are_isolated ... ok\ntest redirection_tests::substitution_capacity_failure_cannot_assign_partial_value_or_execute_tail ... ok\ntest resource_tests::application_same_uid_cannot_reuse_parent_module_resources ... ok\ntest resource_tests::application_same_uid_context_switch_drops_variables_functions_and_traps ... ok\ntest resource_tests::resources_commands_associate_locations_and_uninstall_the_group ... ok\ntest resource_tests::resources_commands_register_quota_fd_clear_and_uninstall ... ok\ntest resource_tests::resources_commands_report_deferred_cleanup_as_failure ... ok\ntest resource_tests::resources_guest_cannot_register_or_reclaim_administrative_data ... ok\ntest runtime_tests::another_module_receives_real_arguments_virtual_directory_and_input ... ok\ntest runtime_tests::assignment_values_and_temporary_prefixes_preserve_whitespace ... ok\ntest runtime_tests::assignments_quotes_and_exit_status ... ok\ntest runtime_tests::budgets_and_unknown_commands_fail_observably ... ok\ntest runtime_tests::elif_continue_and_return_have_real_control_flow ... ok\ntest runtime_tests::entry_arguments_and_script_file_size_are_bounded ... ok\ntest runtime_tests::failed_redirect_prevents_command_effects ... ok\ntest runtime_tests::file_commands_and_word_counts_use_the_real_backend ... ok\ntest runtime_tests::for_without_in_uses_positionals_and_until_runs_its_condition ... ok\ntest runtime_tests::functions_consume_pipeline_input_once_and_nested_calls_share_it ... ok\ntest runtime_tests::functions_do_not_register_ineffective_or_fake_system_overrides ... ok\ntest runtime_tests::guest_permissions_are_not_bypassed_by_scripts ... ok\ntest runtime_tests::home_export_and_condition_tests_affect_execution ... ok\ntest runtime_tests::host_paths_and_invalid_utf8_are_refused ... ok\ntest runtime_tests::invalid_late_expansion_is_preflighted_before_writes ... ok\ntest runtime_tests::invalid_module_input_consumption_is_rejected ... ok\ntest runtime_tests::loops_conditions_and_functions ... ok\ntest runtime_tests::output_limit_preserves_already_completed_output ... ok\ntest runtime_tests::persistent_context_variable_and_function_counts_are_bounded ... ok\ntest runtime_tests::pipeline_state_is_isolated_and_last_stage_controls_status ... ok\ntest runtime_tests::positional_parameters_and_quoted_at ... ok\ntest runtime_tests::printf_formats_and_repeats_are_real_and_unsupported_formats_fail ... ok\ntest runtime_tests::redirection_pipeline_and_crlf_script_file ... ok\ntest runtime_tests::script_exit_prevents_later_file_operations ... ok\ntest runtime_tests::string_length_predicates_cover_both_empty_and_nonempty_values ... ok\ntest runtime_tests::syntax_error_and_check_mode_have_no_effects ... ok\ntest shell_tests::inline_script_text_does_not_leak_into_logs ... ok\ntest shell_tests::script_entry_runs_control_flow_and_keeps_the_shell_alive ... ok\ntest shell_tests::scripts_use_the_same_task_user_and_log_modules_as_the_outer_shell ... ok\ntest shell_tests::source_retains_context_but_sh_isolates_directory_changes ... ok\ntest shell_tests::switching_users_discards_private_script_variables_and_functions ... ok\ntest stream_tests::a_consumer_that_exits_early_closes_upstream_without_deadlock_or_false_success ... ok\ntest stream_tests::collector_failure_still_returns_real_input_consumption_and_partial_stage_statuses ... ok\ntest stream_tests::failed_streams_do_not_replay_already_consumed_parent_stdin ... ok\ntest stream_tests::module_isolation_fallback_is_typed_while_output_redirects_can_stream ... ok\ntest stream_tests::printf_streaming_does_not_materialize_the_entire_intermediate_output ... ok\ntest stream_tests::real_large_file_pipeline_streams_past_the_old_materialization_limit ... ok\ntest stream_tests::worker_quota_fallback_is_observable_and_release_reenables_streaming ... ok\ntest vfs_tests::block_store_commands_create_save_load_and_report_real_image_slots ... ok\ntest vfs_tests::cross_mount_aliases_preserve_system_policy_dangling_creation_and_exclusive_names ... ok\ntest vfs_tests::cross_mount_commands_read_write_fd_cwd_names_and_host_resolution ... ok\ntest vfs_tests::dedup_command_reports_referenced_bytes_and_preserves_file_isolation ... ok\ntest vfs_tests::host_cwd_context_clone_and_failed_cd_keep_identity_until_last_release ... ok\ntest vfs_tests::overlay_commands_merge_hide_and_save_flattened_view ... ok\ntest vfs_tests::proc_tasks_commands_read_current_scope_without_host_processes ... ok\ntest vfs_tests::proc_tasks_read_only_script_does_not_create_a_resource_lease ... ok\ntest vfs_tests::sealed_checkpoint_acl_mask_controls_key_admission ... ok\ntest vfs_tests::sealed_checkpoint_commands_reject_wrong_key_without_mount_or_plaintext_output ... ok\ntest vfs_tests::system_providers_shell_guest_device_io_without_system_write_authority ... ok\ntest vfs_tests::vfs_acl_commands_inherit_strip_and_persist ... ok\ntest vfs_tests::vfs_commands_route_regular_io_links_fd_and_snapshots ... ok\ntest vfs_tests::vfs_find_du_exec_and_fd_locks_use_the_mounted_backend ... ok\ntest vfs_tests::vfs_image_save_reload_preserves_links_and_data_without_host_mounts ... ok\ntest vfs_tests::vfs_namespace_context_clone_keeps_cwd_and_failed_cd_keeps_old_pin ... ok\ntest vfs_tests::vfs_namespace_shell_cd_nested_mount_find_glob_and_release ... ok\ntest vfs_tests::vfs_pseudo_commands_read_generated_files_and_device_failure_is_explicit ... ok\ntest vfs_tests::vfs_rejects_cross_device_move_and_busy_unmount_without_losing_data ... ok\n\ntest result: ok. 229 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 249.23s\n\n",
+          "passed": 229,
+          "failed": 0,
+          "ignored": 0,
+          "test_names": [
+            "application_tests::background_application_cancels_entered_descendants_joins_and_releases_version_lease",
+            "application_tests::cancellation_of_parent_job_reaches_live_descendant_before_table_shutdown",
+            "case_tests::case_depth_and_comment_parentheses_in_substitution_are_bounded_and_correct",
+            "case_tests::case_selects_first_matching_alternative_and_preserves_quote_metadata",
+            "case_tests::case_word_and_patterns_are_not_field_split_or_filesystem_globbed",
+            "case_tests::invalid_case_is_preflighted_and_session_controls_in_arms_cannot_read_passwords",
+            "case_tests::nested_case_control_flow_and_command_substitution_use_the_same_grammar",
+            "common_profile_tests::common_profile_never_trims_a_second_command_or_falls_back_to_rich_grammar",
+            "common_profile_tests::common_profile_stored_line_endings_preserve_literal_words_and_check_only",
+            "data_stream_tests::final_sinks_and_function_redirects_deliver_mebibytes_without_report_capture",
+            "data_stream_tests::functions_groups_and_redirects_use_bounded_concurrent_pipes",
+            "data_stream_tests::interpreter_producer_early_close_terminates_without_replay",
+            "data_stream_tests::shared_module_descriptor_streams_do_not_hold_the_table_across_pipe_waits",
+            "data_stream_tests::short_writes_and_sink_failure_preserve_exact_progress_and_stop_effects",
+            "declaration_tests::aggregate_expansions_are_bounded_before_commands_and_loop_bodies",
+            "declaration_tests::declarations_and_options_cannot_be_shadowed_or_silently_ignored",
+            "declaration_tests::direct_runtime_api_checks_arguments_before_cloning_or_executing",
+            "declaration_tests::errexit_does_not_trigger_in_conditions_or_unexecuted_and_or_tails",
+            "declaration_tests::exit_traps_run_once_keep_status_and_use_real_modules",
+            "declaration_tests::function_locals_restore_on_return_exit_and_nested_calls",
+            "declaration_tests::ifs_applies_to_unquoted_positionals_and_function_local_scope_restores_it",
+            "declaration_tests::ifs_field_burst_hits_the_limit_before_commands_can_have_side_effects",
+            "declaration_tests::ifs_splits_only_unquoted_expansion_and_preserves_nonwhitespace_empty_fields",
+            "declaration_tests::local_and_export_assignment_values_are_not_field_split",
+            "declaration_tests::local_and_temporary_saved_bindings_cannot_escape_the_storage_quota_on_restore",
+            "declaration_tests::nounset_aborts_only_the_current_program_and_defaults_still_work",
+            "declaration_tests::options_can_be_disabled_and_sh_does_not_change_parent_options",
+            "declaration_tests::prompt_keeps_exit_trap_until_explicit_exit_or_eof",
+            "execution_tests::execution_denial_does_not_replace_caller_and_sh_remains_read_based",
+            "execution_tests::execution_in_job_observes_shared_pause_cancel_and_no_later_effects",
+            "execution_tests::execution_nested_boundary_and_shared_budget_cannot_be_reset",
+            "execution_tests::execution_only_permission_runs_without_disclosing_source_or_changing_actor",
+            "execution_tests::execution_preflights_encoding_syntax_and_unknown_files",
+            "execution_tests::execution_preserves_fd_capability_and_task_cleanup",
+            "execution_tests::execution_redirected_input_and_output_use_the_existing_command_boundary",
+            "execution_tests::execution_replaces_boundary_preserves_arguments_and_discards_old_trap",
+            "expansion_tests::arithmetic_precedence_unary_variables_comparisons_and_short_circuit_are_real",
+            "expansion_tests::command_substitution_is_real_nested_quoted_and_strips_only_trailing_newlines",
+            "expansion_tests::invalid_expansions_are_preflighted_before_any_file_side_effect",
+            "expansion_tests::literal_parameter_replacement_supports_first_all_and_deletion_without_mutating_variable",
+            "expansion_tests::parameter_defaults_assignments_alternates_and_lengths_preserve_semantics",
+            "expansion_tests::parameter_trim_uses_quote_aware_shortest_and_longest_patterns",
+            "expansion_tests::replacement_rejects_unsupported_wildcards_and_overflow_before_redirect_side_effects",
+            "expansion_tests::substitution_still_obeys_output_encoding_and_file_authorization",
+            "expansion_tests::substitutions_do_not_reparse_values_as_commands_and_assignment_keeps_status",
+            "expansion_tests::substitutions_obey_stage_stdin_and_consume_it_only_once",
+            "expansion_tests::unused_defaults_do_not_run_side_effects_and_required_parameters_fail",
+            "fd_tests::close_and_drop_release_handles_but_do_not_delete_user_data",
+            "fd_tests::documented_command_sequence_keeps_handles_live_until_last_use",
+            "fd_tests::duplicate_shares_position_and_generation_reuse_rejects_stale_tokens",
+            "fd_tests::fd_write_text_is_not_copied_into_system_logs",
+            "fd_tests::full_table_does_not_truncate_target_and_read_limits_do_not_consume_data",
+            "fd_tests::malformed_tokens_offsets_and_requests_are_rejected",
+            "fd_tests::open_authorization_and_owner_transition_prevent_root_capability_inheritance",
+            "fd_tests::open_stream_io_seek_stat_truncate_and_sync_delegate_to_real_handles",
+            "fd_tests::opened_identity_command_compares_live_handles_and_rejects_stale_tokens",
+            "fd_tests::oversized_stream_writes_are_rejected_before_any_bytes_are_written",
+            "fd_tests::owner_reset_closes_capabilities_instead_of_only_changing_the_uid_label",
+            "fd_tests::partial_write_reporting_preserves_progress_and_consumption_without_retry",
+            "fd_tests::positioned_io_preserves_position_and_append_rejects_writeat",
+            "fd_tests::readonly_writeonly_and_open_modes_have_no_silent_permission_fallback",
+            "fd_tests::shell_scripts_share_the_table_and_fd_write_does_not_leak_into_logs",
+            "fs_command_tests::accounting_blocks_fsstat_later_invalid_image_does_not_publish_partial_report",
+            "fs_command_tests::accounting_blocks_fsstat_resolves_relative_images_and_rejects_arity_before_io",
+            "fs_command_tests::accounting_fsstat_detached_alias_does_not_publish_partial_space_or_io",
+            "fs_command_tests::accounting_fsstat_script_reports_scopes_and_refuses_shadowing",
+            "fs_command_tests::accounting_lease_space_fsstat_invalid_catalog_returns_no_partial_stdout",
+            "fs_command_tests::accounting_lease_space_fsstat_is_explicit_exact_and_rejects_extra_arguments",
+            "fs_command_tests::accounting_log_space_fsstat_is_explicit_exact_and_complete_or_error",
+            "fs_command_tests::accounting_registered_space_invalid_optional_catalog_has_no_partial_stdout",
+            "fs_command_tests::accounting_root_grant_fsstat_reports_frozen_provenance_in_all_modes",
+            "fs_command_tests::accounting_task_space_fsstat_reports_exact_fields_and_registered_selection",
+            "fs_command_tests::accounting_transaction_space_fsstat_is_explicit_and_rejects_extra_arguments",
+            "fs_command_tests::accounting_version_space_fsstat_is_explicit_exact_and_rejects_extra_arguments",
+            "fs_command_tests::checked_walk_authorizes_before_stat_or_directory_enumeration",
+            "fs_command_tests::command_copy_is_independent_and_existing_targets_are_not_overwritten",
+            "fs_command_tests::commands_keep_system_readonly_and_user_authorization_gates",
+            "fs_command_tests::diagnostic_commands_do_not_create_remove_or_replace_data",
+            "fs_command_tests::failed_recursive_diagnostics_do_not_publish_a_partial_tree_or_usage",
+            "fs_command_tests::new_command_arity_errors_do_not_change_data",
+            "fs_command_tests::new_system_commands_cannot_be_shadowed_by_functions",
+            "fs_command_tests::sealed_block_store_command_roundtrip_and_wrong_key_stays_unmounted",
+            "fs_command_tests::shell_and_scripts_move_copy_and_inspect_relative_quoted_paths",
+            "glob_tests::directory_globs_and_literal_suffixes_only_return_real_matches",
+            "glob_tests::glob_does_not_enumerate_forbidden_directories_or_modify_data_on_expansion_failure",
+            "glob_tests::glob_has_an_explicit_path_limit_before_command_side_effects",
+            "glob_tests::glob_uses_the_virtual_directory_and_preserves_quoted_literals_and_unmatched_patterns",
+            "glob_tests::host_cwd_tilde_unknown_directory_is_refused_without_adoption",
+            "glob_tests::mixed_quote_segments_and_expanded_globs_keep_their_provenance",
+            "glob_tests::tilde_uses_home_without_field_splitting_and_cannot_change_identity",
+            "glob_tests::wildcard_matching_is_bounded_unicode_aware_and_quote_aware",
+            "interactive_tests::assignments_and_source_text_do_not_leak_to_logs",
+            "interactive_tests::compound_session_controls_are_rejected_before_any_side_effect",
+            "interactive_tests::exit_requests_stop_the_prompt_and_preserve_process_status",
+            "interactive_tests::oversized_and_invalid_utf8_prompt_input_never_executes_a_partial_line",
+            "interactive_tests::pipeline_exit_is_isolated_and_session_statuses_are_not_stale",
+            "interactive_tests::prompt_compound_control_flow_and_functions_work_without_sh_wrapper",
+            "interactive_tests::prompt_direct_redirection_and_relative_paths_use_real_modules",
+            "interactive_tests::prompt_line_limits_drain_the_entire_rejected_command_and_recover",
+            "interactive_tests::prompt_uses_persistent_script_variables_conditions_and_pipelines",
+            "interactive_tests::session_controls_share_the_parser_but_are_not_script_stdin_consumers",
+            "job_tests::asynchronous_descendants_cannot_reset_the_shared_invocation_budget",
+            "job_tests::background_scripts_are_real_isolated_workers_with_shared_modules_and_exit_status",
+            "job_tests::cancellation_crosses_nested_sh_source_and_conditionals_without_running_traps",
+            "job_tests::cancellation_prevents_later_effects_and_wait_reports_observed_cancellation",
+            "job_tests::exit_cancels_and_joins_unfinished_jobs_instead_of_leaving_detached_work",
+            "job_tests::full_job_table_refuses_before_module_fork_and_foreground_commands_still_run",
+            "job_tests::identity_change_joins_old_jobs_closes_capabilities_and_discards_private_output",
+            "job_tests::jobs_cannot_wait_on_themselves_and_authentication_never_uses_worker_stdin",
+            "job_tests::legacy_timer_kill_from_worker_is_refused_and_owner_can_still_join",
+            "job_tests::legacy_timer_kill_joins_preserves_proc_wait_and_scoped_id_boundaries",
+            "job_tests::module_fork_refusal_does_not_publish_a_fake_job",
+            "job_tests::nested_background_jobs_share_real_descriptors_and_inherit_empty_stdin",
+            "job_tests::proc_executions_exec_streams_errors_and_scoped_workers_keep_their_boundaries",
+            "job_tests::proc_executions_tracks_real_foreground_invocation_and_not_background_or_private_text",
+            "job_tests::proc_jobs_commands_show_acknowledged_stop_and_reap_without_exposing_labels",
+            "job_tests::proc_legacy_identity_switch_retires_old_tasks_without_reusing_ids",
+            "job_tests::proc_legacy_timers_publish_terminal_state_without_ps_or_wait_refresh",
+            "job_tests::side_effect_witnesses_survive_program_and_job_cleanup",
+            "job_tests::stopped_is_acknowledged_bg_resumes_and_fg_reaps",
+            "job_tests::total_job_records_are_bounded_and_reaping_does_not_reuse_old_ids",
+            "lexer_tests::bounds_and_keyword_quotes",
+            "lexer_tests::empty_quotes_and_adjacent_segments_are_preserved",
+            "lexer_tests::literal_dollars_and_double_quote_escapes_keep_their_semantics",
+            "lexer_tests::operators_and_comments",
+            "lexer_tests::quoting_and_offsets",
+            "lexer_tests::stderr_pipe_and_descriptor_copy_are_distinct_operators",
+            "multiline_tests::damaged_continuation_ends_session_without_executing_its_tail",
+            "multiline_tests::incomplete_eof_rejects_the_entire_program_without_prefix_effects",
+            "multiline_tests::multiline_prompt_quotes_blocks_and_pipeline_execute_as_whole_programs",
+            "multiline_tests::multiline_session_controls_are_rejected_before_any_prefix_effect",
+            "multiline_tests::oversized_multiline_program_never_executes_its_prefix_or_tail",
+            "nested_tests::combined_function_and_script_recursion_is_bounded",
+            "nested_tests::exit_and_return_obey_the_actual_call_boundary",
+            "nested_tests::nested_calls_consume_inherited_input_once_without_consuming_redirected_parent_input",
+            "nested_tests::nested_calls_share_step_budget_instead_of_resetting_it",
+            "nested_tests::nested_check_encoding_permissions_and_runtime_failure_preserve_their_contracts",
+            "nested_tests::nested_parameters_restore_and_source_without_args_inherits",
+            "nested_tests::nested_scripts_share_fd_capabilities_and_never_log_source_text",
+            "nested_tests::nested_sh_isolates_context_while_source_retains_it",
+            "nested_tests::source_in_a_pipeline_is_isolated_but_uses_real_files",
+            "parser_tests::control_flow_and_functions",
+            "parser_tests::implemented_redirection_stderr_pipeline_and_subshell_syntax_has_structured_ast",
+            "parser_tests::invalid_script_is_rejected_as_a_whole",
+            "parser_tests::malformed_for_and_function_definitions_fail",
+            "parser_tests::nested_syntax_has_a_hard_limit",
+            "pipe_tests::bounded_pipe_backpressure_is_real_and_binary_bytes_round_trip",
+            "pipe_tests::cancellation_wakes_a_paused_worker_and_a_long_timer",
+            "pipe_tests::cancelled_empty_input_wakes_a_reader_instead_of_looking_like_eof",
+            "pipe_tests::closed_reader_wakes_a_backpressured_writer_without_hanging",
+            "pipe_tests::invalid_pipe_budgets_are_rejected_before_endpoint_allocation",
+            "pipe_tests::pause_is_only_stopped_after_worker_ack_and_resume_releases_it",
+            "pipe_tests::write_all_cancellation_is_nonretryable_even_while_backpressured",
+            "pipe_tests::writer_drop_is_real_eof_and_does_not_flush_or_retry_pending_bytes",
+            "privilege_tests::privilege_exec_does_not_import_caller_functions_into_elevated_image",
+            "privilege_tests::privilege_exec_setuid_changes_virtual_actor_and_restores_nested_caller",
+            "privilege_tests::privilege_jobs_pipes_modules_and_fds_share_session_not_effective_uid",
+            "privilege_tests::privilege_setgid_drives_acl_creation_and_keeps_real_user_and_groups",
+            "privilege_tests::privilege_sh_source_and_nonexecutable_images_never_elevate",
+            "redirection_tests::closed_input_is_lazy_and_closed_stderr_does_not_escape_to_parent",
+            "redirection_tests::descriptors_bind_in_source_order_and_nested_output_retains_event_order",
+            "redirection_tests::heredoc_quote_removal_expansion_multiple_bodies_and_tab_stripping_are_distinct",
+            "redirection_tests::incomplete_heredoc_and_forbidden_controls_have_no_prefix_effects",
+            "redirection_tests::repeated_redirects_stderr_pipes_and_temporary_numeric_descriptors_work",
+            "redirection_tests::subshell_environment_status_exit_trap_and_pipeline_boundaries_are_isolated",
+            "redirection_tests::substitution_capacity_failure_cannot_assign_partial_value_or_execute_tail",
+            "resource_tests::application_same_uid_cannot_reuse_parent_module_resources",
+            "resource_tests::application_same_uid_context_switch_drops_variables_functions_and_traps",
+            "resource_tests::resources_commands_associate_locations_and_uninstall_the_group",
+            "resource_tests::resources_commands_register_quota_fd_clear_and_uninstall",
+            "resource_tests::resources_commands_report_deferred_cleanup_as_failure",
+            "resource_tests::resources_guest_cannot_register_or_reclaim_administrative_data",
+            "runtime_tests::another_module_receives_real_arguments_virtual_directory_and_input",
+            "runtime_tests::assignment_values_and_temporary_prefixes_preserve_whitespace",
+            "runtime_tests::assignments_quotes_and_exit_status",
+            "runtime_tests::budgets_and_unknown_commands_fail_observably",
+            "runtime_tests::elif_continue_and_return_have_real_control_flow",
+            "runtime_tests::entry_arguments_and_script_file_size_are_bounded",
+            "runtime_tests::failed_redirect_prevents_command_effects",
+            "runtime_tests::file_commands_and_word_counts_use_the_real_backend",
+            "runtime_tests::for_without_in_uses_positionals_and_until_runs_its_condition",
+            "runtime_tests::functions_consume_pipeline_input_once_and_nested_calls_share_it",
+            "runtime_tests::functions_do_not_register_ineffective_or_fake_system_overrides",
+            "runtime_tests::guest_permissions_are_not_bypassed_by_scripts",
+            "runtime_tests::home_export_and_condition_tests_affect_execution",
+            "runtime_tests::host_paths_and_invalid_utf8_are_refused",
+            "runtime_tests::invalid_late_expansion_is_preflighted_before_writes",
+            "runtime_tests::invalid_module_input_consumption_is_rejected",
+            "runtime_tests::loops_conditions_and_functions",
+            "runtime_tests::output_limit_preserves_already_completed_output",
+            "runtime_tests::persistent_context_variable_and_function_counts_are_bounded",
+            "runtime_tests::pipeline_state_is_isolated_and_last_stage_controls_status",
+            "runtime_tests::positional_parameters_and_quoted_at",
+            "runtime_tests::printf_formats_and_repeats_are_real_and_unsupported_formats_fail",
+            "runtime_tests::redirection_pipeline_and_crlf_script_file",
+            "runtime_tests::script_exit_prevents_later_file_operations",
+            "runtime_tests::string_length_predicates_cover_both_empty_and_nonempty_values",
+            "runtime_tests::syntax_error_and_check_mode_have_no_effects",
+            "shell_tests::inline_script_text_does_not_leak_into_logs",
+            "shell_tests::script_entry_runs_control_flow_and_keeps_the_shell_alive",
+            "shell_tests::scripts_use_the_same_task_user_and_log_modules_as_the_outer_shell",
+            "shell_tests::source_retains_context_but_sh_isolates_directory_changes",
+            "shell_tests::switching_users_discards_private_script_variables_and_functions",
+            "stream_tests::a_consumer_that_exits_early_closes_upstream_without_deadlock_or_false_success",
+            "stream_tests::collector_failure_still_returns_real_input_consumption_and_partial_stage_statuses",
+            "stream_tests::failed_streams_do_not_replay_already_consumed_parent_stdin",
+            "stream_tests::module_isolation_fallback_is_typed_while_output_redirects_can_stream",
+            "stream_tests::printf_streaming_does_not_materialize_the_entire_intermediate_output",
+            "stream_tests::real_large_file_pipeline_streams_past_the_old_materialization_limit",
+            "stream_tests::worker_quota_fallback_is_observable_and_release_reenables_streaming",
+            "vfs_tests::block_store_commands_create_save_load_and_report_real_image_slots",
+            "vfs_tests::cross_mount_aliases_preserve_system_policy_dangling_creation_and_exclusive_names",
+            "vfs_tests::cross_mount_commands_read_write_fd_cwd_names_and_host_resolution",
+            "vfs_tests::dedup_command_reports_referenced_bytes_and_preserves_file_isolation",
+            "vfs_tests::host_cwd_context_clone_and_failed_cd_keep_identity_until_last_release",
+            "vfs_tests::overlay_commands_merge_hide_and_save_flattened_view",
+            "vfs_tests::proc_tasks_commands_read_current_scope_without_host_processes",
+            "vfs_tests::proc_tasks_read_only_script_does_not_create_a_resource_lease",
+            "vfs_tests::sealed_checkpoint_acl_mask_controls_key_admission",
+            "vfs_tests::sealed_checkpoint_commands_reject_wrong_key_without_mount_or_plaintext_output",
+            "vfs_tests::system_providers_shell_guest_device_io_without_system_write_authority",
+            "vfs_tests::vfs_acl_commands_inherit_strip_and_persist",
+            "vfs_tests::vfs_commands_route_regular_io_links_fd_and_snapshots",
+            "vfs_tests::vfs_find_du_exec_and_fd_locks_use_the_mounted_backend",
+            "vfs_tests::vfs_image_save_reload_preserves_links_and_data_without_host_mounts",
+            "vfs_tests::vfs_namespace_context_clone_keeps_cwd_and_failed_cd_keeps_old_pin",
+            "vfs_tests::vfs_namespace_shell_cd_nested_mount_find_glob_and_release",
+            "vfs_tests::vfs_pseudo_commands_read_generated_files_and_device_failure_is_explicit",
+            "vfs_tests::vfs_rejects_cross_device_move_and_busy_unmount_without_losing_data"
+          ]
+        },
+        "script_cli": {
+          "command": [
+            "cargo",
+            "--config",
+            "build.incremental=false",
+            "test",
+            "--offline",
+            "--locked",
+            "-j",
+            "1",
+            "--test",
+            "script_cli",
+            "--",
+            "--test-threads=1",
+            "--nocapture"
+          ],
+          "exit_code": 0,
+          "seconds": 22.125,
+          "stdout": "   Compiling elara-os v0.1.3 (C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.17s\n     Running tests\\script_cli.rs (target\\debug\\deps\\script_cli-dd2ec344fc7ac9de.exe)\n\nrunning 2 tests\ntest actual_prompt_collects_multiline_programs_and_refuses_partial_eof ... ok\ntest actual_shell_runs_files_checks_syntax_and_retains_source_context ... === ACTUAL SCRIPT CLI OUTPUT ===\nInitialization: AlreadyReady\nElaraOS host prototype v0.1.3\nHosted mode: not a standalone kernel.\nData root: \\\\?\\C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\test-data\\script-cli-33868-1796003988201029500\\data\nroot has no password yet. Without one, regular users can never switch back to root.\nEnter a new password twice, or press Enter once to skip. After startup you can also use 'passwd root'.\nNew password for root: Skipped; root still has no password.\nType 'help' for commands.\n星澜脚本\nhello Alice\nhello Bob\narg=world\n3\n/tmp\nretained\n/tmp\nshell-still-alive\nBye.\n\n=== ACTUAL NESTED SCRIPT OUTPUT ===\nInitialization: AlreadyReady\nElaraOS host prototype v0.1.3\nHosted mode: not a standalone kernel.\nData root: \\\\?\\C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\test-data\\script-cli-33868-1796003988201029500\\data\nroot has no password yet. Without one, regular users can never switch back to root.\nEnter a new password twice, or press Enter once to skip. After startup you can also use 'passwd root'.\nNew password for root: Skipped; root still has no password.\nType 'help' for commands.\n15\nparent\nargument\nnestedsourced\nBye.\n\n=== ACTUAL EXPANSION OUTPUT ===\nInitialization: AlreadyReady\nElaraOS host prototype v0.1.3\nHosted mode: not a standalone kernel.\nData root: \\\\?\\C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\test-data\\script-cli-33868-1796003988201029500\\data\nroot has no password yet. Without one, regular users can never switch back to root.\nEnter a new password twice, or press Enter once to skip. After startup you can also use 'passwd root'.\nNew password for root: Skipped; root still has no password.\nType 'help' for commands.\n10\ncaptured:default:8\n[abc]\nBye.\n\n=== ACTUAL SCRIPT CORE OUTPUT ===\nInitialization: AlreadyReady\nElaraOS host prototype v0.1.3\nHosted mode: not a standalone kernel.\nData root: \\\\?\\C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\test-data\\script-cli-33868-1796003988201029500\\data\nroot has no password yet. Without one, regular users can never switch back to root.\nEnter a new password twice, or press Enter once to skip. After startup you can also use 'passwd root'.\nNew password for root: Skipped; root still has no password.\nType 'help' for commands.\na.txt b.txt\nlocal\nglobal\n[a]\n[b]\ncase-ok\ntrap:0\nBye.\nWarning: task cleanup deferred for 1 objects.\n\n=== ACTUAL STREAM/JOB OUTPUT ===\nInitialization: AlreadyReady\nElaraOS host prototype v0.1.3\nHosted mode: not a standalone kernel.\nData root: \\\\?\\C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\test-data\\script-cli-33868-1796003988201029500\\data\nroot has no password yet. Without one, regular users can never switch back to root.\nEnter a new password twice, or press Enter once to skip. After startup you can also use 'passwd root'.\nNew password for root: Skipped; root still has no password.\nType 'help' for commands.\n2097152\n[1] started job: sh -c\n[1] Running uid 0 sh -c qos=Utility session=1 task=3 parent=Task(2)\nbackground\n[1] exited 3\n3\n[2] started job: sleep\n[2] stopped\n[2] Stopped uid 0 sleep qos=Utility session=1 task=8 parent=Task(7)\n[2] resume requested\n[1] exited 0\n[2] exited 0\n[3] started job: sh -c\n[3] cancellation requested\n[3] cancelled 130\n130\nBye.\n\n=== ACTUAL UNIFIED PROMPT OUTPUT ===\nInitialization: AlreadyReady\nElaraOS host prototype v0.1.3\nHosted mode: not a standalone kernel.\nData root: \\\\?\\C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\test-data\\script-cli-33868-1796003988201029500\\data\nroot has no password yet. Without one, regular users can never switch back to root.\nEnter a new password twice, or press Enter once to skip. After startup you can also use 'passwd root'.\nNew password for root: Skipped; root still has no password.\nType 'help' for commands.\n6\nrecovered\nBye.\n\nok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.43s\n\n",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0,
+          "test_names": [
+            "actual_prompt_collects_multiline_programs_and_refuses_partial_eof",
+            "actual_shell_runs_files_checks_syntax_and_retains_source_context"
+          ]
+        },
+        "terminal_pty": {
+          "command": [
+            "cargo",
+            "--config",
+            "build.incremental=false",
+            "test",
+            "--offline",
+            "--locked",
+            "-j",
+            "1",
+            "--test",
+            "terminal_pty",
+            "--",
+            "--test-threads=1",
+            "--nocapture"
+          ],
+          "exit_code": 0,
+          "seconds": 9.922,
+          "stdout": "   Compiling elara-os v0.1.3 (C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.92s\n     Running tests\\terminal_pty.rs (target\\debug\\deps\\terminal_pty-3af7648e0ff5e82c.exe)\n\nrunning 2 tests\ntest windows_console::native_editor_keys_history_completion_multiline_and_cancel_have_real_effects ... PASS: native line editing, history/draft, command/path Tab, Unicode, multiline, Ctrl-C and EOF.\nok\ntest windows_console::native_password_input_is_hidden_and_normal_echo_is_restored ... PASS: native ConPTY password hidden; ordinary input echo restored; exit 0; no plaintext in shadow/log.\nok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.16s\n\n",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0,
+          "test_names": [
+            "windows_console::native_editor_keys_history_completion_multiline_and_cancel_have_real_effects",
+            "windows_console::native_password_input_is_hidden_and_normal_echo_is_restored"
+          ]
+        }
+      }
+    },
+    "kernel-build": {
+      "features": [],
+      "build": {
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "--locked",
+          "--manifest-path",
+          "C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\src\\user_runtime\\baremetal\\Cargo.toml",
+          "--release",
+          "--target",
+          "x86_64-unknown-none",
+          "--target-dir",
+          "C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\shell-improvements\\ring3\\kernel"
+        ],
+        "exit_code": 0,
+        "seconds": 0.344,
+        "stdout": "    Finished `release` profile [optimized] target(s) in 0.16s\n"
+      },
+      "clippy": {
+        "command": [
+          "cargo",
+          "clippy",
+          "--offline",
+          "--locked",
+          "--manifest-path",
+          "C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\src\\user_runtime\\baremetal\\Cargo.toml",
+          "--release",
+          "--target",
+          "x86_64-unknown-none",
+          "--target-dir",
+          "C:\\Users\\Administrator\\.codex\\worktrees\\shell-improvements\\elara_os\\target\\shell-improvements\\ring3\\kernel",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "seconds": 0.515,
+        "stdout": "    Finished `release` profile [optimized] target(s) in 0.16s\n"
+      },
+      "app_sha256": "fcc50b348bf93b8bcc4ca18ebcad745e6b00ab451093d8b8ccfe2f0d32e9644f",
+      "artifact": {
+        "path": "target/shell-improvements/ring3/kernel.bin",
+        "sha256": "d8e55dfa7dbf7b54521c425d0ceec26ba6b0f824f4c6170ec7a911055e8526d6"
+      }
+    }
+  },
+  "limits": [
+    "511 UTF-8 bytes, 3 stages, 16 arguments/stage; foreground common subset",
+    "relative paths run in authorized host /tmp and Ring3 /data; namespace backends remain distinct",
+    "diagnostic formatting/transport and platform-specific process/signal behavior are outside this common profile",
+    "host-script expansions/functions/heredoc/FD redirection are host extensions; Ring3 is not a POSIX shell"
+  ]
+}

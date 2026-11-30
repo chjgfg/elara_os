@@ -6,6 +6,7 @@ use std::matches;
 
 pub enum PromptInput {
     End,
+    Cancelled,
     Program(String),
     Rejected(&'static str),
 }
@@ -143,6 +144,9 @@ fn reject_compound_controls(list: &[Node]) -> Result<(), Error> {
             Node::Chain { first, rest } => {
                 for pipe in std::iter::once(first).chain(rest.iter().map(|(_, p)| p)) {
                     for command in &pipe.commands {
+                        if let Some(body) = &command.group {
+                            reject_compound_controls(body)?;
+                        }
                         if command
                             .words
                             .first()

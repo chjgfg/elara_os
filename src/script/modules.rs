@@ -35,7 +35,35 @@ pub enum ModuleFork<'a> {
 }
 pub use crate::task_runtime::ExecutionParent as RuntimeParent;
 pub enum RuntimeBinding { Available(crate::task_runtime::Runtime), Unavailable }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputPolicy { Unused, Buffered { byte_limit: usize } }
+pub struct StreamRequest<'a> {
+    pub cwd: &'a VirtualPath,
+    pub creation: crate::filesystem::CreationOptions<'a>,
+    pub name: &'a str,
+    pub args: &'a [String],
+    pub input: super::data_io::Input<'static>,
+    pub stdout: &'a mut dyn Write,
+    pub stderr: &'a mut dyn Write,
+    pub output_limit: Option<usize>,
+    pub worker: Option<&'a super::control::Worker>,
+}
+pub enum StreamDispatch {
+    Handled(u8),
+    Buffered { input: InputPolicy, output_limit: usize },
+}
+pub fn system_input_policy(name: &str, args: &[String]) -> InputPolicy {
+    if name == "fd" && (matches!(args, [action, _] if action == "write")
+        || matches!(args, [action, _, _] if action == "writeat")) {
+        InputPolicy::Buffered { byte_limit: MAX_OUTPUT }
+    } else { InputPolicy::Unused }
+}
 pub trait ModuleCommands {
+    /// Buffered means no input was read and no effect occurred. Output budget is explicit.
+    fn execute_stream_as(&mut self, _actor: &Account, request: StreamRequest<'_>) -> Result<StreamDispatch, String> {
+        Ok(StreamDispatch::Buffered { input: self.input_policy(request.name, request.args), output_limit: MAX_OUTPUT })
+    }
+    fn input_policy(&self, _name: &str, _args: &[String]) -> InputPolicy { InputPolicy::Buffered { byte_limit: MAX_OUTPUT } }
     fn runtime_parent(&self) -> RuntimeParent { RuntimeParent::Session }
     fn task_runtime(&self) -> RuntimeBinding { RuntimeBinding::Unavailable }
     fn bind_task(&mut self, _context: crate::task_runtime::TaskContext) -> Result<(), String> { Ok(()) }
@@ -81,6 +109,21 @@ pub struct SystemModules<'a> {
     pub files: &'a mut super::fd::FdSession,
 }
 impl ModuleCommands for SystemModules<'_> {
+    fn execute_stream_as(&mut self, actor: &Account, request: StreamRequest<'_>) -> Result<StreamDispatch, String> {
+        if !actor.same_execution_domain(self.user) { return Err("module session mismatch".into()); }
+        self.root.validate_application(actor).map_err(|e| e.to_string())?;
+        if super::fs_commands::handles(request.name) {
+            if actor.application_domain().is_some() && request.name == "fsstat" { return Err("application domain cannot use administrative modules".into()); }
+            return super::fs_commands::execute_to(self.root, actor, request.cwd, request.name, request.args, request.creation, request.stdout, request.stderr, request.worker).map(StreamDispatch::Handled);
+        }
+        if request.name == "fd" {
+            if let super::fd_stream::Preparation::Ready(transfer) = self.files.prepare_transfer(actor, request.args, request.output_limit)? {
+                return transfer.run(self.files, request.input, request.stdout, request.stderr, request.worker).map(StreamDispatch::Handled);
+            }
+        }
+        Ok(StreamDispatch::Buffered { input: self.input_policy(request.name, request.args), output_limit: MAX_OUTPUT })
+    }
+    fn input_policy(&self, name: &str, args: &[String]) -> InputPolicy { system_input_policy(name, args) }
     fn runtime_parent(&self) -> RuntimeParent { self.tasks.runtime_parent() }
     fn task_runtime(&self) -> RuntimeBinding { RuntimeBinding::Available(self.tasks.runtime()) }
     fn bind_task(&mut self, context: crate::task_runtime::TaskContext) -> Result<(), String> {

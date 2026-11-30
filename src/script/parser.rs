@@ -1,5 +1,5 @@
 //! Recursive descent over a bounded token stream. No effects until the entire AST validates.
-use super::lexer::{self, Error, Kind, Op, Token, Word};
+use super::lexer::{self, Error, IncompleteKind, Kind, Op, Token, Word};
 use std::{matches, vec};
 
 pub type List = Vec<Node>;
@@ -48,11 +48,15 @@ pub struct Pipeline {
 pub struct Command {
     pub words: Vec<Word>,
     pub redirects: Vec<Redirect>,
+    pub group: Option<List>,
+    pub pipe_stderr: bool,
 }
 #[derive(Debug, Clone)]
 pub struct Redirect {
     pub op: Op,
     pub path: Word,
+    pub fd: u8,
+    pub here: Option<Word>,
 }
 
 struct Parser {
@@ -63,7 +67,14 @@ struct Parser {
 }
 impl Parser {
     fn error(&self, message: &str) -> Error {
-        Error::new(self.tokens.get(self.at).map_or(0, |t| t.byte), message)
+        match self.tokens.get(self.at) {
+            Some(token) => Error::new(token.byte, message),
+            None => Error::incomplete(
+                self.tokens.last().map_or(0, |t| t.end),
+                IncompleteKind::Grammar,
+                message,
+            ),
+        }
     }
     fn op(&self, op: Op) -> bool {
         self.tokens
@@ -108,22 +119,25 @@ impl Parser {
         self.at += 1;
         Ok(word)
     }
-    fn list(&mut self, stops: &[&str], close: bool) -> Result<List, Error> {
+    fn list(&mut self, stops: &[&str], close: Option<Op>) -> Result<List, Error> {
         if self.depth >= 32 {
-            return Err(self.error("syntax nesting exceeds 32"));
+            return Err(Error::limit(
+                self.tokens.get(self.at).map_or(0, |t| t.byte),
+                "syntax nesting exceeds 32",
+            ));
         }
         self.depth += 1;
         let result = self.list_inner(stops, close);
         self.depth -= 1;
         result
     }
-    fn list_inner(&mut self, stops: &[&str], close: bool) -> Result<List, Error> {
+    fn list_inner(&mut self, stops: &[&str], close: Option<Op>) -> Result<List, Error> {
         let mut nodes = Vec::new();
         self.separators();
         while !(self.at >= self.tokens.len()
             || self.op(Op::DoubleSemi)
             || self.bare().is_some_and(|w| stops.contains(&w))
-            || close && self.op(Op::Close))
+            || close.is_some_and(|op| self.op(op)))
         {
             let node = self.node()?;
             if self.op(Op::Background) {
@@ -135,7 +149,10 @@ impl Parser {
                 continue;
             }
             nodes.push(node);
-            if self.at == self.tokens.len() || self.op(Op::DoubleSemi) {
+            if self.at == self.tokens.len()
+                || self.op(Op::DoubleSemi)
+                || close == Some(Op::Right) && self.op(Op::Right)
+            {
                 break;
             }
             if !self.op(Op::Newline) && !self.op(Op::Semi) {
@@ -153,12 +170,12 @@ impl Parser {
             Some("while") | Some("until") => {
                 let until = self.bare() == Some("until");
                 self.at += 1;
-                let condition = self.list(&["do"], false)?;
+                let condition = self.list(&["do"], None)?;
                 if condition.is_empty() {
                     return Err(self.error("empty loop condition"));
                 }
                 self.keyword("do")?;
-                let body = self.list(&["done"], false)?;
+                let body = self.list(&["done"], None)?;
                 self.keyword("done")?;
                 return Ok(Node::While {
                     condition,
@@ -171,10 +188,11 @@ impl Parser {
             }
             _ => {}
         }
-        if self
-            .tokens
-            .get(self.at + 1)
-            .is_some_and(|t| t.kind == Kind::Operator(Op::Left))
+        if self.bare().is_some()
+            && self
+                .tokens
+                .get(self.at + 1)
+                .is_some_and(|t| t.kind == Kind::Operator(Op::Left))
         {
             let name = self
                 .bare()
@@ -191,7 +209,7 @@ impl Parser {
                 return Err(self.error("function requires a brace body"));
             }
             self.at += 1;
-            let body = self.list(&[], true)?;
+            let body = self.list(&[], Some(Op::Close))?;
             if !self.op(Op::Close) {
                 return Err(self.error("missing function closing brace"));
             }
@@ -232,7 +250,7 @@ impl Parser {
                 return Err(self.error("case pattern requires )"));
             }
             self.at += 1;
-            let body = self.list(&["esac"], false)?;
+            let body = self.list(&["esac"], None)?;
             branches.push((patterns, body));
             if self.op(Op::DoubleSemi) {
                 self.at += 1;
@@ -248,12 +266,12 @@ impl Parser {
         self.keyword("if")?;
         let mut branches = Vec::new();
         loop {
-            let condition = self.list(&["then"], false)?;
+            let condition = self.list(&["then"], None)?;
             if condition.is_empty() {
                 return Err(self.error("empty if condition"));
             }
             self.keyword("then")?;
-            let body = self.list(&["elif", "else", "fi"], false)?;
+            let body = self.list(&["elif", "else", "fi"], None)?;
             branches.push((condition, body));
             if self.bare() == Some("elif") {
                 self.at += 1;
@@ -263,7 +281,7 @@ impl Parser {
         }
         let otherwise = if self.bare() == Some("else") {
             self.at += 1;
-            self.list(&["fi"], false)?
+            self.list(&["fi"], None)?
         } else {
             Vec::new()
         };
@@ -300,14 +318,17 @@ impl Parser {
         }
         self.separators();
         self.keyword("do")?;
-        let body = self.list(&["done"], false)?;
+        let body = self.list(&["done"], None)?;
         self.keyword("done")?;
         Ok(Node::For { name, items, body })
     }
     fn pipeline(&mut self) -> Result<Pipeline, Error> {
         let mut commands = Vec::new();
         commands.push(self.command()?);
-        while self.op(Op::Pipe) {
+        while self.op(Op::Pipe) || self.op(Op::PipeBoth) {
+            if self.op(Op::PipeBoth) {
+                commands.last_mut().expect("first command").pipe_stderr = true;
+            }
             self.at += 1;
             self.newlines();
             commands.push(self.command()?);
@@ -317,49 +338,123 @@ impl Parser {
     fn command(&mut self) -> Result<Command, Error> {
         let mut words = Vec::new();
         let mut redirects = Vec::new();
-        let mut input = false;
-        let mut output = false;
+        let group = if self.op(Op::Left) {
+            self.at += 1;
+            let body = self.list(&[], Some(Op::Right))?;
+            if !self.op(Op::Right) {
+                return Err(self.error("subshell requires )"));
+            }
+            if body.is_empty() {
+                return Err(self.error("empty subshell"));
+            }
+            self.at += 1;
+            Some(body)
+        } else {
+            None
+        };
+        let redirect_op = |kind: &Kind| {
+            matches!(
+                kind,
+                Kind::Operator(
+                    Op::Input
+                        | Op::Output
+                        | Op::Append
+                        | Op::InputDup
+                        | Op::OutputDup
+                        | Op::Here
+                        | Op::HereStrip
+                )
+            )
+        };
         while let Some(token) = self.tokens.get(self.at) {
-            match &token.kind {
-                Kind::Word(word) => {
-                    if word
-                        .bare()
-                        .is_some_and(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()))
-                        && self.tokens.get(self.at + 1).is_some_and(|t| {
-                            t.byte == token.end
-                                && matches!(
-                                    t.kind,
-                                    Kind::Operator(Op::Input | Op::Output | Op::Append)
-                                )
-                        })
+            let fd = if let Kind::Word(word) = &token.kind {
+                if let Some(number) = word
+                    .bare()
+                    .filter(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    if self
+                        .tokens
+                        .get(self.at + 1)
+                        .is_some_and(|next| next.byte == token.end && redirect_op(&next.kind))
                     {
-                        return Err(self.error("file-descriptor redirection is not supported"));
-                    }
-                    words.push(self.word()?);
-                }
-                Kind::Operator(op @ (Op::Input | Op::Output | Op::Append)) => {
-                    let op = *op;
-                    let seen = if op == Op::Input {
-                        &mut input
+                        let fd: u8 = number
+                            .parse()
+                            .map_err(|_| self.error("descriptor must be 0..9"))?;
+                        if fd > 9 {
+                            return Err(self.error("descriptor must be 0..9"));
+                        }
+                        self.at += 1;
+                        Some(fd)
                     } else {
-                        &mut output
-                    };
-                    if *seen {
-                        return Err(self
-                            .error("one input and one output redirect per command are supported"));
+                        None
                     }
-                    *seen = true;
-                    self.at += 1;
-                    let path = self.word()?;
-                    redirects.push(Redirect { op, path });
+                } else {
+                    None
                 }
-                _ => break,
+            } else {
+                None
+            };
+            if self
+                .tokens
+                .get(self.at)
+                .is_some_and(|t| redirect_op(&t.kind))
+            {
+                let Kind::Operator(op) = self.tokens[self.at].kind else {
+                    unreachable!()
+                };
+                let fd = fd.unwrap_or(
+                    if matches!(op, Op::Input | Op::InputDup | Op::Here | Op::HereStrip) {
+                        0
+                    } else {
+                        1
+                    },
+                );
+                self.at += 1;
+                let (path, here) = if matches!(op, Op::Here | Op::HereStrip) {
+                    let Some(Token {
+                        kind: Kind::HereDocument(body),
+                        byte,
+                        ..
+                    }) = self.tokens.get(self.at)
+                    else {
+                        return Err(self.error("here-document body expected"));
+                    };
+                    lexer::validate_at_depth(body, self.expansion_depth)
+                        .map_err(|e| Error::new(*byte, e.message))?;
+                    let body = body.clone();
+                    self.at += 1;
+                    (Word { parts: Vec::new() }, Some(body))
+                } else {
+                    (self.word()?, None)
+                };
+                if matches!(op, Op::InputDup | Op::OutputDup)
+                    && !path.bare().is_some_and(|s| {
+                        s == "-" || s.len() == 1 && s.bytes().all(|b| b.is_ascii_digit())
+                    })
+                {
+                    return Err(self.error("descriptor copy requires 0..9 or -"));
+                }
+                redirects.push(Redirect { op, path, fd, here });
+            } else if self
+                .tokens
+                .get(self.at)
+                .is_some_and(|t| matches!(t.kind, Kind::Word(_)))
+                && group.is_none()
+            {
+                words.push(self.word()?);
+            } else {
+                break;
             }
         }
-        if words.is_empty() {
+        if words.is_empty() && group.is_none() && redirects.is_empty() {
             return Err(self.error("command expected"));
         }
-        Ok(Command { words, redirects })
+        Ok(Command {
+            words,
+            redirects,
+            group,
+            pipe_stderr: false,
+        })
     }
 }
 
@@ -368,10 +463,10 @@ pub fn parse(source: &str) -> Result<List, Error> {
 }
 pub(super) fn parse_with_depth(source: &str, expansion_depth: usize) -> Result<List, Error> {
     if expansion_depth >= 32 {
-        return Err(Error::new(0, "expansion nesting exceeds 32"));
+        return Err(Error::limit(0, "expansion nesting exceeds 32"));
     }
     if source.len() > lexer::MAX_BYTES {
-        return Err(Error::new(lexer::MAX_BYTES, "script exceeds 64 KiB"));
+        return Err(Error::limit(lexer::MAX_BYTES, "script exceeds 64 KiB"));
     }
     // Normalize Windows line endings deliberately; error byte offsets refer to this normalized text.
     let source = source.replace("\r\n", "\n");
@@ -381,7 +476,7 @@ pub(super) fn parse_with_depth(source: &str, expansion_depth: usize) -> Result<L
         depth: 0,
         expansion_depth,
     };
-    let list = parser.list(&[], false)?;
+    let list = parser.list(&[], None)?;
     if parser.at != parser.tokens.len() {
         return Err(parser.error("unexpected token"));
     }

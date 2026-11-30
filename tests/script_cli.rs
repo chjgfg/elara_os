@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{assert, assert_eq, env, format, fs, println, vec};
 
-fn run(configuration: &Path, input: &str) -> String {
+fn run_split(configuration: &Path, input: &str) -> (String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_elara-host"))
         .arg(configuration)
         .stdin(Stdio::piped())
@@ -25,7 +25,14 @@ fn run(configuration: &Path, input: &str) -> String {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    String::from_utf8(output.stdout).unwrap()
+    (
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+fn run(configuration: &Path, input: &str) -> String {
+    run_split(configuration, input).0
 }
 
 #[test]
@@ -56,11 +63,19 @@ fn actual_shell_runs_files_checks_syntax_and_retains_source_context() {
     )
     .unwrap();
     fs::write(data.join("tmp/context.sh"), b"X=retained; cd /tmp\n").unwrap();
-    let text = run(&config, "\nsh /tmp/demo.sh world\nsh -n /tmp/check.sh\nsh /tmp/bad.sh\nsource /tmp/context.sh\npwd\nsh -c 'echo \"$X\"; cd /'\npwd\nsh -c 'nonexistent_command'\necho shell-still-alive\nexit\n");
+    let (text, errors) = run_split(&config, "\nsh /tmp/demo.sh world\nsh -n /tmp/check.sh\nsh /tmp/bad.sh\nsource /tmp/context.sh\npwd\nsh -c 'echo \"$X\"; cd /'\npwd\nsh -c 'nonexistent_command'\necho shell-still-alive\nexit\n");
     println!("=== ACTUAL SCRIPT CLI OUTPUT ===\n{text}");
     assert!(text.contains("星澜脚本\nhello Alice\nhello Bob\narg=world\n3\n"));
     assert!(text.contains("/tmp\nretained\n/tmp\n"));
-    assert!(text.contains("Script exited with status 127."));
+    assert!(
+        errors.contains("Unknown script command: nonexistent_command\n"),
+        "{errors}"
+    );
+    assert!(
+        errors.contains("Script exited with status 127."),
+        "{errors}"
+    );
+    assert!(!text.contains("Unknown script command:"), "{text}");
     assert!(text.contains("shell-still-alive\nBye.\n"));
     assert!(!data.join("tmp/should-not-exist").exists());
     assert!(!data.join("tmp/also-not-exist").exists());
@@ -114,4 +129,59 @@ fn actual_shell_runs_files_checks_syntax_and_retains_source_context() {
     assert!(text.contains("6\nrecovered\nBye.\n"), "{text}");
     assert!(!text.contains("forbidden_after_exit"));
     assert_eq!(fs::read(data.join("root/direct")).unwrap(), b"direct");
+}
+
+#[test]
+fn actual_prompt_collects_multiline_programs_and_refuses_partial_eof() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target/test-data")
+        .join(format!("multiline-cli-{}-{nonce}", std::process::id()));
+    fs::create_dir_all(&fixture).unwrap();
+    let data = fixture.join("data");
+    let config = fixture.join("fixture.env");
+    fs::write(&config, format!("ELARA_DATA_ROOT={}\n", data.display())).unwrap();
+    let text = run(&config, "\necho 'line one\nline two'\nf() {\n echo function-ok\n}\nf\nif true; then\n echo block-ok\nfi\necho pipeline |\n wc -c\nexit 0\n");
+    assert!(
+        text.contains("line one\nline two\nfunction-ok\nblock-ok\n9\nBye.\n"),
+        "{text}"
+    );
+    let (out, err) = run_split(&config, "\necho visible; echo error >&2; absent_one 2>/root/errors; absent_two 2>&1; echo merged > /root/merged 2>&1\nexit 0\n");
+    assert!(out.contains("visible\n"), "{out}");
+    assert!(
+        out.contains("Unknown script command: absent_two\n"),
+        "{out}"
+    );
+    assert!(!out.contains("Unknown script command: absent_one"), "{out}");
+    assert!(!out.contains("\nerror\n"), "{out}");
+    assert_eq!(err, "error\n");
+    assert_eq!(
+        fs::read(data.join("root/errors")).unwrap(),
+        b"Unknown script command: absent_one\n"
+    );
+    assert_eq!(fs::read(data.join("root/merged")).unwrap(), b"merged\n");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_elara-host"))
+        .arg(&config)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"\ntouch /tmp/no-prefix; if true; then\ntouch /tmp/no-body\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{text}");
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(errors.contains("unexpected end of input"), "{errors}");
+    assert!(!text.contains("unexpected end of input"), "{text}");
+    assert!(!data.join("tmp/no-prefix").exists());
+    assert!(!data.join("tmp/no-body").exists());
 }

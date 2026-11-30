@@ -3,6 +3,7 @@ use super::control::{Control, Worker};
 use super::modules::{ModuleCommands, ModuleFork};
 use super::parser::List;
 use super::runtime::{self, Context, Report};
+use super::job_output::{Capture, StoredOutput};
 use crate::filesystem::DataRoot;
 use crate::task_runtime::{QosClass, Runtime, TaskIdentity};
 use crate::users::Account;
@@ -110,7 +111,7 @@ pub struct Spawn {
 }
 enum Phase {
     Running,
-    Finished { report: Report, cancelled: bool },
+    Finished { report: Report, cancelled: bool, output: StoredOutput },
     Panicked,
 }
 struct Record<'scope> {
@@ -300,6 +301,7 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
             control: control.clone(),
             terminal: Mutex::new(None),
         });
+        let mut output = StoredOutput::prepare(root, user)?;
         root.observe_job(user.session_uid(), id.number(), observation.clone())
             .map_err(|e| e.to_string())?;
         registry.next = next;
@@ -320,7 +322,7 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
             .spawn_scoped(self.core.scope, move || {
                 let _exit = ObserveExit(observation.clone());
                 let mut context = context;
-                let mut report = runtime::execute_job(
+                let mut report = output.execute(|outputs| runtime::execute_job_to(
                     &program,
                     root,
                     &actor,
@@ -332,7 +334,8 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
                         id,
                         budget,
                     },
-                );
+                    outputs,
+                ));
                 let cancelled = control
                     .snapshot()
                     .map(|flags| flags.cancellation_observed)
@@ -351,7 +354,7 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
                         } else {
                             JobState::Exited(report.status)
                         });
-                        record.phase = Phase::Finished { report, cancelled };
+                        record.phase = Phase::Finished { report, cancelled, output };
                     }
                     jobs.core.changed.notify_all();
                 }
@@ -452,6 +455,26 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
         current: Option<JobId>,
         worker: Option<&Worker>,
     ) -> Result<Waited, String> {
+        let mut stdout = Capture(Vec::new());
+        let mut stderr = Capture(Vec::new());
+        let mut result = self.wait_to(uid, id, current, worker, &mut stdout, &mut stderr)?;
+        if let Waited::Finished { report, .. } = &mut result {
+            report.stdout = stdout.0;
+            report.stderr = stderr.0;
+        }
+        Ok(result)
+    }
+    /// Drain completed output without materializing a report-sized byte vector.
+    #[allow(clippy::too_many_arguments)]
+    pub fn wait_to(
+        &self,
+        uid: u32,
+        id: JobId,
+        current: Option<JobId>,
+        worker: Option<&Worker>,
+        stdout: &mut dyn std::io::Write,
+        stderr: &mut dyn std::io::Write,
+    ) -> Result<Waited, String> {
         self.authorize(uid)?;
         if current == Some(id) {
             return Err("a job cannot wait on itself".into());
@@ -502,7 +525,12 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
                     return Ok(Waited::Panicked);
                 }
                 return match record.phase {
-                    Phase::Finished { report, cancelled } => {
+                    Phase::Finished { mut report, cancelled, output } => {
+                        output.replay(stdout, stderr, worker)?;
+                        stderr.write_all(&report.stderr).map_err(|e| e.to_string())?;
+                        stdout.write_all(&report.stdout).map_err(|e| e.to_string())?;
+                        report.stdout.clear();
+                        report.stderr.clear();
                         Ok(Waited::Finished { report, cancelled })
                     }
                     Phase::Panicked => Ok(Waited::Panicked),
@@ -559,7 +587,7 @@ impl<'scope, 'env> JobTable<'scope, 'env> {
         let uid = self.core.owner.load(Ordering::Acquire);
         let mut reaped = 0;
         for (id, _) in entries {
-            self.wait(uid, id, None, None)?;
+            self.wait_to(uid, id, None, None, &mut std::io::sink(), &mut std::io::sink())?;
             reaped += 1;
         }
         loop {

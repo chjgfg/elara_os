@@ -82,6 +82,27 @@ impl<'a> SharedModules<'a> {
     }
 }
 impl ModuleCommands for SharedModules<'_> {
+    fn execute_stream_as(&mut self, actor: &Account, request: super::modules::StreamRequest<'_>) -> Result<super::modules::StreamDispatch, String> {
+        use super::modules::StreamDispatch;
+        if !actor.same_execution_domain(&self.user) || actor.application_domain() != self.resources.domain.as_ref() { return Err("module session mismatch".into()); }
+        self.root.validate_application(actor).map_err(|e| e.to_string())?;
+        if super::fs_commands::handles(request.name) {
+            if actor.application_domain().is_some() && request.name == "fsstat" { return Err("application domain cannot use administrative modules".into()); }
+            return super::fs_commands::execute_to(self.root, actor, request.cwd, request.name, request.args, request.creation, request.stdout, request.stderr, request.worker).map(StreamDispatch::Handled);
+        }
+        if request.name == "fd" {
+            let prepared = self.resources.files.lock().map_err(|_| "descriptor resource lock poisoned")?
+                .prepare_transfer(actor, request.args, request.output_limit)?;
+            if let super::fd_stream::Preparation::Ready(transfer) = prepared {
+                // No registry/task/FD-table lock may span pipe input or output.
+                let mut files = SharedFiles(self.resources.files.clone());
+                return transfer.run(&mut files, request.input, request.stdout, request.stderr, request.worker).map(StreamDispatch::Handled);
+            }
+        }
+        Ok(StreamDispatch::Buffered { input: self.input_policy(request.name, request.args), output_limit: super::runtime::MAX_OUTPUT })
+    }
+
+    fn input_policy(&self, name: &str, args: &[String]) -> super::modules::InputPolicy { super::modules::system_input_policy(name, args) }
     fn runtime_parent(&self) -> super::modules::RuntimeParent {
         match &self.execution { Some(context) => super::modules::RuntimeParent::Task(context.clone()), None => super::modules::RuntimeParent::Session }
     }
@@ -253,5 +274,17 @@ impl ModuleCommands for SharedModules<'_> {
 impl Drop for SharedModules<'_> {
     fn drop(&mut self) {
         if self.worker.is_some() { if let Some(id) = self.active_task.take() { if let Ok(mut files) = self.resources.files.lock() { files.finish_scope(id); } } }
+    }
+}
+
+struct SharedFiles(Arc<Mutex<FdSession>>);
+impl super::fd_stream::FileIo for SharedFiles {
+    fn read(&mut self, handle: crate::filesystem::FileHandle, offset: Option<u64>, count: usize) -> Result<Vec<u8>, crate::filesystem::FsError> {
+        let mut files = self.0.lock().map_err(|_| crate::filesystem::FsError::Io(std::io::Error::other("descriptor resource lock poisoned")))?;
+        super::fd_stream::FileIo::read(&mut *files, handle, offset, count)
+    }
+    fn write(&mut self, handle: crate::filesystem::FileHandle, offset: Option<u64>, bytes: &[u8]) -> Result<usize, crate::filesystem::FsError> {
+        let mut files = self.0.lock().map_err(|_| crate::filesystem::FsError::Io(std::io::Error::other("descriptor resource lock poisoned")))?;
+        super::fd_stream::FileIo::write(&mut *files, handle, offset, bytes)
     }
 }

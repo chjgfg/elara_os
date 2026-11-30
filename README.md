@@ -1,5 +1,9 @@
 # ElaraOS · 星澜
 
+2026-12-01，Shell四项改进及追加收口已集成main的ed98d2c基线，源码范围为558文件。实现、容量边界及当前验收状态统一见[Shell改进账本](docs/shell-improvements.md)，本次同源证据见[12月1日回执](docs/shell-improvements-acceptance-2026-12-01.json)。与网络模块的并行开发使用独立worktree，共享main更新及Gitee/GitHub推送按双方协调的窗口串行进行；网络尚未提交的TCP用户态接线不纳入本次Shell回执。
+
+历史快照2026-11-30：Shell四项改进及追加收口已写入独立分支并完成当前受影响范围验收：Windows 283次测试执行全部通过、严格全目标Clippy零告警，宿主18项与Ring3初启/重启各18项共同用例及摘门反例均通过，430文件同源核对和正式JSON往返验证完成。实现包括双输出流式管道、会话退出释放、嵌套终端归还、Ring3基础编辑与stderr、授权后台spool及宿主补全。范围和容量以[Shell改进账本](docs/shell-improvements.md)及[revision2历史回执](docs/shell-improvements-acceptance-2026-11-30-revision2.json)为准；[首轮回执](docs/shell-improvements-acceptance-2026-11-30.json)只证明历史源码。该快照验收时尚未提交、合并或推送；当前集成状态以12月1日账本和Git记录为准。
+
 2026-11-30，设备平台1～7扩展已完成32阶段同源验收：集成Ring3异步块读IRQ完成、MSI/MSI-X/共享INTx、多设备多队列、ACPI/ECAM/DT及USB/I²C/SPI、热插拔与有界S3、VT-d、AHCI/NVMe/E1000/xHCI/Bochs驱动已有实际运行证据。[本轮正式回执](docs/device-platform-acceptance-2026-11-30.json)记录Windows/Linux各507项相关库测试、另37项Windows宿主集成、71次正例启动及19项摘门对照与1项SPI缺从设备对照通过。容量、费用、异步接入和未验边界统一见[设备账本当前节](docs/device-model.md#当前平台扩展状态2026-11-30)；下述旧17阶段只背书原框架。
 
 2026-11-30，设备模型、总线与驱动框架在独立目录 [src/device](src/device/mod.rs) 和分支 codex/device-model 开发。PCI发现/资源独占、代际生命周期、共享物理池DMA、现代VirtIO Block、既有ATA适配及原用户内核接入已完成既定x86-64/QEMU范围验收：[17阶段正式回执](docs/device-model-acceptance-2026-11-30.json)记录Windows/Linux各342项相关库测试、Windows宿主另37项、9次设备启动、12次用户内核启动及23项必要性对照全部通过。能力、成本、复现命令及未实现项统一见[设备账本](docs/device-model.md)；独立真实INTx与集成Polled分列，未将QEMU有限平台范围外推为全部硬件驱动完成。

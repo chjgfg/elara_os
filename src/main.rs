@@ -30,9 +30,10 @@ fn main() {
     let stdin = io::stdin();
     let stdout = io::stdout();
     let interactive = stdin.is_terminal() && stdout.is_terminal();
-    match shell::run_status(
+    match shell::run_status_with_errors(
         &mut stdin.lock(),
         &mut stdout.lock(),
+        &mut io::stderr().lock(),
         interactive,
         &data_root,
     ) {

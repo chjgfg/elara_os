@@ -1,5 +1,65 @@
 use super::*;
 #[test]
+fn foreground_ticket_capacity_rejects_without_mutation_and_exit_preserves_outer_return() {
+    let mut r = runtime();
+    let owner = r.spawn(&elf(), Spawn::default()).unwrap().pid;
+    r.grant(owner, 44, true, false).unwrap();
+    r.bind_terminal(owner, 44).unwrap();
+    let mut child = |parent| {
+        let pid = r.spawn(&elf(), Spawn { parent: Some(parent), ..Spawn::default() }).unwrap().pid;
+        r.setpgid(parent, pid.raw(), 0).unwrap();
+        pid
+    };
+    let a = child(owner);
+    let b = child(a);
+    let c = child(b);
+    r.foreground(owner, a.raw()).unwrap();
+    for _ in 0..8 {
+        r.foreground(a, b.raw()).unwrap();
+        r.foreground(b, a.raw()).unwrap();
+    }
+    assert_eq!(r.foreground(a, b.raw()), Err(Errno::Again));
+    for _ in 0..8 {
+        r.foreground(b, b.raw()).unwrap();
+        r.foreground(a, a.raw()).unwrap();
+    }
+    r.foreground(a, b.raw()).unwrap();
+    r.foreground(b, c.raw()).unwrap();
+    r.exit(b, Exit::Code(0)).unwrap();
+    assert_eq!(r.foreground(a, a.raw()), Ok(()));
+    assert_eq!(r.foreground(b, b.raw()), Err(Errno::Permission));
+}
+#[test]
+fn nested_shell_foreground_returns_are_lifo_and_cannot_be_forged() {
+    let mut r = runtime();
+    let owner = r.spawn(&elf(), Spawn::default()).unwrap().pid;
+    r.grant(owner, 44, true, false).unwrap();
+    r.bind_terminal(owner, 44).unwrap();
+    let child = |r: &mut TestRuntime, parent| {
+        let pid = r.spawn(&elf(), Spawn { parent: Some(parent), ..Spawn::default() }).unwrap().pid;
+        r.setpgid(parent, pid.raw(), 0).unwrap();
+        pid
+    };
+    let a = child(&mut r, owner);
+    let b = child(&mut r, a);
+    let c = child(&mut r, b);
+    let outsider = child(&mut r, owner);
+    r.foreground(owner, a.raw()).unwrap();
+    r.foreground(a, b.raw()).unwrap();
+    r.foreground(b, c.raw()).unwrap();
+    assert_eq!(r.foreground(outsider, outsider.raw()), Err(Errno::Permission));
+    assert_eq!(r.foreground(a, a.raw()), Err(Errno::Permission));
+    assert_eq!(r.foreground(b, outsider.raw()), Err(Errno::Permission));
+    assert_eq!(r.foreground(b, b.raw()), Ok(()), "nested shell must reclaim its own handoff");
+    assert_eq!(r.foreground(a, a.raw()), Ok(()));
+    assert_eq!(r.foreground(b, b.raw()), Err(Errno::Permission), "return ticket is single use");
+    r.foreground(a, b.raw()).unwrap();
+    r.exit(a, Exit::Code(0)).unwrap();
+    assert_eq!(r.foreground(a, a.raw()), Err(Errno::Permission));
+    assert_eq!(r.foreground(owner, owner.raw()), Ok(()));
+    assert_eq!(r.foreground(b, b.raw()), Err(Errno::Permission));
+}
+#[test]
 fn waitpid_stop_blocks_until_child_detaches_and_continue_is_observable_once() {
     let mut r = runtime();
     let p = r.spawn(&elf(), Spawn::default()).unwrap();

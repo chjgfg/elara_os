@@ -94,6 +94,14 @@ def build_kernel(candidate=None, *, output=None, features=()):
     return binary
 
 def build_users(root,output):
+    # The host and C Ring3 shell consume the same no_std grammar implementation.
+    contract = root / "src/script/contract/baremetal/Cargo.toml"
+    contract_target = output / "shell-contract"
+    contract_env = os.environ.copy()
+    contract_env["RUSTFLAGS"] = "-C relocation-model=pic -C no-redzone=yes"
+    capture(["cargo", "build", "--offline", "--locked", "--release", "--manifest-path", contract,
+        "--target", "x86_64-unknown-none", "--target-dir", contract_target], env=contract_env)
+    contract_library = contract_target / "x86_64-unknown-none/release/libelara_shell_contract_ffi.a"
     destination=output/"users"
     destination.mkdir(parents=True,exist_ok=True)
     sdk=root/"src/user_runtime/sdk"
@@ -120,7 +128,18 @@ def build_users(root,output):
     capture([linkers[0],"-flavor","gnu","--threads=1","-s","-m","elf_x86_64","-pie","--entry=_start","--export-dynamic","--hash-style=sysv","--build-id=none","-z","now","-z","relro","-z","max-page-size=4096","--dynamic-linker=/lib/ld-elara.so","-o",destination/"interpreted",*objects,*[destination/n for n in ["libsample.so","libsecond.so","libthird.so","libfourth.so"]]])
     for name in ["ld-elara.so","interpreted"]:
         require((destination/name).stat().st_size <= 16*1024,"interpreter fixture exceeds the production image limit")
-    capture([*flags,"-ffunction-sections","-fdata-sections","-fvisibility=hidden","-shared","-Wl,-e,_start,--gc-sections",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"shell.c","-o",destination/"shell"])
+    capture([*flags,"-fno-vectorize","-fno-slp-vectorize","-ffunction-sections","-fdata-sections","-fvisibility=hidden","-shared","-Wl,-e,_start,--gc-sections",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"shell.c",root/"src/script/contract/abi.c",contract_library,"-Wl,--version-script="+str(root/"src/script/contract/shell-exports.ld"),"-o",destination/"shell"])
+    # This loader consumes ELF program headers and PT_DYNAMIC, never section tables.
+    # Retain every segment byte and only strip non-loaded linker metadata.
+    shell = destination / "shell"
+    image = bytearray(shell.read_bytes())
+    offset, count = struct.unpack_from("<Q", image, 32)[0], struct.unpack_from("<H", image, 56)[0]
+    end = max([64, offset + 56 * count] + [start + size for kind, flags, start, va, pa, size, memory, align in
+        [struct.unpack_from("<IIQQQQQQ", image, offset + 56 * i) for i in range(count)] if kind != 0])
+    require(end <= len(image), "invalid ELF program range")
+    struct.pack_into("<Q", image, 40, 0)
+    struct.pack_into("<HHH", image, 58, 0, 0, 0)
+    shell.write_bytes(image[:end])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"sdk.c","-o",destination/"sdk"])
     capture([*flags,"-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"kthreads.c","-o",destination/"kthreads"])
     capture([*flags,"-Oz","-Wl,-s","-shared","-Wl,-e,_start,--export-dynamic",sdk/"start.S",sdk/"runtime.c",sdk/"threads.c",sdk/"thread.S",apps/"exec_threads.c","-o",destination/"exec_threads"])

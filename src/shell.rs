@@ -38,6 +38,14 @@ pub fn run_status<R: BufRead, W: Write>(
     )
 }
 
+/// Native frontend: runtime stderr is a separate OS stream.
+pub fn run_status_with_errors<R: BufRead, W: Write>(
+    input: &mut R, output: &mut W, errors: &mut dyn Write,
+    interactive: bool, data_root: &DataRoot,
+) -> io::Result<u8> {
+    std::thread::scope(|scope| run_in_scope(input, output, interactive, data_root, &mut NativeSecretReader, scope, Some(errors)))
+}
+
 fn run_with_secret_reader<R: BufRead, W: Write, S: SecretReader>(
     input: &mut R,
     output: &mut W,
@@ -45,7 +53,7 @@ fn run_with_secret_reader<R: BufRead, W: Write, S: SecretReader>(
     data_root: &DataRoot,
     reader: &mut S,
 ) -> io::Result<u8> {
-    std::thread::scope(|scope| run_in_scope(input, output, interactive, data_root, reader, scope))
+    std::thread::scope(|scope| run_in_scope(input, output, interactive, data_root, reader, scope, None))
 }
 fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
     input: &mut R,
@@ -54,6 +62,7 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
     data_root: &'env DataRoot,
     reader: &mut S,
     scope: &'scope std::thread::Scope<'scope, 'env>,
+    mut errors: Option<&mut dyn Write>,
 ) -> io::Result<u8> {
     writeln!(
         output,
@@ -145,24 +154,43 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
         }
     };
     let jobs = script::jobs::JobTable::with_runtime(scope, user.uid, TASK_CAPACITY, resources.runtime());
+    let mut editor = script::editor::Editor::default();
     let result = (|| -> io::Result<u8> {
         loop {
-            if interactive {
-                write!(output, "{}@elara:{current}> ", user.name)?;
-                output.flush()?;
-            }
-            let line = match script::interactive::read_prompt(input)? {
-                script::interactive::PromptInput::Program(line) => line,
-                script::interactive::PromptInput::End => {
-                    if interactive {
-                        writeln!(output)?;
-                    }
-                    "exit".into()
-                }
-                script::interactive::PromptInput::Rejected(message) => {
-                    script_context.record_status(2);
-                    writeln!(output, "Error: {message}")?;
+            let next = if interactive && reader.command_editor() {
+                let primary = format!("{}@elara:{current}> ", user.name);
+                editor.set_functions(script_context.function_names());
+                editor.read_program(output, &primary, data_root, &user, &current)?
+            } else {
+                if interactive {
+                    write!(output, "{}@elara:{current}> ", user.name)?;
                     output.flush()?;
+                }
+                script::prompt::read(input, output, interactive)?
+            };
+            let (line, prepared) = match next {
+                script::prompt::Input::Ready { source, parsed } => {
+                    if interactive { editor.remember(&source); }
+                    (source, parsed)
+                }
+                script::prompt::Input::Cancelled => {
+                    script_context.record_status(130);
+                    continue;
+                }
+                script::prompt::Input::End => {
+                    if interactive { writeln!(output)?; }
+                    ("exit".into(), script::interactive::prepare("exit").map_err(io::Error::other)?)
+                }
+                script::prompt::Input::Rejected { message, recovery } => {
+                    script_context.record_status(2);
+                    if let Some(error_output) = errors.as_deref_mut() {
+                        writeln!(error_output, "Error: {message}")?;
+                        error_output.flush()?;
+                    } else {
+                        writeln!(output, "Error: {message}")?;
+                    }
+                    output.flush()?;
+                    if recovery == script::prompt::Recovery::EndSession { break; }
                     continue;
                 }
             };
@@ -170,9 +198,9 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
             if text.is_empty() {
                 continue;
             }
-            let words = match script::interactive::prepare(text) {
-                Ok(script::interactive::Line::Empty) => continue,
-                Ok(script::interactive::Line::Program(ast)) => {
+            let words = match prepared {
+                script::interactive::Line::Empty => continue,
+                script::interactive::Line::Program(ast) => {
                     let label = script::interactive::audit_label(&ast);
                     if let Err(error) =
                         logger.record(data_root, &user.name, &format!("command: {label}"))
@@ -182,17 +210,15 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
                     script_context.cwd = current.clone();
                     let mut modules =
                         script::shared::SharedModules::new(data_root, &user, &resources);
-                    let report = script::runtime::execute_in_session(
-                        &ast,
-                        data_root,
-                        &user,
-                        &mut script_context,
-                        &mut modules,
-                        jobs.clone(),
-                    );
+                    let delivered = if let Some(error_output) = errors.as_deref_mut() {
+                        script::runtime::execute_in_session_to(&ast, data_root, &user, &mut script_context,
+                            &mut modules, jobs.clone(), output, error_output)
+                    } else {
+                        script::runtime::execute_in_session_merged(&ast, data_root, &user, &mut script_context,
+                            &mut modules, jobs.clone(), output)
+                    };
+                    let report = delivered.report;
                     current = script_context.cwd.clone();
-                    output.write_all(&report.stdout)?;
-                    output.write_all(&report.stderr)?;
                     output.flush()?;
                     if report.completion == script::runtime::Completion::ExitRequested {
                         writeln!(output, "Bye.")?;
@@ -200,7 +226,8 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
                     }
                     continue;
                 }
-                Ok(script::interactive::Line::Session { words, .. }) => {
+                script::interactive::Line::Session { name, words } => {
+                    if ["su", "passwd", "useradd"].contains(&name.as_str()) { editor.clear(); }
                     script_context.cwd = current.clone();
                     let mut modules =
                         script::shared::SharedModules::new(data_root, &user, &resources);
@@ -219,12 +246,6 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
                             continue;
                         }
                     }
-                }
-                Err(error) => {
-                    script_context.record_status(2);
-                    writeln!(output, "Error: {error}")?;
-                    output.flush()?;
-                    continue;
                 }
             };
             let Some((command, arguments)) = words.split_first() else {
@@ -371,7 +392,7 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
                     )?;
                     writeln!(
                         output,
-                        "sh     - run an ElaraOS script: sh [-n] <file> [args] | sh -c <text>"
+                        "sh     - run an ElaraOS script: sh [--profile common-v1] [-n] <file> [args] | sh [--profile common-v1] -c <text>"
                     )?;
                     writeln!(
                         output,
@@ -581,7 +602,7 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
                                 let mut modules = script::shared::SharedModules::new(
                                     data_root, &user, &resources,
                                 );
-                                match script_context.finish_task(&mut modules) {
+                                match script_context.finish_session(&mut modules) {
                                     Ok(report) if report.deferred != 0 => writeln!(
                                         output,
                                         "Warning: old task cleanup deferred for {} objects.",
@@ -633,7 +654,7 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
         .map_err(std::io::Error::other)?;
     {
         let mut modules = script::shared::SharedModules::new(data_root, &user, &resources);
-        match script_context.finish_task(&mut modules) {
+        match script_context.finish_session(&mut modules) {
             Ok(report) if report.deferred != 0 => writeln!(
                 output,
                 "Warning: task cleanup deferred for {} objects.",

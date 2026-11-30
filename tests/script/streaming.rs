@@ -68,7 +68,7 @@ fn a_consumer_that_exits_early_closes_upstream_without_deadlock_or_false_success
     );
 }
 #[test]
-fn module_progress_and_atomic_redirection_use_typed_buffered_fallbacks() {
+fn module_isolation_fallback_is_typed_while_output_redirects_can_stream() {
     let (root, user) = fixture();
     let report = run(
         &root,
@@ -86,16 +86,13 @@ fn module_progress_and_atomic_redirection_use_typed_buffered_fallbacks() {
     assert!(matches!(
         report.pipelines[0].strategy,
         Strategy::Buffered {
-            reason: BufferedReason::InterpreterCommand,
+            reason: BufferedReason::ModuleIsolation,
             byte_limit: MAX_OUTPUT
         }
     ));
     assert!(matches!(
         report.pipelines[1].strategy,
-        Strategy::Buffered {
-            reason: BufferedReason::AtomicOutputRedirect,
-            byte_limit: MAX_OUTPUT
-        }
+        Strategy::Streaming { .. }
     ));
 }
 #[test]
@@ -128,7 +125,9 @@ fn collector_failure_still_returns_real_input_consumption_and_partial_stage_stat
 fn failed_streams_do_not_replay_already_consumed_parent_stdin() {
     let (root, user) = fixture();
     fs::write(root.root().join("tmp/input"), vec![b'x'; 60000]).unwrap();
-    let source = std::format!("H='{}'; f() {{ printf '%s' {}; cat | cat; printf '\\nremaining='; wc -c; }}; cat /tmp/input | f", "h".repeat(4000), "\"$H\"".repeat(15));
+    // Force the independently borrowed SystemModules API through its explicit
+    // no-fork script boundary. The inner primitive pipe still fails mid-input.
+    let source = std::format!("H='{}'; f() {{ printf '%s' {}; cat | cat; printf '\\nremaining='; wc -c; }}; cat /tmp/input | sh -c f", "h".repeat(4000), "\"$H\"".repeat(15));
     let report = run(
         &root,
         &user,

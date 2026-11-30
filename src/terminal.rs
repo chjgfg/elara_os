@@ -17,6 +17,7 @@ pub enum SecretInput {
 }
 
 pub trait SecretReader {
+    fn command_editor(&self) -> bool { false }
     fn read<R: BufRead>(
         &mut self,
         input: &mut R,
@@ -27,6 +28,7 @@ pub trait SecretReader {
 pub struct NativeSecretReader;
 
 impl SecretReader for NativeSecretReader {
+    fn command_editor(&self) -> bool { true }
     fn read<R: BufRead>(
         &mut self,
         input: &mut R,

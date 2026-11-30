@@ -69,14 +69,14 @@ fsstat沿用transaction_io字段与原scope，现包含ownership/access/install/
 
 `owned` 是额外的受管普通对象接口，不计入上面的 36 个常用命令子集；语法见下表与文件系统账本。
 
-交互与脚本共用词法/AST/求值入口，支持常用语法、嵌套 `sh/source`、适用内建阶段的并发流式管道和作用域 `&` 作业。非适用阶段显式回退到64KiB缓冲；不是完整 Bash、内核 IPC 或进程组，每次提示符输入仍要求完整单行程序。
+交互与脚本共用词法/AST/求值入口；多行整段预解析、内存历史、光标编辑、Tab补全、heredoc、数字FD/stderr及子Shell见[Shell改进账本](shell-improvements.md)。并发管道扩展至具备隔离能力的函数/分组/模块stage，最终数据sink与报告分开；无法流式的模块保留显式64KiB有界adapter。`sh/source --profile common-v1`使用与Ring3相同的共享parser；平台独有进程/信号和文件系统边界分列，不宣称完整Bash或两端任意脚本等价。
 
 ### 1.2 五模块增量（2026-11-07）
 
 | 模块 | 新增命令 / 能力 | 边界 |
 |---|---|---|
 | 文件读写层 | `cat`、`mkdir`、`touch`、`rm`、`rmdir` | 只在虚拟根内；拒绝 `rm /`、系统目录、`..`、宿主路径、链接、设备名；`rm` 对目录、`rmdir` 对非空目录给出精确错误 |
-| 交互命令解析器 | 共用脚本前端，引号、变量、连接符、管道与重定向 | 旧单行解析器不再参与普通命令分发；不支持的语法整行拒绝 |
+| 交互命令解析器 | 共用脚本前端，多行、历史/光标/Tab、引号、变量、连接符、管道与重定向 | 整段解析前无效果；损坏/超限续行停止会话；共同profile独立能力门，见Shell账本 |
 | Shell 脚本 | `sh/source/.`、常用语法、并发流式阶段、有界回退、作用域作业 | 不执行宿主程序；流式与回退策略/成本、cooperation/身份边界见[脚本专题](shell-scripting.md) |
 | 虚拟执行入口与身份 | `exec FILE [ARGS]` | 仅受管UTF-8 Elara脚本，检查x/ACL/绑定后执行不可变映像；成功替换当前虚拟脚本边界，失败保留调用环境；不执行宿主程序；文件setuid/SGID改变虚拟有效身份，`id`显示真实/有效/保存UID/GID；sh/source不提权；[边界与验收](filesystem.md#execution-identity-2026-11-14) |
 | 文件句柄命令 | `fd open/read/readat/write/writeat/seek/truncate/stat/dup/same/lock/unlock/sync/close/closeall` | 由文件系统实现IO，ModuleCommands薄适配；打开检查账号，表绑定uid，身份切换关闭能力 |
@@ -184,7 +184,7 @@ Windows 路径的权限比较同时覆盖大小写别名，例如 `/ROOT`、`/VA
 | `pwd` | `pwd` | 输出会话的虚拟当前目录，初始为 `/` | 当前可用；不支持 `-L/-P` 等选项 |
 | `cd` | `cd /usr`、`cd bin`、`cd ..`、`cd ~/docs`、`cd` | 切换已有虚拟目录；无参数使用 `$HOME`；失败保持原目录 | 部分可用；不支持 `cd -`、`~user` |
 | `ls` | `ls`、`ls /usr`、在 `/usr` 下 `ls bin` | 列出一个虚拟目录；无参数列当前目录，相对路径从当前目录解释 | 部分可用；Shell有glob，但ls仅接受一个目录，无选项/文件详情，匹配多项仍报参数错误 |
-| `cat` | `cat /etc/passwd`、`cat < /tmp/a`、`cat /tmp/large \| wc -c` | 文件/当前阶段stdin的原始字节，不补换行 | 部分可用；最终stdout和缓冲路径限65536字节，适用流式中间数据可超限；无GNU选项 |
+| `cat` | `cat /etc/passwd`、`cat < /tmp/a`、`cat /tmp/large \| wc -c` | 文件/当前阶段stdin的原始字节，不补换行 | 部分可用；最终数据sink与文件重定向分块写，报告capture、命令替换及显式缓冲路径仍各限64KiB；无GNU选项 |
 | `mkdir` | `mkdir docs notes` | 在已有目录内逐个创建目录 | 部分可用；无 `-p`，父目录必须存在，已存在报错 |
 | `touch` | `touch a.txt b.txt` | 逐个创建空文件 | 部分可用；已存在报错而不是更新时间戳 |
 | `rm` | `rm a.txt b.txt` | 逐个删除普通文件 | 部分可用；对目录报 `use rmdir`；无 `-r/-f`；系统/根/保留路径拒绝 |
@@ -250,12 +250,12 @@ exit
 |---|---|---|
 | `cd` 无参数、`echo $HOME` | 使用真实账户home初值的变量，支持~和~/path | 改USER不改变安全主体；`~user`、`cd -`尚未支持 |
 | `echo -n hello`、`echo hello > /tmp/a.txt` | 不换行或实际重定向 | byte-exact；不是GNU全部选项 |
-| `ls \| cat`、`cat /tmp/large \| wc -c`、`pwd && ls`、`a; b` | 共同AST求值和状态传播 | cat/wc等适用内建真实并发流式；ls/模块/复杂展开/输出重定向等显式64KiB回退，不冒充内核IPC |
+| `ls \| cat`、`cat /tmp/large \| wc -c`、`pwd && ls`、`a; b` | 共同AST求值和状态传播 | 内建快路径与具备隔离能力的解释器stage真实并发；函数/分组/复杂展开/重定向可入管道，未实现流接口的模块仍有64KiB有界adapter；详见[当前边界](shell-improvements.md) |
 | `sh -c 'sh -c "echo nested"'` | 嵌套解释，复用模块和总调用预算 | 不运行宿主sh |
 | `rm *.txt` | 在授权虚拟目录展开并逐个删除匹配的普通文件；未匹配保留字面量 | 有界glob，不递归，不跟链接；后续运行失败不回滚前面操作 |
 | `$(...)`、`$((...))`、`${X:-word}` | 已支持常用展开子集 | 算术无自增/赋值；参数替换仅字面模式；详见专题 |
 | `case/local/unset/set -e/-u/trap EXIT` | 已支持明确子集 | local仅函数，EXIT非宿主信号，未支持Bash全部扩展 |
-| `sleep 5 &` | 实际作用域worker；jobs/fg/bg/wait %ID/kill合作式控制 | 后台stdin为EOF，输出由wait/fg收集；Shell退出/EOF/身份变更取消并join，非宿主进程 |
+| `sleep 5 &` | 实际作用域worker；jobs/fg/bg/wait %ID/kill合作式控制 | 后台stdin为EOF；登录域输出用共享64MiB授权spool，wait/fg分块送sink，应用域回退64KiB capture；退出/EOF/身份变更取消并join，非宿主进程 |
 | `rm -r dir`、`mkdir -p a/b` | 不按GNU选项执行 | 不提供递归删除/递归创建 |
 | `su -` | `-`被当作用户名 | 无登录shell语义 |
 | `exit 7` | 退出程序，实际进程码7 | `sh`隔离exit，source的exit结束调用环境 |

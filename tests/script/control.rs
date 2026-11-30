@@ -80,3 +80,20 @@ fn local_pipeline_interrupt_keeps_its_existing_non_job_cancel_semantics() {
     assert!(!root.snapshot().unwrap().cancel_requested);
     assert!(!root.snapshot().unwrap().cancellation_observed);
 }
+
+#[test]
+fn nested_pipeline_interrupt_keeps_its_ancestors_and_does_not_cancel_independent_work() {
+    let control = Control::new();
+    let outer = Interrupt::new();
+    let inner = Interrupt::new();
+    let parent = control.worker().unwrap().with_interrupt(&outer);
+    let nested = parent.fork().unwrap().with_interrupt(&inner);
+    let independent = control.worker().unwrap();
+    outer.cancel();
+    assert_eq!(
+        nested.checkpoint().unwrap_err().kind(),
+        io::ErrorKind::ConnectionAborted
+    );
+    assert!(independent.checkpoint().is_ok());
+    assert!(!control.snapshot().unwrap().cancel_requested);
+}

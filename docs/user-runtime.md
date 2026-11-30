@@ -77,7 +77,11 @@ dlopen只支持每进程一个独立RTLD_NOW|RTLD_LOCAL组，包含一个DSO及�
 
 pipe和全双工socketpair各方向512字节，全Runtime共八对；读空有writer则Again，无writer则EOF；写满背压，短请求原子写入，断读端返回BrokenPipe并按SIGPIPE disposition处理。端点保存在原能力表，dup/fork/exec/退出共同计引用，不转发内部ID到外部设备服务。传输及元数据走原I/O预算；没有网络、共享内存或System V IPC冒充此流式实现。
 
-Shell原生支持三段并发管道、<、>、>>、末尾&、引号/转义、jobs/fg/bg/wait/kill。前台组接Ctrl-C/Ctrl-Z，后台读终端触发SIGTTIN；waitpid只有所有CPU切离后报告停止，停止/继续事件各消费一次。每Shell八作业、每段16参数、输入512字节；状态性cd与目录命令在Shell执行，管道/重定向中的命令在子进程执行。没有变量展开、通配符、命令替换或完整POSIX语法。
+Shell原生支持三段并发管道、<、>、>>、末尾&、引号/转义、jobs/fg/bg/wait/kill。前台组接Ctrl-C/Ctrl-Z，后台读终端触发SIGTTIN；waitpid只有所有CPU切离后报告停止，停止/继续事件各消费一次。每Shell八作业、每段16参数、命令载荷511字节（终止缓冲512字节）；状态性cd与目录命令在Shell执行，管道/重定向中的命令在子进程执行。没有变量展开、通配符、命令替换或完整POSIX语法。
+
+2026-11-30的Shell分支将原生C词法/解析替换为[共享无分配Rust parser](../src/script/contract/mod.rs)，宿主common-v1也直接使用其AST。默认ring3-v1保留原生能力；原Shell中 `run /bin/shell --common` 进入共同子集，新增true/false/status及0..255退出状态、保留管道末阶段实际状态。共同子集之外的美元展开、FD/heredoc/分组等整体拒绝，不悄悄按字面参数执行。入口、双端fixture及最新实测统一见[Shell账本](shell-improvements.md)，不改写下方历史硬件回执。内核新增最多16层LIFO终端归还票据，交出前台的原调用者只能按序取回自己的原组；后台/跨会话抢占仍拒绝，owner覆盖与退出失效规则受测试约束。
+
+Ring3的ELARA_STDERR继承显式授权句柄，缺省沿用初始stdout；stdout重定向保留原stderr，不等于完整POSIX描述符ABI。[基础编辑器](../src/user_runtime/apps/shell_editor.h)支持4条内存历史、UTF-8边界移动/删除、Home/End、Ctrl-A/E/U/K及唯一内建命令Tab补全；敏感词过滤不保证识别所有秘密，不持久化历史。串口不自动重绘回显，不等于完整终端UI。native在511字节总量内续读不完整语法，common仍限制单物理命令；EOF与exit都取消并join当前Shell作业。此轮不外推为任意宿主脚本等价。
 
 ### 用户文件与持久目录
 

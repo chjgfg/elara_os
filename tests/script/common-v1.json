@@ -1,0 +1,117 @@
+{
+  "profile": "elara-shell/common-v1",
+  "cases": [
+    {
+      "id": "words",
+      "source": "echo 'a b' \"x\\q\" a\\ b",
+      "stdout": "a b x\\q a b\n",
+      "status": 0
+    },
+    {
+      "id": "literal",
+      "source": "echo '$X;|&$(no)'",
+      "stdout": "$X;|&$(no)\n",
+      "status": 0
+    },
+    {
+      "id": "unicode",
+      "source": "echo '中文🙂'",
+      "stdout": "中文🙂\n",
+      "status": 0
+    },
+    {
+      "id": "pipe",
+      "source": "echo common-pipe|cat|cat",
+      "stdout": "common-pipe\n",
+      "status": 0
+    },
+    {
+      "id": "last-zero",
+      "source": "false|true",
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "id": "last-one",
+      "source": "true|false",
+      "stdout": "",
+      "status": 1
+    },
+    {
+      "id": "redirect",
+      "source": "echo common-one > common-v1",
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "id": "append",
+      "source": "echo common-two >> common-v1",
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "id": "read",
+      "source": "cat < common-v1",
+      "stdout": "common-one\ncommon-two\n",
+      "status": 0
+    },
+    {
+      "id": "no-prefix",
+      "source": "echo forbidden > profile-guard | cat $X",
+      "stdout": "",
+      "status": 2,
+      "rejected": true
+    },
+    {
+      "id": "no-fd-reinterpret",
+      "source": "echo forbidden 2>profile-guard",
+      "stdout": "",
+      "status": 2,
+      "rejected": true
+    },
+    {
+      "id": "no-heredoc-reinterpret",
+      "source": "cat <<END",
+      "stdout": "",
+      "status": 2,
+      "rejected": true
+    },
+    {
+      "id": "no-group-reinterpret",
+      "source": "(echo forbidden)",
+      "stdout": "",
+      "status": 2,
+      "rejected": true
+    },
+    {
+      "id": "empty-word",
+      "source": "echo '' 'a b'",
+      "stdout": " a b\n",
+      "status": 0
+    },
+    {
+      "id": "tab-separator",
+      "source": "echo\ttab-kept",
+      "stdout": "tab-kept\n",
+      "status": 0
+    },
+    {
+      "id": "stage-exit",
+      "source": "echo ignored | exit 7",
+      "stdout": "",
+      "status": 7
+    },
+    {
+      "id": "cd-root",
+      "source": "cd /",
+      "stdout": "",
+      "status": 0
+    },
+    {
+      "id": "pwd-root",
+      "source": "pwd",
+      "stdout": "/\n",
+      "status": 0
+    }
+  ]
+}

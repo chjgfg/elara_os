@@ -38,11 +38,16 @@ pub enum Op {
     DoubleSemi,
     Background,
     Pipe,
+    PipeBoth,
     And,
     Or,
     Input,
     Output,
     Append,
+    InputDup,
+    OutputDup,
+    Here,
+    HereStrip,
     Left,
     Right,
     Open,
@@ -51,6 +56,7 @@ pub enum Op {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     Word(Word),
+    HereDocument(Word),
     Operator(Op),
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,16 +65,47 @@ pub struct Token {
     pub end: usize,
     pub kind: Kind,
 }
+/// Incomplete input may be extended; syntax and resource failures must not be guessed from messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IncompleteKind {
+    Escape,
+    Quote,
+    Expansion,
+    Grammar,
+    HereDocument,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    Syntax,
+    Incomplete(IncompleteKind),
+    Limit,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     pub byte: usize,
     pub message: String,
+    pub kind: ErrorKind,
 }
 impl Error {
     pub fn new(byte: usize, message: impl Into<String>) -> Self {
         Self {
             byte,
             message: message.into(),
+            kind: ErrorKind::Syntax,
+        }
+    }
+    pub fn incomplete(byte: usize, reason: IncompleteKind, message: impl Into<String>) -> Self {
+        Self {
+            byte,
+            message: message.into(),
+            kind: ErrorKind::Incomplete(reason),
+        }
+    }
+    pub fn limit(byte: usize, message: impl Into<String>) -> Self {
+        Self {
+            byte,
+            message: message.into(),
+            kind: ErrorKind::Limit,
         }
     }
 }
@@ -93,7 +130,7 @@ fn push(word: &mut Vec<Part>, quote: Quote, c: char) {
 }
 fn emit(out: &mut Vec<Token>, token: Token) -> Result<(), Error> {
     if out.len() >= MAX_TOKENS {
-        return Err(Error::new(token.byte, "token limit exceeded"));
+        return Err(Error::limit(token.byte, "token limit exceeded"));
     }
     out.push(token);
     Ok(())
@@ -121,7 +158,7 @@ fn flush(
 
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
     if source.len() > MAX_BYTES {
-        return Err(Error::new(MAX_BYTES, "script exceeds 64 KiB"));
+        return Err(Error::limit(MAX_BYTES, "script exceeds 64 KiB"));
     }
     if let Some((byte, _)) = source
         .char_indices()
@@ -135,6 +172,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
     let mut start = None;
     let mut quote = Quote::Bare;
     let mut opened = 0;
+    let mut here_scanned = 0;
     while let Some((byte, c)) = chars.next() {
         if quote == Quote::Single {
             if c == '\'' {
@@ -145,9 +183,9 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
             continue;
         }
         if c == '\\' {
-            let (_, escaped) = chars
-                .next()
-                .ok_or_else(|| Error::new(byte, "trailing escape"))?;
+            let (_, escaped) = chars.next().ok_or_else(|| {
+                Error::incomplete(byte, IncompleteKind::Escape, "trailing escape")
+            })?;
             if escaped == '\n' {
                 continue;
             }
@@ -216,11 +254,31 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                         end += 1;
                         Op::DoubleSemi
                     }
-                    ('<', Some('<')) | ('|', Some('&')) => {
-                        return Err(Error::new(
-                            byte,
-                            "heredoc/case/stderr-pipe syntax is not supported",
-                        ))
+                    ('<', Some('<')) => {
+                        chars.next();
+                        end += 1;
+                        if chars.peek().is_some_and(|(_, c)| *c == '-') {
+                            chars.next();
+                            end += 1;
+                            Op::HereStrip
+                        } else {
+                            Op::Here
+                        }
+                    }
+                    ('|', Some('&')) => {
+                        chars.next();
+                        end += 1;
+                        Op::PipeBoth
+                    }
+                    ('<', Some('&')) => {
+                        chars.next();
+                        end += 1;
+                        Op::InputDup
+                    }
+                    ('>', Some('&')) => {
+                        chars.next();
+                        end += 1;
+                        Op::OutputDup
                     }
                     ('&', Some('&')) => {
                         chars.next();
@@ -257,6 +315,13 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                         kind: Kind::Operator(op),
                     },
                 )?;
+                if op == Op::Newline {
+                    let offset = chars.peek().map_or(source.len(), |(at, _)| *at);
+                    let end = super::heredoc::collect(&mut out, &mut here_scanned, source, offset)?;
+                    while chars.peek().is_some_and(|(at, _)| *at < end) {
+                        chars.next();
+                    }
+                }
             }
             _ => {
                 start.get_or_insert(byte);
@@ -265,9 +330,16 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
         }
     }
     if quote != Quote::Bare {
-        return Err(Error::new(opened, "unclosed quote"));
+        return Err(Error::incomplete(
+            opened,
+            IncompleteKind::Quote,
+            "unclosed quote",
+        ));
     }
     flush(&mut out, &mut start, source.len(), &mut word)?;
+    if super::heredoc::pending(&out, here_scanned) {
+        super::heredoc::collect(&mut out, &mut here_scanned, source, source.len())?;
+    }
     Ok(out)
 }
 
@@ -285,7 +357,7 @@ pub fn validate(word: &Word) -> Result<(), Error> {
 }
 pub(super) fn validate_at_depth(word: &Word, depth: usize) -> Result<(), Error> {
     if depth >= 32 {
-        return Err(Error::new(0, "expansion nesting exceeds 32"));
+        return Err(Error::limit(0, "expansion nesting exceeds 32"));
     }
     use super::expansion::{self, Kind as ExpansionKind, Parameter};
     let whole_at = word.parts.len() == 1

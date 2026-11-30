@@ -74,7 +74,7 @@ pub(super) fn run_controlled(
             },
         );
         let joined = jobs.shutdown();
-        let cleanup = context.finish_task(&mut modules);
+        let cleanup = context.finish_session(&mut modules);
         joined?;
         let cleanup = cleanup?;
         if cleanup.deferred != 0 {

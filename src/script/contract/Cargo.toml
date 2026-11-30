@@ -1,0 +1,9 @@
+[package]
+name = "elara-shell-contract"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[lib]
+path = "lib.rs"

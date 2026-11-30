@@ -35,7 +35,11 @@ struct Slot {
 #[derive(Clone)]
 pub struct Worker {
     slot: Arc<Slot>,
-    interrupt: Option<Arc<AtomicBool>>,
+    interrupt: Option<Arc<InterruptLink>>,
+}
+struct InterruptLink {
+    flag: Arc<AtomicBool>,
+    parent: Option<Arc<InterruptLink>>,
 }
 #[derive(Clone)]
 pub(crate) struct Interrupt {
@@ -204,8 +208,13 @@ impl Worker {
     pub(crate) fn with_interrupt(&self, interrupt: &Interrupt) -> Self {
         Self {
             slot: self.slot.clone(),
-            interrupt: Some(interrupt.flag.clone()),
+            interrupt: Some(Arc::new(InterruptLink { flag: interrupt.flag.clone(), parent: self.interrupt.clone() })),
         }
+    }
+    pub(crate) fn fork(&self) -> io::Result<Self> {
+        let mut child = self.control().worker()?;
+        child.interrupt = self.interrupt.clone();
+        Ok(child)
     }
     pub fn control(&self) -> Control {
         self.slot.control.clone()
@@ -229,12 +238,13 @@ impl Worker {
                 flags.cancelled = true;
                 flags.paused = false;
             }
-            if flags.cancelled
-                || self
-                    .interrupt
-                    .as_ref()
-                    .is_some_and(|flag| flag.load(Ordering::Acquire))
-            {
+            let mut interrupt = self.interrupt.as_ref();
+            let mut interrupted = false;
+            while let Some(link) = interrupt {
+                interrupted |= link.flag.load(Ordering::Acquire);
+                interrupt = link.parent.as_ref();
+            }
+            if flags.cancelled || interrupted {
                 if flags.cancelled {
                     flags.cancel_observed = true;
                     state.wake.notify_all();

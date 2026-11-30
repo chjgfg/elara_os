@@ -57,11 +57,18 @@ impl Signals {
     }
 }
 #[derive(Clone, Copy)]
+struct ForegroundReturn {
+    caller: Pid,
+    group: u64,
+}
+#[derive(Clone, Copy)]
 pub(super) struct Terminal {
     owner: Pid,
     session: u64,
     group: u64,
     input: u64,
+    returns: [Option<ForegroundReturn>; 16],
+    depth: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SignalDelivery {
@@ -75,6 +82,16 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     pub(super) fn release_terminal(&mut self, pid: Pid) {
         if self.terminal.is_some_and(|t| t.owner == pid) {
             self.terminal = None;
+        } else if let Some(t) = self.terminal.as_mut() {
+            let mut retained = 0;
+            for index in 0..t.depth {
+                if t.returns[index].is_some_and(|ticket| ticket.caller != pid) {
+                    t.returns[retained] = t.returns[index];
+                    retained += 1;
+                }
+            }
+            t.returns[retained..].fill(None);
+            t.depth = retained;
         }
     }
     pub fn bind_terminal(&mut self, owner: Pid, input: u64) -> Result<(), Errno> {
@@ -95,6 +112,8 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             session: p.session,
             group: p.group,
             input,
+            returns: [None; 16],
+            depth: 0,
         });
         Ok(())
     }
@@ -454,16 +473,33 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     pub fn foreground(&mut self, caller: Pid, group: u64) -> Result<(), Errno> {
         let p = self.process(caller).map_err(super::program::as_errno)?;
         let t = self.terminal.as_mut().ok_or(Errno::NotImplemented)?;
-        if p.session != t.session || (caller != t.owner && p.group != t.group) {
+        if p.session != t.session || matches!(p.state, ProcessState::Zombie { .. }) {
+            return Err(Errno::Permission);
+        }
+        let returning = t.depth.checked_sub(1).and_then(|index| t.returns[index])
+            .is_some_and(|ticket| ticket.caller == caller && ticket.group == group && p.group == group);
+        if caller != t.owner && p.group != t.group && !returning {
             return Err(Errno::Permission);
         }
         if !self
             .processes
             .iter()
             .flatten()
-            .any(|q| q.group == group && q.session == p.session)
+            .any(|q| q.group == group && q.session == p.session && !matches!(q.state, ProcessState::Zombie { .. }))
         {
             return Err(Errno::NotFound);
+        }
+        if caller == t.owner {
+            // Owner override invalidates all outstanding delegated returns.
+            t.returns.fill(None);
+            t.depth = 0;
+        } else if returning {
+            t.depth -= 1;
+            t.returns[t.depth] = None;
+        } else if group != t.group {
+            let slot = t.returns.get_mut(t.depth).ok_or(Errno::Again)?;
+            *slot = Some(ForegroundReturn { caller, group: p.group });
+            t.depth += 1;
         }
         t.group = group;
         Ok(())

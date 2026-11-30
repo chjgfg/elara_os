@@ -1,5 +1,6 @@
 //! Concurrent bounded pipelines for stream-capable builtins. Explicit fallback for interpreter/module operations.
 use super::control::{Interrupt, Worker};
+use super::data_io::Input as DataInput;
 use super::lexer::{Op, Quote};
 use super::parser::Pipeline;
 use super::pipe;
@@ -7,9 +8,8 @@ use crate::filesystem::{DataRoot, FileMode, OpenFile};
 use crate::permissions::{self, Access};
 use crate::users::Account;
 use crate::virtual_path::VirtualPath;
-use std::io::{self, Cursor, Read, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::io::{self, Read, Write};
+use std::sync::Mutex;
 use std::{format, matches, vec};
 
 pub const MAX_WORKERS: usize = 16;
@@ -27,6 +27,7 @@ pub enum BufferedReason {
     StageQuota,
     WorkerQuota,
     WorkerPoolPoisoned,
+    ModuleIsolation,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Strategy {
@@ -84,6 +85,8 @@ pub struct Output {
     pub statuses: Vec<StageOutcome>,
     pub queues: Vec<QueueSnapshot>,
     pub consumed: usize,
+    pub steps: usize,
+    pub nested: Vec<Trace>,
 }
 pub enum Completion {
     Complete(Output),
@@ -108,6 +111,9 @@ pub fn plan(pipeline: &Pipeline) -> Plan {
         return Plan::Buffered(BufferedReason::StageQuota);
     }
     for command in &pipeline.commands {
+        if command.group.is_some() || command.pipe_stderr {
+            return Plan::Buffered(BufferedReason::InterpreterCommand);
+        }
         if command.redirects.iter().any(|r| r.op != Op::Input) {
             return Plan::Buffered(BufferedReason::AtomicOutputRedirect);
         }
@@ -181,15 +187,8 @@ struct Source {
     worker: Worker,
 }
 enum SourceKind {
-    Bytes {
-        cursor: Cursor<Vec<u8>>,
-        consumed: Arc<AtomicUsize>,
-    },
-    File {
-        file: OpenFile,
-        remaining: u64,
-    },
-    Pipe(pipe::Reader),
+    Shared(DataInput<'static>),
+    File { file: OpenFile, remaining: u64 },
     Empty,
 }
 impl Source {
@@ -217,11 +216,7 @@ impl Read for Source {
     fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
         self.worker.checkpoint()?;
         match &mut self.kind {
-            SourceKind::Bytes { cursor, consumed } => {
-                let count = cursor.read(target)?;
-                consumed.fetch_add(count, Ordering::AcqRel);
-                Ok(count)
-            }
+            SourceKind::Shared(input) => input.read(target),
             SourceKind::File { file, remaining } => {
                 if *remaining == 0 || target.is_empty() {
                     return Ok(0);
@@ -234,12 +229,11 @@ impl Read for Source {
                 *remaining -= bytes.len() as u64;
                 Ok(bytes.len())
             }
-            SourceKind::Pipe(reader) => reader.read(target),
             SourceKind::Empty => Ok(0),
         }
     }
 }
-fn copy(input: &mut impl Read, output: &mut impl Write) -> io::Result<()> {
+fn copy(input: &mut impl Read, output: &mut (impl Write + ?Sized)) -> io::Result<()> {
     let mut bytes = [0; 4096];
     loop {
         let count = input.read(&mut bytes)?;
@@ -254,7 +248,7 @@ enum Piece {
     String,
     Integer,
 }
-pub(crate) fn format_to(args: &[String], output: &mut impl Write) -> io::Result<()> {
+pub(crate) fn format_to(args: &[String], output: &mut (impl Write + ?Sized)) -> io::Result<()> {
     let Some((pattern, values)) = args.split_first() else {
         return Err(io::Error::other("printf requires a format"));
     };
@@ -323,7 +317,7 @@ fn run(
     root: &DataRoot,
     user: &Account,
     mut input: Source,
-    writer: &mut pipe::Writer,
+    writer: &mut dyn Write,
     worker: &Worker,
 ) -> io::Result<u8> {
     worker.checkpoint()?;
@@ -407,23 +401,42 @@ fn run(
     }
     Ok(0)
 }
-struct StageResult {
-    status: u8,
-    stderr: Vec<u8>,
+pub(crate) struct StageResult {
+    pub status: u8,
+    pub stderr: Vec<u8>,
+    pub steps: usize,
+    pub nested: Vec<Trace>,
 }
+pub(crate) type StageTask<'a> =
+    Box<dyn FnOnce(DataInput<'static>, &mut dyn Write, &mut dyn Write, Worker) -> StageResult + Send + 'a>;
+pub(crate) enum Preparation<'a> {
+    Ready(Vec<StageTask<'a>>),
+    Buffered(BufferedReason),
+}
+pub(crate) enum Attempt {
+    Executed(Completion),
+    Buffered(BufferedReason),
+}
+
 fn error(error: io::Error) -> StageResult {
     match error.kind() {
         io::ErrorKind::BrokenPipe => StageResult {
             status: 141,
             stderr: Vec::new(),
+            steps: 0,
+            nested: Vec::new(),
         },
         io::ErrorKind::ConnectionAborted => StageResult {
             status: 130,
             stderr: Vec::new(),
+            steps: 0,
+            nested: Vec::new(),
         },
         _ => StageResult {
             status: 1,
             stderr: format!("Error: {error}\n").into_bytes(),
+            steps: 0,
+            nested: Vec::new(),
         },
     }
 }
@@ -437,13 +450,74 @@ pub fn execute(
     output_limit: usize,
     reservation: Reservation,
 ) -> io::Result<Completion> {
-    if stages.is_empty()
-        || stages.len() > MAX_WORKERS
-        || stages.len() != reservation.count
-        || stdin.len() > 65536
-        || output_limit > 65536
-    {
-        return Err(io::Error::other("invalid streaming budget/stage count"));
+    if stdin.len() > 65536 || output_limit > 65536 {
+        return Err(io::Error::other("invalid streaming capture budget"));
+    }
+    struct Capture {
+        bytes: Vec<u8>,
+        limit: usize,
+    }
+    impl Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
+                return Err(io::Error::other("64 KiB output limit exceeded"));
+            }
+            self.bytes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut sink = Capture {
+        bytes: Vec::new(),
+        limit: output_limit,
+    };
+    let mut completion = execute_io(
+        stages,
+        root,
+        user,
+        DataInput::bytes(stdin.to_vec()),
+        worker,
+        &mut sink,
+        reservation,
+    )?;
+    match &mut completion {
+        Completion::Complete(output)
+        | Completion::Failed {
+            partial: output, ..
+        } => output.stdout = sink.bytes,
+    }
+    Ok(completion)
+}
+
+/// Stream the final data to the caller; status and queues remain bounded reports.
+pub fn execute_io(
+    stages: Vec<Stage>,
+    root: &DataRoot,
+    user: &Account,
+    stdin: DataInput<'static>,
+    worker: Option<&Worker>,
+    sink: &mut dyn Write,
+    reservation: Reservation,
+) -> io::Result<Completion> {
+    let capture = super::data_io::Output::capture(65536);
+    let mut errors = capture.clone();
+    let mut result = execute_io_to(stages, root, user, stdin, worker, sink, &mut errors, reservation)?;
+    match &mut result {
+        Completion::Complete(output) | Completion::Failed { partial: output, .. } => output.stderr = capture.take(),
+    }
+    Ok(result)
+}
+
+// Keep both caller capabilities explicit, matching the interpreter sink entry.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_io_to(
+    stages: Vec<Stage>, root: &DataRoot, user: &Account, stdin: DataInput<'static>,
+    worker: Option<&Worker>, sink: &mut dyn Write, errors: &mut dyn Write, reservation: Reservation,
+) -> io::Result<Completion> {
+    if stages.is_empty() || stages.len() > MAX_WORKERS || stages.len() != reservation.count {
+        return Err(io::Error::other("invalid streaming stage count"));
     }
     for stage in &stages {
         if stage.args.len() > 1024 || stage.args.iter().map(String::len).sum::<usize>() > 65536 {
@@ -451,6 +525,56 @@ pub fn execute(
         }
     }
     let count = stages.len();
+    let attempt = execute_tasks(count, stdin, worker, sink, errors, reservation, |_| {
+        let tasks: Vec<StageTask<'_>> = stages
+            .into_iter()
+            .map(|stage| {
+                Box::new(move |input, writer: &mut dyn Write, _: &mut dyn Write, worker: Worker| {
+                    let input = match &stage.input_file {
+                        Some(path) => {
+                            drop(input);
+                            Source::file(root, user, &stage.cwd, path, worker.clone())
+                        }
+                        None => Ok(Source {
+                            kind: SourceKind::Shared(input),
+                            worker: worker.clone(),
+                        }),
+                    };
+                    match input.and_then(|input| run(&stage, root, user, input, writer, &worker)) {
+                        Ok(status) => StageResult {
+                            status,
+                            stderr: Vec::new(),
+                            steps: 0,
+                            nested: Vec::new(),
+                        },
+                        Err(e) => error(e),
+                    }
+                }) as StageTask<'_>
+            })
+            .collect();
+        Ok(Preparation::Ready(tasks))
+    })?;
+    match attempt {
+        Attempt::Executed(completion) => Ok(completion),
+        Attempt::Buffered(_) => Err(io::Error::other(
+            "primitive preparation unexpectedly declined",
+        )),
+    }
+}
+
+/// Prepare all capabilities before any stage starts. Once started, failure never replays.
+pub(crate) fn execute_tasks<'a>(
+    count: usize,
+    stdin: DataInput<'static>,
+    worker: Option<&Worker>,
+    sink: &mut dyn Write,
+    errors: &mut dyn Write,
+    reservation: Reservation,
+    prepare: impl FnOnce(&[Worker]) -> io::Result<Preparation<'a>>,
+) -> io::Result<Attempt> {
+    if count == 0 || count > MAX_WORKERS || count != reservation.count {
+        return Err(io::Error::other("invalid streaming stage count"));
+    }
     let control = worker.map(Worker::control).unwrap_or_default();
     let interrupt = Interrupt::new();
     let root_worker = match worker {
@@ -459,45 +583,34 @@ pub fn execute(
     }
     .with_interrupt(&interrupt);
     let workers: Vec<Worker> = (0..count)
-        .map(|_| control.worker().map(|w| w.with_interrupt(&interrupt)))
+        .map(|_| root_worker.fork())
         .collect::<io::Result<_>>()?;
+    let tasks = match prepare(&workers)? {
+        Preparation::Ready(tasks) if tasks.len() == count => tasks,
+        Preparation::Ready(_) => return Err(io::Error::other("pipeline task count mismatch")),
+        Preparation::Buffered(reason) => return Ok(Attempt::Buffered(reason)),
+    };
     let config = pipe::Config::default();
-    let consumed = Arc::new(AtomicUsize::new(0));
-    let mut inputs: Vec<Option<Source>> = (0..count).map(|_| None).collect();
-    let mut writers = Vec::new();
+    let before_input = stdin.consumed();
+    let mut inputs: Vec<Option<DataInput<'static>>> = (0..count).map(|_| None).collect();
+    let mut writers: Vec<Option<Box<dyn Write + Send>>> = Vec::new();
     let mut probes = Vec::new();
-    inputs[0] = Some(Source {
-        kind: SourceKind::Bytes {
-            cursor: Cursor::new(stdin.to_vec()),
-            consumed: consumed.clone(),
-        },
-        worker: workers[0].clone(),
-    });
-    let mut final_reader = None;
+    inputs[0] = Some(stdin.clone());
+    let (sender, consumer, output_probe) = super::output_mux::bounded();
     for index in 0..count {
-        let next = if index + 1 < count {
-            workers[index + 1].clone()
-        } else {
-            root_worker.clone()
-        };
-        let (reader, writer, probe) = pipe::bounded(config, next, workers[index].clone())?;
         if index + 1 < count {
-            inputs[index + 1] = Some(Source {
-                kind: SourceKind::Pipe(reader),
-                worker: workers[index + 1].clone(),
-            });
+            let (reader, writer, probe) = pipe::bounded(config, workers[index + 1].clone(), workers[index].clone())?;
+            inputs[index + 1] = Some(DataInput::reader(reader));
+            writers.push(Some(Box::new(writer)));
+            probes.push(probe);
         } else {
-            final_reader = Some(reader);
+            writers.push(Some(Box::new(sender.writer(super::output_mux::Channel::Stdout, workers[index].clone()))));
         }
-        writers.push(Some(writer));
-        probes.push(probe);
     }
-    let mut reader =
-        final_reader.ok_or_else(|| io::Error::other("pipeline has no output reader"))?;
     let (stdout, results, mut failure) = std::thread::scope(|scope| {
         let mut handles = Vec::new();
         let mut failure = None;
-        for (index, stage) in stages.into_iter().enumerate() {
+        for (index, task) in tasks.into_iter().enumerate() {
             let (Some(input), Some(mut writer)) = (inputs[index].take(), writers[index].take())
             else {
                 failure = Some(io::Error::other("pipeline endpoint missing"));
@@ -505,27 +618,15 @@ pub fn execute(
                 break;
             };
             let worker = workers[index].clone();
+            let mut errors = sender.writer(super::output_mux::Channel::Stderr, worker.clone());
             let spawned = std::thread::Builder::new()
                 .name("elara-pipe".into())
                 .spawn_scoped(scope, move || {
-                    let input = match &stage.input_file {
-                        Some(path) => {
-                            drop(input);
-                            Source::file(root, user, &stage.cwd, path, worker.clone())
-                        }
-                        None => Ok(input),
-                    };
-                    let result = input
-                        .and_then(|input| run(&stage, root, user, input, &mut writer, &worker));
-                    match result {
-                        Ok(status) => match writer.flush() {
-                            Ok(()) => StageResult {
-                                status,
-                                stderr: Vec::new(),
-                            },
-                            Err(e) => error(e),
-                        },
-                        Err(e) => error(e),
+                    let result = task(input, writer.as_mut(), &mut errors, worker);
+                    match writer.flush().and_then(|()| errors.flush()) {
+                        Ok(()) => result,
+                        Err(e) if result.status == 0 => error(e),
+                        Err(_) => result,
                     }
                 });
             match spawned {
@@ -540,19 +641,22 @@ pub fn execute(
         drop(workers);
         drop(inputs);
         drop(writers);
-        let mut stdout = Vec::new();
-        let mut bytes = [0; 4096];
+        drop(sender);
+        let stdout = Vec::new();
         if failure.is_none() {
             loop {
-                match reader.read(&mut bytes) {
-                    Ok(0) => break,
-                    Ok(n) if n <= output_limit.saturating_sub(stdout.len()) => {
-                        stdout.extend_from_slice(&bytes[..n])
-                    }
-                    Ok(_) => {
-                        failure = Some(io::Error::other("64 KiB output limit exceeded"));
-                        interrupt.cancel();
-                        break;
+                match consumer.receive(&root_worker) {
+                    Ok(None) => break,
+                    Ok(Some(event)) => {
+                        let result = match event.channel {
+                            super::output_mux::Channel::Stdout => sink.write_all(&event.bytes),
+                            super::output_mux::Channel::Stderr => errors.write_all(&event.bytes),
+                        };
+                        if let Err(error) = result {
+                            failure = Some(error);
+                            interrupt.cancel();
+                            break;
+                        }
                     }
                     Err(error) => {
                         failure = Some(error);
@@ -562,7 +666,7 @@ pub fn execute(
                 }
             }
         }
-        drop(reader);
+        drop(consumer);
         let mut results = Vec::new();
         for (index, handle) in handles {
             match handle.join() {
@@ -576,40 +680,47 @@ pub fn execute(
         }
         (stdout, results, failure)
     });
-    let mut stderr = Vec::new();
     let mut statuses = vec![StageOutcome::NotStarted; count];
+    let mut steps = 0;
+    let mut nested = Vec::new();
     for (index, result) in results {
         match result {
             Some(result) => {
+                steps += result.steps;
+                nested.extend(result.nested);
                 statuses[index] = StageOutcome::Exited(result.status);
-                if result.stderr.len() > 65536usize.saturating_sub(stderr.len()) {
-                    failure.get_or_insert_with(|| io::Error::other("64 KiB stderr limit exceeded"));
-                } else {
-                    stderr.extend(result.stderr);
+                if failure.is_none() {
+                    if let Err(error) = errors.write_all(&result.stderr) { failure = Some(error); }
                 }
             }
             None => statuses[index] = StageOutcome::Panicked,
         }
     }
-    let queues = probes
+    let mut queues: Vec<_> = probes
         .into_iter()
         .map(|probe| match probe.stats() {
             Ok(stats) => QueueSnapshot::Known(stats),
             Err(error) => QueueSnapshot::Unavailable(error.to_string()),
         })
         .collect();
+    queues.push(match output_probe.stats() {
+        Ok(stats) => QueueSnapshot::Known(stats),
+        Err(error) => QueueSnapshot::Unavailable(error.to_string()),
+    });
     let output = Output {
         stdout,
-        stderr,
+        stderr: Vec::new(),
         statuses,
         queues,
-        consumed: consumed.load(Ordering::Acquire),
+        consumed: stdin.consumed().saturating_sub(before_input),
+        steps,
+        nested,
     };
-    Ok(match failure {
+    Ok(Attempt::Executed(match failure {
         Some(error) => Completion::Failed {
             error,
             partial: output,
         },
         None => Completion::Complete(output),
-    })
+    }))
 }

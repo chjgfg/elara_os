@@ -1,5 +1,5 @@
 //! Structured expansion boundaries shared by lexer validation and runtime.
-use super::lexer::{self, Error};
+use super::lexer::{self, Error, IncompleteKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Command,
@@ -18,7 +18,7 @@ pub fn capture(text: &str, start: usize) -> Result<Capture<'_>, Error> {
 }
 fn capture_inner(text: &str, start: usize, call_depth: usize) -> Result<Capture<'_>, Error> {
     if call_depth >= 32 {
-        return Err(Error::new(start, "expansion nesting exceeds 32"));
+        return Err(Error::limit(start, "expansion nesting exceeds 32"));
     }
     let tail = &text[start..];
     let (kind, open, close, body_start) = if tail.starts_with("$((") {
@@ -32,6 +32,7 @@ fn capture_inner(text: &str, start: usize, call_depth: usize) -> Result<Capture<
     };
     let mut depth = if kind == Kind::Arithmetic { 2usize } else { 1 };
     let mut quote = None;
+    let mut here = Vec::new();
     let mut chars = text[body_start..].char_indices().peekable();
     while let Some((relative, c)) = chars.next() {
         let byte = body_start + relative;
@@ -62,6 +63,28 @@ fn capture_inner(text: &str, start: usize, call_depth: usize) -> Result<Capture<
             quote = Some(c);
             continue;
         }
+        if kind == Kind::Command && c == '<' && chars.peek().is_some_and(|(_, c)| *c == '<') {
+            let (delimiter, strip, end) = super::heredoc::delimiter(text, byte)?;
+            here.push((delimiter, strip, byte));
+            if here.len() > lexer::MAX_TOKENS {
+                return Err(Error::limit(byte, "here-document count limit exceeded"));
+            }
+            while chars.peek().is_some_and(|(at, _)| body_start + at < end) {
+                chars.next();
+            }
+            continue;
+        }
+        if kind == Kind::Command && c == '\n' && !here.is_empty() {
+            let mut end = byte + 1;
+            for (delimiter, strip, opener) in here.drain(..) {
+                let (_, next) = super::heredoc::read_body(text, end, &delimiter, strip, opener)?;
+                end = next;
+            }
+            while chars.peek().is_some_and(|(at, _)| body_start + at < end) {
+                chars.next();
+            }
+            continue;
+        }
         if kind == Kind::Command
             && c == '#'
             && (byte == body_start
@@ -88,7 +111,7 @@ fn capture_inner(text: &str, start: usize, call_depth: usize) -> Result<Capture<
         if c == open {
             depth += 1;
             if depth > 32 {
-                return Err(Error::new(byte, "expansion nesting exceeds 32"));
+                return Err(Error::limit(byte, "expansion nesting exceeds 32"));
             }
         } else if c == close {
             depth -= 1;
@@ -109,7 +132,11 @@ fn capture_inner(text: &str, start: usize, call_depth: usize) -> Result<Capture<
             }
         }
     }
-    Err(Error::new(start, "unclosed expansion"))
+    Err(Error::incomplete(
+        start,
+        IncompleteKind::Expansion,
+        "unclosed expansion",
+    ))
 }
 
 pub enum Parameter<'a> {

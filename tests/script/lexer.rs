@@ -16,8 +16,11 @@ fn operators_and_comments() {
     assert_eq!(lex("a#b #comment\n").unwrap().len(), 2);
     assert!(lex("\\\n#comment").unwrap().is_empty());
     assert!(lex("echo '$(x)'").is_ok());
-    assert!(matches!(lex("x &").unwrap()[1].kind,Kind::Operator(Op::Background)));
-    for input in ["$(x", "x <<y", "x |& y", "'unclosed", "x\\", "x\0"] {
+    assert!(matches!(
+        lex("x &").unwrap()[1].kind,
+        Kind::Operator(Op::Background)
+    ));
+    for input in ["$(x", "x <<y", "'unclosed", "x\\", "x\0"] {
         assert!(lex(input).is_err(), "{input}");
     }
 }
@@ -54,4 +57,11 @@ fn literal_dollars_and_double_quote_escapes_keep_their_semantics() {
         .parts
         .iter()
         .any(|p| p.quote == Quote::Double && p.text == "X\\q"));
+}
+
+#[test]
+fn stderr_pipe_and_descriptor_copy_are_distinct_operators() {
+    let tokens = lex("x 2>&1 |& y").unwrap();
+    assert_eq!(tokens[2].kind, Kind::Operator(Op::OutputDup));
+    assert_eq!(tokens[4].kind, Kind::Operator(Op::PipeBoth));
 }

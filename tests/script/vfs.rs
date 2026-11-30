@@ -2,6 +2,30 @@ use crate::support::{fixture, run};
 use elara_os::{script::Context, virtual_path::VirtualPath};
 use std::{assert, assert_eq};
 #[test]
+fn background_job_exit_releases_its_own_cwd_before_cleanup() {
+    let (root, _) = fixture();
+    let text = crate::support::transcript_in(&root,
+        "f() { mkdir /tmp/job-cwd; cd /tmp/job-cwd; touch marker; }\nf &\nwait %1\nexit 0\n");
+    assert!(!text.contains("cleanup deferred"), "{text}");
+    assert!(!text.contains("Error:"), "{text}");
+    assert!(!root.root().join("tmp/job-cwd").exists());
+    let recovered = root.recover_tasks().unwrap();
+    assert_eq!((recovered.files, recovered.directories, recovered.live, recovered.deferred), (0, 0, 0, 0));
+}
+#[test]
+fn session_exit_releases_owned_cwd_and_descriptors_before_task_cleanup() {
+    let (root, _) = fixture();
+    for _ in 0..2 {
+        let text = crate::support::transcript_in(&root,
+            "mkdir /tmp/session-cwd\ncd /tmp/session-cwd\ntouch marker\nfd open /tmp/session-cwd/open create\nexit 0\n");
+        assert!(!text.contains("cleanup deferred"), "{text}");
+        assert!(!text.contains("Error:"), "{text}");
+        assert!(!root.root().join("tmp/session-cwd").exists(), "the ended session still pins its own directory");
+        let recovered = root.recover_tasks().unwrap();
+        assert_eq!((recovered.files, recovered.directories, recovered.live, recovered.deferred), (0, 0, 0, 0));
+    }
+}
+#[test]
 fn vfs_commands_route_regular_io_links_fd_and_snapshots() {
     let (root, user) = fixture();
     let text="vfs mount /mnt/work 65536 64; mkdir /mnt/work/dir; printf payload > /mnt/work/dir/file; vfs link /mnt/work/dir/file /mnt/work/hard; vfs symlink dir/file /mnt/work/soft; cat /mnt/work/soft; fd open /mnt/work/hard read; rm /mnt/work/dir/file; rm /mnt/work/hard; fd read 0:1 7; fd close 0:1; printf before > /mnt/work/snap; vfs snapshot /mnt/work /mnt/snapshot; printf after > /mnt/work/snap; cat /mnt/snapshot/snap; vfs clone /mnt/snapshot /mnt/clone; printf clone > /mnt/clone/snap; cat /mnt/clone/snap; vfs unmount /mnt/clone; vfs unmount /mnt/snapshot; vfs unmount /mnt/work";
