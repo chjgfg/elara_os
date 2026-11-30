@@ -1,0 +1,92 @@
+"""Named shared-source census. Historical JSON stays immutable."""
+from collections import Counter
+import json
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[2]
+STREAM_TESTS = frozenset([
+    'network::tcp::channels::tests::failed_pool_open_keeps_all_external_buffers_and_original_transport_available',
+    'network::tcp::channels::tests::foreign_pool_and_network_cannot_release_or_reopen_original_channel',
+    'network::tcp::channels::tests::passive_port_rearm_chooses_original_slot_after_unrelated_earlier_slot_is_free',
+    'network::tcp::channels::tests::real_tcp_channel_handshake_partial_stream_fin_and_eof_use_original_core',
+    'network::tcp::channels::tests::release_requires_active_identity_and_reuses_registered_buffers_without_reusing_tokens',
+    'network::tcp::tests::reserved_tests::prebound_passive_buffers_survive_failed_open_rearm_and_stale_generation',
+    'network::tcp::tests::reserved_tests::prebound_passive_open_rejects_foreign_lease_and_retains_original_slot',
+    'network::tcp::tests::reserved_tests::prebound_passive_open_uses_real_handshake_and_original_byte_buffers',
+])
+BASE_RECEIPT = 'docs/network-socket-acceptance-2026-11-30.json'
+TOTAL = 543
+GROUPS = {'memory':53, 'device':81, 'network':192, 'network_runtime':22,
+          'runtime_policy':42, 'user_runtime':153}
+
+def expected():
+    frozen = json.loads((ROOT/BASE_RECEIPT).read_text(encoding='utf-8'))
+    if frozen['schema'] != 'elara.network-socket.v1' or frozen['status'] != 'milestone_passed':
+        raise AssertionError('original Socket receipt must be formally accepted')
+    original = frozen['evidence']['shared']['test_identities']
+    if len(original) != len(set(original)) or len(original) != 535:
+        raise AssertionError('exact 535 original shared-source identities')
+    if set(original) & STREAM_TESTS or len(STREAM_TESTS) != 8:
+        raise AssertionError('exactly eight new nonoverlapping TCP identities')
+    result = set(original) | STREAM_TESTS
+    if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
+        raise AssertionError('declared complete current census')
+    return result
+
+def validate(identities):
+    if len(identities) != len(set(identities)) or set(identities) != expected():
+        raise AssertionError('every original and named new shared-source identity must execute once')
+    return dict(GROUPS)
+
+
+def validate_network(identities):
+    wanted = {name for name in expected() if name.startswith('network::')}
+    if len(identities) != len(set(identities)) or set(identities) != wanted:
+        raise AssertionError('every original and named new network identity must execute once')
+    return len(wanted)
+
+
+def original_core():
+    frozen = json.loads((ROOT/BASE_RECEIPT).read_text(encoding='utf-8'))
+    found = []
+    def visit(value):
+        if isinstance(value, dict):
+            if value.get('schema') == 'elara.network-core.v9':
+                found.append(value)
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+    visit(frozen['evidence'])
+    if len(found) != 1:
+        raise AssertionError('one immutable original core receipt')
+    return found[0]
+
+
+def validate_core(value):
+    count = validate_network(value['test_identities'])
+    if value['unit_tests'] != count:
+        raise AssertionError('core summary and exact executed identities must agree')
+    runs = [command for command in value['commands']
+            if command.get('command') and Path(command['command'][0]).name == 'network-tests.exe']
+    if len(runs) != 1 or runs[0]['exit'] != 0:
+        raise AssertionError('one successful standalone core test execution')
+    executed = re.findall(r'^test (network::\S+) \.\.\. ok$', runs[0]['output'], re.M)
+    validate_network(executed)
+    if executed != value['test_identities']:
+        raise AssertionError('recorded identities must match actual test output')
+    if f'test result: ok. {count} passed; 0 failed; 0 ignored' not in runs[0]['output']:
+        raise AssertionError('complete current core summary')
+    original = original_core()['negative_controls']
+    controls = value['negative_controls']
+    wanted = {(item['name'],item['file'],item['guard']) for item in original}
+    actual = [(item['name'],item['file'],item['guard']) for item in controls]
+    if len(wanted) != 105 or len(actual) != len(set(actual)) or set(actual) != wanted:
+        raise AssertionError('all 105 original named necessary core controls must remain')
+    for item in controls:
+        if (item['compile_exit'] != 0 or item['test_exit'] != 101
+                or 'assertion' not in item['output'] or '0 passed; 1 failed' not in item['output']):
+            raise AssertionError('original core control must compile then hit its assertion')
+    return count

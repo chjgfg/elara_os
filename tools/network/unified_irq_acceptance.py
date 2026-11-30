@@ -13,6 +13,7 @@ import tarfile
 sys.dont_write_bytecode = True
 import dma_acceptance as dma
 import nic_acceptance as n
+import census
 ROOT = n.ROOT
 OUT = ROOT/'target/network-unified-irq'
 EXTRA = ['unified_raw_nic_irq_coexists_with_ring3_and_block',
@@ -330,14 +331,14 @@ def main():
     formatting = n.run(['rustfmt', '--check', '--edition=2021', '--config', 'reorder_modules=false',
                         ROOT/'src/device/interrupt.rs', ROOT/'src/device/baremetal/irq.rs',
                         ROOT/'src/user_runtime/baremetal/main.rs'], env=n.environment())
-    command = n.run([sys.executable, '-X', 'utf8', '-B', '-u', ROOT/'tools/network/dma_acceptance.py',
+    command = n.run_chain([sys.executable, '-X', 'utf8', '-B', '-u', ROOT/'tools/network/dma_acceptance.py',
                      '--qemu', args.qemu, '--zig', args.zig, '--receipt', 'target/network-unified-irq/dma-acceptance.json'],
-                    timeout=5400, env=n.environment())
+                    silence_timeout=300, env=n.environment())
     base = json.loads((OUT/'dma-acceptance.json').read_text(encoding='utf-8'))
     n.require(base['status'] == 'milestone_passed' and base['source'] == compatible, 'same-run DMA regression')
     shared = base['evidence']['runtime_base']['evidence']
-    n.require(shared['test_groups'] == {'memory': 53, 'device': 81, 'network': 184,
-              'network_runtime': 22, 'runtime_policy': 42, 'user_runtime': 153}, '535 shared identities including six routing and fourteen socket tests')
+    n.require(shared['test_groups'] == census.validate(shared['test_identities']),
+              'exact current shared identities including original routing and socket guards')
     root_tests = n.run(['cargo', 'test', '--offline', '--locked', '--lib', 'device::interrupt::routes::',
                         '--target-dir', 'target/network-cargo', '--', '--test-threads=1'], env=n.environment())
     names = re.findall(r'^test (\S+) \.\.\. ok$', root_tests['output'], re.M)
@@ -371,7 +372,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8')) == receipt, 'unified receipt roundtrip')
-    print('NETWORK_UNIFIED_IRQ_ACCEPTANCE_OK shared=535 routing=6 root_adapter=22 policy_controls=7 hardware_controls=3 qemu=48 ring3_socket_network=false source='+before['sha256'], flush=True)
+    print('NETWORK_UNIFIED_IRQ_ACCEPTANCE_OK shared='+str(census.TOTAL)+' routing=6 root_adapter=22 policy_controls=7 hardware_controls=3 qemu=48 ring3_socket_network=false source='+before['sha256'], flush=True)
 
 
 if __name__ == '__main__':

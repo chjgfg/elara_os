@@ -12,6 +12,7 @@ sys.dont_write_bytecode = True
 import acceptance as core
 import irq_acceptance as irq
 import nic_acceptance as n
+import census
 import runtime_acceptance as runtime
 
 ROOT = n.ROOT
@@ -247,9 +248,9 @@ def main():
     formatting = n.run(['rustfmt', '--check', '--edition', '2021', '--config', 'reorder_modules=false',
                         ROOT/'src/memory/mod.rs', ROOT/'src/device/dma.rs', ROOT/'src/device/baremetal/net.rs',
                         ROOT/'src/device/baremetal/network/main.rs'], env=n.environment())
-    command = n.run([sys.executable, '-X', 'utf8', '-B', '-u', ROOT/'tools/network/runtime_acceptance.py',
+    command = n.run_chain([sys.executable, '-X', 'utf8', '-B', '-u', ROOT/'tools/network/runtime_acceptance.py',
                      '--qemu', args.qemu, '--zig', args.zig, '--receipt', 'target/network-dma/runtime-acceptance.json'],
-                    timeout=3600, env=n.environment())
+                    silence_timeout=300, env=n.environment())
     base = json.loads((OUT/'runtime-acceptance.json').read_text(encoding='utf-8'))
     n.require(base['source'] == before and base['status'] == 'milestone_passed', 'same-run Runtime regression')
     n.require(base['evidence']['test_groups']['network_runtime'] == 22, 'twelve adapter plus five DMA and five Socket service tests')
@@ -278,7 +279,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8')) == receipt, 'DMA receipt roundtrip')
-    print('NETWORK_DMA_ACCEPTANCE_OK shared_tests=535 adapter=12 dma=5 socket_policy=5 policy_controls=7 hardware_controls=4 qemu=37 ring3=false source='+before['sha256'], flush=True)
+    print('NETWORK_DMA_ACCEPTANCE_OK shared_tests='+str(census.TOTAL)+' adapter=12 dma=5 socket_policy=5 policy_controls=7 hardware_controls=4 qemu=37 ring3=false source='+before['sha256'], flush=True)
 
 
 if __name__ == '__main__':

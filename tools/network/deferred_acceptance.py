@@ -87,9 +87,9 @@ def main():
         print('NETWORK_DEFERRED_DEVELOPMENT_OK',json.dumps([x['independent_wire'] for x in results],sort_keys=True),flush=True)
         return
     before=n.snapshot()
-    command=n.run([sys.executable,'-X','utf8','-B','-u',ROOT/'tools/network/icmp_acceptance.py',
+    command=n.run_chain([sys.executable,'-X','utf8','-B','-u',ROOT/'tools/network/icmp_acceptance.py',
                    '--qemu',args.qemu,'--zig',args.zig,'--receipt','target/network-deferred/icmp-acceptance.json'],
-                  env=n.environment(),timeout=3300)
+                  env=n.environment(),silence_timeout=300)
     base=json.loads((OUT/'icmp-acceptance.json').read_text(encoding='utf-8'))
     n.require(base['status']=='milestone_passed' and base['source']==before,'stale ICMP regression receipt')
     nic=base['evidence']['fragment_base']['evidence']['irq_base']['evidence']['nic_base']['evidence']

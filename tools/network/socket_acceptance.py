@@ -14,6 +14,7 @@ import tarfile
 sys.dont_write_bytecode = True
 import acceptance as core
 import nic_acceptance as n
+import census
 import unified_irq_acceptance as u
 
 ROOT = n.ROOT
@@ -69,12 +70,10 @@ def policy(flags):
     compiled = n.run([*common, '--test', '-o', OUT/'shared-tests.exe'], env=n.environment())
     tests = n.run([OUT/'shared-tests.exe', '--test-threads=1'], env=n.environment())
     identities = re.findall(r'^test (\S+) \.\.\. ok$', tests['output'], re.M)
-    n.require(len(identities) == len(set(identities)) == 535, 'unique complete shared census')
-    n.require(set(identities) == prior_identities() | NEW_TESTS and len(NEW_TESTS) == 14,
-              'every original identity retained plus exactly fourteen named socket guards')
-    groups = dict(Counter(name.split('::', 1)[0] for name in identities))
-    n.require(groups == {'memory': 53, 'device': 81, 'network': 184, 'network_runtime': 22,
-                         'runtime_policy': 42, 'user_runtime': 153}, 'exact shared groups')
+    n.require(len(identities) == len(set(identities)) == census.TOTAL, 'unique complete shared census')
+    n.require(set(identities) == prior_identities() | NEW_TESTS | census.STREAM_TESTS and len(NEW_TESTS) == 14,
+              'every original identity retained plus fourteen named Socket and eight TCP channel guards')
+    groups = census.validate(identities)
     roots = []
     frozen = json.loads((ROOT/'docs/network-unified-irq-acceptance-2026-11-30.json').read_text(encoding='utf-8'))
     host_path = ROOT/'src/user_runtime/host_tests.rs'
@@ -372,7 +371,7 @@ def main():
         result = policy(flags)
         n.require(u.snapshot() == before and historical() == history, 'policy source drift')
         (OUT/'policy.json').write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
-        print('NETWORK_SOCKET_POLICY_OK shared=535 new=14 root_network=22 root_user=159 host_only=6', flush=True)
+        print('NETWORK_SOCKET_POLICY_OK shared='+str(census.TOTAL)+' socket_guards=14 tcp_channel_guards=8 root_network=22 root_user=159 host_only=6', flush=True)
         return
     n.require(args.qemu and args.zig and args.qemu.is_file() and args.zig.is_file(), 'existing QEMU/Zig required')
     a = users(args.qemu, args.zig)
@@ -388,9 +387,9 @@ def main():
     shared = policy(flags)
     negative = controls(flags)
     n.require(len(negative) == 12, 'twelve independently compiled necessary socket authorities')
-    command = n.run([sys.executable, '-X', 'utf8', '-B', '-u', ROOT/'tools/network/unified_irq_acceptance.py',
+    command = n.run_chain([sys.executable, '-X', 'utf8', '-B', '-u', ROOT/'tools/network/unified_irq_acceptance.py',
                      '--qemu', args.qemu, '--zig', args.zig, '--receipt', 'target/network-socket/irq-acceptance.json'],
-                    timeout=7200, env=n.environment())
+                    silence_timeout=300, env=n.environment())
     base = json.loads((OUT/'irq-acceptance.json').read_text(encoding='utf-8'))
     n.require(base['status'] == 'milestone_passed' and base['source'] == before,
               'same-source entire IRQ/DMA/protocol and original guest regression')
@@ -434,7 +433,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8')) == value, 'socket receipt field-by-field roundtrip')
-    print('NETWORK_SOCKET_ACCEPTANCE_OK shared=535 new=14 policy_controls=12 hardware_controls=2 qemu=58 ring3_udp_fork_exec=true source='+before['sha256'], flush=True)
+    print('NETWORK_SOCKET_ACCEPTANCE_OK shared='+str(census.TOTAL)+' socket_guards=14 tcp_channel_guards=8 policy_controls=12 hardware_controls=2 qemu=58 ring3_udp_fork_exec=true source='+before['sha256'], flush=True)
 
 
 if __name__ == '__main__':

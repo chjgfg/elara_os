@@ -1,4 +1,6 @@
 use super::*;
+#[path = "reserved_tests.rs"]
+mod reserved_tests;
 use crate::network::{
     Action, Budget, Direction, InterfaceConfig, Mac, Matcher, PacketError, Policy, PortRange,
     Receive, Rule,

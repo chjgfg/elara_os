@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import threading
+from enum import Enum
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,38 +24,125 @@ def require(value, message):
         raise AssertionError(message)
 
 
-def run(args, *, expected=0, timeout=180, env=None, source=None):
+class Deadline(Enum):
+    WALL = 'wall'
+    SILENCE = 'silence'
+
+
+class CommandTimeout(AssertionError):
+    def __init__(self, deadline, result):
+        self.deadline, self.result = deadline, result
+        super().__init__('command deadline exceeded: '+deadline.value)
+
+
+def stop_tree(child):
+    """Stop only this owned process tree, including compiler/QEMU descendants."""
+    if child.poll() is not None:
+        return
+    if os.name == 'nt':
+        stopped = subprocess.run(['taskkill', '/PID', str(child.pid), '/T', '/F'],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, encoding='utf-8', errors='replace')
+        require(stopped.returncode == 0 or child.poll() is not None,
+                'owned process tree did not stop: '+stopped.stdout)
+    else:
+        import signal
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def run(args, *, expected=0, timeout=180, env=None, source=None, silence_timeout=None):
+    require((timeout is None) != (silence_timeout is None), 'exactly one command deadline mode')
+    require((timeout if silence_timeout is None else silence_timeout) > 0, 'positive deadline')
+    require(source is None or silence_timeout is None, 'source compilation requires wall deadline')
     args = [str(a) for a in args]
     print('COMMAND', subprocess.list2cmdline(args), flush=True)
     start = time.monotonic()
     lines = []
+    deadline = None
+    child = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, encoding='utf-8',
+                             stdin=subprocess.PIPE if source is not None else None,
+                             start_new_session=os.name != 'nt')
     if source is not None:
-        result = subprocess.run(args, input=source, cwd=ROOT, env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, encoding='utf-8', timeout=timeout)
-        print(result.stdout, end='', flush=True)
-        lines.append(result.stdout)
-        code = result.returncode
+        try:
+            output, _ = child.communicate(source, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            deadline = Deadline.WALL
+            stop_tree(child)
+            output, _ = child.communicate()
+        except BaseException:
+            stop_tree(child)
+            child.wait()
+            raise
+        print(output, end='', flush=True)
+        lines.append(output)
+        code = child.returncode
     else:
-        child = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, encoding='utf-8')
-        watchdog = threading.Timer(timeout, child.kill)
+        lock = threading.Lock()
+        watchdog = None
+        finished = False
+        activity = time.monotonic()
+        def expire():
+            nonlocal deadline, watchdog
+            with lock:
+                if finished or child.poll() is not None:
+                    return
+                if silence_timeout is not None:
+                    remaining = activity + silence_timeout - time.monotonic()
+                    if remaining > 0:
+                        watchdog = threading.Timer(remaining, expire)
+                        watchdog.daemon = True
+                        watchdog.start()
+                        return
+                deadline = Deadline.SILENCE if silence_timeout is not None else Deadline.WALL
+            stop_tree(child)
+        watchdog = threading.Timer(silence_timeout if silence_timeout is not None else timeout, expire)
         watchdog.daemon = True
         watchdog.start()
         try:
             for line in child.stdout:
+                if silence_timeout is not None:
+                    with lock:
+                        activity = time.monotonic()
                 print(line, end='', flush=True)
                 lines.append(line)
             code = child.wait()
         except BaseException:
-            child.kill()
+            stop_tree(child)
             child.wait()
             raise
         finally:
-            watchdog.cancel()
+            with lock:
+                finished = True
+                watchdog.cancel()
+                final_watchdog = watchdog
+            final_watchdog.join()
+    child.stdout.close()
     result = {'command': args, 'exit': code, 'seconds': round(time.monotonic()-start, 3), 'output': ''.join(lines)}
     print('COMMAND_EXIT', code, 'seconds', result['seconds'], flush=True)
+    if code != expected or deadline is not None:
+        # Preserve the original child failure before recursive callers fail.
+        # Console truncation must not erase the first diagnostic in a long run.
+        failures = OUT / 'failures'
+        failures.mkdir(parents=True, exist_ok=True)
+        identity = hashlib.sha256(json.dumps(args, ensure_ascii=True).encode()).hexdigest()
+        path = failures / (str(time.time_ns()) + '-' + identity + '.json')
+        failure = dict(result, expected=expected, deadline=None if deadline is None else deadline.value)
+        path.write_text(json.dumps(failure, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+        require(json.loads(path.read_text(encoding='utf-8')) == failure, 'failure evidence roundtrip')
+        print('COMMAND_FAILURE_EVIDENCE', path, flush=True)
+    if deadline is not None:
+        raise CommandTimeout(deadline, result)
     require(code == expected, f'expected {expected}, got {code}')
     return result
+
+
+def run_chain(args, *, silence_timeout=300, env=None, expected=0):
+    """A recursive stage inherits its children's hard limits, not their sum."""
+    return run(args, expected=expected, timeout=None, silence_timeout=silence_timeout, env=env)
 
 
 def environment():
@@ -307,7 +395,7 @@ def main():
         require(match,'device test result missing')
         evidence['device_unit_tests']=int(match[1])
         evidence['policy_controls']=policy_controls()
-        evidence['core_command']=run([sys.executable,'-X','utf8','-u',ROOT/'tools/network/acceptance.py','--receipt','target/network-nic/core-acceptance.json'],env=environment(),timeout=1800)
+        evidence['core_command']=run_chain([sys.executable,'-X','utf8','-u',ROOT/'tools/network/acceptance.py','--receipt','target/network-nic/core-acceptance.json'],env=environment(),silence_timeout=300)
         evidence['network_core']=json.loads((OUT/'core-acceptance.json').read_text(encoding='utf-8'))
     binary, build = kernel(args.zig)
     boots=[]

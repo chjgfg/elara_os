@@ -635,12 +635,13 @@ fn tcp_exchange(
     let mut ac = [tcp::SocketStorage::EMPTY];
     let mut bc = [tcp::SocketStorage::EMPTY];
     let (mut ar, mut at, mut br, mut bt) = ([0; 512], [0; 32], [0; 512], [0; 32]);
-    let mut client = tcp::Service::open(a, ai, &mut ac, io::now(), 0x12345678, 5000).unwrap();
-    let mut server = tcp::Service::open(b, bi, &mut bc, io::now(), 0x87654321, 5000).unwrap();
-    let sid = server.listen(b, 80, &mut br, &mut bt).unwrap();
-    let cid = client
-        .connect(a, 53000, endpoint(2, 80), &mut ar, &mut at)
-        .unwrap();
+    use tcp::channels::{Buffers, Pool, Release};
+    let mut ab = [Some(Buffers::new(&mut ar, &mut at).unwrap())];
+    let mut bb = [Some(Buffers::new(&mut br, &mut bt).unwrap())];
+    let mut client = Pool::open(a, ai, &mut ac, &mut ab, io::now(), 0x12345678, 5000).unwrap();
+    let mut server = Pool::open(b, bi, &mut bc, &mut bb, io::now(), 0x87654321, 5000).unwrap();
+    let sid = server.listen(b, 80).unwrap();
+    let cid = client.connect(a, 53000, endpoint(2, 80)).unwrap();
     let payload =
         b"real NIC TCP\0payload crosses the bounded borrowed transmit buffer more than once";
     let reply = b"reply after NIC EOF";
@@ -704,6 +705,29 @@ fn tcp_exchange(
         }
     }
     assert_eq!(&outbound[..echoed], reply);
+    assert_eq!(
+        client.release(a, cid, tcp::Remove::AbortUnconfirmed),
+        Ok(Release::Reusable)
+    );
+    assert_eq!(
+        server.release(b, sid, tcp::Remove::OnlyClosed),
+        Ok(Release::Reusable)
+    );
+    assert_eq!(client.stats().free, 1);
+    assert_eq!(server.stats().free, 1);
+    assert_eq!(
+        client.send(a, cid, b"stale"),
+        Err(tcp::Failure::StaleSocket)
+    );
+    assert_eq!(
+        server.receive(b, sid, &mut [0; 1]),
+        Err(tcp::Failure::StaleSocket)
+    );
+    let rearmed = server.listen(b, 80).unwrap();
+    assert_ne!(rearmed, sid);
+    machine::print(format_args!(
+        "NIC_TCP_CHANNEL_POOL released=2 old_tokens_rejected=true passive_rearmed=true\n"
+    ));
     client.shutdown(a).unwrap();
     server.shutdown(b).unwrap();
     machine::print(format_args!(

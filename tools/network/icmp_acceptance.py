@@ -86,9 +86,9 @@ def main():
         print('NETWORK_ICMP_DEVELOPMENT_OK',json.dumps([r['independent_wire'] for r in results],sort_keys=True),flush=True)
         return
     before=n.snapshot()
-    command=n.run([sys.executable,'-X','utf8','-B','-u',ROOT/'tools/network/fragment_acceptance.py',
+    command=n.run_chain([sys.executable,'-X','utf8','-B','-u',ROOT/'tools/network/fragment_acceptance.py',
                    '--qemu',args.qemu,'--zig',args.zig,'--receipt','target/network-icmp/fragment-acceptance.json'],
-                  env=n.environment(),timeout=3000)
+                  env=n.environment(),silence_timeout=300)
     base=json.loads((OUT/'fragment-acceptance.json').read_text(encoding='utf-8'))
     n.require(base['status']=='milestone_passed' and base['source']==before,'stale fragment regression receipt')
     binary=n.OUT/'kernel.bin'

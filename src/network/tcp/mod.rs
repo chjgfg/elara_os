@@ -1,5 +1,6 @@
 //! Reliable IPv4 streams using smoltcp 0.14, through the existing core gates.
 //! No host backend, allocation, hidden clock, worker or Runtime is created.
+pub mod channels;
 mod device;
 use super::{
     queue::Queue, wire, Endpoint, Error, Frame, InterfaceId, Ipv4, Network, SendOutcome,
@@ -404,12 +405,14 @@ impl<'a> Service<'a> {
         }
         Ok(self.publish_reused(id, handle, generation, port, false))
     }
-    /// Rearm a retired passive endpoint. This remains one connection per slot,
-    /// not a POSIX accept backlog. A new generation and fresh ISN are mandatory.
-    pub fn relisten(&mut self, network: &Network, id: Id) -> Result<Id, Failure> {
+    /// Bind already registered buffers to a passive endpoint. Failure retains
+    /// the reserved slot and its original buffers. Only this same passive slot
+    /// may reuse its port; every different port still passes the original
+    /// never-reused-port guard. This does not allocate a listener backlog.
+    pub fn listen_reserved(&mut self, network: &Network, id: Id, port: u16) -> Result<Id, Failure> {
         let (entry, generation) = self.reusable(network, id)?;
-        if !entry.passive {
-            return Err(Failure::InvalidState);
+        if !entry.passive || entry.port != port {
+            self.unused_port(port)?;
         }
         let local = address(network.tcp_config(self.lease)?.address);
         let socket = self.retired[id.slot].take().ok_or(Failure::Capacity)?;
@@ -420,13 +423,22 @@ impl<'a> Service<'a> {
         if self
             .sockets
             .get_mut::<protocol::Socket>(handle)
-            .listen((local, entry.port))
+            .listen((local, port))
             .is_err()
         {
             self.retired[id.slot] = Some(self.sockets.remove(handle));
             return Err(Failure::InvalidConfig);
         }
-        Ok(self.publish_reused(id, handle, generation, entry.port, true))
+        Ok(self.publish_reused(id, handle, generation, port, true))
+    }
+    /// Rearm a retired passive endpoint. This remains one connection per slot,
+    /// not a POSIX accept backlog. A new generation and fresh ISN are mandatory.
+    pub fn relisten(&mut self, network: &Network, id: Id) -> Result<Id, Failure> {
+        let (entry, _) = self.reusable(network, id)?;
+        if !entry.passive {
+            return Err(Failure::InvalidState);
+        }
+        self.listen_reserved(network, id, entry.port)
     }
     pub fn state(&self, network: &Network, id: Id) -> Result<State, Failure> {
         Ok(match self.entry(network, id)?.owned {

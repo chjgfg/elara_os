@@ -112,9 +112,9 @@ def main():
         print('NETWORK_FRAGMENT_DEVELOPMENT_OK',json.dumps([r['independent_wire'] for r in results],sort_keys=True),flush=True)
         return
     before=n.snapshot()
-    command=n.run([sys.executable,'-X','utf8','-u',ROOT/'tools/network/irq_acceptance.py',
+    command=n.run_chain([sys.executable,'-X','utf8','-u',ROOT/'tools/network/irq_acceptance.py',
                    '--qemu',args.qemu,'--zig',args.zig,'--receipt','target/network-fragments/irq-acceptance.json'],
-                  env=n.environment(),timeout=2400)
+                  env=n.environment(),silence_timeout=300)
     base=json.loads((OUT/'irq-acceptance.json').read_text(encoding='utf-8'))
     n.require(base['status']=='milestone_passed' and base['source']==before,'stale IRQ regression receipt')
     binary=n.OUT/'kernel.bin'

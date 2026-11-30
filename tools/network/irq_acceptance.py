@@ -147,9 +147,9 @@ def main():
         guests(args.qemu, binary)
         print('NETWORK_IRQ_DEVELOPMENT_OK', flush=True)
         return
-    command = n.run([sys.executable, '-X', 'utf8', '-u', ROOT/'tools/network/nic_acceptance.py',
+    command = n.run_chain([sys.executable, '-X', 'utf8', '-u', ROOT/'tools/network/nic_acceptance.py',
                      '--qemu', args.qemu, '--zig', args.zig, '--receipt', 'target/network-irq/nic-acceptance.json'],
-                    env=n.environment(), timeout=1800)
+                    env=n.environment(), silence_timeout=300)
     base = json.loads((OUT/'nic-acceptance.json').read_text(encoding='utf-8'))
     n.require(base['status'] == 'milestone_passed' and base['source'] == before, 'stale NIC base receipt')
     binary = n.OUT/'kernel.bin'

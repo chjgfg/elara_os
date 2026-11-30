@@ -12,6 +12,7 @@ import acceptance as core
 import nic_acceptance as n
 import icmp_acceptance as icmp
 import deferred_acceptance as deferred
+import census
 
 ROOT=n.ROOT
 OUT=ROOT/'target/network-history'
@@ -62,9 +63,9 @@ def main():
     before=n.snapshot()
     historical=historical_receipts()
     n.require(len(historical)==7,'seven preserved historical milestone receipts')
-    command=n.run([sys.executable,'-X','utf8','-B','-u',ROOT/'tools/network/deferred_acceptance.py',
+    command=n.run_chain([sys.executable,'-X','utf8','-B','-u',ROOT/'tools/network/deferred_acceptance.py',
                    '--qemu',args.qemu,'--zig',args.zig,'--receipt','target/network-history/deferred-acceptance.json'],
-                  env=n.environment(),timeout=3600)
+                  env=n.environment(),silence_timeout=300)
     base=json.loads((OUT/'deferred-acceptance.json').read_text(encoding='utf-8'))
     n.require(base['status']=='milestone_passed' and base['source']==before,'stale deferred regression receipt')
     icmp_base=base['evidence']['icmp_base']
@@ -74,7 +75,7 @@ def main():
     digest=nic['build']['binary_sha256']
     n.require(hashlib.sha256(binary.read_bytes()).hexdigest()==digest,'history binary drift')
     guards=association_guards(icmp_base['evidence']['boots']+base['evidence']['boots'])
-    n.require(network['unit_tests']==184 and len(network['negative_controls'])==105,'current core test/control census')
+    census.validate_core(network)
     n.require(len([x for x in network['negative_controls'] if x['name'].startswith('sent-')])==17,'new sent controls')
     n.require(network['independent_sent_history']['exit']==0,'independent sent-history byte vectors')
     n.require(n.snapshot()==before and historical_receipts()==historical,'history source or historical receipt drift')

@@ -10,12 +10,14 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import struct
 import subprocess
 import sys
 import time
+import census
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -353,26 +355,24 @@ def independent_dns_tcp(harness):
 
 
 def inline_source(sources):
-    module = sources["mod.rs"]
-    tcp = sources["tcp/mod.rs"].replace("mod device;", "mod device {\n" + sources["tcp/device.rs"] + "\n}")
-    tcp = tcp.replace("mod tests;", "mod tests {\n" + sources["tcp/tests.rs"] + "\n}")
-    module = module.replace("pub mod tcp;", "pub mod tcp {\n" + tcp + "\n}")
-    dns = sources["dns/mod.rs"].replace("mod wire;", "mod wire {\n" + sources["dns/wire.rs"] + "\n}")
-    dns = dns.replace("mod stream;", "mod stream {\n" + sources["dns/stream.rs"] + "\n}")
-    dns = dns.replace("mod tests;", "mod tests {\n" + sources["dns/tests.rs"] + "\n}")
-    module = module.replace("pub mod dns;", "pub mod dns {\n" + dns + "\n}")
-    module = module.replace("mod icmp;", "mod icmp {\n" + sources["icmp/mod.rs"] + "\n}")
-    module = module.replace("mod history;", "mod history {\n" + sources["history/mod.rs"] + "\n}")
-    for name in ["engine", "filter", "fragment", "queue", "types", "wire"]:
-        body = sources[name + ".rs"]
-        if name == "engine":
-            body = body.replace("mod deferred;", "mod deferred {\n" + sources["engine/deferred.rs"] + "\n}")
-            body = body.replace("mod history;", "mod history {\n" + sources["engine/history.rs"] + "\n}")
-        module = module.replace(f"mod {name};", f"mod {name} {{\n" + body + "\n}")
-    tests = sources["tests/mod.rs"]
-    for name in ["packets", "lifecycle", "protocols", "filters", "fragments", "icmp_errors", "deferred_errors", "sent_history"]:
-        tests = tests.replace(f"mod {name};", f"mod {name} {{\n" + sources["tests/" + name + ".rs"] + "\n}")
-    module = module.replace("mod tests;", "mod tests {\n" + tests + "\n}")
+    # Resolve the actual source tree, including explicit path attributes. A new
+    # child module must never disappear from an stdin-compiled negative control.
+    declaration = re.compile(
+        r'(?m)^(?P<indent>[ \t]*)(?:#\[path\s*=\s*"(?P<path>[^"]+)"\][ \t]*\n[ \t]*)?'
+        r'(?P<visibility>pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+(?P<name>[A-Za-z_][A-Za-z_0-9]*)[ \t]*;[ \t]*$')
+    def expand(file, stack):
+        require(file not in stack, 'cyclic inline module: '+file)
+        parent = posixpath.dirname(file)
+        base = parent if posixpath.basename(file) == 'mod.rs' else posixpath.splitext(file)[0]
+        def replace(match):
+            explicit, name = match['path'], match['name']
+            choices = [posixpath.normpath(posixpath.join(parent, explicit))] if explicit else [
+                posixpath.join(base, name+'.rs'), posixpath.join(base, name, 'mod.rs')]
+            found = [path for path in choices if path in sources]
+            require(len(found) == 1, 'exact inline module required: '+file+'::'+name)
+            return match['indent']+(match['visibility'] or '')+'mod '+name+' {\n'+expand(found[0], (*stack, file))+'\n}'
+        return declaration.sub(replace, sources[file])
+    module = expand('mod.rs', ())
     return "#![no_std]\n#![forbid(unsafe_code)]\npub mod network {\n" + module + "\n}\n"
 
 
@@ -546,6 +546,8 @@ def main():
     result = run([tests, "--test-threads=1", "--nocapture"])
     require(re.search(r"test result: ok\. (\d+) passed; 0 failed; 0 ignored", result["output"]), "unit test summary missing")
     unit_count = int(re.search(r"test result: ok\. (\d+) passed", result["output"])[1])
+    identities = re.findall(r'^test (network::\S+) \.\.\. ok$', result['output'], re.M)
+    require(unit_count == census.validate_network(identities), 'exact current network identities')
     commands.append(result)
     harness = OUTPUT / "network-demo.exe"
     commands.append(run(["rustc", "--edition=2021", "--crate-name", "network_demo", SOURCE / "harness.rs",
@@ -570,10 +572,12 @@ def main():
     receipt = {"schema": "elara.network-core.v9", "date": "2026-11-30", "utc": datetime.now(timezone.utc).isoformat(),
                "scope": "in-process bounded IPv4 fragmentation/reassembly, ICMP errors/expiry/advisory sent-packet candidates/rate limits, ARP/UDP/TCP, recorded TX handoff, filtering and DNS with automatic UDP-to-TCP fallback and reusable buffers; no hardware or Ring3 integration",
                "status": "core_only" if args.core_only else "milestone_passed", "unit_tests": unit_count,
+               "test_identities": identities,
                "negative_controls": negative, "independent_tcp": tcp, "independent_dns_tcp": dns_tcp, "independent_fragments": fragments, "independent_icmp": icmp, "independent_sent_history": history, "source": after, "commands": commands,
                "host_network_configuration_changes": 0, "host_network_socket_operations": 0,
                "host_network_evidence": "reviewed command set and in-process source boundary, not OS-wide activity monitoring",
                "not_verified": ["physical or virtual NIC driver", "Ring3 network ABI", "Shell commands", "Linux execution", "POSIX TCP accept backlog and OS entropy", "IPv6 connectivity", "IPv4 options, datagrams above 1500 and timed ID recycling", "persistent/pipelined DNS TCP, EDNS/DNSSEC/OS entropy and permissions", "DHCP/TLS"]}
+    census.validate_core(receipt)
     path = ROOT / args.receipt
     require(path.resolve().is_relative_to(ROOT.resolve()), "receipt must stay in this worktree")
     path.parent.mkdir(parents=True, exist_ok=True)
