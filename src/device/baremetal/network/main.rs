@@ -1,0 +1,419 @@
+#![no_std]
+#![no_main]
+#[path = "../../mod.rs"]
+pub mod device;
+#[path = "../../../memory/mod.rs"]
+pub mod memory;
+#[path = "../../../task_runtime/policy/mod.rs"]
+pub mod runtime_policy;
+pub mod task_runtime {
+    pub use crate::runtime_policy as policy;
+}
+#[allow(dead_code)]
+#[path = "../io.rs"]
+mod io;
+#[allow(dead_code)]
+#[path = "../../../memory/baremetal/machine.rs"]
+mod machine;
+#[path = "../../../network/mod.rs"]
+pub mod network;
+#[path = "../net.rs"]
+mod nic;
+use core::{format_args, matches};
+use device::pci::Config;
+use network::{
+    Budget, Endpoint, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, SendOutcome, TransmitStatus,
+};
+
+fn pass(name: &str) {
+    machine::print(format_args!("PASS {name}\n"));
+}
+fn mode(info: u32) -> u8 {
+    // Multiboot's boot-owned command line, bounded inside identity-mapped RAM.
+    unsafe {
+        let info = info as usize;
+        if (info as *const u32).read_unaligned() & 4 == 0 {
+            return 0;
+        }
+        let at = ((info + 16) as *const u32).read_unaligned() as usize;
+        if at == 0 || at > 0x3fffff00 {
+            return 0;
+        }
+        for i in 0..255 {
+            let b = ((at + i) as *const u8).read();
+            if b == 0 {
+                break;
+            }
+            if b == b'=' {
+                return ((at + i + 1) as *const u8).read();
+            }
+        }
+    }
+    0
+}
+fn trace(index: usize, bytes: &[u8]) {
+    machine::print(format_args!("NIC_TX index={index} hex="));
+    for b in bytes {
+        machine::print(format_args!("{b:02x}"));
+    }
+    machine::print(format_args!("\n"));
+}
+fn pump(
+    stack: &mut nic::Stack,
+    index: usize,
+    n: &mut Network,
+    id: InterfaceId,
+    now: u64,
+    budget: &mut Budget,
+) {
+    for _ in 0..4 {
+        match n.transmit_with(id, budget, |bytes| match stack.transmit(index, bytes) {
+            Ok(nic::Transmit::Accepted) => {
+                trace(index, bytes);
+                TransmitStatus::Accepted
+            }
+            Ok(nic::Transmit::Backpressured) => TransmitStatus::Backpressured,
+            Err(e) => TransmitStatus::Rejected(e),
+        }) {
+            Ok(TransmitStatus::Accepted) => {}
+            Ok(TransmitStatus::Backpressured)
+            | Err(network::Error::WouldBlock | network::Error::BudgetExhausted) => break,
+            other => panic!("NIC transmit {other:?}"),
+        }
+    }
+    let mut bytes = [0; network::FRAME_BYTES];
+    for _ in 0..4 {
+        match stack.receive(index, &mut bytes).unwrap() {
+            nic::Receive::Empty => break,
+            nic::Receive::Frame(len) => {
+                let before = budget.remaining();
+                let result = n.ingest(id, &bytes[..len], now, budget);
+                if budget.remaining().packets == before.packets {
+                    assert_eq!(result, Err(network::Error::BudgetExhausted));
+                    break;
+                }
+                stack.consume_receive(index).unwrap();
+                result.unwrap();
+            }
+        }
+    }
+}
+fn endpoint(n: u8, port: u16) -> Endpoint {
+    Endpoint {
+        address: Ipv4([10, 0, 0, n]),
+        port,
+    }
+}
+fn receive_credit(stack: &mut nic::Stack, b: &mut Network, bi: InterfaceId) {
+    let mut frame = [0; 60];
+    frame[..6].copy_from_slice(&stack.mac(1).unwrap());
+    frame[6..12].copy_from_slice(&stack.mac(0).unwrap());
+    frame[12..14].copy_from_slice(&[0x88, 0xb5]);
+    assert_eq!(stack.transmit(0, &frame), Ok(nic::Transmit::Accepted));
+    trace(0, &frame);
+    let start = io::now();
+    let mut copy = [0; network::FRAME_BYTES];
+    loop {
+        if let nic::Receive::Frame(n) = stack.receive(1, &mut copy).unwrap() {
+            assert_eq!(&copy[..n], &frame);
+            break;
+        }
+        assert!(io::now() - start < 5000);
+    }
+    let before = stack.stats(1).unwrap();
+    let mut no_credit = Budget::new(0, 0, 0);
+    assert_eq!(
+        b.ingest(bi, &frame, io::now(), &mut no_credit),
+        Err(network::Error::BudgetExhausted)
+    );
+    assert_eq!(stack.receive(1, &mut [0; 59]), Err(device::Error::Capacity));
+    assert_eq!(stack.receive(1, &mut copy), Ok(nic::Receive::Frame(60)));
+    assert_eq!(&copy[..60], &frame);
+    assert_eq!(stack.stats(1).unwrap(), before);
+    assert_eq!(
+        b.ingest(bi, &frame, io::now(), &mut Budget::new(60, 0, 1))
+            .unwrap(),
+        network::Receive::Ignored(network::Ignore::UnsupportedProtocol)
+    );
+    stack.consume_receive(1).unwrap();
+    assert_eq!(stack.stats(1).unwrap().received, before.received + 1);
+    pass("rx_credit_and_short_copy_retain_dma_frame");
+}
+
+fn tcp_exchange(
+    stack: &mut nic::Stack,
+    a: &mut Network,
+    ai: InterfaceId,
+    b: &mut Network,
+    bi: InterfaceId,
+) {
+    use network::tcp;
+    let mut ac = [tcp::SocketStorage::EMPTY];
+    let mut bc = [tcp::SocketStorage::EMPTY];
+    let (mut ar, mut at, mut br, mut bt) = ([0; 512], [0; 32], [0; 512], [0; 32]);
+    let mut client = tcp::Service::open(a, ai, &mut ac, io::now(), 0x12345678, 5000).unwrap();
+    let mut server = tcp::Service::open(b, bi, &mut bc, io::now(), 0x87654321, 5000).unwrap();
+    let sid = server.listen(b, 80, &mut br, &mut bt).unwrap();
+    let cid = client
+        .connect(a, 53000, endpoint(2, 80), &mut ar, &mut at)
+        .unwrap();
+    let payload =
+        b"real NIC TCP\0payload crosses the bounded borrowed transmit buffer more than once";
+    let reply = b"reply after NIC EOF";
+    let (mut received, mut echoed, mut sent) = (0, 0, 0);
+    let (mut closed, mut peer_eof, mut own_eof) = (false, false, false);
+    let (mut inbound, mut outbound) = ([0; 128], [0; 64]);
+    let start = io::now();
+    loop {
+        let now = io::now();
+        assert!(now - start < 5000, "NIC TCP absolute deadline");
+        client.poll(a, now, 4).unwrap();
+        pump(stack, 0, a, ai, now, &mut Budget::new(65536, 65536, 64));
+        server.poll(b, now, 4).unwrap();
+        pump(stack, 1, b, bi, now, &mut Budget::new(65536, 65536, 64));
+        if !closed && client.state(a, cid).unwrap() == tcp::State::Established {
+            match client.send(a, cid, &payload[sent..]) {
+                Ok(n) => sent += n,
+                Err(tcp::Failure::WouldBlock) => {}
+                other => panic!("NIC TCP write {other:?}"),
+            }
+            if sent == payload.len() {
+                client.close_write(a, cid).unwrap();
+                closed = true;
+            }
+        }
+        if !peer_eof
+            && matches!(
+                server.state(b, sid).unwrap(),
+                tcp::State::Established | tcp::State::CloseWait
+            )
+        {
+            match server.receive(b, sid, &mut inbound[received..]).unwrap() {
+                tcp::Read::Bytes(n) => received += n,
+                tcp::Read::WouldBlock => {}
+                tcp::Read::EndOfStream => {
+                    assert_eq!(&inbound[..received], payload);
+                    assert_eq!(server.send(b, sid, reply).unwrap(), reply.len());
+                    server.close_write(b, sid).unwrap();
+                    peer_eof = true;
+                }
+            }
+        }
+        if !own_eof
+            && matches!(
+                client.state(a, cid).unwrap(),
+                tcp::State::Established
+                    | tcp::State::FinWait1
+                    | tcp::State::FinWait2
+                    | tcp::State::Closing
+                    | tcp::State::TimeWait
+            )
+        {
+            match client.receive(a, cid, &mut outbound[echoed..]).unwrap() {
+                tcp::Read::Bytes(n) => echoed += n,
+                tcp::Read::WouldBlock => {}
+                tcp::Read::EndOfStream => own_eof = true,
+            }
+        }
+        if peer_eof && own_eof && server.state(b, sid).unwrap() == tcp::State::Closed {
+            break;
+        }
+    }
+    assert_eq!(&outbound[..echoed], reply);
+    client.shutdown(a).unwrap();
+    server.shutdown(b).unwrap();
+    machine::print(format_args!(
+        "NIC_TCP_STREAM sent={received} reply={echoed} both_eof=true\n"
+    ));
+    pass("virtio_tcp_partial_stream_fin_and_peer_ack");
+}
+
+#[no_mangle]
+extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
+    machine::serial_init();
+    machine::initialize();
+    machine::print(format_args!("ELARA_NETWORK_NIC_BOOT\n"));
+    let mut pool = machine::physical::<32768>(magic, information);
+    let initial = pool.stats();
+    let mut stack = nic::Stack::new();
+    let selection = mode(information);
+    let count = match stack.probe(&mut pool) {
+        Ok(count) => count,
+        Err(e) => {
+            stack.shutdown(&mut pool).unwrap();
+            assert_eq!(pool.stats(), initial);
+            assert_eq!(stack.registry.claims(), 0);
+            if selection == b'm' {
+                assert_eq!(e, device::Error::Absent);
+                pass("missing_nic_no_fallback");
+                machine::print(format_args!("NETWORK_NIC_ACCEPTANCE_OK mode=missing\n"));
+                machine::exit(true);
+            }
+            panic!("NIC probe {e:?}");
+        }
+    };
+    assert_eq!(count, 2);
+    assert_eq!(pool.stats().pinned, initial.pinned + 6);
+    assert_eq!(pool.stats().free, initial.free - 6);
+    pass("shared_physical_dma_six_pages");
+    let descriptions = [stack.description(0).unwrap(), stack.description(1).unwrap()];
+    if selection == b't' || selection == b'p' {
+        stack.fault_probe(0, selection == b'p').unwrap();
+        assert_eq!(stack.dma.stats().pages, 6);
+        assert_eq!(pool.stats().pinned, initial.pinned + 6);
+        pass(if selection == b't' {
+            "tx_timeout_retains_dma"
+        } else {
+            "malformed_used_quarantines_dma"
+        });
+        stack.shutdown(&mut pool).unwrap();
+        assert_eq!(pool.stats(), initial);
+        assert_eq!(stack.registry.claims(), 0);
+        pass("fault_reset_before_dma_reclaim");
+        machine::print(format_args!("NETWORK_NIC_ACCEPTANCE_OK mode=fault\n"));
+        machine::exit(true);
+    }
+    assert!(stack.link(0).unwrap() && stack.link(1).unwrap());
+    let old = stack.id(0).unwrap();
+    let mut a = Network::new().unwrap();
+    let mut b = Network::new().unwrap();
+    let ai = a
+        .add_interface(
+            InterfaceConfig::ethernet(
+                Mac(stack.mac(0).unwrap()),
+                Ipv4([10, 0, 0, 1]),
+                24,
+                stack.mtu(0).unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let bi = b
+        .add_interface(
+            InterfaceConfig::ethernet(
+                Mac(stack.mac(1).unwrap()),
+                Ipv4([10, 0, 0, 2]),
+                24,
+                stack.mtu(1).unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let sa = a.bind_udp(ai, 1000).unwrap();
+    let sb = b.bind_udp(bi, 2000).unwrap();
+    receive_credit(&mut stack, &mut b, bi);
+    let began = io::now();
+    let mut sent = false;
+    let mut replied = false;
+    let mut done = false;
+    while io::now() - began < 5000 {
+        let now = io::now();
+        if !sent {
+            sent = matches!(
+                a.send_udp(sa, endpoint(2, 2000), b"nic\0udp", now).unwrap(),
+                SendOutcome::Queued { .. }
+            );
+        }
+        let mut budget = Budget::new(65536, 65536, 64);
+        pump(&mut stack, 0, &mut a, ai, now, &mut budget);
+        pump(&mut stack, 1, &mut b, bi, now, &mut budget);
+        let mut bytes = [0; 16];
+        if !replied {
+            match b.receive_udp(sb, &mut bytes) {
+                Ok(info) => {
+                    assert_eq!(&bytes[..info.bytes], b"nic\0udp");
+                    b.send_udp(sb, info.source, b"nic\0reply", now).unwrap();
+                    replied = true;
+                }
+                Err(network::Error::WouldBlock) => {}
+                other => panic!("UDP receive {other:?}"),
+            }
+        }
+        if let Ok(info) = a.receive_udp(sa, &mut bytes) {
+            assert_eq!(&bytes[..info.bytes], b"nic\0reply");
+            done = true;
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    assert!(done);
+    pass("virtio_arp_udp_real_dma_roundtrip");
+    a.send_echo(ai, Ipv4([10, 0, 0, 2]), 123, 7, b"nic\0icmp", io::now())
+        .unwrap();
+    let began = io::now();
+    done = false;
+    while io::now() - began < 5000 {
+        let now = io::now();
+        let mut budget = Budget::new(65536, 65536, 64);
+        pump(&mut stack, 0, &mut a, ai, now, &mut budget);
+        pump(&mut stack, 1, &mut b, bi, now, &mut budget);
+        let mut bytes = [0; 16];
+        if let Ok(info) = a.receive_echo(ai, &mut bytes) {
+            assert_eq!((info.identifier, info.sequence), (123, 7));
+            assert_eq!(&bytes[..info.bytes], b"nic\0icmp");
+            done = true;
+            break;
+        }
+    }
+    assert!(done);
+    pass("virtio_icmp_real_dma_roundtrip");
+    tcp_exchange(&mut stack, &mut a, ai, &mut b, bi);
+    machine::print(format_args!(
+        "NIC_STATS a={:?} b={:?}\n",
+        stack.stats(0).unwrap(),
+        stack.stats(1).unwrap()
+    ));
+    let mut raw = [0; 60];
+    raw[..6].copy_from_slice(&stack.mac(1).unwrap());
+    raw[6..12].copy_from_slice(&stack.mac(0).unwrap());
+    raw[12..14].copy_from_slice(&[0x88, 0xb5]);
+    assert_eq!(stack.transmit(0, &raw), Ok(nic::Transmit::Accepted));
+    stack.cancel_transmit(0).unwrap();
+    assert_eq!(stack.dma.stats().pages, 6);
+    assert!(stack.transmit(0, &raw).is_err());
+    pass("cancelled_tx_retains_dma_until_reset");
+    stack.shutdown(&mut pool).unwrap();
+    for (function, caps) in descriptions {
+        assert_eq!(
+            io::read8(caps.common.address + 20),
+            0,
+            "NIC_RESET_STATUS_ZERO"
+        );
+        assert_eq!(io::Pci.read32(function.address, 4).unwrap() & 4, 0);
+    }
+    assert_eq!(pool.stats(), initial);
+    assert_eq!(stack.registry.claims(), 0);
+    assert_eq!(stack.dma.stats().leases, 0);
+    assert_eq!(stack.registry.info(old).unwrap_err(), device::Error::Stale);
+    pass("reset_ack_busmaster_off_before_dma_reclaim");
+    assert_eq!(stack.probe(&mut pool).unwrap(), 2);
+    assert_ne!(stack.id(0).unwrap(), old);
+    stack.shutdown(&mut pool).unwrap();
+    assert_eq!(pool.stats(), initial);
+    pass("reprobe_old_generation_rejected");
+    machine::print(format_args!(
+        "NETWORK_NIC_ACCEPTANCE_OK backend=qemu_internal_hub\n"
+    ));
+    machine::exit(true)
+}
+#[no_mangle]
+extern "C" fn kernel_page_fault(_: *mut u64) {
+    panic!("network page fault");
+}
+#[no_mangle]
+extern "C" fn kernel_fatal() -> ! {
+    panic!("network exception");
+}
+#[no_mangle]
+extern "C" fn ap_main(_: u32) -> ! {
+    panic!("network probe does not start APs");
+}
+#[no_mangle]
+extern "C" fn kernel_ipi() {
+    panic!("unexpected network IPI");
+}
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    machine::print(format_args!("FAIL {info}\n"));
+    machine::exit(false)
+}

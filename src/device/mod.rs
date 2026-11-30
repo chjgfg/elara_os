@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 mod block;
 mod dma;
+pub mod net;
 pub mod pci;
 mod registry;
 pub mod virtqueue;

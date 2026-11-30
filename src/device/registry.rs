@@ -15,12 +15,14 @@ impl DeviceId {
 pub enum Driver {
     Ata,
     VirtioBlock,
+    VirtioNet,
 }
 impl Driver {
     pub fn matches(self, f: &Function) -> bool {
         match self {
             Self::Ata => f.class == 1 && f.subclass == 1,
             Self::VirtioBlock => f.vendor == 0x1af4 && f.device == 0x1042,
+            Self::VirtioNet => f.vendor == 0x1af4 && f.device == 0x1041 && f.class == 2,
         }
     }
 }

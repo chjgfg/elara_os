@@ -1,0 +1,18 @@
+[package]
+name = "elara-network-kernel"
+version = "0.1.0"
+edition = "2021"
+publish = false
+rust-version = "1.91"
+[workspace]
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("memory-host"))'] }
+[dependencies]
+smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ip", "proto-ipv4", "socket-tcp", "socket-tcp-reno"] }
+[[bin]]
+name = "elara-network-kernel"
+path = "main.rs"
+[profile.release]
+panic = "abort"
+opt-level = 2
+codegen-units = 1

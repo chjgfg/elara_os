@@ -1,6 +1,6 @@
 # 设备模型、总线与驱动框架
 
-本文件是本模块的单一能力、成本、限制和验收账本。入口为 [src/device/mod.rs](../src/device/mod.rs)，硬件操作集中在独立的 [baremetal crate](../src/device/baremetal/Cargo.toml)，复现入口为 [acceptance.py](../tools/device/acceptance.py)。
+本文件是本模块的单一能力、成本、限制和验收账本。入口为 [src/device/mod.rs](../src/device/mod.rs)，块设备硬件操作集中在独立的 [baremetal crate](../src/device/baremetal/Cargo.toml)，网络增量另用[独立网卡crate](../src/device/baremetal/network/Cargo.toml)，复现入口为 [acceptance.py](../tools/device/acceptance.py)。
 
 2026-11-30 状态：**complete（下列 x86-64/QEMU 有界框架实现与验收范围）**。有界 PCI 框架、ATA 适配及现代 VirtIO Block 已通过[17阶段正式同源验收](device-model-acceptance-2026-11-30.json)。开发来源 codex/device-model，交付基线 cdd7af02547a3251aba8de1ec91ded99a5364c2a；本状态不涵盖下列明确未实现的平台和驱动能力。
 
@@ -8,7 +8,7 @@
 
 | 能力 | 实现入口 | 契约与成本 |
 |---|---|---|
-| 发现与匹配 | [pci.rs](../src/device/pci.rs)、[registry.rs](../src/device/registry.rs) | 配置机制1扫描256总线及多功能设备，容量不足显式失败；ATA按IDE class，现代块设备仅匹配1af4:1042 |
+| 发现与匹配 | [pci.rs](../src/device/pci.rs)、[registry.rs](../src/device/registry.rs) | 配置机制1扫描256总线及多功能设备，容量不足显式失败；ATA按IDE class，现代块设备仅匹配1af4:1042；后续网络增量匹配1af4:1041及class 2 |
 | PCI配置与资源 | [pci.rs](../src/device/pci.rs) | 32/64位BAR sizing期间关闭decode/master，错误时恢复；恢复失败保持decode关闭，status W1C不回写。MMIO/端口/IRQ区间独占，全量预检后绑定 |
 | 生命周期 | [registry.rs](../src/device/registry.rs) | namespace/slot/generation不可伪造；Discovered→Bound→Running→Draining→Stopped。Pending/超时保留claims，Stopped且DMA lease为零才能移除 |
 | DMA | [dma.rs](../src/device/dma.rs) | 页来自原PhysicalMemory，独占pin、连续页、地址掩码及设备总额度；发布后必须获reset完成证明才能释放。错误pool/registry/owner/lease不消费原所有权 |
@@ -19,6 +19,10 @@
 | 原用户内核接入 | [user_runtime/baremetal/main.rs](../src/user_runtime/baremetal/main.rs) | device-model选择统一ATA，device-virtio选择统一VirtIO；文件与swap共享同一代际DiskHandle、物理池和原Runtime，不新建IoShaper绕预算或重复扣费 |
 
 共享策略模块禁止unsafe；只有硬件crate负责端口、MMIO、DMA内存及IRQ入口。Control/Config/BlockBackend属于内核可信驱动边界，其完成声明需要真实后端证明，不是给Ring3的授权接口。
+
+## 网络驱动后续增量
+
+2026-11-30，网络分支在原Registry/Dma/PhysicalMemory之上新增[net策略](../src/device/net/mod.rs)、[VirtIO硬件](../src/device/baremetal/net.rs)及独立网卡内核；两块网卡共6页pin、轮询used完成和受控reset/reprobe已有专项。完整网络能力、费用边界、52项设备/112项网络测试、12+3项新对照及4次正例QEMU的唯一账本为[网络账本](network.md)，证据为[网卡JSON](network-nic-acceptance-2026-11-30.json)。旧17阶段、47项和Linux/用户内核的冻结结果保持历史，不冒充网卡增量已跑这些整合场景；网卡IRQ及Runtime接入仍待实现。
 
 ## 明确的能力分支
 
@@ -39,7 +43,7 @@
 | 超时 | PIT通道2校准TSC后按毫秒判deadline；只声明当前QEMU平台，不外推所有真实CPU的时钟同步/漂移保证 |
 | IRQ | 独占PIC INTx和显式polling；接管时关闭固件遗留MSI/MSI-X，不提供MSI/MSI-X执行、共享IRQ或多队列 |
 | 设备移除 | 受控stop/reset/reclaim/remove/reprobe；无突然拔除、运行中PCI重平衡、完整热插拔或电源恢复 |
-| 隔离与生态 | 无IOMMU/恶意DMA containment，无USB/NVMe/网络/GPU驱动，无广泛实机认证 |
+| 隔离与生态 | 无IOMMU/恶意DMA containment，无USB/NVMe/GPU及VirtIO以外网卡驱动，无广泛实机认证 |
 
 上述未实现项继续保留为后续平台/驱动能力，不能把本模块框架验收通过写成全部硬件驱动完成。内存/SMP、用户ABI及有界/data的原限制仍见[内存账本](memory-management.md)和[用户运行账本](user-runtime.md)。
 
@@ -65,7 +69,7 @@
         if ($LASTEXITCODE -ne 0) { throw "设备验收失败：$phase" }
     }
 
-policy通过出口为47 passed/0 failed/0 ignored；positive设备来宾出口DEVICE_ACCEPTANCE_OK（无盘独立标记）/33；用户来宾为USER_ACCEPTANCE_OK/33。negative runner只在所有指定反例均命中后输出DEVICE_NEGATIVE_ACCEPTANCE_OK；report检查全部17阶段，输出DEVICE_REPORT_OK才可认领同源收口。
+原17阶段冻结回执的policy出口为47 passed/0 failed/0 ignored；当前源码新增5项NIC策略测试后为52 passed/0 failed/0 ignored，须分别看对应回执；positive设备来宾出口DEVICE_ACCEPTANCE_OK（无盘独立标记）/33；用户来宾为USER_ACCEPTANCE_OK/33。negative runner只在所有指定反例均命中后输出DEVICE_NEGATIVE_ACCEPTANCE_OK；report检查全部17阶段，输出DEVICE_REPORT_OK才可认领同源收口。
 
 ## 规范溯源与修订
 
