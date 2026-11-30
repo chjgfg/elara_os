@@ -13,6 +13,9 @@ pub mod task_runtime {
 #[path = "../io.rs"]
 mod io;
 #[allow(dead_code)]
+#[path = "../irq.rs"]
+mod irq;
+#[allow(dead_code)]
 #[path = "../../../memory/baremetal/machine.rs"]
 mod machine;
 #[path = "../../../network/mod.rs"]
@@ -28,16 +31,47 @@ use network::{
 fn pass(name: &str) {
     machine::print(format_args!("PASS {name}\n"));
 }
-fn mode(info: u32) -> u8 {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Normal,
+    Missing,
+    Timeout,
+    Poison,
+    Irq,
+    IrqMissing,
+    IrqTimeout,
+    IrqPoison,
+}
+impl Mode {
+    fn interrupt(self) -> bool {
+        matches!(
+            self,
+            Self::Irq | Self::IrqMissing | Self::IrqTimeout | Self::IrqPoison
+        )
+    }
+    fn missing(self) -> bool {
+        matches!(self, Self::Missing | Self::IrqMissing)
+    }
+    fn fault(self) -> bool {
+        matches!(
+            self,
+            Self::Timeout | Self::Poison | Self::IrqTimeout | Self::IrqPoison
+        )
+    }
+    fn poison(self) -> bool {
+        matches!(self, Self::Poison | Self::IrqPoison)
+    }
+}
+fn mode(info: u32) -> Mode {
     // Multiboot's boot-owned command line, bounded inside identity-mapped RAM.
     unsafe {
         let info = info as usize;
         if (info as *const u32).read_unaligned() & 4 == 0 {
-            return 0;
+            return Mode::Normal;
         }
         let at = ((info + 16) as *const u32).read_unaligned() as usize;
         if at == 0 || at > 0x3fffff00 {
-            return 0;
+            return Mode::Normal;
         }
         for i in 0..255 {
             let b = ((at + i) as *const u8).read();
@@ -45,11 +79,31 @@ fn mode(info: u32) -> u8 {
                 break;
             }
             if b == b'=' {
-                return ((at + i + 1) as *const u8).read();
+                let mut name = [0; 32];
+                let mut len = 0;
+                while len < name.len() && i + 1 + len < 256 {
+                    let value = ((at + i + 1 + len) as *const u8).read();
+                    if value == 0 || value == b' ' {
+                        break;
+                    }
+                    name[len] = value;
+                    len += 1;
+                }
+                return match &name[..len] {
+                    b"normal" => Mode::Normal,
+                    b"missing" => Mode::Missing,
+                    b"timeout" => Mode::Timeout,
+                    b"poison" => Mode::Poison,
+                    b"irq" => Mode::Irq,
+                    b"irq-missing" => Mode::IrqMissing,
+                    b"irq-timeout" => Mode::IrqTimeout,
+                    b"irq-poison" => Mode::IrqPoison,
+                    _ => panic!("invalid network boot mode"),
+                };
             }
         }
     }
-    0
+    Mode::Normal
 }
 fn trace(index: usize, bytes: &[u8]) {
     machine::print(format_args!("NIC_TX index={index} hex="));
@@ -104,6 +158,28 @@ fn endpoint(n: u8, port: u16) -> Endpoint {
         port,
     }
 }
+fn reset_observed(
+    descriptions: &[(device::pci::Function, device::pci::VirtioCaps); 2],
+    completion: device::CompletionMode,
+) {
+    for (function, caps) in descriptions {
+        assert_eq!(
+            io::read8(caps.common.address + 20),
+            0,
+            "NIC_RESET_STATUS_ZERO"
+        );
+        assert_eq!(io::Pci.read32(function.address, 4).unwrap() & 4, 0);
+    }
+    if completion == device::CompletionMode::Interrupt {
+        for index in 0..2 {
+            assert_eq!(
+                irq::source_count(index),
+                Err(device::Error::NotRunning),
+                "NIC_IRQ_SOURCE_MASKED_BEFORE_RECLAIM"
+            );
+        }
+    }
+}
 fn receive_credit(stack: &mut nic::Stack, b: &mut Network, bi: InterfaceId) {
     let mut frame = [0; 60];
     frame[..6].copy_from_slice(&stack.mac(1).unwrap());
@@ -112,13 +188,22 @@ fn receive_credit(stack: &mut nic::Stack, b: &mut Network, bi: InterfaceId) {
     assert_eq!(stack.transmit(0, &frame), Ok(nic::Transmit::Accepted));
     trace(0, &frame);
     let start = io::now();
+    loop {
+        match stack.transmit_state(0) {
+            Ok(nic::TransmitState::Idle) => break,
+            Ok(nic::TransmitState::InFlight) => {
+                assert!(io::now() - start < 5000, "NIC_TX_EVENT_DEADLINE")
+            }
+            Err(error) => panic!("NIC_TX_EVENT_COMPLETION {error:?}"),
+        }
+    }
     let mut copy = [0; network::FRAME_BYTES];
     loop {
         if let nic::Receive::Frame(n) = stack.receive(1, &mut copy).unwrap() {
             assert_eq!(&copy[..n], &frame);
             break;
         }
-        assert!(io::now() - start < 5000);
+        assert!(io::now() - start < 5000, "NIC_RX_EVENT_DEADLINE");
     }
     let before = stack.stats(1).unwrap();
     let mut no_credit = Budget::new(0, 0, 0);
@@ -237,13 +322,23 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     let initial = pool.stats();
     let mut stack = nic::Stack::new();
     let selection = mode(information);
-    let count = match stack.probe(&mut pool) {
+    let completion = if selection.interrupt() {
+        device::CompletionMode::Interrupt
+    } else {
+        device::CompletionMode::Polled
+    };
+    let probed = if completion == device::CompletionMode::Polled {
+        stack.probe(&mut pool)
+    } else {
+        stack.probe_mode(&mut pool, completion)
+    };
+    let count = match probed {
         Ok(count) => count,
         Err(e) => {
             stack.shutdown(&mut pool).unwrap();
             assert_eq!(pool.stats(), initial);
             assert_eq!(stack.registry.claims(), 0);
-            if selection == b'm' {
+            if selection.missing() {
                 assert_eq!(e, device::Error::Absent);
                 pass("missing_nic_no_fallback");
                 machine::print(format_args!("NETWORK_NIC_ACCEPTANCE_OK mode=missing\n"));
@@ -256,17 +351,30 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     assert_eq!(pool.stats().pinned, initial.pinned + 6);
     assert_eq!(pool.stats().free, initial.free - 6);
     pass("shared_physical_dma_six_pages");
+    assert_eq!(stack.completion_mode(), completion);
+    if completion == device::CompletionMode::Interrupt {
+        io::restore(true);
+    }
     let descriptions = [stack.description(0).unwrap(), stack.description(1).unwrap()];
-    if selection == b't' || selection == b'p' {
-        stack.fault_probe(0, selection == b'p').unwrap();
+    if completion == device::CompletionMode::Interrupt {
+        machine::print(format_args!(
+            "NIC_IRQ_ROUTING first={} second={} shared={}\n",
+            descriptions[0].0.irq,
+            descriptions[1].0.irq,
+            descriptions[0].0.irq == descriptions[1].0.irq
+        ));
+    }
+    if selection.fault() {
+        stack.fault_probe(0, selection.poison()).unwrap();
         assert_eq!(stack.dma.stats().pages, 6);
         assert_eq!(pool.stats().pinned, initial.pinned + 6);
-        pass(if selection == b't' {
+        pass(if !selection.poison() {
             "tx_timeout_retains_dma"
         } else {
             "malformed_used_quarantines_dma"
         });
         stack.shutdown(&mut pool).unwrap();
+        reset_observed(&descriptions, completion);
         assert_eq!(pool.stats(), initial);
         assert_eq!(stack.registry.claims(), 0);
         pass("fault_reset_before_dma_reclaim");
@@ -358,6 +466,14 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     assert!(done);
     pass("virtio_icmp_real_dma_roundtrip");
     tcp_exchange(&mut stack, &mut a, ai, &mut b, bi);
+    if completion == device::CompletionMode::Interrupt {
+        for index in 0..2 {
+            let count = stack.interrupt_count(index).unwrap();
+            assert!(count > 0, "NIC_REAL_IRQ_REQUIRED");
+            machine::print(format_args!("NIC_IRQ index={index} events={count}\n"));
+        }
+        pass("nic_irq_gates_both_receive_and_transmit_completions");
+    }
     machine::print(format_args!(
         "NIC_STATS a={:?} b={:?}\n",
         stack.stats(0).unwrap(),
@@ -373,20 +489,13 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     assert!(stack.transmit(0, &raw).is_err());
     pass("cancelled_tx_retains_dma_until_reset");
     stack.shutdown(&mut pool).unwrap();
-    for (function, caps) in descriptions {
-        assert_eq!(
-            io::read8(caps.common.address + 20),
-            0,
-            "NIC_RESET_STATUS_ZERO"
-        );
-        assert_eq!(io::Pci.read32(function.address, 4).unwrap() & 4, 0);
-    }
+    reset_observed(&descriptions, completion);
     assert_eq!(pool.stats(), initial);
     assert_eq!(stack.registry.claims(), 0);
     assert_eq!(stack.dma.stats().leases, 0);
     assert_eq!(stack.registry.info(old).unwrap_err(), device::Error::Stale);
     pass("reset_ack_busmaster_off_before_dma_reclaim");
-    assert_eq!(stack.probe(&mut pool).unwrap(), 2);
+    assert_eq!(stack.probe_mode(&mut pool, completion).unwrap(), 2);
     assert_ne!(stack.id(0).unwrap(), old);
     stack.shutdown(&mut pool).unwrap();
     assert_eq!(pool.stats(), initial);

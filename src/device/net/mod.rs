@@ -8,6 +8,34 @@ pub const HEADER_BYTES: usize = 12;
 pub const FRAME_BYTES: usize = 1514;
 pub const BUFFER_BYTES: usize = HEADER_BYTES + FRAME_BYTES;
 
+/// Without segmentation offload the negotiated MTU bounds every L2 payload.
+pub fn transmit_bytes(frame: usize, mtu: usize) -> Result<usize, Error> {
+    if !(68..=1500).contains(&mtu) || !(14..=mtu + 14).contains(&frame) {
+        return Err(Error::Invalid);
+    }
+    Ok(frame + HEADER_BYTES)
+}
+
+/// Each direction consumes its own interrupt epoch. Coalesced queue events
+/// permit one completion check, and saturation never aliases an old event.
+pub struct InterruptEpoch(u64);
+impl InterruptEpoch {
+    pub fn new(current: u64) -> Result<Self, Error> {
+        if current == u64::MAX {
+            return Err(Error::Capacity);
+        }
+        Ok(Self(current))
+    }
+    pub fn observe(&mut self, current: u64) -> Result<bool, Error> {
+        if current == u64::MAX || current < self.0 {
+            return Err(Error::Protocol);
+        }
+        let changed = current != self.0;
+        self.0 = current;
+        Ok(changed)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Receive,

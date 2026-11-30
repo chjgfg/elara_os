@@ -1,12 +1,12 @@
 //! Modern PCI VirtIO net. No host networking API: these MMIO/DMA operations run
 //! only in the independent guest kernel. One owned buffer per RX/TX queue.
-use super::io;
+use super::{io, irq};
 use crate::{
     device::{
-        net::{self, Direction, Expiry, Ring, RingState, Ticket},
+        net::{self, Direction, Expiry, InterruptEpoch, Ring, RingState, Ticket},
         pci::{self, BarKind, Config, Function, VirtioCaps},
-        Control, DeviceId, Dma, DmaLease, Driver, Error, Quiescence, Registry, Resource,
-        ResourceKind,
+        CompletionMode, Control, DeviceId, Dma, DmaLease, Driver, Error, Quiescence, Registry,
+        Resource, ResourceKind,
     },
     memory::PhysicalMemory,
 };
@@ -21,6 +21,11 @@ type Devices = Registry<4, 16>;
 pub enum Transmit {
     Accepted,
     Backpressured,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransmitState {
+    Idle,
+    InFlight,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Receive {
@@ -51,9 +56,20 @@ struct Nic {
     mtu_feature: bool,
     active: bool,
     stats: Stats,
+    mode: CompletionMode,
+    source: usize,
+    rx_epoch: InterruptEpoch,
+    tx_epoch: InterruptEpoch,
 }
 impl Nic {
-    fn new(function: Function, caps: VirtioCaps, address: u64, owner: DeviceId) -> Self {
+    fn new(
+        function: Function,
+        caps: VirtioCaps,
+        address: u64,
+        owner: DeviceId,
+        source: usize,
+        mode: CompletionMode,
+    ) -> Self {
         Self {
             function,
             caps,
@@ -72,6 +88,10 @@ impl Nic {
             mtu_feature: false,
             active: false,
             stats: Stats::default(),
+            mode,
+            source,
+            rx_epoch: InterruptEpoch::new(0).expect("zero epoch"),
+            tx_epoch: InterruptEpoch::new(0).expect("zero epoch"),
         }
     }
     fn reset_device(&self) -> Result<(), Error> {
@@ -164,7 +184,7 @@ impl Nic {
                 return Err(Error::Invalid);
             }
             let base = self.address + q as u64 * 512;
-            io::write16(base + 128, 1); // Suppress used-buffer interrupts: explicitly polled.
+            io::write16(base + 128, u16::from(self.mode == CompletionMode::Polled));
             for (offset, value) in [(32, base), (40, base + 128), (48, base + 256)] {
                 io::write32(c + offset, value as u32);
                 io::write32(c + offset + 4, (value >> 32) as u32);
@@ -183,7 +203,7 @@ impl Nic {
         if io::read8(c + 20) != 15 {
             return Err(Error::Protocol);
         }
-        self.active = true;
+        self.active = self.mode == CompletionMode::Polled;
         Ok(())
     }
     fn check(&self, registry: &Devices) -> Result<bool, Error> {
@@ -219,6 +239,9 @@ impl Nic {
         }
     }
     fn post_rx(&mut self, registry: &Devices) -> Result<(), Error> {
+        if self.mode == CompletionMode::Interrupt {
+            self.rx_epoch = InterruptEpoch::new(irq::source_count(self.source)?)?;
+        }
         let t = self.rx.post(registry, net::BUFFER_BYTES, io::now(), 5000)?;
         self.receive = Some(t);
         self.publish(0, net::BUFFER_BYTES, true);
@@ -228,7 +251,13 @@ impl Nic {
         let Some(t) = self.transmit.as_ref() else {
             return Ok(());
         };
-        let used = io::read16(self.address + 512 + 258);
+        let ready = self.mode == CompletionMode::Polled
+            || self.tx_epoch.observe(irq::source_count(self.source)?)?;
+        let used = if ready {
+            io::read16(self.address + 512 + 258)
+        } else {
+            self.tx.used_index()
+        };
         if used != self.tx.used_index() {
             fence(Ordering::Acquire);
             let at = self.address + 512 + 260 + (self.tx.used_index() as u64 % 8) * 8;
@@ -257,12 +286,11 @@ impl Nic {
         if self.transmit.is_some() {
             return Ok(Transmit::Backpressured);
         }
-        if !(14..=net::FRAME_BYTES).contains(&bytes.len()) {
-            return Err(Error::Invalid);
+        let descriptor_bytes = net::transmit_bytes(bytes.len(), self.mtu)?;
+        if self.mode == CompletionMode::Interrupt {
+            self.tx_epoch = InterruptEpoch::new(irq::source_count(self.source)?)?;
         }
-        let t = self
-            .tx
-            .post(registry, bytes.len() + net::HEADER_BYTES, io::now(), 5000)?;
+        let t = self.tx.post(registry, descriptor_bytes, io::now(), 5000)?;
         for i in 0..net::HEADER_BYTES {
             io::write8(self.address + TX_BUFFER + i as u64, 0);
         }
@@ -273,7 +301,7 @@ impl Nic {
             );
         }
         self.transmit = Some(t);
-        self.publish(1, bytes.len() + net::HEADER_BYTES, true);
+        self.publish(1, descriptor_bytes, true);
         self.stats.transmitted = self.stats.transmitted.saturating_add(1);
         Ok(Transmit::Accepted)
     }
@@ -282,6 +310,11 @@ impl Nic {
         self.poll_tx()?;
         let t = self.receive.as_ref().ok_or(Error::NotRunning)?;
         if self.rx.state() == RingState::Published {
+            if self.mode == CompletionMode::Interrupt
+                && !self.rx_epoch.observe(irq::source_count(self.source)?)?
+            {
+                return Ok(Receive::Empty);
+            }
             let used = io::read16(self.address + 258);
             if used == self.rx.used_index() {
                 return Ok(Receive::Empty);
@@ -359,6 +392,7 @@ pub struct Stack {
     ids: [Option<DeviceId>; 2],
     leases: [Option<DmaLease>; 2],
     devices: [Option<Nic>; 2],
+    mode: CompletionMode,
 }
 impl Default for Stack {
     fn default() -> Self {
@@ -373,6 +407,7 @@ impl Stack {
             ids: [None; 2],
             leases: [None, None],
             devices: [None, None],
+            mode: CompletionMode::Polled,
         }
     }
     pub fn id(&self, index: usize) -> Result<DeviceId, Error> {
@@ -402,11 +437,40 @@ impl Stack {
         let nic = self.nic(index)?;
         Ok((nic.function, nic.caps))
     }
+    pub fn completion_mode(&self) -> CompletionMode {
+        self.mode
+    }
+    pub fn interrupt_count(&self, index: usize) -> Result<u64, Error> {
+        self.nic(index)?;
+        if self.mode != CompletionMode::Interrupt {
+            return Err(Error::Unsupported);
+        }
+        irq::source_count(index)
+    }
     /// Explicit standalone guest fault injection, never used by normal I/O.
     /// A withheld TX notification forces deadline expiry; a synthetic used
     /// element exercises the same hostile-device completion gate as real DMA.
     pub fn fault_probe(&mut self, index: usize, malformed: bool) -> Result<(), Error> {
         self.registry.running(self.id(index)?)?;
+        if malformed && self.mode == CompletionMode::Interrupt {
+            let baseline = irq::source_count(index)?;
+            let peer = if index == 0 { 1 } else { 0 };
+            let mut frame = [0; 60];
+            frame[..6].copy_from_slice(&self.mac(index)?);
+            frame[6..12].copy_from_slice(&self.mac(peer)?);
+            frame[12..14].copy_from_slice(&[0x88, 0xb5]);
+            if self.transmit(peer, &frame)? != Transmit::Accepted {
+                return Err(Error::Busy);
+            }
+            let start = io::now();
+            while irq::source_count(index)? == baseline {
+                if io::now().saturating_sub(start) >= 5000 {
+                    return Err(Error::Timeout);
+                }
+                core::hint::spin_loop();
+            }
+            crate::machine::print(core::format_args!("NIC_FAULT_USED_AFTER_REAL_IRQ\n"));
+        }
         let nic = self.devices[index].as_mut().ok_or(Error::Absent)?;
         let result = if malformed {
             io::write32(nic.address + 260, u32::MAX);
@@ -440,9 +504,17 @@ impl Stack {
         result
     }
     pub fn probe<const N: usize>(&mut self, pool: &mut PhysicalMemory<N>) -> Result<usize, Error> {
+        self.probe_mode(pool, CompletionMode::Polled)
+    }
+    pub fn probe_mode<const N: usize>(
+        &mut self,
+        pool: &mut PhysicalMemory<N>,
+        mode: CompletionMode,
+    ) -> Result<usize, Error> {
         if self.ids.iter().any(Option::is_some) {
             return Err(Error::Busy);
         }
+        self.mode = mode;
         io::calibrate()?;
         let functions = pci::enumerate::<32>(&mut io::Pci)?;
         let count = functions
@@ -502,7 +574,7 @@ impl Stack {
                     .allocate(&mut self.registry, id, pool, DMA_BYTES, u32::MAX as u64)?;
             let address = self.dma.address(&self.registry, id, &lease, 0, DMA_BYTES)?;
             self.leases[index] = Some(lease);
-            self.devices[index] = Some(Nic::new(f, caps, address, id));
+            self.devices[index] = Some(Nic::new(f, caps, address, id, index, mode));
             self.dma.publish(
                 &self.registry,
                 id,
@@ -513,10 +585,34 @@ impl Stack {
                 .expect("owned NIC")
                 .configure()?;
             self.registry.start(id)?;
-            self.devices[index]
-                .as_mut()
-                .expect("owned NIC")
-                .post_rx(&self.registry)?;
+            if mode == CompletionMode::Polled {
+                self.devices[index]
+                    .as_mut()
+                    .expect("owned NIC")
+                    .post_rx(&self.registry)?;
+            }
+        }
+        if mode == CompletionMode::Interrupt {
+            let mut sources = [(0, 0); 2];
+            for (index, source) in sources[..count].iter_mut().enumerate() {
+                let nic = self.devices[index].as_ref().expect("owned NIC");
+                *source = (nic.function.irq, nic.caps.isr.address);
+            }
+            irq::initialize_many(&sources[..count])?;
+            for nic in self.devices.iter_mut().flatten() {
+                let epoch = irq::source_count(nic.source)?;
+                nic.rx_epoch = InterruptEpoch::new(epoch)?;
+                nic.tx_epoch = InterruptEpoch::new(epoch)?;
+                let command = io::Pci.read32(nic.function.address, 4)? & 0xffff;
+                io::Pci.write32(nic.function.address, 4, command & !(1 << 10))?;
+                if io::Pci.read32(nic.function.address, 4)? & (1 << 10) != 0 {
+                    return Err(Error::Io);
+                }
+                // No RX descriptor is published until its ISR is registered;
+                // clearing firmware status cannot erase a real completion.
+                nic.active = true;
+                nic.post_rx(&self.registry)?;
+            }
         }
         Ok(count)
     }
@@ -528,6 +624,20 @@ impl Stack {
             nic.active = false;
         }
         result
+    }
+    pub fn transmit_state(&mut self, index: usize) -> Result<TransmitState, Error> {
+        self.registry.running(self.id(index)?)?;
+        let nic = self.devices[index].as_mut().ok_or(Error::Absent)?;
+        nic.check(&self.registry)?;
+        if let Err(error) = nic.poll_tx() {
+            nic.active = false;
+            return Err(error);
+        }
+        Ok(if nic.transmit.is_some() {
+            TransmitState::InFlight
+        } else {
+            TransmitState::Idle
+        })
     }
     pub fn receive(&mut self, index: usize, output: &mut [u8]) -> Result<Receive, Error> {
         self.registry.running(self.id(index)?)?;
@@ -553,6 +663,12 @@ impl Stack {
         Ok(())
     }
     pub fn shutdown<const N: usize>(&mut self, pool: &mut PhysicalMemory<N>) -> Result<(), Error> {
+        if self.mode == CompletionMode::Interrupt {
+            irq::mask();
+        }
+        for nic in self.devices.iter_mut().flatten() {
+            nic.active = false;
+        }
         for index in 0..2 {
             let Some(id) = self.ids[index] else { continue };
             let result = if let Some(nic) = self.devices[index].as_mut() {

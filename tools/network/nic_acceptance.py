@@ -84,7 +84,7 @@ def vm(qemu, binary, mode='normal', expected=33):
     args = [qemu, '-machine', 'pc', '-accel', 'tcg', '-cpu', 'max', '-m', '64M', '-smp', '1',
             '-display', 'none', '-serial', 'stdio', '-monitor', 'none', '-no-reboot', '-nic', 'none',
             '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04', '-kernel', binary, '-append', 'network='+mode]
-    for i in range(0 if mode == 'missing' else 2):
+    for i in range(0 if mode in ['missing', 'irq-missing'] else 2):
         args += ['-netdev', f'hubport,id=n{i},hubid=0', '-device',
                  f'virtio-net-pci,disable-legacy=on,netdev=n{i},mac=02:00:00:00:00:0{i+1}']
     return run(args, expected=expected, timeout=45, env=environment())
@@ -284,7 +284,7 @@ def main():
     parser.add_argument('--zig', type=Path, default=ROOT/'target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe')
     parser.add_argument('--development-probe', action='store_true', help='guest checks only, no milestone receipt')
     parser.add_argument('--controls-only', action='store_true', help='policy negative controls only, no receipt')
-    parser.add_argument('--receipt', type=Path, default=Path('docs/network-nic-acceptance-2026-11-30.json'))
+    parser.add_argument('--receipt', type=Path, default=Path('target/network-nic/acceptance.json'))
     args = parser.parse_args()
     OUT.mkdir(parents=True,exist_ok=True)
     if args.controls_only:

@@ -22,7 +22,9 @@
 
 ## 网络驱动后续增量
 
-2026-11-30，网络分支在原Registry/Dma/PhysicalMemory之上新增[net策略](../src/device/net/mod.rs)、[VirtIO硬件](../src/device/baremetal/net.rs)及独立网卡内核；两块网卡共6页pin、轮询used完成和受控reset/reprobe已有专项。完整网络能力、费用边界、52项设备/112项网络测试、12+3项新对照及4次正例QEMU的唯一账本为[网络账本](network.md)，证据为[网卡JSON](network-nic-acceptance-2026-11-30.json)。旧17阶段、47项和Linux/用户内核的冻结结果保持历史，不冒充网卡增量已跑这些整合场景；网卡IRQ及Runtime接入仍待实现。
+2026-11-30，f97f3ce轮询里程碑在原Registry/Dma/PhysicalMemory之上新增[net策略](../src/device/net/mod.rs)、[VirtIO硬件](../src/device/baremetal/net.rs)及独立网卡内核；两块网卡共6页pin、轮询used完成和受控reset/reprobe已有专项。完整网络能力、费用边界、52项设备/112项网络测试、12+3项新对照及4次正例QEMU的唯一账本为[网络账本](network.md)，历史证据为[网卡JSON](network-nic-acceptance-2026-11-30.json)。旧17阶段、47项和Linux/用户内核的冻结结果保持历史，不冒充网卡增量已跑这些整合场景；该轮询回执不含网卡IRQ或Runtime集成，IRQ后续增量另见下段。
+
+后续共享INTx增量复用并扩展原irq.rs：保留单来源initialize入口，新增最多4来源分发及每来源事件，网络独立BSP的两NIC可共用PIC IRQ。当前53项设备测试、4项新策略/5项新硬件反例、4次IRQ正例及旧块设备9次启动兼容性统一见[IRQ JSON](network-irq-acceptance-2026-11-30.json)和[网络账本](network.md)；f97f3ce的52项与旧NIC JSON保持历史。本分支仍没有与原用户内核统一IRQ/睡眠唤醒，不把独立NIC和单块设备回归外推为两者在统一内核已并发服务。
 
 ## 明确的能力分支
 
@@ -41,7 +43,7 @@
 | BAR映射 | 仅QEMU 3–4 GiB MMIO aperture，2 MiB supervisor UC/NX映射；保护APIC/IOAPIC区，初始化时AP未运行 |
 | ATA | PCI IDE compatibility mode、primary master、原LBA/PIO/flush实现；不支持SATA-AHCI |
 | 超时 | PIT通道2校准TSC后按毫秒判deadline；只声明当前QEMU平台，不外推所有真实CPU的时钟同步/漂移保证 |
-| IRQ | 独占PIC INTx和显式polling；接管时关闭固件遗留MSI/MSI-X，不提供MSI/MSI-X执行、共享IRQ或多队列 |
+| IRQ | 原单来源PIC入口保留，网络独立BSP增量支持有界来源共享PIC；接管时关闭固件遗留MSI/MSI-X。无统一Runtime控制器共享IRQ、MSI/MSI-X执行或多队列 |
 | 设备移除 | 受控stop/reset/reclaim/remove/reprobe；无突然拔除、运行中PCI重平衡、完整热插拔或电源恢复 |
 | 隔离与生态 | 无IOMMU/恶意DMA containment，无USB/NVMe/GPU及VirtIO以外网卡驱动，无广泛实机认证 |
 
@@ -69,7 +71,7 @@
         if ($LASTEXITCODE -ne 0) { throw "设备验收失败：$phase" }
     }
 
-原17阶段冻结回执的policy出口为47 passed/0 failed/0 ignored；当前源码新增5项NIC策略测试后为52 passed/0 failed/0 ignored，须分别看对应回执；positive设备来宾出口DEVICE_ACCEPTANCE_OK（无盘独立标记）/33；用户来宾为USER_ACCEPTANCE_OK/33。negative runner只在所有指定反例均命中后输出DEVICE_NEGATIVE_ACCEPTANCE_OK；report检查全部17阶段，输出DEVICE_REPORT_OK才可认领同源收口。
+原17阶段冻结回执的policy出口为47 passed/0 failed/0 ignored；f97f3ce新增5项NIC策略后为52项，当前再加1项IRQ epoch为53项，须分别看对应回执；positive设备来宾出口DEVICE_ACCEPTANCE_OK（无盘独立标记）/33；用户来宾为USER_ACCEPTANCE_OK/33。negative runner只在所有指定反例均命中后输出DEVICE_NEGATIVE_ACCEPTANCE_OK；report检查全部17阶段，输出DEVICE_REPORT_OK才可认领同源收口。
 
 ## 规范溯源与修订
 

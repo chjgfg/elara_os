@@ -1,6 +1,21 @@
 use super::*;
 use crate::device::{pci, Control, Driver, Quiescence, Resource, ResourceKind};
 
+#[test]
+fn irq_epochs_require_a_fresh_event_and_never_wrap_or_consume_peer_credit() {
+    let mut rx = InterruptEpoch::new(0).unwrap();
+    let mut tx = InterruptEpoch::new(0).unwrap();
+    assert_eq!(rx.observe(0), Ok(false));
+    assert_eq!(rx.observe(1), Ok(true));
+    assert_eq!(rx.observe(1), Ok(false));
+    assert_eq!(tx.observe(1), Ok(true));
+    assert_eq!(rx.observe(4), Ok(true));
+    assert_eq!(rx.observe(3), Err(Error::Protocol));
+    assert_eq!(rx.observe(u64::MAX), Err(Error::Protocol));
+    assert_eq!(rx.observe(4), Ok(false));
+    assert!(InterruptEpoch::new(u64::MAX).is_err());
+}
+
 fn running() -> (Registry, DeviceId) {
     let mut registry = Registry::new();
     let id = registry
@@ -95,6 +110,11 @@ fn malformed_completions_quarantine_without_recycling() {
 }
 #[test]
 fn owner_namespace_generation_wrap_and_header_gates_hold() {
+    assert_eq!(transmit_bytes(1514, 1500), Ok(BUFFER_BYTES));
+    assert_eq!(transmit_bytes(83, 68), Err(Error::Invalid));
+    assert_eq!(transmit_bytes(82, 68), Ok(94));
+    assert_eq!(transmit_bytes(14, usize::MAX), Err(Error::Invalid));
+    assert_eq!(transmit_bytes(13, 1500), Err(Error::Invalid));
     let (registry, id) = running();
     let (foreign, _) = running();
     let mut ring = Ring::new(id, Direction::Transmit);
