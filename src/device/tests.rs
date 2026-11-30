@@ -5,7 +5,7 @@ use crate::memory::{MemoryKind, MemoryRegion, PhysicalMemory, SectorDevice, Swap
 use crate::task_runtime::policy::{Bandwidth, IoShaper, Scheduler};
 use core::matches;
 use std::{vec, vec::Vec};
-fn function(index: u8) -> Function {
+pub(super) fn function(index: u8) -> Function {
     Function {
         address: Address::new(0, index, 0).unwrap(),
         vendor: 0x1af4,
@@ -17,21 +17,21 @@ fn function(index: u8) -> Function {
         irq: 11,
     }
 }
-fn resource(start: u64) -> Resource {
+pub(super) fn resource(start: u64) -> Resource {
     Resource {
         kind: ResourceKind::Mmio,
         start,
         length: 4096,
     }
 }
-fn bound() -> (Registry, DeviceId) {
+pub(super) fn bound() -> (Registry, DeviceId) {
     let mut r = Registry::new();
     let id = r.discover(function(1)).unwrap();
     r.bind(id, Driver::VirtioBlock, &[resource(0xf0000000)])
         .unwrap();
     (r, id)
 }
-struct Stop(Result<Quiescence, Error>);
+pub(super) struct Stop(pub(super) Result<Quiescence, Error>);
 impl Control for Stop {
     fn quiesce(&mut self) -> Result<Quiescence, Error> {
         self.0

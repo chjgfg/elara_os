@@ -1,6 +1,6 @@
 use super::{instance, DeviceId, Error, Registry, State};
 use crate::memory::{Page, PagePin, PhysicalMemory, PAGE_SIZE};
-const PAGES: usize = 4;
+const PAGES: usize = 8;
 #[derive(Debug, PartialEq, Eq)]
 pub struct DmaLease {
     namespace: u64,

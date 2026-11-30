@@ -21,6 +21,18 @@ pub fn in8(port: u16) -> u8 {
     }
     v
 }
+pub fn out16(port: u16, value: u16) {
+    unsafe {
+        asm!("out dx, ax", in("dx")port, in("ax")value, options(nomem, nostack, preserves_flags));
+    }
+}
+pub fn in16(port: u16) -> u16 {
+    let value;
+    unsafe {
+        asm!("in ax, dx", in("dx")port, out("ax")value, options(nomem, nostack, preserves_flags));
+    }
+    value
+}
 fn out32(port: u16, value: u32) {
     unsafe {
         asm!("out dx, eax",in("dx")port,in("eax")value,options(nomem,nostack,preserves_flags));
@@ -156,53 +168,114 @@ pub fn write64(a: u64, v: u64) {
         (a as *mut u64).write_volatile(v);
     }
 }
+#[derive(Clone, Copy)]
 #[repr(C, align(4096))]
 struct Table([u64; 512]);
-static mut MMIO: Table = Table([0; 512]);
+static mut MMIO: [Table; 2] = [Table([0; 512]); 2];
+static mut FINE: [Table; 16] = [Table([0; 512]); 16];
+static mut FINE_USED: usize = 0;
 extern "C" {
     static mut boot_pdpt: u64;
 }
-/// Bootstrap-only mapping of the fixed QEMU PCI MMIO aperture. The caller has
-/// already claimed the BAR; no RAM alias is made UC and no AP runs during init.
+/// BSP-only identity mapping within the reserved PCI aperture. Fine pages let
+/// IOMMU registers coexist with IOAPIC without widening permissions over either.
+/// Existing mappings must be supervisor UC/NX identity mappings; never alias RAM.
 pub fn map_mmio(start: u64, bytes: u64) -> Result<(), Error> {
     if bytes == 0
-        || start < 0xc0000000
+        || start < 0x80000000
         || start
             .checked_add(bytes)
             .is_none_or(|end| end > 0x1_0000_0000)
     {
         return Err(Error::Unsupported);
     }
+    if start < 0xc0000000 && start + bytes > 0xc0000000 {
+        map_mmio(start, 0xc0000000 - start)?;
+        return map_mmio(0xc0000000, start + bytes - 0xc0000000);
+    }
     let enabled = disable();
-    unsafe {
-        let slot = core::ptr::addr_of_mut!(boot_pdpt).add(3);
+    let result = (|| unsafe {
+        let slot = core::ptr::addr_of_mut!(boot_pdpt).add((start >> 30) as usize);
         let existing = slot.read();
         if existing & 0x80 != 0 {
-            restore(enabled);
             return Err(Error::Conflict);
         }
         let pd = if existing & 1 != 0 {
             (existing & 0x000f_ffff_ffff_f000) as *mut u64
         } else {
-            core::ptr::addr_of_mut!(MMIO).cast::<u64>()
+            core::ptr::addr_of_mut!(MMIO)
+                .cast::<Table>()
+                .add((start >> 30) as usize - 2)
+                .cast::<u64>()
         };
-        let first = (start - 0xc0000000) / 0x200000;
-        let last = (start + bytes - 1 - 0xc0000000) / 0x200000;
-        for n in first..=last {
-            if [0xfec00000, 0xfee00000].contains(&(0xc0000000 + n * 0x200000)) {
-                restore(enabled);
+        let first = start & !4095;
+        let end = (start + bytes + 4095) & !4095;
+        // Validate every touched PDE and reserve capacity before changing it.
+        let mut needed = 0;
+        for base in ((first & !0x1fffff)..end).step_by(0x200000) {
+            let word = pd.add(((base >> 21) & 511) as usize).read();
+            if word & 1 != 0
+                && (word & 4 != 0
+                    || (word & 0x80 != 0
+                        && (word & 0x000f_ffff_ffe0_0000 != base
+                            || word & 0x18 != 0x18
+                            || word >> 63 == 0)))
+            {
                 return Err(Error::Conflict);
             }
+            if word & 1 != 0 && word & 0x80 == 0 {
+                let pt = (word & 0x000f_ffff_ffff_f000) as *const u64;
+                for page in (first.max(base)..end.min(base + 0x200000)).step_by(4096) {
+                    let old = pt.add(((page >> 12) & 511) as usize).read();
+                    if old & 1 != 0 && old & !0x60 != page | 0x1b | (1 << 63) {
+                        return Err(Error::Conflict);
+                    }
+                }
+            }
+            let whole = first <= base && end >= base + 0x200000;
+            if !whole && word & 1 == 0 {
+                needed += 1;
+            }
         }
-        for n in first..=last {
-            pd.add(n as usize)
-                .write((0xc0000000 + n * 0x200000) | 0x9b | (1 << 63));
+        if FINE_USED + needed > 16 {
+            return Err(Error::Capacity);
+        }
+        for base in ((first & !0x1fffff)..end).step_by(0x200000) {
+            let entry = pd.add(((base >> 21) & 511) as usize);
+            let old = entry.read();
+            if old & 0x80 != 0 {
+                continue;
+            } // identical, stricter existing huge mapping
+            if first <= base && end >= base + 0x200000 && old & 1 == 0 {
+                entry.write(base | 0x9b | (1 << 63));
+                continue;
+            }
+            let pt = if old & 1 != 0 {
+                (old & 0x000f_ffff_ffff_f000) as *mut u64
+            } else {
+                let table = core::ptr::addr_of_mut!(FINE)
+                    .cast::<Table>()
+                    .add(FINE_USED)
+                    .cast::<u64>();
+                FINE_USED += 1;
+                entry.write(table as u64 | 3);
+                table
+            };
+            for page in (first.max(base)..end.min(base + 0x200000)).step_by(4096) {
+                let pte = pt.add(((page >> 12) & 511) as usize);
+                let old = pte.read();
+                let value = page | 0x1b | (1 << 63);
+                if old & 1 == 0 {
+                    pte.write(value);
+                }
+            }
         }
         slot.write(pd as u64 | 3);
         let cr3: u64;
         asm!("mov {}, cr3",out(reg)cr3,options(nostack));
         asm!("mov cr3, {}",in(reg)cr3,options(nostack));
-    }
+        Ok(())
+    })();
     restore(enabled);
-    Ok(())
+    result
 }

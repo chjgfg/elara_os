@@ -7,6 +7,7 @@ use core::matches;
 #[derive(Clone, Copy)]
 pub(super) enum Pending {
     Io(Call),
+    Device,
     Sleep(u64),
     Child(Pid),
     ChildEvent(Pid, u64),
@@ -49,7 +50,13 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         self.abandon_join(p);
         p.state = ProcessState::Live;
         p.pending = None;
-        p.interrupted = Some(pending);
+        // A published device operation must never be replayed by restart.
+        p.interrupted = if matches!(pending, Pending::Device) {
+            self.cancel_device_task(p.task);
+            None
+        } else {
+            Some(pending)
+        };
         p.resume = Some(-(Errno::Interrupted as i64));
         self.update_thread(p);
         Ok(())
@@ -59,6 +66,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     /// At most one retry per tick; successful external progress is consumed once.
     pub fn poll_io(&mut self, io: &mut impl DeviceIo) -> Result<(), Errno> {
         self.flush_io(io)?;
+        self.complete_device_io(io)?;
         let now = self.now();
         for at in 0..self.threads.len() {
             let Some(mut p) = self.threads[at] else {
@@ -68,7 +76,14 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 continue;
             }
             let result = match p.pending.expect("blocked request") {
-                Pending::Io(call) => super::syscall::transfer(self, p.pid, call, io),
+                Pending::Io(call) => match self.start_device_io(p.pid, call, io) {
+                    super::async_io::AsyncTransfer::Legacy => {
+                        super::syscall::transfer(self, p.pid, call, io)
+                    }
+                    super::async_io::AsyncTransfer::Handled(SysResult::Switch) => continue,
+                    super::async_io::AsyncTransfer::Handled(result) => result,
+                },
+                Pending::Device => continue,
                 Pending::Sleep(deadline) if now >= deadline => SysResult::Return(0),
                 Pending::Sleep(_) => continue,
                 Pending::Child(_) => unreachable!("child waits use the lifecycle gate"),
@@ -96,6 +111,15 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     fn restart_pending(&mut self, pid: Pid, pending: Pending, io: &mut impl DeviceIo) -> SysResult {
         match pending {
             Pending::Io(call) => {
+                if let super::async_io::AsyncTransfer::Handled(result) =
+                    self.start_device_io(pid, call, io)
+                {
+                    return if retryable(result) {
+                        self.block(pid, pending)
+                    } else {
+                        result
+                    };
+                }
                 let result = super::syscall::transfer(self, pid, call, io);
                 if retryable(result) {
                     self.block(pid, pending)
@@ -103,6 +127,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                     result
                 }
             }
+            Pending::Device => SysResult::Error(Errno::Interrupted),
             Pending::Sleep(deadline) => {
                 if self.now() >= deadline {
                     SysResult::Return(0)

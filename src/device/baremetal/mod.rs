@@ -1,6 +1,20 @@
 //! Trusted, serialized x86-64 device boundary. Init runs on BSP before AP start.
 pub mod io;
 pub mod irq;
+pub mod firmware;
+pub mod fleet;
+pub mod platform;
+pub mod iommu;
+pub mod edu;
+pub mod ahci;
+pub mod nvme;
+pub mod xhci;
+pub mod display;
+pub mod peripherals;
+pub mod lifecycle;
+pub mod i2c;
+pub mod suspend;
+pub mod e1000;
 mod virtio;
 use crate::{
     device::{
@@ -12,12 +26,29 @@ use crate::{
 };
 use core::{
     cell::UnsafeCell,
+    matches,
     sync::atomic::{AtomicBool, Ordering},
 };
+pub use virtio::{AsyncPoll, Submission};
 #[derive(Clone, Copy)]
 pub enum Selection {
     Ata,
     VirtioBlock(CompletionMode),
+    VirtioBlockMsix,
+    Ahci,
+    Nvme,
+}
+/// No automatic fallback from a requested hardware DMA protection level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Isolation {
+    ExplicitUnisolated,
+    RequireVtd,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protection {
+    NoDma,
+    ExplicitUnisolated,
+    Vtd,
 }
 struct Ata {
     disk: crate::disk::Ata,
@@ -80,6 +111,8 @@ impl BlockBackend for Ata {
 pub enum Backend {
     Ata(AtaBackend),
     Virtio(VirtioBackend),
+    Ahci(ahci::Ahci),
+    Nvme(nvme::Nvme),
 }
 // Wrapper visibility keeps backend implementation details inside this boundary.
 pub struct AtaBackend(Ata);
@@ -89,6 +122,8 @@ impl Control for Backend {
         match self {
             Self::Ata(d) => d.0.quiesce(),
             Self::Virtio(d) => d.0.quiesce(),
+            Self::Ahci(d) => d.quiesce(),
+            Self::Nvme(d) => d.quiesce(),
         }
     }
 }
@@ -97,18 +132,24 @@ impl BlockBackend for Backend {
         match self {
             Self::Ata(d) => d.0.sectors(),
             Self::Virtio(d) => d.0.sectors(),
+            Self::Ahci(d) => d.sectors(),
+            Self::Nvme(d) => d.sectors(),
         }
     }
     fn read_only(&self) -> bool {
         match self {
             Self::Ata(d) => d.0.read_only(),
             Self::Virtio(d) => d.0.read_only(),
+            Self::Ahci(d) => d.read_only(),
+            Self::Nvme(d) => d.read_only(),
         }
     }
     fn mode(&self) -> CompletionMode {
         match self {
             Self::Ata(d) => d.0.mode(),
             Self::Virtio(d) => d.0.mode(),
+            Self::Ahci(d) => d.mode(),
+            Self::Nvme(d) => d.mode(),
         }
     }
     fn transfer(
@@ -120,6 +161,8 @@ impl BlockBackend for Backend {
         match self {
             Self::Ata(d) => d.0.transfer(op, sector, data),
             Self::Virtio(d) => d.0.transfer(op, sector, data),
+            Self::Ahci(d) => d.transfer(op, sector, data),
+            Self::Nvme(d) => d.transfer(op, sector, data),
         }
     }
 }
@@ -144,6 +187,7 @@ pub struct Stack {
     id: Option<DeviceId>,
     lease: Option<DmaLease>,
     pub backend: Option<Backend>,
+    iommu: Option<iommu::Iommu>,
 }
 impl Default for Stack {
     fn default() -> Self {
@@ -154,10 +198,11 @@ impl Stack {
     pub fn new() -> Self {
         Self {
             registry: Registry::new(),
-            dma: Dma::new(4),
+            dma: Dma::new(8),
             id: None,
             lease: None,
             backend: None,
+            iommu: None,
         }
     }
     pub fn id(&self) -> Result<DeviceId, Error> {
@@ -170,6 +215,14 @@ impl Stack {
         pool: &mut PhysicalMemory<N>,
         selection: Selection,
     ) -> Result<(), Error> {
+        self.probe_with_isolation(pool, selection, Isolation::ExplicitUnisolated)
+    }
+    pub fn probe_with_isolation<const N: usize>(
+        &mut self,
+        pool: &mut PhysicalMemory<N>,
+        selection: Selection,
+        isolation: Isolation,
+    ) -> Result<(), Error> {
         if self.id.is_some() {
             return Err(Error::Busy);
         }
@@ -177,7 +230,9 @@ impl Stack {
         let functions = pci::enumerate::<64>(&mut io::Pci)?;
         let driver = match selection {
             Selection::Ata => Driver::Ata,
-            Selection::VirtioBlock(_) => Driver::VirtioBlock,
+            Selection::VirtioBlock(_) | Selection::VirtioBlockMsix => Driver::VirtioBlock,
+            Selection::Ahci => Driver::Ahci,
+            Selection::Nvme => Driver::Nvme,
         };
         let f = *functions
             .iter()
@@ -195,6 +250,17 @@ impl Stack {
             return Err(Error::Io);
         }
         pci::mask_message_interrupts(&mut io::Pci, f)?;
+        if isolation == Isolation::RequireVtd && !matches!(selection, Selection::Ata) {
+            let dmar = crate::device::firmware::dmar::<8>(firmware::find(b"DMAR")?)?;
+            // RMRR/ATS and shared requester IDs need a different protection
+            // contract; never silently install an unrestricted identity map.
+            if dmar.reserved_regions != 0 {
+                return Err(Error::Unsupported);
+            }
+            pci::independent_requester(&mut io::Pci, &functions, f.address)?;
+            let unit = dmar.unit_for(&mut io::Pci, 0, f.address)?;
+            self.iommu = Some(iommu::Iommu::allocate(unit.register_base, pool)?);
+        }
         match selection {
             Selection::Ata => {
                 if f.interface & 5 != 0 {
@@ -224,7 +290,58 @@ impl Stack {
                     active: true,
                 })));
             }
-            Selection::VirtioBlock(mode) => {
+            Selection::Ahci | Selection::Nvme => {
+                let bars = pci::probe(&mut io::Pci, f)?;
+                let bar = bars[if matches!(selection, Selection::Ahci) {
+                    5
+                } else {
+                    0
+                }]
+                .ok_or(Error::Absent)?;
+                if bar.kind == BarKind::Port {
+                    return Err(Error::Unsupported);
+                }
+                self.registry.bind(
+                    id,
+                    driver,
+                    &[Resource {
+                        kind: ResourceKind::Mmio,
+                        start: bar.base,
+                        length: bar.bytes,
+                    }],
+                )?;
+                io::map_mmio(bar.base, bar.bytes)?;
+                let command = io::Pci.read32(f.address, 4)? & 0xffff;
+                io::Pci.write32(f.address, 4, ((command | 2) & !4) | (1 << 10))?;
+                let bytes = if matches!(selection, Selection::Ahci) {
+                    8192
+                } else {
+                    20480
+                };
+                let lease =
+                    self.dma
+                        .allocate(&mut self.registry, id, pool, bytes, u32::MAX as u64)?;
+                let address = self.dma.address(&self.registry, id, &lease, 0, bytes)?;
+                self.lease = Some(lease);
+                self.backend = Some(if matches!(selection, Selection::Ahci) {
+                    Backend::Ahci(ahci::Ahci::new(f, bar.base, address))
+                } else {
+                    Backend::Nvme(nvme::Nvme::new(f, bar.base, address))
+                });
+                self.dma
+                    .publish(&self.registry, id, self.lease.as_ref().unwrap())?;
+                self.protect_dma(id, bytes, pool)?;
+                match self.backend.as_mut().unwrap() {
+                    Backend::Ahci(d) => d.configure()?,
+                    Backend::Nvme(d) => d.configure()?,
+                    _ => unreachable!(),
+                }
+            }
+            Selection::VirtioBlock(_) | Selection::VirtioBlockMsix => {
+                let mode = match selection {
+                    Selection::VirtioBlock(m) => m,
+                    _ => CompletionMode::Interrupt,
+                };
                 let bars = pci::probe(&mut io::Pci, f)?;
                 let caps = pci::virtio_caps(&mut io::Pci, f, &bars)?;
                 let mut resources = [Resource {
@@ -243,7 +360,9 @@ impl Stack {
                         n += 1;
                     }
                 }
-                if mode == CompletionMode::Interrupt {
+                if mode == CompletionMode::Interrupt
+                    && !matches!(selection, Selection::VirtioBlockMsix)
+                {
                     resources[n] = Resource {
                         kind: ResourceKind::Irq,
                         start: f.irq as u64,
@@ -274,13 +393,45 @@ impl Stack {
                     id,
                     self.lease.as_ref().expect("owned lease"),
                 )?;
+                self.protect_dma(id, 4096, pool)?;
                 if let Some(Backend::Virtio(d)) = &mut self.backend {
-                    d.0.configure()?;
+                    if matches!(selection, Selection::VirtioBlockMsix) {
+                        d.0.configure_messages(crate::device::interrupt::Delivery::Msix, &bars)?;
+                    } else {
+                        d.0.configure()?;
+                    }
                 }
             }
         }
         self.registry.start(id)?;
         Ok(())
+    }
+    fn protect_dma<const N: usize>(
+        &mut self,
+        id: DeviceId,
+        bytes: usize,
+        pool: &mut PhysicalMemory<N>,
+    ) -> Result<(), Error> {
+        if let Some(unit) = &mut self.iommu {
+            unit.attach(&self.registry, &self.dma, id, &mut self.lease, bytes, pool)?;
+            unit.enable()?;
+            if !unit.translates(id) {
+                return Err(Error::Io);
+            }
+        }
+        Ok(())
+    }
+    pub fn protection(&self) -> Result<Protection, Error> {
+        let id = self.id()?;
+        self.registry.running(id)?;
+        if matches!(self.backend, Some(Backend::Ata(_))) {
+            return Ok(Protection::NoDma);
+        }
+        match &self.iommu {
+            Some(unit) if unit.translates(id) => Ok(Protection::Vtd),
+            Some(_) => Err(Error::Io),
+            None => Ok(Protection::ExplicitUnisolated),
+        }
     }
     pub fn stop(&mut self) -> Result<(), Error> {
         let id = self.id()?;
@@ -298,12 +449,22 @@ impl Stack {
     pub fn shutdown<const N: usize>(&mut self, pool: &mut PhysicalMemory<N>) -> Result<(), Error> {
         let Some(id) = self.id else { return Ok(()) };
         self.stop()?;
+        if let Some(unit) = &mut self.iommu {
+            if unit.owns(id) {
+                self.lease = Some(unit.detach(&self.registry, id)?);
+            }
+        }
         if let Some(lease) = self.lease.take() {
             if let Err((e, lease)) = self.dma.release(&mut self.registry, pool, lease) {
                 self.lease = Some(lease);
                 return Err(e);
             }
         }
+        if let Some(unit) = &mut self.iommu {
+            unit.disable()?;
+            unit.release(pool)?;
+        }
+        self.iommu = None;
         self.registry.remove(id)?;
         self.id = None;
         self.backend = None;
@@ -385,13 +546,20 @@ pub fn initialize_global<const N: usize>(
     pool: &mut PhysicalMemory<N>,
     selection: Selection,
 ) -> Result<(), Error> {
+    initialize_global_with_isolation(pool, selection, Isolation::ExplicitUnisolated)
+}
+pub fn initialize_global_with_isolation<const N: usize>(
+    pool: &mut PhysicalMemory<N>,
+    selection: Selection,
+    isolation: Isolation,
+) -> Result<(), Error> {
     with(|global| {
         if global.is_some() {
             return Err(Error::Busy);
         }
         *global = Some(Stack::new());
         let s = global.as_mut().expect("owned stack");
-        if let Err(e) = s.probe(pool, selection) {
+        if let Err(e) = s.probe_with_isolation(pool, selection, isolation) {
             // Retain the only owner globally if reset fails. Never lose a
             // published DMA lease by dropping a partially initialized Stack.
             s.shutdown(pool)?;
@@ -401,6 +569,9 @@ pub fn initialize_global<const N: usize>(
         Ok(())
     })
 }
+pub fn protection() -> Result<Protection, Error> {
+    with(|global| global.as_ref().ok_or(Error::Absent)?.protection())
+}
 pub fn open() -> Result<DiskHandle, Error> {
     with(|global| {
         let s = global.as_ref().ok_or(Error::Absent)?;
@@ -409,6 +580,26 @@ pub fn open() -> Result<DiskHandle, Error> {
             id: s.id()?,
             sectors: s.sectors(),
         })
+    })
+}
+pub fn start_async_read(sector: u64) -> Result<Submission, Error> {
+    with(|global| {
+        let s = global.as_mut().ok_or(Error::Absent)?;
+        s.registry.running(s.id()?)?;
+        match s.backend.as_mut() {
+            Some(Backend::Virtio(d)) => d.0.start_async(Operation::Read, sector, &[0; 512]),
+            _ => Err(Error::Unsupported),
+        }
+    })
+}
+pub fn poll_async(request: &Submission, data: &mut [u8; 512]) -> Result<AsyncPoll, Error> {
+    with(|global| {
+        let s = global.as_mut().ok_or(Error::Absent)?;
+        s.registry.running(s.id()?)?;
+        match s.backend.as_mut() {
+            Some(Backend::Virtio(d)) => d.0.poll_async(request, data),
+            _ => Err(Error::Unsupported),
+        }
     })
 }
 impl DiskHandle {

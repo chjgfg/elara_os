@@ -3,7 +3,7 @@
 static el_u64 input_handle,output_handle,shell_group;
 static char **environment;static el_u64 environment_count;
 static void say(const char *s){el_write_all(output_handle,s,el_strlen(s));}
-static void number(const char *prefix,el_i64 value){char d[24];el_u64 n=0,v=value<0?(el_u64)(-(value+1))+1:(el_u64)value;say(prefix);if(value<0)say("-");do{d[n++]=(char)('0'+v%10);v/=10;}while(v);while(n)el_write_all(output_handle,&d[--n],1);say("\n");}
+static void number(const char *prefix,el_i64 value){char d[24],line[64];el_u64 n=0,at=0,v=value<0?(el_u64)(-(value+1))+1:(el_u64)value;while(*prefix)line[at++]=*prefix++;if(value<0)line[at++]='-';do{d[n++]=(char)('0'+v%10);v/=10;}while(v);while(n)line[at++]=d[--n];line[at++]='\n';el_write_all(output_handle,line,at);}
 static int prefix(const char *s,const char *key){while(*key)if(*s++!=*key++)return 0;return 1;}
 static el_i64 integer(const char *s){el_u64 n=0;if(!*s)return -1;while(*s){unsigned d=(unsigned)(*s++-'0');if(d>9||n>(0x7fffffffffffffffUL-d)/10)return -1;n=n*10+d;}return (el_i64)n;}
 static int descriptor(const char *s,const char *key,el_u64 *out){if(!prefix(s,key))return 0;el_i64 n=integer(s+el_strlen(key));if(n<=0)return -1;*out=(el_u64)n;return 1;}

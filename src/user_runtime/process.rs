@@ -173,6 +173,7 @@ pub struct Runtime<B: Backend, const F: usize, const V: usize, const M: usize, c
     pub(super) terminal: Option<super::signals::Terminal>,
     pub(super) cwd: [super::environment::Path; TASKS],
     pub(super) io: IoShaper,
+    pub(super) deferred: [Option<super::async_io::Deferred>; TASKS],
     pub(super) closed: [Option<u64>; 128],
     pub(super) forgotten: [Option<Pid>; 16],
     pub(super) service: Option<u64>,
@@ -209,6 +210,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             terminal: None,
             cwd: [super::environment::Path::ROOT; TASKS],
             io: IoShaper::new(bandwidth).map_err(|_| Error::State)?,
+            deferred: [const { None }; TASKS],
             closed: [None; 128],
             forgotten: [None; 16],
             service: None,
@@ -404,6 +406,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         }
         self.abort_exec(pid)?;
         self.release_terminal(pid);
+        self.cancel_device_process(pid);
         self.io.retire(p.task).expect("live task bandwidth");
         for at in 0..TASKS {
             if let Some(mut t) = self.threads[at].filter(|t| t.pid == pid) {

@@ -41,6 +41,8 @@ cmp dword ptr [rax], 0x63657865
 je disk_exec
 cmp r12, 17
 je disk_shell
+cmp r12, 31
+je async_device
 cmp r12, 21
 jae pressure
 cmp r12, 3
@@ -426,6 +428,26 @@ jmp failed
 disk_fork_child:
 mov qword ptr [rip+private_word], 0x1234
 mov edi, 35
+jmp exit
+async_device:
+mov rdi, r15
+lea rsi, [rip+disk_buffer]
+mov edx, 256
+mov eax, 22
+int 0x80
+cmp rax, 256
+jne failed
+cmp dword ptr [rip+disk_buffer], 0x52414c45
+jne failed
+cmp byte ptr [rip+disk_buffer+252], 73
+jne failed
+movq rax, xmm15
+cmp rax, r12
+jne failed
+mov rax, fs:[0]
+cmp rax, r12
+jne failed
+mov edi, 77
 jmp exit
 failed:
 mov edi, 99

@@ -265,7 +265,12 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             self.scheduler.wake(t.task).map_err(|_| Errno::Invalid)?;
             self.abandon_join(t);
             t.state = ProcessState::Live;
-            t.interrupted = Some(pending);
+            t.interrupted = if matches!(pending, super::blocking::Pending::Device) {
+                self.cancel_device_task(t.task);
+                None
+            } else {
+                Some(pending)
+            };
             t.pending = None;
             t.resume = Some(-(Errno::Interrupted as i64));
             self.update_thread(t);

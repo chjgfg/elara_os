@@ -106,6 +106,14 @@ static mut STACKS: [Stack; 16] = [Stack([0; 65536]); 16];
 static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
 static mut SIGNAL_CONTEXTS: [Option<(TaskKey, memory::SpaceId, Context)>; 16] = [None; 16];
 struct Io {
+    #[cfg(feature = "device-async")]
+    async_source: user_runtime::IoSource,
+    #[cfg(feature = "device-async")]
+    async_requests: [Option<(user_runtime::IoTicket, device_hardware::Submission)>; 16],
+    #[cfg(feature = "device-async")]
+    async_started: usize,
+    #[cfg(feature = "device-async")]
+    async_completed: usize,
     volume: user_runtime::archive::BootArchive<BootDisk>,
     input: usize,
     reads: usize,
@@ -138,8 +146,90 @@ impl Io {
     }
 }
 impl DeviceIo for Io {
+    #[cfg(feature = "device-async")]
+    fn supports_async(&self, object: u64, input: bool) -> bool {
+        object == 4 && input
+    }
+    #[cfg(feature = "device-async")]
+    fn start_async(
+        &mut self,
+        object: u64,
+        input: bool,
+        _buffer: &[u8],
+    ) -> Result<user_runtime::IoTicket, Errno> {
+        if object != 4 || !input {
+            return Err(Errno::Permission);
+        }
+        let at = self
+            .async_requests
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Errno::Again)?;
+        let ticket = self.async_source.issue()?;
+        let disk = device_hardware::open().map_err(|_| Errno::Io)?;
+        let request = device_hardware::start_async_read(memory::SectorDevice::sectors(&disk) - 1)
+            .map_err(|e| {
+            if e == device::Error::Busy {
+                Errno::Again
+            } else {
+                Errno::Io
+            }
+        })?;
+        self.async_requests[at] = Some((ticket, request));
+        self.async_started += 1;
+        machine::print(format_args!(
+            "DEVICE_ASYNC_SUBMITTED {}\n",
+            self.async_started
+        ));
+        Ok(ticket)
+    }
+    #[cfg(feature = "device-async")]
+    fn poll_async(
+        &mut self,
+        ticket: user_runtime::IoTicket,
+        out: &mut [u8],
+    ) -> user_runtime::IoPoll {
+        let fail = |error| {
+            user_runtime::IoPoll::Complete(IoResult::Failed {
+                completed: 0,
+                error,
+            })
+        };
+        let Some(at) = self
+            .async_requests
+            .iter()
+            .position(|r| r.as_ref().is_some_and(|(t, _)| *t == ticket))
+        else {
+            return fail(Errno::Invalid);
+        };
+        let mut buffer = [0; 512];
+        let result = device_hardware::poll_async(
+            &self.async_requests[at].as_ref().expect("owned request").1,
+            &mut buffer,
+        );
+        match result {
+            Ok(device_hardware::AsyncPoll::Pending) => user_runtime::IoPoll::Pending,
+            Ok(device_hardware::AsyncPoll::Complete(512)) => {
+                self.async_requests[at] = None;
+                self.async_completed += 1;
+                out.copy_from_slice(&buffer[..out.len()]);
+                machine::print(format_args!(
+                    "DEVICE_ASYNC_COMPLETED {} irq={}\n",
+                    self.async_completed,
+                    device_hardware::irq::count()
+                ));
+                user_runtime::IoPoll::Complete(IoResult::Complete(out.len()))
+            }
+            _ => {
+                self.async_requests[at] = None;
+                fail(Errno::Io)
+            }
+        }
+    }
     fn reservation(&self, object: u64, input: bool, bytes: usize) -> u64 {
-        if object >= 1024 {
+        if cfg!(feature = "device-async") && object == 4 {
+            512
+        } else if object >= 1024 {
             DeviceIo::reservation(&self.volume, object, input, bytes)
         } else {
             bytes as u64
@@ -210,6 +300,8 @@ impl DeviceIo for Io {
     }
 }
 struct Kernel {
+    #[cfg(feature = "device-async")]
+    async_probe: bool,
     runtime: Processes,
     io: Io,
     boots: [Option<Boot>; 16],
@@ -274,6 +366,8 @@ extern "C" {
     fn process_timer();
     fn process_reschedule();
     fn process_shootdown();
+    #[cfg(feature = "device-async")]
+    fn process_device();
     fn kernel_ipi();
     fn process_call();
     fn process_pf();
@@ -337,6 +431,27 @@ fn initialize_traps() {
     ] {
         machine::out8(p, v);
     }
+    #[cfg(feature = "device-async")]
+    if let Some(line) = device_hardware::irq::line() {
+        machine::set_gate(32 + line as usize, process_device as *const () as usize, 0);
+        if line >= 8 {
+            machine::out8(0xa1, !(1u8 << (line - 8)))
+        }
+        restore_pic();
+    }
+    #[cfg(feature = "device-async")]
+    if let Some(vector) = device_hardware::irq::message_vector() {
+        machine::set_gate(vector as usize, process_device as *const () as usize, 0);
+    }
+}
+fn restore_pic() {
+    #[allow(unused_mut)]
+    let mut mask = 0xfeu8;
+    #[cfg(feature = "device-async")]
+    if let Some(line) = device_hardware::irq::line() {
+        mask &= !(1u8 << if line >= 8 { 2 } else { line });
+    }
+    machine::out8(0x21, mask);
 }
 fn context_for(k: &mut Kernel, next: Boot) -> usize {
     if k.last != Some(next.pid) {
@@ -413,18 +528,41 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     if !EXCEPTION_PROBES {
         pool.configure_topology(acpi::topology()).unwrap();
     }
+    #[cfg(feature = "device-vtd")]
+    device_hardware::firmware::prepare().expect("device ACPI boot handoff");
     let paging = paging::Paging::new(64 * 1024 * 1024);
     #[cfg(feature = "device-model")]
     {
-        let selection = if cfg!(feature = "device-virtio") {
-            device_hardware::Selection::VirtioBlock(device::CompletionMode::Polled)
+        let selection = if cfg!(feature = "device-msix") {
+            device_hardware::Selection::VirtioBlockMsix
+        } else if cfg!(feature = "device-virtio") {
+            device_hardware::Selection::VirtioBlock(if cfg!(feature = "device-async") {
+                device::CompletionMode::Interrupt
+            } else {
+                device::CompletionMode::Polled
+            })
         } else {
             device_hardware::Selection::Ata
         };
-        device_hardware::initialize_global(&mut pool, selection).expect("device framework");
+        let isolation = if cfg!(feature = "device-vtd") {
+            device_hardware::Isolation::RequireVtd
+        } else {
+            device_hardware::Isolation::ExplicitUnisolated
+        };
+        device_hardware::initialize_global_with_isolation(&mut pool, selection, isolation)
+            .expect("device framework");
         machine::print(format_args!(
-            "DEVICE_FRAMEWORK_BOOT virtio={} completion=polled\n",
-            cfg!(feature = "device-virtio")
+            "DEVICE_DMA_PROTECTION {:?}\n",
+            device_hardware::protection().unwrap()
+        ));
+        machine::print(format_args!(
+            "DEVICE_FRAMEWORK_BOOT virtio={} completion={}\n",
+            cfg!(feature = "device-virtio"),
+            if cfg!(feature = "device-async") {
+                "interrupt"
+            } else {
+                "polled"
+            }
         ));
     }
     if EXCEPTION_PROBES {
@@ -508,8 +646,18 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         context_spaces[boot.task.slot()] = Some(boot.space);
     }
     let mut k = Kernel {
+        #[cfg(feature = "device-async")]
+        async_probe: false,
         runtime: r,
         io: Io {
+            #[cfg(feature = "device-async")]
+            async_source: user_runtime::IoSource::new(),
+            #[cfg(feature = "device-async")]
+            async_requests: [const { None }; 16],
+            #[cfg(feature = "device-async")]
+            async_started: 0,
+            #[cfg(feature = "device-async")]
+            async_completed: 0,
             volume,
             input: 0,
             reads: 0,
@@ -558,11 +706,15 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     machine::out8(0x21, 255);
     let vector = unsafe { *frame.add(15) };
     let ring = unsafe { *frame.add(18) } & 3;
+    #[cfg(feature = "device-async")]
+    if vector == 208 {
+        device_hardware::irq::acknowledge();
+    }
     if vector == 241 {
         unsafe {
             kernel_ipi();
         }
-        machine::out8(0x21, 0xfe);
+        restore_pic();
         return 0;
     }
     if vector == 32 {
@@ -576,10 +728,10 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     }
     if ring == 0 {
         assert!(
-            vector == 32 || vector == 240,
+            vector == 32 || vector == 240 || (cfg!(feature = "device-async") && vector == 208),
             "unexpected supervisor exception"
         );
-        machine::out8(0x21, 0xfe);
+        restore_pic();
         return 0;
     }
     let mut guard = Guard::acquire();
@@ -613,7 +765,18 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
         {
             k.thread_concurrent = true;
         }
+    } else if cfg!(feature = "device-async") && vector == 208 {
+        k.runtime.complete_device_io(&mut k.io).unwrap();
     } else if k.runtime.trap_disposition().unwrap() == user_runtime::TrapDisposition::Reschedule {
+        if vector == 128 && k.runtime.state(pid).unwrap() == user_runtime::ProcessState::Suspended {
+            // int 0x80 already advanced RIP, but this syscall has not executed.
+            // A continued context must enter it once; terminal tasks never replay.
+            let instruction = context.frame[17]
+                .checked_sub(2)
+                .expect("suspended int80 RIP");
+            assert!((user_runtime::USER_BASE..user_runtime::USER_END).contains(&instruction));
+            context.frame[17] = instruction;
+        }
         // A remote sibling may stop this context before it acquires the lock.
         // Keep the first exit/fault status and proceed to the common detach.
         smp::reschedule_others();
@@ -778,12 +941,30 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     }
 }
 fn resume(context: usize) -> usize {
-    machine::out8(0x21, 0xfe);
+    restore_pic();
     context
 }
 fn finish(k: &mut Kernel) -> usize {
     machine::out8(0x21, 255);
     k.runtime.flush_io(&mut k.io).unwrap();
+    #[cfg(feature = "device-async")]
+    if k.async_probe {
+        for i in 0..2 {
+            assert_eq!(
+                k.runtime.reap_root(k.boots[i].unwrap().pid).unwrap(),
+                Exit::Code(77),
+                "IRQ resumed Ring3 read"
+            );
+        }
+        assert_eq!(k.io.async_started, 2);
+        assert_eq!(k.io.async_completed, 2);
+        assert_eq!(k.runtime.pending_device_io(), 0);
+        assert_eq!(k.runtime.stats().physical.free, k.free);
+        pass("ring3_async_device_block_irq_wake_shared_runtime");
+        k.async_probe = false;
+        k.link_probe = 1;
+        return launch_file(k, "/bin/linked", &[b"linked"]);
+    }
     if EXCEPTION_PROBES {
         for (mode, vector) in [(13, 19), (15, 17)] {
             let result = k.runtime.reap_root(k.boots[mode].unwrap().pid).unwrap();
@@ -954,8 +1135,40 @@ fn finish(k: &mut Kernel) -> usize {
         );
         assert_eq!(k.runtime.stats().physical.free, k.free);
         pass("smp_ring3_preemption_migration_reclaim");
-        k.link_probe = 1;
-        return launch_file(k, "/bin/linked", &[b"linked"]);
+        #[cfg(feature = "device-async")]
+        {
+            k.async_probe = true;
+            for i in 0..2 {
+                let boot = k
+                    .runtime
+                    .spawn(
+                        APP,
+                        Spawn {
+                            args: &[b"prog", b"argument"],
+                            env: &[b"K=V"],
+                            ..Spawn::default()
+                        },
+                    )
+                    .unwrap();
+                let input = k.runtime.grant(boot.pid, 4, true, false).unwrap();
+                unsafe {
+                    addr_of_mut!(CONTEXTS)
+                        .cast::<Context>()
+                        .add(boot.task.slot())
+                        .write(Context::user(boot, 31, 0, input, 0));
+                }
+                k.context_keys[boot.task.slot()] = Some(boot.task);
+                k.context_spaces[boot.task.slot()] = Some(boot.space);
+                k.boots[i] = Some(boot);
+            }
+            let next = k.runtime.dispatch_on(0).unwrap().unwrap();
+            return resume(context_for(k, next));
+        }
+        #[cfg(not(feature = "device-async"))]
+        {
+            k.link_probe = 1;
+            return launch_file(k, "/bin/linked", &[b"linked"]);
+        }
     }
     if k.service_probe {
         assert_eq!(
@@ -1216,7 +1429,7 @@ extern "C" fn process_idle_loop() -> ! {
         }
         // A blocking syscall can leave every CPU idle. The trap masks PIT on
         // entry; it must be re-enabled even when there is no Ring3 return yet.
-        machine::out8(0x21, 0xfe);
+        restore_pic();
         unsafe {
             asm!("sti", "hlt", "cli", options(nostack));
         }
@@ -1229,7 +1442,11 @@ extern "C" fn process_ap(slot: usize) -> ! {
 }
 #[no_mangle]
 extern "C" fn kernel_page_fault(_: usize) -> ! {
-    panic!("supervisor page fault")
+    let address: u64;
+    unsafe {
+        asm!("mov {}, cr2",out(reg)address,options(nostack));
+    }
+    panic!("supervisor page fault cr2={address:#x}")
 }
 #[no_mangle]
 extern "C" fn kernel_fatal() -> ! {

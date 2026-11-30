@@ -16,6 +16,6 @@
 ## 里程碑交付
 
 - 提交信息一律使用中文，只客观描述改动和实测结果。
-- 设备模型/PCI/驱动统一放在 src/device/，unsafe仅在独立baremetal crate；DMA复用原PhysicalMemory，I/O复用原Runtime/IoShaper。取消或超时不得提前回收已发布DMA，须reset确认及禁busmaster读回后释放。独立INTx探针与集成Polled分支见[设备账本](docs/device-model.md)。
+- 设备模型/PCI/驱动统一放在 src/device/，unsafe仅在独立baremetal crate；DMA复用原PhysicalMemory，I/O复用原Runtime/IoShaper。取消或超时不得提前回收已发布DMA，须reset确认及禁busmaster读回，或获绑定设备身份的VT-d撤销、缓存失效及硬件drain证明后释放；PCI absent本身不是停止证明。独立INTx/MSI/MSI-X探针、集成异步IRQ及显式Polled分支见[设备账本](docs/device-model.md)。
 - 完成并验收的里程碑必须合入 `main`，分别推送 Gitee、GitHub，并使用 `git ls-remote` 核对两个远端的 `main` 与本地提交一致。
 - 开发中的增量留在开发分支，不将局部验证报告为整个模块完成。

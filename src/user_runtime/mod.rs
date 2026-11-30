@@ -2,6 +2,8 @@
 //! Owns the single scheduler, memory and I/O authority.
 //! The host shell does not implicitly become a bare-metal userspace.
 pub mod archive;
+mod async_io;
+pub use async_io::{IoCancel, IoPoll, IoSource, IoTicket};
 mod blocking;
 mod dload;
 mod dynamic;

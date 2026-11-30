@@ -40,6 +40,58 @@ pub trait Config {
     fn read32(&mut self, address: Address, offset: u16) -> Result<u32, Error>;
     fn write32(&mut self, address: Address, offset: u16, value: u32) -> Result<(), Error>;
 }
+/// Endpoint domains require distinct requester IDs. Conventional PCI bridges
+/// and PCI/PCIe conversion bridges may alias downstream requesters; reject
+/// that topology instead of promising isolation that hardware cannot enforce.
+pub fn independent_requester(
+    c: &mut impl Config,
+    functions: &[Option<Function>],
+    target: Address,
+) -> Result<(), Error> {
+    for f in functions
+        .iter()
+        .flatten()
+        .filter(|f| f.class == 6 && f.subclass == 4)
+    {
+        if f.header & 0x7f != 1 {
+            return Err(Error::Protocol);
+        }
+        let buses = c.read32(f.address, 24)?;
+        let secondary = (buses >> 8) as u8;
+        let subordinate = (buses >> 16) as u8;
+        if secondary == 0 || !(secondary..=subordinate).contains(&target.bus) {
+            continue;
+        }
+        if buses as u8 != f.address.bus || secondary <= f.address.bus {
+            return Err(Error::Protocol);
+        }
+        let mut at = if c.read32(f.address, 4)? & (1 << 20) != 0 {
+            (c.read32(f.address, 52)? & 255) as u16
+        } else {
+            0
+        };
+        let mut seen = [false; 64];
+        let mut pcie = None;
+        while at != 0 {
+            if !(64..=252).contains(&at) || !at.is_multiple_of(4) || seen[at as usize / 4] {
+                return Err(Error::Protocol);
+            }
+            seen[at as usize / 4] = true;
+            let word = c.read32(f.address, at)?;
+            if word as u8 == 0x10 {
+                if pcie.is_some() {
+                    return Err(Error::Conflict);
+                }
+                pcie = Some((word >> 20) & 15);
+            }
+            at = ((word >> 8) & 255) as u16;
+        }
+        if !core::matches!(pcie, Some(4..=6)) {
+            return Err(Error::Unsupported);
+        }
+    }
+    Ok(())
+}
 /// Boot-time handoff to the supported INTx/polling modes. Do not leave a
 /// firmware-enabled MSI/MSI-X route pointing at an unowned interrupt vector.
 pub fn mask_message_interrupts(c: &mut impl Config, f: Function) -> Result<(), Error> {

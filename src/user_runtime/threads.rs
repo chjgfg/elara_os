@@ -238,6 +238,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         self.scheduler
             .stop(target.task, StopReason::Exited)
             .map_err(|_| Errno::Invalid)?;
+        self.cancel_device_task(target.task);
         self.abandon_join(target);
         let p = self.process(pid).map_err(super::program::as_errno)?;
         self.signals[p.task.slot()].thread_exited(tid);

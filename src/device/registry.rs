@@ -16,6 +16,13 @@ pub enum Driver {
     Ata,
     VirtioBlock,
     VirtioNet,
+    Edu,
+    Ahci,
+    Nvme,
+    Xhci,
+    BochsVga,
+    Ich9Smbus,
+    E1000,
 }
 impl Driver {
     pub fn matches(self, f: &Function) -> bool {
@@ -23,6 +30,17 @@ impl Driver {
             Self::Ata => f.class == 1 && f.subclass == 1,
             Self::VirtioBlock => f.vendor == 0x1af4 && f.device == 0x1042,
             Self::VirtioNet => f.vendor == 0x1af4 && f.device == 0x1041 && f.class == 2,
+            Self::Edu => f.vendor == 0x1234 && f.device == 0x11e8,
+            Self::Ahci => f.class == 1 && f.subclass == 6 && f.interface == 1,
+            Self::Nvme => f.class == 1 && f.subclass == 8 && f.interface == 2,
+            Self::Xhci => f.class == 12 && f.subclass == 3 && f.interface == 0x30,
+            Self::BochsVga => f.vendor == 0x1234 && f.device == 0x1111 && f.class == 3,
+            Self::Ich9Smbus => {
+                f.vendor == 0x8086 && f.device == 0x2930 && f.class == 12 && f.subclass == 5
+            }
+            Self::E1000 => {
+                f.vendor == 0x8086 && f.device == 0x100e && f.class == 2 && f.subclass == 0
+            }
         }
     }
 }
@@ -33,12 +51,15 @@ pub enum State {
     Running,
     Draining,
     Stopped,
+    Suspended,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceKind {
     Port,
     Mmio,
     Irq,
+    /// Level-triggered INTx may share only with explicitly shared claimants.
+    SharedIrq,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Resource {
@@ -51,7 +72,8 @@ impl Resource {
         let end = self.start.checked_add(self.length).ok_or(Error::Invalid)?;
         if self.length == 0
             || (self.kind == ResourceKind::Port && end > 65536)
-            || (self.kind == ResourceKind::Irq && (self.length != 1 || self.start >= 256))
+            || (matches!(self.kind, ResourceKind::Irq | ResourceKind::SharedIrq)
+                && (self.length != 1 || self.start >= 256))
         {
             return Err(Error::Invalid);
         }
@@ -66,7 +88,11 @@ impl Resource {
                 .is_some_and(|(a, b)| a <= b)
     }
     fn overlaps(self, other: Self) -> bool {
-        self.kind == other.kind
+        let irq = |kind| matches!(kind, ResourceKind::Irq | ResourceKind::SharedIrq);
+        let same_domain = self.kind == other.kind || (irq(self.kind) && irq(other.kind));
+        let shared = self.kind == ResourceKind::SharedIrq && other.kind == ResourceKind::SharedIrq;
+        same_domain
+            && !shared
             && self.start < other.start + other.length
             && other.start < self.start + self.length
     }
@@ -79,7 +105,17 @@ pub enum Quiescence {
 /// Trusted driver boundary: Complete proves reset acknowledgement, masked IRQs
 /// and no further DMA. A timeout must retain all DMA buffers and claims.
 pub trait Control {
+    /// A hardware isolation proof is bound to its unique endpoint identity.
+    fn owner(&self) -> Option<DeviceId> {
+        None
+    }
     fn quiesce(&mut self) -> Result<Quiescence, Error>;
+}
+/// Trusted device power boundary. Suspend runs only after quiescence; resume
+/// must restore D0, controller state and queues before returning success.
+pub trait PowerControl: Control {
+    fn suspend(&mut self) -> Result<(), Error>;
+    fn resume(&mut self) -> Result<(), Error>;
 }
 #[derive(Clone, Copy, Debug)]
 pub struct DeviceInfo {
@@ -251,7 +287,13 @@ impl<const N: usize, const R: usize> Registry<N, R> {
         }
     }
     pub fn stop(&mut self, id: DeviceId, control: &mut impl Control) -> Result<Quiescence, Error> {
+        if control.owner().is_some_and(|owner| owner != id) {
+            return Err(Error::Stale);
+        }
         let e = self.entry_mut(id)?;
+        if e.info.state == State::Suspended {
+            return Err(Error::Busy);
+        }
         if e.info.state == State::Stopped {
             return Ok(Quiescence::Complete);
         }
@@ -261,6 +303,93 @@ impl<const N: usize, const R: usize> Registry<N, R> {
             self.entry_mut(id)?.info.state = State::Stopped;
         }
         Ok(outcome)
+    }
+    pub fn suspend(
+        &mut self,
+        id: DeviceId,
+        driver: &mut impl PowerControl,
+    ) -> Result<Quiescence, Error> {
+        if driver.owner().is_some_and(|owner| owner != id) {
+            return Err(Error::Stale);
+        }
+        if self.info(id)?.state == State::Suspended {
+            return Ok(Quiescence::Complete);
+        }
+        if self.stop(id, driver)? == Quiescence::Pending {
+            return Ok(Quiescence::Pending);
+        }
+        driver.suspend()?;
+        self.entry_mut(id)?.info.state = State::Suspended;
+        Ok(Quiescence::Complete)
+    }
+    pub fn resume(&mut self, id: DeviceId, driver: &mut impl PowerControl) -> Result<(), Error> {
+        if driver.owner().is_some_and(|owner| owner != id) {
+            return Err(Error::Stale);
+        }
+        if self.info(id)?.state != State::Suspended {
+            return Err(Error::Busy);
+        }
+        driver.resume()?;
+        self.entry_mut(id)?.info.state = State::Running;
+        Ok(())
+    }
+    /// Replace a stopped, DMA-free device's claims atomically and rotate its
+    /// identity. The trusted hardware caller must program/read back the BARs
+    /// before starting the returned Bound identity. Conflicts mutate nothing.
+    pub fn rebalance(&mut self, id: DeviceId, resources: &[Resource]) -> Result<DeviceId, Error> {
+        let entry = *self.entry(id)?;
+        if entry.info.state != State::Stopped || entry.dma_leases != 0 {
+            return Err(Error::Busy);
+        }
+        if resources.is_empty()
+            || resources.len()
+                > self
+                    .claims
+                    .iter()
+                    .filter(|c| c.is_none_or(|c| c.owner == id))
+                    .count()
+        {
+            return Err(Error::Capacity);
+        }
+        let generation = self.generation.checked_add(1).ok_or(Error::Capacity)?;
+        for (i, &resource) in resources.iter().enumerate() {
+            resource.end()?;
+            if resources[..i].iter().any(|&r| r.overlaps(resource))
+                || self
+                    .claims
+                    .iter()
+                    .flatten()
+                    .any(|c| c.owner != id && c.resource.overlaps(resource))
+            {
+                return Err(Error::Conflict);
+            }
+        }
+        for claim in &mut self.claims {
+            if claim.is_some_and(|c| c.owner == id) {
+                *claim = None;
+            }
+        }
+        let next = DeviceId { generation, ..id };
+        for &resource in resources {
+            *self
+                .claims
+                .iter_mut()
+                .find(|c| c.is_none())
+                .expect("preflight") = Some(Claim {
+                owner: next,
+                resource,
+            });
+        }
+        self.entries[id.slot] = Some(Entry {
+            id: next,
+            info: DeviceInfo {
+                state: State::Bound,
+                ..entry.info
+            },
+            ..entry
+        });
+        self.generation = generation;
+        Ok(next)
     }
     pub(crate) fn retain_dma(&mut self, id: DeviceId) -> Result<(), Error> {
         let e = self.entry_mut(id)?;

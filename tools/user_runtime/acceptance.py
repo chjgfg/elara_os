@@ -152,7 +152,7 @@ def capture_vm(args,expected,on_line=None):
             print(line,end="",flush=True);lines.append(line)
             if on_line is not None:on_line(line)
             for index,event in enumerate(UART_EVENTS):
-                if index not in controls and sent and sent[-1]==event[0] and line.startswith(event[1]):
+                if index not in controls and sent and sent[-1]==event[0] and event[1] in line:
                     connection.sendall(event[2]);controls.append(index)
             if line.strip()=="shell>" and len(sent)<len(commands):
                 command=commands[len(sent)];connection.sendall((command+"\n").encode());sent.append(command)

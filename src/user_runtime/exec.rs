@@ -90,6 +90,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 self.scheduler
                     .stop(t.task, StopReason::Cancelled)
                     .expect("exec sibling");
+                self.cancel_device_task(t.task);
                 self.abandon_join(t);
                 let mut row = t;
                 row.state = ProcessState::Zombie {

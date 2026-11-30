@@ -1,5 +1,75 @@
 # 设备模型、总线与驱动框架
 
+## 当前平台扩展状态（2026-11-30）
+
+**本轮1～7已完成下表所列有界实现及32阶段同源验收。** 开发来源codex/device-platform，交付基线为2aa6a84d512770eb1c3db6fd3284afcf86d7e8e0；[本轮正式回执](device-platform-acceptance-2026-11-30.json)记录同一500份构建输入。旧17阶段回执继续冻结，只证明原有界框架。当前能力、成本和剩余边界以本节为准；下方“原框架历史验收”保留旧快照，不把历史缺项继续当成本轮未实现项。
+
+入口仍为 [src/device/mod.rs](../src/device/mod.rs)，共享策略保持安全Rust，MMIO/IRQ/DMA只在独立 [baremetal crate](../src/device/baremetal/Cargo.toml)。本轮复现入口为 [platform.py](../tools/device/platform.py)，产物进入 target/device-platform。
+
+| 用户要求 | 当前实现及实际证据 | 边界 |
+|---|---|---|
+| 1. 集成异步 I/O | [async_io.rs](../src/user_runtime/async_io.rs) 持有原 TaskKey/Pid/SpaceId/能力与 IoPermit；提交后睡眠，IRQ消费完成并唤醒；两个真实Ring3异步块读请求、AVX/SSE、首启重启均纳入本轮正式回执 | 256字节用户bounce；不得重放已发布write；完成重验能力和页权限；取消不等于DMA已停 |
+| 2. 中断 | [interrupt.rs](../src/device/interrupt.rs)、[irq.rs](../src/device/baremetal/irq.rs)：MSI、MSI-X、共享INTx；真实EDU MSI与VirtIO共享IRQ/消息中断已过 | PIC INTx与xAPIC消息向量；不包含中断重映射、任意APIC拓扑 |
+| 3. 多设备并发 | [fleet.rs](../src/device/baremetal/fleet.rs)：两设备、各两队列、8个同时在途请求；共同原IoShaper，预算拒绝前不发布描述符 | 显式容量，不宣称无界设备/队列；常规单Stack块接口仍一次一个扇区 |
+| 4. 固件及总线 | [firmware.rs](../src/device/firmware.rs)、[devicetree.rs](../src/device/devicetree.rs)：ACPI MCFG/DMAR、PCIe ECAM逐槽parity、DT v17及多层非identity ranges；真实xHCI/HID、ICH9 SMBus I²C/EDID及PL022外部SPI Flash | 普通1/2 cells地址转换；PCI三cells空间显式Unsupported；SPI为ARM MPS3控制器探针，不是ARM整机移植 |
+| 5. 生命周期 | 突拔后VT-d撤销/失效/排空再回收；两个独立PCIe root-port下新实例重插；VirtIO resize拒绝旧generation；NVMe D3hot/D0、停止后BAR重分配及真实ACPI S3 | S3限单BSP/NVMe探针；BAR重分配使用明确预留窗，尚非通用bridge-window分配器；不外推全用户SMP休眠 |
+| 6. DMA硬件隔离 | [iommu.rs](../src/device/baremetal/iommu.rs)：Intel VT-d default-deny、每RID独立域、4级48位页表、缓存失效及drain；真实跨设备越权拒绝、撤销缓存、跨2MiB叶表；常规VirtIO/AHCI/NVMe及双核Ring3、E1000、xHCI已接入 | legacy转换表；4生命周期domain slot、64表页；RMRR、ATS、device-IOTLB及传统桥RID合并显式拒绝；ExplicitUnisolated分支单独标明，RequireVtd缺硬件拒绝 |
+| 7. 实际驱动 | [ahci.rs](../src/device/baremetal/ahci.rs)、[nvme.rs](../src/device/baremetal/nvme.rs)、[xhci.rs](../src/device/baremetal/xhci.rs)、[e1000.rs](../src/device/baremetal/e1000.rs)、[display.rs](../src/device/baremetal/display.rs)；块读写/flush/重启、USB按键、双网卡40帧、显示307200像素逐一核对 | E1000为82540EM同步TX/8 RX ring，未接用户网络ABI；Bochs LFB为2D帧缓冲，不是3D GPU；原VirtIO网卡归[网络账本](network.md) |
+
+### 资源与失败契约
+
+- DMA继续来自同一个 PhysicalMemory，不另建物理池。单lease最多8页；常规VirtIO/AHCI/NVMe、E1000、xHCI分别按实际队列需要分配，仍受Dma总额度约束。
+- RequireVtd、ExplicitUnisolated以及实际Protection为显式枚举，缺DMAR/不支持RMRR/合并RID桥时不静默降级。设备缺席与超时不能构造停止证明。
+- 已发布lease由Stack或IOMMU域唯一持有；控制器真实reset及禁master读回，或IOMMU撤销上下文、缓存失效与硬件排空证明之后才允许归还原池。
+- xHCI输入与E1000收发使用调用者原IoShaper；预算拒绝不得发布ring。短RX输出不消费descriptor，也不修改输出或增加费用。驱动失败不会悄悄新建Scheduler绕预算。
+- 集成Ring3硬件入口当前为外部能力对象4的有界块读探针，读取所选盘尾扇区并按用户长度copyout；用户异步状态机同时验证write复制/取消，但未将VFS、swap或用户块写全部改为异步。原同步块后端保持单列验收。
+- ACPI必须验checksum，DMAR显式scope优先，桥路径逐级校验；DT请求全span必须落在单个合法ranges窗口内。固件不能自动授予DMA权限。
+- 固件发现必须先于撤销BIOS page0映射；缓存已验证RSDT后仍重验表，保留用户内核空页保护。
+
+### 集成回归中修复的暂停竞态
+
+终端信号或远端CPU可在当前上下文进入int 0x80、尚未执行系统调用时暂停任务。此时硬件已把返回RIP推进到指令之后；若直接调度离开，SIGCONT后会跳过该调用。用户内核现在仅对这一“尚未处理且已Suspended”的入口回退两字节，恢复后重新进入；终止上下文不重放，已提交设备请求也不重放。
+
+[platform_resume.py](../tools/device/platform_resume.py) 在target副本的长休眠系统调用入口强制SIGSTOP，以确定性验证此路径：首启与重启都必须出现DEFERRED_SYSCALL_STOPPED及DEFERRED_SYSCALL_REPLAYED，并完整通过原19组用户场景。再只摘除RIP回退赋值、重新构建并通过严格Clippy，必须以DEFERRED_SYSCALL_REPLAY_REQUIRED断言失败；编译失败、超时和其他失败不算摘门成功。该强制探针仅替代副本的一次Ctrl-Z，正常24次Ring3启动仍通过真实UART验证Ctrl-Z/Ctrl-C。
+
+Shell诊断行原先按前缀、逐位数字及换行分别发出多个write，双核父子任务可把foreground与error行交错。现在将七类有符号数字诊断格式化到64字节局部缓冲，用一次el_write_all调用提交完整行；验收仍保留严格error行匹配。[platform_diagnostics.py](../tools/device/platform_diagnostics.py) 编译生产原函数，核对七个实际前缀和五个数值（含i64两端）共35组字节及单次helper调用边界；仅拆开最后一次helper调用、字节保持相同的反例须命中SHELL_DIAGNOSTIC_NOT_ATOMIC。该对照证明格式化函数的提交边界，不承诺底层短写或UART错误时的行原子性；普通多次write的用户文本仍允许进程间交错，不宣称终端按进程整段串行。
+
+网络来源分发反例只跳过第二来源的完成计数，继续读ISR确认电平中断。跳过整个ISR读取会造成中断风暴、令deadline断言无法运行，不能冒充来源门的必要性证据。当前判据仍要求编译与严格Clippy成功、真实QEMU以NIC_RX_EVENT_DEADLINE退出35；超时不计通过。
+
+原设备兼容验收还发现resize探针曾复用原VirtIO的device=v入口，令正常启动误入等待QMP控制的分支。新增探针现使用独立device=R，外部验收仍保留v模式名；原VirtIO入口及9次既有设备启动与真实QMP block_resize均分别重跑，避免新探针改变原启动协议。
+
+### 本轮正式验收
+
+- 构建输入500份，原始bytes冻结SHA256为644aa3c112d9939b46f278b6c6dd3ffa148fd6381f430e9d5e586af338fb3049；32个阶段逐份比较同一清单，完成后再次核对源码未变。
+- Windows与独立Linux来宾各507项相关库测试，逐项名称和顺序一致：设备75、内存58、调度56、用户运行时150、网络168。Windows另跑fd_cli 5项、execution_cli 26项、task_runtime 6项，共37项宿主集成；均0失败、0忽略。
+- 安全策略独立device harness 75项、user harness 144项及两条no_std构建通过；Windows/Linux严格全目标Clippy、各硬件后端严格Clippy、默认构建与格式检查通过。
+- 正例启动共71次：平台20、外设5、原设备9、六种用户内核后端24、网络10、强制暂停恢复2、ARM外部SPI从设备1。Linux验收另为一个独立来宾，测试后正常关机exit0，基础镜像未变；不将QEMU覆盖外推为实机兼容。
+- 本轮19项摘门对照全部先编译成功，再以指定运行断言失败；硬件变异同时通过严格Clippy。另有1项SPI缺失外部从设备的独立反例。Shell格式化函数核对35组字节与helper调用边界；正常24次用户内核启动保留真实UART作业控制。
+- [正式JSON](device-platform-acceptance-2026-11-30.json)为4344499字节，SHA256 266a3c288d5f11541f5da09ad6c0a08aab60b3c3c8afd77bb55c7a8a0f8cf461；已重新导入并比较完整对象，非仅可读摘要。旧22份正式回执内容保持不变。
+
+### 本轮可运行命令
+
+在项目根目录执行；全量入口为python -X utf8 -B -u tools/device/platform.py all，已有阶段回执的重新导入汇总为python -X utf8 -B -u tools/device/platform.py report。所有产物和摘门副本只进入target/device-platform，不访问宿主物理盘：
+
+    python -X utf8 -B -u tools/device/platform.py device-policy
+    python -X utf8 -B -u tools/device/platform.py policy
+    python -X utf8 -B -u tools/device/platform.py host
+    python -X utf8 -B -u tools/device/platform.py linux-build
+    python -X utf8 -B -u tools/device/platform.py linux
+    python -X utf8 -B -u tools/device/platform.py platform-build
+    python -X utf8 -B -u tools/device/platform.py platform-vm
+    python -X utf8 -B -u tools/device/platform.py peripherals
+    python -X utf8 -B -u tools/device/platform.py spi
+    python -X utf8 -B -u tools/device/platform.py negative
+
+Ring3 INTx、MSI-X、VT-d分别执行user-build/user-vm/user-sse、user-msix-build/user-msix/user-msix-sse、user-vtd-build/user-vtd/user-vtd-sse。构建回执校验全src/tests/tools原始bytes，源码改变必须重跑，不能拿旧binary通过。摘门必须先编译成功，再核对指定运行断言；编译错误、超时或其他断言均不算成功。
+
+### 本轮仍未认领的范围
+
+广泛实机/多主板固件、AMD IOMMU、ATS/PASID/中断重映射、通用PCI bridge-window分配、全用户SMP系统S3、通用USB类驱动与3D GPU未获验收。第8项广泛实机不是本轮1～7的QEMU实现证据；1～7有上表列明的实现和容量边界，本轮汇总只背书正式回执逐项覆盖的范围。
+
+## 原框架历史验收（冻结范围）
+
 本文件是本模块的单一能力、成本、限制和验收账本。入口为 [src/device/mod.rs](../src/device/mod.rs)，块设备硬件操作集中在独立的 [baremetal crate](../src/device/baremetal/Cargo.toml)，网络增量另用[独立网卡crate](../src/device/baremetal/network/Cargo.toml)，复现入口为 [acceptance.py](../tools/device/acceptance.py)。
 
 2026-11-30 状态：**complete（下列 x86-64/QEMU 有界框架实现与验收范围）**。有界 PCI 框架、ATA 适配及现代 VirtIO Block 已通过[17阶段正式同源验收](device-model-acceptance-2026-11-30.json)。开发来源 codex/device-model，交付基线 cdd7af02547a3251aba8de1ec91ded99a5364c2a；本状态不涵盖下列明确未实现的平台和驱动能力。
@@ -47,7 +117,7 @@
 | 设备移除 | 受控stop/reset/reclaim/remove/reprobe；无突然拔除、运行中PCI重平衡、完整热插拔或电源恢复 |
 | 隔离与生态 | 无IOMMU/恶意DMA containment，无USB/NVMe/GPU及VirtIO以外网卡驱动，无广泛实机认证 |
 
-上述未实现项继续保留为后续平台/驱动能力，不能把本模块框架验收通过写成全部硬件驱动完成。内存/SMP、用户ABI及有界/data的原限制仍见[内存账本](memory-management.md)和[用户运行账本](user-runtime.md)。
+上述未实现项是原框架冻结快照的历史缺口；本轮平台扩展的实现与剩余边界以前面的“当前平台扩展状态”为准。原框架验收不等于全部硬件驱动完成。内存/SMP、用户ABI及有界/data的原限制仍见[内存账本](memory-management.md)和[用户运行账本](user-runtime.md)。
 
 ## 验收方法与证据等级
 

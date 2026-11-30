@@ -8,6 +8,9 @@ publish = false
 exception-probes = []
 device-model = []
 device-virtio = ["device-model"]
+device-async = ["device-virtio"]
+device-msix = ["device-async"]
+device-vtd = ["device-msix"]
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("memory-host"))'] }
 [[bin]]

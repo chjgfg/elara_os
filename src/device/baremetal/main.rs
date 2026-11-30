@@ -29,9 +29,23 @@ fn reprobe(
     pool: &mut memory::PhysicalMemory<32768>,
     selection: hardware::Selection,
     old: device::DeviceId,
+    isolated: bool,
 ) {
     let before = pool.stats();
-    stack.probe(pool, selection).unwrap();
+    stack
+        .probe_with_isolation(
+            pool,
+            selection,
+            if isolated {
+                hardware::Isolation::RequireVtd
+            } else {
+                hardware::Isolation::ExplicitUnisolated
+            },
+        )
+        .unwrap();
+    if isolated {
+        assert_eq!(stack.protection().unwrap(), hardware::Protection::Vtd);
+    }
     assert_ne!(stack.id().unwrap(), old);
     assert!(matches!(
         stack.registry.info(old),
@@ -78,18 +92,63 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     let mut pool = machine::physical::<32768>(magic, information);
     let initial = pool.stats();
     let mode = mode(information);
+    let isolated = [b'Q', b'A', b'N', b'K'].contains(&mode);
+    if mode == b'E' {
+        hardware::e1000::run(&mut pool);
+    }
+    if mode == b'f' {
+        hardware::firmware::fdt_probe(information);
+    }
+    if mode == b'R' {
+        hardware::lifecycle::resize(&mut pool);
+    }
+    if [b'd', b'j'].contains(&mode) {
+        hardware::edu::multi(&mut pool, mode == b'j');
+    }
+    if mode == b'b' {
+        hardware::i2c::run(&mut pool);
+    }
+    if [b'p', b'y'].contains(&mode) {
+        hardware::lifecycle::nvme(&mut pool, mode == b'y');
+    }
+    if [b'u', b'g'].contains(&mode) {
+        hardware::peripherals::run(&mut pool, mode == b'u');
+    }
+    if mode == b'i' {
+        hardware::edu::run(&mut pool);
+    }
+    if [b'h', b'x', b'e'].contains(&mode) {
+        hardware::platform::run(&mut pool, mode);
+    }
     let selection = if mode == b'a' {
         hardware::Selection::Ata
+    } else if [b's', b'A'].contains(&mode) {
+        hardware::Selection::Ahci
+    } else if [b'z', b'N'].contains(&mode) {
+        hardware::Selection::Nvme
     } else {
         hardware::Selection::VirtioBlock(CompletionMode::Interrupt)
     };
     let mut stack = hardware::Stack::new();
-    if let Err(e) = stack.probe(&mut pool, selection) {
+    if let Err(e) = stack.probe_with_isolation(
+        &mut pool,
+        selection,
+        if isolated {
+            hardware::Isolation::RequireVtd
+        } else {
+            hardware::Isolation::ExplicitUnisolated
+        },
+    ) {
         machine::print(format_args!("PROBE_ERROR {e:?}\n"));
         stack
             .shutdown(&mut pool)
             .expect("failed probe retains DMA until reset");
         assert_eq!(pool.stats(), initial);
+        if mode == b'K' {
+            assert_eq!(e, device::Error::Absent);
+            pass("required_vtd_missing_fails_without_dma_or_fallback");
+            machine::exit(true);
+        }
         if mode == b'n' {
             pass("missing_device_no_fallback");
             machine::exit(true);
@@ -97,6 +156,11 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         panic!("device probe {e:?}");
     }
     pass("pci_discovery_driver_match");
+    assert_ne!(mode, b'K', "required VT-d must not silently downgrade");
+    if isolated {
+        assert_eq!(stack.protection().unwrap(), hardware::Protection::Vtd);
+        pass("common_block_backend_hardware_vtd_translation");
+    }
     let id = stack.id().unwrap();
     let info = stack.registry.info(id).unwrap();
     machine::print(format_args!(
@@ -110,8 +174,23 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     assert!(stack.registry.claims() > 0);
     pass("resource_claims");
     if mode != b'a' {
-        assert_eq!(pool.stats().pinned, initial.pinned + 1);
-        assert_eq!(pool.stats().free, initial.free - 1);
+        let pages = if [b's', b'A'].contains(&mode) {
+            2
+        } else if [b'z', b'N'].contains(&mode) {
+            5
+        } else {
+            1
+        };
+        if isolated {
+            assert!(pool.stats().pinned > initial.pinned + pages);
+            assert_eq!(
+                pool.stats().free + pool.stats().pinned,
+                initial.free + initial.pinned
+            );
+        } else {
+            assert_eq!(pool.stats().pinned, initial.pinned + pages);
+            assert_eq!(pool.stats().free, initial.free - pages);
+        }
     } else {
         assert_eq!(pool.stats(), initial);
     }
@@ -135,7 +214,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         assert_eq!(pool.stats(), initial);
         assert_eq!(stack.registry.claims(), 0);
         pass("reset_ack_before_dma_reclaim");
-        reprobe(&mut stack, &mut pool, selection, id);
+        reprobe(&mut stack, &mut pool, selection, id, isolated);
         machine::print(format_args!("DEVICE_ACCEPTANCE_OK\n"));
         machine::exit(true);
     }
@@ -199,7 +278,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     }
     assert!(shaper.totals().0 >= 512);
     pass("shared_io_shaper_charge");
-    if mode != b'a' {
+    if ![b'a', b's', b'z', b'A', b'N'].contains(&mode) {
         assert!(hardware::irq::count() > 0);
         machine::print(format_args!("DEVICE_INTX {}\n", hardware::irq::count()));
         pass("real_intx_acknowledgement");
@@ -222,7 +301,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     assert_eq!(pool.stats(), initial);
     assert_eq!(stack.registry.claims(), 0);
     pass("reset_ack_before_dma_reclaim");
-    reprobe(&mut stack, &mut pool, selection, id);
+    reprobe(&mut stack, &mut pool, selection, id, isolated);
     machine::print(format_args!("DEVICE_ACCEPTANCE_OK\n"));
     machine::exit(true)
 }

@@ -3,8 +3,13 @@
 #![forbid(unsafe_code)]
 mod block;
 mod dma;
+pub mod devicetree;
+pub mod firmware;
+pub mod interrupt;
 pub mod net;
 pub mod pci;
+pub mod power;
+pub mod spi;
 mod registry;
 pub mod virtqueue;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -36,7 +41,10 @@ pub use block::{
 };
 pub use dma::{Dma, DmaLease, DmaStats};
 pub use registry::{
-    Control, DeviceId, DeviceInfo, Driver, Quiescence, Registry, Resource, ResourceKind, State,
+    Control, DeviceId, DeviceInfo, Driver, PowerControl, Quiescence, Registry, Resource,
+    ResourceKind, State,
 };
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod platform_tests;

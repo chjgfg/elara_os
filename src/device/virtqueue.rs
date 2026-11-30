@@ -72,6 +72,20 @@ impl<const N: usize> Queue<N> {
     pub fn used_index(&self) -> u16 {
         self.used
     }
+    pub fn validate(&self, ticket: &Ticket) -> Result<(), Error> {
+        self.pending(ticket)?;
+        if self.state == QueueState::Ready {
+            Ok(())
+        } else {
+            Err(Error::NotRunning)
+        }
+    }
+    pub fn contains_head(&self, head: u32) -> bool {
+        self.pending.get(head as usize).is_some_and(Option::is_some)
+    }
+    pub fn quarantine(&mut self) {
+        self.state = QueueState::NeedsReset;
+    }
     pub fn submit(
         &mut self,
         kind: Kind,

@@ -35,6 +35,24 @@ pub enum IoResult {
 }
 /// Device methods report actual external progress even when the call fails.
 pub trait DeviceIo {
+    fn supports_async(&self, _object: u64, _input: bool) -> bool {
+        false
+    }
+    /// Copy write input to device-owned storage before publishing DMA.
+    fn start_async(
+        &mut self,
+        _object: u64,
+        _input: bool,
+        _buffer: &[u8],
+    ) -> Result<super::IoTicket, Errno> {
+        Err(Errno::NotImplemented)
+    }
+    fn poll_async(&mut self, _ticket: super::IoTicket, _buffer: &mut [u8]) -> super::IoPoll {
+        super::IoPoll::Pending
+    }
+    fn cancel_async(&mut self, _ticket: super::IoTicket) -> super::IoCancel {
+        super::IoCancel::Draining
+    }
     /// Upper bound on external bytes, including backend write amplification.
     /// Admission is charged even on failure; this must have no external effects.
     fn reservation(&self, _object: u64, _input: bool, bytes: usize) -> u64 {
