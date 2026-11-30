@@ -8,7 +8,7 @@ use crate::{
         CompletionMode, Control, DeviceId, Dma, DmaLease, Driver, Error, Quiescence, Registry,
         Resource, ResourceKind,
     },
-    memory::PhysicalMemory,
+    memory::DmaMemory,
 };
 use core::sync::atomic::{fence, Ordering};
 
@@ -503,12 +503,12 @@ impl Stack {
         nic.active = false;
         result
     }
-    pub fn probe<const N: usize>(&mut self, pool: &mut PhysicalMemory<N>) -> Result<usize, Error> {
+    pub fn probe(&mut self, pool: &mut impl DmaMemory) -> Result<usize, Error> {
         self.probe_mode(pool, CompletionMode::Polled)
     }
-    pub fn probe_mode<const N: usize>(
+    pub fn probe_mode(
         &mut self,
-        pool: &mut PhysicalMemory<N>,
+        pool: &mut impl DmaMemory,
         mode: CompletionMode,
     ) -> Result<usize, Error> {
         if self.ids.iter().any(Option::is_some) {
@@ -662,7 +662,7 @@ impl Stack {
         nic.active = false;
         Ok(())
     }
-    pub fn shutdown<const N: usize>(&mut self, pool: &mut PhysicalMemory<N>) -> Result<(), Error> {
+    pub fn shutdown(&mut self, pool: &mut impl DmaMemory) -> Result<(), Error> {
         if self.mode == CompletionMode::Interrupt {
             irq::mask();
         }

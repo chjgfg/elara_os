@@ -1423,3 +1423,37 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
 
 #[path = "extensions.rs"]
 mod extensions;
+
+impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize> super::DmaMemory
+    for MemoryManager<B, F, V, M, C>
+{
+    fn allocate_run(
+        &mut self,
+        pages: usize,
+        alignment: usize,
+        pinned: bool,
+    ) -> Result<PageRun, PageError> {
+        self.pool.allocate_run(pages, alignment, pinned)
+    }
+    fn run_address(&self, run: &PageRun) -> Result<u64, PageError> {
+        self.pool.run_address(run)
+    }
+    fn release_run(&mut self, run: PageRun) -> Result<(), (PageError, PageRun)> {
+        self.pool.release_run(run)
+    }
+    fn split_run(&self, run: PageRun) -> Result<super::RunPages, (PageError, PageRun)> {
+        self.pool.split_run(run)
+    }
+    fn address(&self, page: &Page) -> Result<u64, PageError> {
+        self.pool.address(page)
+    }
+    fn pin(&mut self, page: &Page) -> Result<super::PagePin, PageError> {
+        self.pool.pin(page)
+    }
+    fn unpin(&mut self, pin: super::PagePin) -> Result<(), (PageError, super::PagePin)> {
+        self.pool.unpin(pin)
+    }
+    fn release(&mut self, page: Page) -> Result<(), (PageError, Page)> {
+        self.pool.release(page)
+    }
+}

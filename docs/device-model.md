@@ -1,5 +1,7 @@
 # 设备模型、总线与驱动框架
 
+2026-11-30 网络Runtime DMA增量：[DmaMemory](../src/memory/dma_memory.rs)为sealed受限接口，仅原PhysicalMemory及原MemoryManager实现；Runtime::dma_memory不交出VMA/task页令牌或Backend。设备Dma及VirtIO可直接用原池，发布/停止/reset/busmaster门保留。独立BSP supervisor的网卡证据、共享成本及未接统一用户内核/Ring3的边界归[网络唯一账本](network.md#原-runtime-内存池中的真实-nicdma)与[新回执](network-dma-acceptance-2026-11-30.json)；本页历史回执保留。
+
 ## 当前平台扩展状态（2026-11-30）
 
 **本轮1～7已完成下表所列有界实现及32阶段同源验收。** 开发来源codex/device-platform，交付基线为2aa6a84d512770eb1c3db6fd3284afcf86d7e8e0；[本轮正式回执](device-platform-acceptance-2026-11-30.json)记录同一500份构建输入。旧17阶段回执继续冻结，只证明原有界框架。当前能力、成本和剩余边界以本节为准；下方“原框架历史验收”保留旧快照，不把历史缺项继续当成本轮未实现项。

@@ -50,7 +50,7 @@ def control_source(file,old,new):
     if file.endswith('network_runtime/mod.rs'):
         runtime=runtime.replace(old,new,1)
     sources={'memory':ROOT/'src/memory/mod.rs','runtime_policy':ROOT/'src/task_runtime/policy/mod.rs',
-             'network':ROOT/'src/network/mod.rs'}
+             'network':ROOT/'src/network/mod.rs','device':ROOT/'src/device/mod.rs'}
     result='#![cfg_attr(not(test),no_std)]\n#![forbid(unsafe_code)]\n'
     for name,path in sources.items():
         result+='#[path='+json.dumps(path.as_posix())+'] pub mod '+name+';\n'
@@ -89,7 +89,7 @@ def main():
     parser.add_argument('--zig',type=Path)
     parser.add_argument('--development-probe',action='store_true')
     parser.add_argument('--controls-only',action='store_true')
-    parser.add_argument('--receipt',type=Path,default=Path('docs/network-runtime-acceptance-2026-11-30.json'))
+    parser.add_argument('--receipt',type=Path,default=Path('target/network-runtime/acceptance.json'))
     args=parser.parse_args()
     OUT.mkdir(parents=True,exist_ok=True)
     before=n.snapshot()
@@ -105,20 +105,20 @@ def main():
     compile_tests=n.run(['rustc','--edition=2021','--test','-D','warnings',*flags,
                          ROOT/'src/network_runtime/harness.rs','-o',OUT/'runtime-tests.exe'],env=n.environment())
     tests=n.run([OUT/'runtime-tests.exe','--test-threads=1','--nocapture'],env=n.environment())
-    n.require('435 passed; 0 failed' in tests['output'],'complete shared-source standalone census')
+    n.require('515 passed; 0 failed' in tests['output'],'complete shared-source standalone census')
     identities=re.findall(r'^test (\S+) \.\.\. ok$',tests['output'],re.M)
     groups=dict(Counter(name.split('::',1)[0] for name in identities))
-    n.require(len(identities)==len(set(identities))==435,'unique standalone identities')
-    n.require(groups=={'memory':53,'network':184,'network_runtime':12,'runtime_policy':42,'user_runtime':144},'shared source groups')
+    n.require(len(identities)==len(set(identities))==515,'unique standalone identities')
+    n.require(groups=={'memory':53,'network':184,'network_runtime':17,'device':75,'runtime_policy':42,'user_runtime':144},'shared source groups')
     negative=controls(flags)
     n.require(len(negative)==9,'nine new necessity controls')
     cargo=n.run(['cargo','test','--offline','--lib','network_runtime::','--target-dir','target/network-cargo',
                  '--','--test-threads=1'],env=n.environment())
-    n.require('12 passed; 0 failed' in cargo['output'],'root library integration')
+    n.require('17 passed; 0 failed' in cargo['output'],'root library integration')
     root_names=re.findall(r'^test (\S+) \.\.\. ok$',cargo['output'],re.M)
     n.require(sorted(root_names)==sorted(name for name in identities if name.startswith('network_runtime::')),'same adapter identities in root library')
     if args.development_probe:
-        print('NETWORK_RUNTIME_DEVELOPMENT_OK tests=12 standalone_total=435 controls='+str(len(negative)),flush=True)
+        print('NETWORK_RUNTIME_DEVELOPMENT_OK tests=17 standalone_total=515 controls='+str(len(negative)),flush=True)
         return
     n.require(args.qemu is not None and args.zig is not None and args.qemu.is_file() and args.zig.is_file(),'existing QEMU/Zig required')
     command=n.run([sys.executable,'-X','utf8','-B','-u',ROOT/'tools/network/history_acceptance.py',
@@ -130,12 +130,12 @@ def main():
     receipt={'schema':'elara.network-runtime.v1','date':'2026-11-30','status':'milestone_passed','source':before,
              'scope':'original Runtime/TaskKey/IoShaper admission for trusted interface workers; full network in_progress',
              'evidence':{'formatting':formatting,'no_std':library,'compile_tests':compile_tests,'tests':tests,
-                         'standalone_total_including_core_memory_runtime_policy':435,'new_tests':12,
+                         'standalone_total_including_core_memory_runtime_policy':515,'new_tests':17,'original_adapter_tests':12,'runtime_dma_tests':5,
                          'test_identities':identities,'test_groups':groups,
                          'controls':negative,'root_library':cargo,'history_command':command,'history_base':base},
              'historical_receipts':histories,'host_network_configuration_changes':0,
              'not_verified':['no userspace socket ABI, capability grant, per-socket task attribution or shared service worker fairness',
-                             'no Runtime NIC/DMA or Ring3 integration; QEMU runs are unchanged isolated NIC/block regressions',
+                             'this runner adds DMA unit coverage but no Runtime NIC guests; dma_acceptance.py owns that supervisor hardware milestone',
                              'owner retirement denies new service calls but does not purge core queues or stop/reclaim DMA',
                              'no new blocking/cancel/IRQ/SMP wiring or remaining full coverage matrix']}
     path=(ROOT/args.receipt).resolve()
@@ -143,7 +143,7 @@ def main():
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps(receipt,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8'))==receipt,'runtime receipt roundtrip')
-    print('NETWORK_RUNTIME_ACCEPTANCE_OK tests=12 standalone_total=435 controls='+str(len(negative))+' source='+before['sha256'],flush=True)
+    print('NETWORK_RUNTIME_ACCEPTANCE_OK tests=17 standalone_total=515 controls='+str(len(negative))+' source='+before['sha256'],flush=True)
 
 
 if __name__=='__main__':

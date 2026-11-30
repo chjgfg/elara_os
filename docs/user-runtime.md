@@ -2,7 +2,7 @@
 
 设备平台扩展（2026-11-30，32阶段同源验收通过）：新增[异步设备完成](../src/user_runtime/async_io.rs)，复用原Runtime/TaskKey/IoShaper/地址空间与能力门；真实IRQ后唤醒，取消/退出保留设备DMA归属，完成时重新授权和短期pin copyout。INTx/MSI-X/VT-d及AVX/SSE证据由[设备账本](device-model.md#当前平台扩展状态2026-11-30)及[本轮正式回执](device-platform-acceptance-2026-11-30.json)统一管理；本页历史九阶段不自动背书该新源码。
 
-网络共享I/O增量（2026-11-30）：[io_service.rs](../src/user_runtime/io_service.rs)以原Pid/主TaskKey标识可信接口worker，直接使用原Runtime的IoShaper及Scheduler时钟；同步失败/部分完成仍保留全额成本，不新增Runtime或页池。能力、费用、435项共享源码/12项新测试/9项新对照及31次旧硬件兼容启动的唯一账本为[网络账本](network.md#原-runtime-共享-io-的可信接口-worker)和[新正式回执](network-runtime-acceptance-2026-11-30.json)。这还不是用户socket ABI、每socket权限/归属或统一Runtime NIC/DMA、退出清退、IRQ/SMP接线；本页历史用户回执不自动背书这些扩展。
+网络共享I/O与DMA增量（2026-11-30）：[io_service.rs](../src/user_runtime/io_service.rs)以原Pid/主TaskKey标识可信接口worker，直接复用原IoShaper/Scheduler；dma_memory只借出同一MemoryManager的sealed受限门。独立BSP的真实VirtIO共6页pin、ARP/UDP、额度拒绝、退出/取消保留及reset后归还已接线。能力与费用唯一权威为[网络账本](network.md#原-runtime-内存池中的真实-nicdma)和[DMA正式回执](network-dma-acceptance-2026-11-30.json)；本轮515项含原接线12和DMA5，37次启动含原31次和新增2正例/4硬件摘门。[435/12/9的共享I/O历史回执](network-runtime-acceptance-2026-11-30.json)保持冻结。尚无用户socket ABI、每socket权限/归属、统一用户内核网络睡眠/唤醒/IRQ、退出协议队列清退或网络SMP；本页历史用户回执不自动背书这些扩展。
 
 ## 状态与归属
 

@@ -674,3 +674,6 @@ fn tracking_exempt_arp_is_still_charged_to_the_original_worker() {
     ));
     assert_eq!(r.io_totals(), (78, 78));
 }
+
+#[path = "dma_tests.rs"]
+mod dma_tests;

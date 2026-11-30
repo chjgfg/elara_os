@@ -94,7 +94,7 @@ def snapshot():
     paths = [p for name in ['src', 'tests'] for p in (ROOT/name).rglob('*')
              if p.is_file() and p.suffix in ['.rs', '.S', '.ld', '.toml', '.lock']]
     paths += list((ROOT/'tools/network').glob('*.py'))
-    paths += [ROOT/p for p in ['Cargo.toml', 'Cargo.lock', 'README.md', 'docs/network.md', 'docs/device-model.md', 'docs/user-runtime.md']]
+    paths += [ROOT/p for p in ['Cargo.toml', 'Cargo.lock', 'README.md', 'docs/network.md', 'docs/device-model.md', 'docs/user-runtime.md', 'docs/memory-management.md']]
     entries = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(set(paths))}
     digest = hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return {'sha256': digest, 'files': len(entries), 'entries': entries}

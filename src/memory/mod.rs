@@ -2,6 +2,7 @@
 //! Physical RAM, heap extents and address spaces have separate ownership ledgers.
 mod backend;
 mod compression;
+mod dma_memory;
 #[cfg(feature = "memory-host")]
 mod file_backend;
 mod heap;
@@ -19,6 +20,7 @@ fn instance() -> u64 {
         .expect("memory instance namespace exhausted")
 }
 pub use backend::{Backend, BackendError, PAGE_BYTES};
+pub use dma_memory::DmaMemory;
 pub use heap::{Heap, HeapBlock, HeapError, HeapStats};
 pub use numa::{Affinity, CpuAffinity, Placed, Placement, PlacementCost, Topology};
 pub use physical::{

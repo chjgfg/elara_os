@@ -20,6 +20,22 @@ mod irq;
 mod machine;
 #[path = "../../../network/mod.rs"]
 pub mod network;
+#[path = "../../../user_runtime/mod.rs"]
+pub mod user_runtime;
+#[path = "../../../network_runtime/mod.rs"]
+pub mod network_runtime;
+#[allow(dead_code)]
+#[path = "../../../memory/baremetal/paging.rs"]
+mod paging;
+#[allow(dead_code)]
+#[path = "../../../memory/baremetal/smp.rs"]
+mod smp;
+mod runtime_dma;
+mod extended {
+    pub fn heap_churn() -> u64 {
+        panic!("single-BSP network image does not run AP heap commands")
+    }
+}
 #[path = "../net.rs"]
 mod nic;
 use core::{format_args, matches};
@@ -48,6 +64,8 @@ enum Mode {
     IrqErrors,
     DeferredErrors,
     IrqDeferredErrors,
+    Runtime,
+    IrqRuntime,
 }
 impl Mode {
     fn interrupt(self) -> bool {
@@ -60,6 +78,7 @@ impl Mode {
                 | Self::IrqFragments
                 | Self::IrqErrors
                 | Self::IrqDeferredErrors
+                | Self::IrqRuntime
         )
     }
     fn missing(self) -> bool {
@@ -124,6 +143,8 @@ fn mode(info: u32) -> Mode {
                 }
                 return match &name[..len] {
                     b"normal" => Mode::Normal,
+                    b"runtime" => Mode::Runtime,
+                    b"irq-runtime" => Mode::IrqRuntime,
                     b"missing" => Mode::Missing,
                     b"timeout" => Mode::Timeout,
                     b"poison" => Mode::Poison,
@@ -705,6 +726,9 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     } else {
         device::CompletionMode::Polled
     };
+    if matches!(selection, Mode::Runtime | Mode::IrqRuntime) {
+        runtime_dma::run(pool, completion);
+    }
     let probed = if completion == device::CompletionMode::Polled {
         stack.probe(&mut pool)
     } else {
@@ -904,14 +928,6 @@ extern "C" fn kernel_page_fault(_: *mut u64) {
 #[no_mangle]
 extern "C" fn kernel_fatal() -> ! {
     panic!("network exception");
-}
-#[no_mangle]
-extern "C" fn ap_main(_: u32) -> ! {
-    panic!("network probe does not start APs");
-}
-#[no_mangle]
-extern "C" fn kernel_ipi() {
-    panic!("unexpected network IPI");
 }
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {

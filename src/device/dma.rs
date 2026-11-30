@@ -1,5 +1,5 @@
 use super::{instance, DeviceId, Error, Registry, State};
-use crate::memory::{Page, PagePin, PhysicalMemory, PAGE_SIZE};
+use crate::memory::{DmaMemory, Page, PagePin, PAGE_SIZE};
 const PAGES: usize = 8;
 #[derive(Debug, PartialEq, Eq)]
 pub struct DmaLease {
@@ -55,11 +55,11 @@ impl<const N: usize> Dma<N> {
             .filter(|a| a.generation == l.generation)
             .ok_or(Error::Stale)
     }
-    pub fn allocate<const D: usize, const R: usize, const M: usize>(
+    pub fn allocate<const D: usize, const R: usize>(
         &mut self,
         registry: &mut Registry<D, R>,
         owner: DeviceId,
-        pool: &mut PhysicalMemory<M>,
+        pool: &mut impl DmaMemory,
         bytes: usize,
         mask: u64,
     ) -> Result<DmaLease, Error> {
@@ -146,10 +146,10 @@ impl<const N: usize> Dma<N> {
         self.entries[l.slot].as_mut().expect("validated").published = true;
         Ok(())
     }
-    pub fn release<const D: usize, const R: usize, const M: usize>(
+    pub fn release<const D: usize, const R: usize>(
         &mut self,
         registry: &mut Registry<D, R>,
-        pool: &mut PhysicalMemory<M>,
+        pool: &mut impl DmaMemory,
         l: DmaLease,
     ) -> Result<(), (Error, DmaLease)> {
         let check = (|| {

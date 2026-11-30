@@ -7,6 +7,8 @@ pub mod runtime_policy;
 pub mod task_runtime {
     pub use crate::runtime_policy as policy;
 }
+#[path = "../device/mod.rs"]
+pub mod device;
 #[path = "../network/mod.rs"]
 pub mod network;
 #[path = "../user_runtime/mod.rs"]

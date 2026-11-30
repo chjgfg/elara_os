@@ -38,6 +38,11 @@ pub enum ServiceIo<T> {
 impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     Runtime<B, F, V, M, C>
 {
+    /// Restricted device-owned allocation in this Runtime's original memory pool.
+    /// Live task/VMA page tokens, mappings and the backend remain private.
+    pub fn dma_memory(&mut self) -> &mut impl crate::memory::DmaMemory {
+        &mut self.memory
+    }
     /// Privileged service attribution, not permission to grant users raw I/O.
     pub fn io_owner(&self, pid: Pid) -> Result<IoOwner, Error> {
         let p = self.process(pid)?;
