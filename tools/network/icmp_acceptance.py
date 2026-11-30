@@ -102,7 +102,7 @@ def main():
              'host_network_backend':'QEMU internal hub only; inherited block regressions explicitly disable networking',
              'host_network_evidence':'reviewed closed commands and source; not OS-wide monitoring',
              'not_verified':['ICMP sent-packet association, route/PMTU/TCP notification application, ICMPv6 and redirects',
-                             'automatic error retry after ARP resolving, ICMP extensions and options quotes',
+                             'ICMP extensions and options quotes; deferred retry lifecycle is verified by the outer deferred acceptance',
                              'unified Runtime TaskKey/IoShaper, Ring3, SMP, remaining full network coverage matrix']}
     path=(ROOT/args.receipt).resolve()
     n.require(path.is_relative_to(ROOT.resolve()),'receipt must stay in worktree')

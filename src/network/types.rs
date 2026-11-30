@@ -174,6 +174,8 @@ pub enum Error {
     NeighborFull,
     NeighborTimeout,
     ReassemblyFull,
+    DeferredErrorFull,
+    StaleDeferredError,
     ClockReversed,
     TimeOverflow,
     BudgetExhausted,

@@ -16,8 +16,10 @@ pub use filter::{
 };
 pub use fragment::{FragmentProgress, ReassemblyStats, REASSEMBLIES, REASSEMBLY_MS};
 pub use icmp::{
-    ErrorReply, ErrorSuppression, ExpiryReport, FragmentExpiry, IcmpErrorKind, IcmpStats,
-    QuotedPacket, UnverifiedIcmpError, ERROR_BURST, ERROR_REFILL_MS, QUOTE_BYTES,
+    DeferredErrorCompletion, DeferredErrorEntry, DeferredErrorId, DeferredErrorStatus,
+    ErrorPollReport, ErrorReply, ErrorRevocation, ErrorSuppression, ErrorWait, ExpiryReport,
+    FragmentExpiry, IcmpErrorKind, IcmpStats, QuotedPacket, UnverifiedIcmpError, DEFERRED_ERRORS,
+    ERROR_BACKOFF_MS, ERROR_BURST, ERROR_DEADLINE_MS, ERROR_REFILL_MS, QUOTE_BYTES,
 };
 pub use types::{
     Budget, BudgetRemaining, DatagramInfo, EchoInfo, Endpoint, Error, Frame, Ignore,

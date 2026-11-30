@@ -6,6 +6,114 @@ use core::matches;
 pub const ERROR_BURST: u8 = 4;
 pub const ERROR_REFILL_MS: u64 = 250;
 pub const QUOTE_BYTES: usize = 28;
+pub const DEFERRED_ERRORS: usize = 4;
+pub const ERROR_DEADLINE_MS: u64 = 5000;
+pub const ERROR_BACKOFF_MS: u64 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeferredErrorId {
+    pub(super) instance: u64,
+    pub(super) slot: usize,
+    pub(super) generation: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorWait {
+    Neighbor { next_hop: Ipv4, probes_sent: u8 },
+    TransmitQueue,
+    NeighborTable,
+    RateLimit,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorRevocation {
+    PolicyChanged,
+    LinkDown,
+    InterfaceRemoved,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeferredErrorCompletion {
+    /// Ownership transferred to the original TX FIFO, not physical completion.
+    Queued {
+        bytes: usize,
+    },
+    Expired,
+    Cancelled,
+    Revoked(ErrorRevocation),
+    Suppressed(ErrorSuppression),
+    Failed(Error),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeferredErrorStatus {
+    Pending {
+        reason: ErrorWait,
+        retry_at: u64,
+        expires_at: u64,
+    },
+    Complete(DeferredErrorCompletion),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeferredErrorEntry {
+    Vacant,
+    Occupied {
+        id: DeferredErrorId,
+        interface: InterfaceId,
+        status: DeferredErrorStatus,
+    },
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ErrorPollReport {
+    pub attempted: usize,
+    pub expired: usize,
+    pub completed: usize,
+}
+#[derive(Clone, Copy)]
+pub(super) struct PendingError {
+    pub interface: InterfaceId,
+    pub state: PendingState,
+}
+#[derive(Clone, Copy)]
+pub(super) enum PendingState {
+    Owned {
+        kind: IcmpErrorKind,
+        quote: QuotedPacket,
+        reason: ErrorWait,
+        retry_at: u64,
+        expires_at: u64,
+    },
+    Complete(DeferredErrorCompletion),
+}
+impl PendingError {
+    pub fn status(self) -> DeferredErrorStatus {
+        match self.state {
+            PendingState::Owned {
+                reason,
+                retry_at,
+                expires_at,
+                ..
+            } => DeferredErrorStatus::Pending {
+                reason,
+                retry_at,
+                expires_at,
+            },
+            PendingState::Complete(result) => DeferredErrorStatus::Complete(result),
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub(super) enum Attempt {
+    Queued {
+        bytes: usize,
+    },
+    Resolving {
+        next_hop: Ipv4,
+        retry_at: u64,
+        probes_sent: u8,
+    },
+    Suppressed(ErrorSuppression),
+    RateLimited {
+        retry_after_ms: u64,
+    },
+    Failed(Error),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IcmpErrorKind {
@@ -69,17 +177,17 @@ pub enum ErrorSuppression {
     InvalidAddress,
     ShortQuote,
 }
-/// Resolving retains no error payload, exactly like SendOutcome::Resolving.
-/// Automatic errors are best effort; failures never overwrite existing TX.
+/// Deferred transfers the original quote into bounded caller-polled ownership.
+/// RateLimited/Failed retain no payload; failures never overwrite existing TX.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorReply {
     Queued {
         bytes: usize,
     },
-    Resolving {
-        next_hop: Ipv4,
+    Deferred {
+        id: DeferredErrorId,
         retry_at: u64,
-        probes_sent: u8,
+        expires_at: u64,
     },
     Suppressed(ErrorSuppression),
     RateLimited {
@@ -104,7 +212,13 @@ pub struct ExpiryReport {
 pub struct IcmpStats {
     pub error_attempts: u64,
     pub queued: u64,
-    pub resolving: u64,
+    pub deferred: u64,
+    pub retry_attempts: u64,
+    pub deferred_queued: u64,
+    pub deferred_expired: u64,
+    pub deferred_cancelled: u64,
+    pub deferred_revoked: u64,
+    pub deferred_failed: u64,
     pub suppressed: u64,
     pub rate_limited: u64,
     pub failed: u64,
@@ -117,7 +231,7 @@ impl IcmpStats {
         self.error_attempts = self.error_attempts.saturating_add(1);
         let counter = match reply {
             ErrorReply::Queued { .. } => &mut self.queued,
-            ErrorReply::Resolving { .. } => &mut self.resolving,
+            ErrorReply::Deferred { .. } => &mut self.deferred,
             ErrorReply::Suppressed(_) => &mut self.suppressed,
             ErrorReply::RateLimited { .. } => &mut self.rate_limited,
             ErrorReply::Failed(_) => &mut self.failed,

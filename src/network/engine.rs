@@ -13,6 +13,7 @@ use core::{
     matches,
     sync::atomic::{AtomicU64, Ordering},
 };
+mod deferred;
 static INSTANCES: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy)]
 enum NeighborState {
@@ -53,6 +54,9 @@ struct Socket {
 /// A caller-owned endpoint stack. No worker, clock source, host socket or hidden
 /// runtime is created. It must be serialized by its eventual owning runtime.
 pub struct Network {
+    pending_errors: [Option<icmp::PendingError>; icmp::DEFERRED_ERRORS],
+    pending_error_generations: [u64; icmp::DEFERRED_ERRORS],
+    pending_error_cursor: usize,
     error_limiter: icmp::Limiter,
     icmp_stats: IcmpStats,
     instance: u64,
@@ -73,6 +77,9 @@ impl Network {
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| Error::IdentityExhausted)?;
         Ok(Self {
+            pending_errors: [None; icmp::DEFERRED_ERRORS],
+            pending_error_generations: [0; icmp::DEFERRED_ERRORS],
+            pending_error_cursor: 0,
             error_limiter: icmp::Limiter::new(),
             icmp_stats: IcmpStats::default(),
             instance,
@@ -158,6 +165,7 @@ impl Network {
     }
     pub fn remove_interface(&mut self, id: InterfaceId) -> Result<(), Error> {
         let at = self.interface_index(id)?;
+        self.revoke_deferred(id, icmp::ErrorRevocation::InterfaceRemoved);
         self.revoke_errors(at);
         self.reassembly.clear(id, None);
         for slot in &mut self.sockets {
@@ -176,6 +184,7 @@ impl Network {
     pub fn set_link(&mut self, id: InterfaceId, up: bool) -> Result<(), Error> {
         let at = self.interface_index(id)?;
         if !up {
+            self.revoke_deferred(id, icmp::ErrorRevocation::LinkDown);
             self.revoke_errors(at);
             self.reassembly.clear(id, None);
         }
@@ -253,39 +262,52 @@ impl Network {
         report
     }
     fn error_reply(&mut self, at: usize, kind: IcmpErrorKind, quote: &[u8]) -> ErrorReply {
-        let result = self.try_error_reply(at, kind, quote);
+        let attempt = self.try_error_reply(at, kind, quote);
+        let result = match attempt {
+            icmp::Attempt::Queued { bytes } => ErrorReply::Queued { bytes },
+            icmp::Attempt::Suppressed(reason) => ErrorReply::Suppressed(reason),
+            icmp::Attempt::RateLimited { retry_after_ms } => {
+                ErrorReply::RateLimited { retry_after_ms }
+            }
+            icmp::Attempt::Failed(error)
+                if !matches!(error, Error::TransmitFull | Error::NeighborFull) =>
+            {
+                ErrorReply::Failed(error)
+            }
+            waiting => self.defer_error(at, kind, quote, waiting),
+        };
         self.icmp_stats.record(result);
         result
     }
-    fn try_error_reply(&mut self, at: usize, kind: IcmpErrorKind, quote: &[u8]) -> ErrorReply {
+    fn try_error_reply(&mut self, at: usize, kind: IcmpErrorKind, quote: &[u8]) -> icmp::Attempt {
         if let Err(reason) = icmp::suppression(quote) {
-            return ErrorReply::Suppressed(reason);
+            return icmp::Attempt::Suppressed(reason);
         }
         let config = self.interface(at).config;
         let source = Ipv4(quote[12..16].try_into().expect("IPv4 source"));
         if !config.host(source) || (config.link != Link::Loopback && source.0[0] == 127) {
-            return ErrorReply::Suppressed(ErrorSuppression::InvalidAddress);
+            return icmp::Attempt::Suppressed(ErrorSuppression::InvalidAddress);
         }
         if let Err(retry_after_ms) = self.error_limiter.admit(self.now) {
-            return ErrorReply::RateLimited { retry_after_ms };
+            return icmp::Attempt::RateLimited { retry_after_ms };
         }
         let error = icmp::packet(kind, quote);
         let packet = match output_ip(config, source, 1, error.as_bytes()) {
             Ok(packet) => packet,
-            Err(error) => return ErrorReply::Failed(error),
+            Err(error) => return icmp::Attempt::Failed(error),
         };
         match self.send_ip(at, source, packet, self.now) {
-            Ok(SendOutcome::Queued { bytes }) => ErrorReply::Queued { bytes },
+            Ok(SendOutcome::Queued { bytes }) => icmp::Attempt::Queued { bytes },
             Ok(SendOutcome::Resolving {
                 next_hop,
                 retry_at,
                 probes_sent,
-            }) => ErrorReply::Resolving {
+            }) => icmp::Attempt::Resolving {
                 next_hop,
                 retry_at,
                 probes_sent,
             },
-            Err(error) => ErrorReply::Failed(error),
+            Err(error) => icmp::Attempt::Failed(error),
         }
     }
     pub fn stats(&self, id: InterfaceId) -> Result<InterfaceStats, Error> {
@@ -301,6 +323,7 @@ impl Network {
     /// queued frames, retaining the order of the survivors. Return purged count.
     pub fn set_filter(&mut self, id: InterfaceId, policy: Policy) -> Result<usize, Error> {
         let at = self.interface_index(id)?;
+        self.revoke_deferred(id, icmp::ErrorRevocation::PolicyChanged);
         self.revoke_errors(at);
         self.reassembly.clear(id, None);
         let i = self.interface_mut(at);

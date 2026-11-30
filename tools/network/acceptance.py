@@ -337,9 +337,12 @@ def inline_source(sources):
     module = module.replace("pub mod dns;", "pub mod dns {\n" + dns + "\n}")
     module = module.replace("mod icmp;", "mod icmp {\n" + sources["icmp/mod.rs"] + "\n}")
     for name in ["engine", "filter", "fragment", "queue", "types", "wire"]:
-        module = module.replace(f"mod {name};", f"mod {name} {{\n" + sources[name + ".rs"] + "\n}")
+        body = sources[name + ".rs"]
+        if name == "engine":
+            body = body.replace("mod deferred;", "mod deferred {\n" + sources["engine/deferred.rs"] + "\n}")
+        module = module.replace(f"mod {name};", f"mod {name} {{\n" + body + "\n}")
     tests = sources["tests/mod.rs"]
-    for name in ["packets", "lifecycle", "protocols", "filters", "fragments", "icmp_errors"]:
+    for name in ["packets", "lifecycle", "protocols", "filters", "fragments", "icmp_errors", "deferred_errors"]:
         tests = tests.replace(f"mod {name};", f"mod {name} {{\n" + sources["tests/" + name + ".rs"] + "\n}")
     module = module.replace("mod tests;", "mod tests {\n" + tests + "\n}")
     return "#![no_std]\n#![forbid(unsafe_code)]\npub mod network {\n" + module + "\n}\n"
@@ -429,6 +432,17 @@ def controls(rust_flags, prefix=None):
         ("icmp-notification-capacity", "engine.rs", "if self.interface_mut(at).errors.push(notification).is_err() {", "if { let _ = notification; false } {", "icmp_errors::notification_fifo_capacity_revocation_and_identity_are_enforced"),
         ("icmp-notification-revoke", "engine.rs", "self.interface_mut(at).errors.clear();", "", "icmp_errors::notification_fifo_capacity_revocation_and_identity_are_enforced"),
         ("icmp-original-quote", "fragment.rs", "packet,\n                quote,", "quote: { let _ = quote; packet.bytes[..28].try_into().expect(\"canonical quote\") },\n                packet,", "icmp_errors::reassembled_closed_udp_quotes_original_first_header_not_canonical_header"),
+        ("deferred-quote", "engine/deferred.rs", "quote: QuotedPacket::from_bytes(quote)", "quote: { let _ = quote; QuotedPacket::from_bytes(&[0; 28]) }", "deferred_errors::arp_learning_wakes_owned_quote_before_retry_and_transfers_exactly_once"),
+        ("deferred-capacity", "engine/deferred.rs", ".position(Option::is_none)\n                .ok_or(Error::DeferredErrorFull)?", ".position(Option::is_none).unwrap_or(0)", "deferred_errors::capacity_preserves_all_tickets_and_completed_metadata_until_taken"),
+        ("deferred-expiry", "engine/deferred.rs", "if now >= expires_at)", "if now > expires_at)", "deferred_errors::zero_work_scans_all_absolute_deadlines_and_never_sends_expired_payloads"),
+        ("deferred-absolute-deadline", "engine/deferred.rs", "                                expires_at,", "                                expires_at: { let _ = expires_at; now.saturating_add(ERROR_DEADLINE_MS) },", "deferred_errors::repeated_backpressure_and_rate_wait_never_extend_original_deadline"),
+        ("deferred-work-limit", "engine/deferred.rs", "if report.attempted >= work_limit.min(DEFERRED_ERRORS)", "if report.attempted >= work_limit.min(DEFERRED_ERRORS) && false", "deferred_errors::one_work_round_robin_cannot_starve_other_tickets_or_bypass_shared_limiter"),
+        ("deferred-round-robin", "engine/deferred.rs", "self.pending_error_cursor = (slot + 1) % DEFERRED_ERRORS;", "self.pending_error_cursor = start;", "deferred_errors::one_work_rotates_past_repeatedly_backpressured_head"),
+        ("deferred-instance", "engine/deferred.rs", "if id.instance != self.instance", "if (id.instance != self.instance && false)", "deferred_errors::foreign_ids_and_stale_slots_cannot_query_cancel_or_take_ownership"),
+        ("deferred-revoke", "engine/deferred.rs", "entry.interface == id && matches!", "(entry.interface == id && false) && matches!", "deferred_errors::policy_down_and_remove_revoke_only_original_interface_and_never_revive"),
+        ("deferred-retry-limiter", "engine/deferred.rs", "let attempt = self.try_error_reply(at, kind, quote.as_bytes());", "self.error_limiter = icmp::Limiter::new(); let attempt = self.try_error_reply(at, kind, quote.as_bytes());", "deferred_errors::one_work_round_robin_cannot_starve_other_tickets_or_bypass_shared_limiter"),
+        ("deferred-generation", "engine/deferred.rs", ".checked_add(1)", ".checked_add(0)", "engine::deferred::tests::ticket_generation_exhaustion_never_wraps_or_reserves_another_slot"),
+        ("deferred-terminal-ownership", "engine/deferred.rs", "            .state = PendingState::Complete(result);", "            .state = PendingState::Complete(result); self.pending_errors[slot] = None;", "deferred_errors::arp_learning_wakes_owned_quote_before_retry_and_transfers_exactly_once"),
     ]
     results = []
     for name, file, old, new, test in cases:
@@ -440,7 +454,7 @@ def controls(rust_flags, prefix=None):
         executable = OUTPUT / ("control-" + name + ".exe")
         compile_result = run(["rustc", "--edition=2021", "--test", "--crate-name", "network_control",
                               "-D", "warnings", *rust_flags, "-", "-o", executable], source=inline_source(changed))
-        test_name = "network::" + test if test.startswith(("dns::", "tcp::")) else "network::tests::" + test
+        test_name = "network::" + test if test.startswith(("dns::", "tcp::", "engine::")) else "network::tests::" + test
         result = run([executable, test_name, "--exact", "--nocapture"], expected=101)
         require("assertion" in result["output"] and "0 passed; 1 failed" in result["output"], "control failed outside expected assertion: " + name)
         results.append({"name": name, "file": "src/network/" + file, "guard": test_name,

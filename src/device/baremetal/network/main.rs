@@ -45,6 +45,8 @@ enum Mode {
     IrqFragments,
     Errors,
     IrqErrors,
+    DeferredErrors,
+    IrqDeferredErrors,
 }
 impl Mode {
     fn interrupt(self) -> bool {
@@ -56,6 +58,7 @@ impl Mode {
                 | Self::IrqPoison
                 | Self::IrqFragments
                 | Self::IrqErrors
+                | Self::IrqDeferredErrors
         )
     }
     fn missing(self) -> bool {
@@ -73,11 +76,22 @@ impl Mode {
     fn fragments(self) -> bool {
         matches!(
             self,
-            Self::Fragments | Self::IrqFragments | Self::Errors | Self::IrqErrors
+            Self::Fragments
+                | Self::IrqFragments
+                | Self::Errors
+                | Self::IrqErrors
+                | Self::DeferredErrors
+                | Self::IrqDeferredErrors
         )
     }
     fn errors(self) -> bool {
-        matches!(self, Self::Errors | Self::IrqErrors)
+        matches!(
+            self,
+            Self::Errors | Self::IrqErrors | Self::DeferredErrors | Self::IrqDeferredErrors
+        )
+    }
+    fn deferred(self) -> bool {
+        matches!(self, Self::DeferredErrors | Self::IrqDeferredErrors)
     }
 }
 fn mode(info: u32) -> Mode {
@@ -120,6 +134,8 @@ fn mode(info: u32) -> Mode {
                     b"irq-fragments" => Mode::IrqFragments,
                     b"errors" => Mode::Errors,
                     b"irq-errors" => Mode::IrqErrors,
+                    b"deferred-errors" => Mode::DeferredErrors,
+                    b"irq-deferred-errors" => Mode::IrqDeferredErrors,
                     _ => panic!("invalid network boot mode"),
                 };
             }
@@ -186,6 +202,7 @@ fn error_exchange(
     ai: InterfaceId,
     b: &mut Network,
     bi: InterfaceId,
+    retry: bool,
 ) {
     let sa = a.bind_udp(ai, 1100).unwrap();
     let began = io::now();
@@ -266,46 +283,77 @@ fn error_exchange(
         pump(stack, 0, a, ai, now, &mut budget);
         pump(stack, 1, b, bi, now, &mut budget);
     }
-    // Refresh the original ARP authority before its lease expires. Advance
-    // caller-owned logical time; this is not a real 60-second PIT wait.
-    let refresh = io::now() + network::REASSEMBLY_MS - 1000;
-    a.set_link(ai, false).unwrap();
-    a.set_link(ai, true).unwrap();
-    let began = io::now();
-    sent = false;
-    loop {
-        assert!(io::now() - began < 5000, "NIC_ERROR_ARP_REFRESH");
-        if !sent {
-            sent = matches!(
-                a.send_echo(ai, endpoint(2, 0).address, 77, 88, b"refresh", refresh)
-                    .unwrap(),
-                SendOutcome::Queued { .. }
-            );
+    let now = if retry {
+        // Expire both original neighbor leases. The error must own its quote
+        // while learning through a new, real two-NIC ARP exchange.
+        io::now() + network::REASSEMBLY_MS + 1
+    } else {
+        // Refresh the original ARP authority before its lease expires. Advance
+        // caller-owned logical time; this is not a real 60-second PIT wait.
+        let refresh = io::now() + network::REASSEMBLY_MS - 1000;
+        a.set_link(ai, false).unwrap();
+        a.set_link(ai, true).unwrap();
+        let began = io::now();
+        sent = false;
+        loop {
+            assert!(io::now() - began < 5000, "NIC_ERROR_ARP_REFRESH");
+            if !sent {
+                sent = matches!(
+                    a.send_echo(ai, endpoint(2, 0).address, 77, 88, b"refresh", refresh)
+                        .unwrap(),
+                    SendOutcome::Queued { .. }
+                );
+            }
+            let mut budget = Budget::new(65536, 65536, 64);
+            pump(stack, 0, a, ai, refresh, &mut budget);
+            pump(stack, 1, b, bi, refresh, &mut budget);
+            match a.receive_echo(ai, &mut [0; 16]) {
+                Ok(_) => break,
+                Err(network::Error::WouldBlock) => {}
+                other => panic!("NIC_ERROR_REFRESH {other:?}"),
+            }
         }
-        let mut budget = Budget::new(65536, 65536, 64);
-        pump(stack, 0, a, ai, refresh, &mut budget);
-        pump(stack, 1, b, bi, refresh, &mut budget);
-        match a.receive_echo(ai, &mut [0; 16]) {
-            Ok(_) => break,
-            Err(network::Error::WouldBlock) => {}
-            other => panic!("NIC_ERROR_REFRESH {other:?}"),
-        }
-    }
-    assert_eq!(b.reassembly_stats().expired, 0);
-    let now = refresh + 1001;
+        assert_eq!(b.reassembly_stats().expired, 0);
+        refresh + 1001
+    };
     let report = b.expire_fragments(now).unwrap();
     assert_eq!(report.expired, 1, "NIC_ERROR_TIMEOUT_EXPIRES");
-    assert_eq!(
-        report.entries[0],
-        network::FragmentExpiry::Removed {
-            interface: bi,
-            reply: network::ErrorReply::Queued { bytes: 56 }
-        },
-        "NIC_ERROR_TIMEOUT_QUEUED"
-    );
+    let ticket = if retry {
+        let network::FragmentExpiry::Removed {
+            interface,
+            reply:
+                network::ErrorReply::Deferred {
+                    id,
+                    retry_at,
+                    expires_at,
+                },
+        } = report.entries[0]
+        else {
+            panic!("NIC_DEFERRED_TIMEOUT_OWNS_QUOTE {report:?}")
+        };
+        assert_eq!(interface, bi);
+        assert_eq!(retry_at, now + network::ARP_RETRY_MS);
+        assert_eq!(expires_at, now + network::ERROR_DEADLINE_MS);
+        assert_eq!(b.take_deferred_error(id), Err(network::Error::WouldBlock));
+        assert_eq!(b.poll_icmp_errors(now, 0).unwrap().attempted, 0);
+        Some(id)
+    } else {
+        assert_eq!(
+            report.entries[0],
+            network::FragmentExpiry::Removed {
+                interface: bi,
+                reply: network::ErrorReply::Queued { bytes: 56 }
+            },
+            "NIC_ERROR_TIMEOUT_QUEUED"
+        );
+        None
+    };
     let began = io::now();
     loop {
         assert!(io::now() - began < 5000, "NIC_ERROR_TIMEOUT_REQUIRED");
+        if retry {
+            b.poll_icmp_errors(now, 4).unwrap();
+        }
         let mut budget = Budget::new(65536, 65536, 64);
         pump(stack, 0, a, ai, now, &mut budget);
         pump(stack, 1, b, bi, now, &mut budget);
@@ -330,8 +378,23 @@ fn error_exchange(
         (a.icmp_stats().notifications, b.icmp_stats().queued),
         (2, 2)
     );
-    assert_eq!((b.icmp_stats().failed, b.icmp_stats().resolving), (0, 0));
+    assert_eq!(
+        (b.icmp_stats().failed, b.icmp_stats().deferred),
+        (0, u64::from(retry))
+    );
     pass("virtio_icmp_reassembly_timeout_original_quote_logical_clock");
+    if let Some(id) = ticket {
+        assert_eq!(
+            b.take_deferred_error(id),
+            Ok(network::DeferredErrorCompletion::Queued { bytes: 56 })
+        );
+        assert_eq!(b.poll_icmp_errors(now, 4).unwrap().attempted, 0);
+        assert_eq!(
+            b.deferred_error_status(id),
+            Err(network::Error::StaleDeferredError)
+        );
+        pass("virtio_icmp_deferred_quote_after_real_arp_exactly_once");
+    }
 }
 fn fragment_exchange(
     stack: &mut nic::Stack,
@@ -695,7 +758,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     let sb = b.bind_udp(bi, 2000).unwrap();
     receive_credit(&mut stack, &mut b, bi);
     if selection.errors() {
-        error_exchange(&mut stack, &mut a, ai, &mut b, bi);
+        error_exchange(&mut stack, &mut a, ai, &mut b, bi, selection.deferred());
     } else if selection.fragments() {
         fragment_exchange(&mut stack, &mut a, ai, &mut b, bi);
     } else {

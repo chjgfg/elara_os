@@ -225,21 +225,31 @@ fn error_replies_obey_ingress_and_egress_filter_before_arp() {
     assert_eq!(n.filter_stats(i).unwrap().blocked_sends, 1);
 }
 #[test]
-fn full_transmit_queue_preserves_existing_fifo_and_reports_error_failure() {
+fn full_transmit_queue_preserves_existing_fifo_and_defers_error() {
     let (mut n, i) = local();
     for value in 0..QUEUE_DEPTH {
         n.send_echo(i, Ipv4::LOOPBACK, value as u16, 0, b"old", 0)
             .unwrap();
     }
-    assert_eq!(
-        reply(n.ingest(i, request().as_bytes(), 0, &mut credit())),
-        ErrorReply::Failed(Error::TransmitFull)
-    );
+    let result = reply(n.ingest(i, request().as_bytes(), 0, &mut credit()));
+    let ErrorReply::Deferred {
+        id,
+        retry_at: 1,
+        expires_at: ERROR_DEADLINE_MS,
+    } = result
+    else {
+        panic!("{result:?}")
+    };
     for value in 0..QUEUE_DEPTH {
         let f = n.take_transmit(i, &mut credit()).unwrap();
         assert_eq!(wire::word(f.as_bytes(), 24), value as u16);
     }
-    assert_eq!(n.icmp_stats().failed, 1);
+    assert_eq!(n.poll_icmp_errors(1, 1).unwrap().completed, 1);
+    assert_eq!(
+        n.take_deferred_error(id),
+        Ok(DeferredErrorCompletion::Queued { bytes: 56 })
+    );
+    assert_eq!(n.icmp_stats().deferred_queued, 1);
 }
 #[test]
 fn error_rate_limit_is_global_survives_interface_recreation_and_refills_exactly() {
@@ -396,19 +406,32 @@ fn error_output_budget_and_backend_rejection_preserve_the_same_frame() {
 fn missing_route_and_neighbor_resolution_are_explicit_best_effort_outcomes() {
     let mut n = network();
     let i = n.add_interface(config(2)).unwrap();
-    for (source, expected) in [
-        (Ipv4([11, 0, 0, 1]), ErrorReply::Failed(Error::NoRoute)),
-        (
-            ip(1),
-            ErrorReply::Resolving {
-                next_hop: ip(1),
-                retry_at: 1000,
-                probes_sent: 1,
-            },
-        ),
-    ] {
+    for source in [Ipv4([11, 0, 0, 1]), ip(1)] {
         let p = wire::wrap_ethernet(udp_frame(source, ip(2), 1000, 9, b"route"), mac(1), mac(2));
-        assert_eq!(reply(n.ingest(i, p.as_bytes(), 0, &mut credit())), expected);
+        let result = reply(n.ingest(i, p.as_bytes(), 0, &mut credit()));
+        if source == ip(1) {
+            let ErrorReply::Deferred {
+                id,
+                retry_at: 1000,
+                expires_at: ERROR_DEADLINE_MS,
+            } = result
+            else {
+                panic!("{result:?}")
+            };
+            assert_eq!(
+                n.deferred_error_status(id),
+                Ok(DeferredErrorStatus::Pending {
+                    reason: ErrorWait::Neighbor {
+                        next_hop: ip(1),
+                        probes_sent: 1
+                    },
+                    retry_at: 1000,
+                    expires_at: ERROR_DEADLINE_MS,
+                })
+            );
+        } else {
+            assert_eq!(result, ErrorReply::Failed(Error::NoRoute));
+        }
     }
     let arp = n.take_transmit(i, &mut credit()).unwrap();
     assert_eq!(wire::word(arp.as_bytes(), 12), 0x0806);

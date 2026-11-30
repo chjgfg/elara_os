@@ -1,6 +1,7 @@
 use super::wire;
 use super::*;
 use core::matches;
+mod deferred_errors;
 mod filters;
 mod fragments;
 mod icmp_errors;
