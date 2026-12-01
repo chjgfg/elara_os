@@ -1,14 +1,14 @@
 # 网络任务断电接续记录
 
-## 当前状态：2026-12-02 06:19，北京时间
+## 当前状态：2026-12-02T07:01:54，北京时间
 
-UDP6原Service/syscall49正式里程碑d4ae2a9已合main并双推核对。当前真实UDP6 Ring3/VirtIO/DAD/ND完整门session94333已实际exit0，不再poll；--verify-receipt也实际exit0，输出UDP6_RING3_RECEIPT_OK shared=660 boots=16 udp6_boots=8 regressions=6 hardware_controls=2。正式回执docs/network-udp6-ring3-acceptance-2026-12-02.json，SHA256 e9e589c869bc5025999e0537fa47f197a7e4e8b6a9227b6858af531583546f38。
+本轮静态TCP6原核心/原Pool正式完整门session53106已经exit0，禁止再poll；--verify-receipt也实际exit0，输出TCP6_RECEIPT_OK shared=675 controls=15 new_tests=15 regression_boots=8 tcp6_ring3=false。正式回执docs/network-tcp6-core-acceptance-2026-12-02.json，SHA256 d77a1b8d7cc67938e0376afdf065de5e0baee9408091a1744a52e1a5c10d0b76。675共享逐名保留原660身份，根库network284/network_runtime39/user_runtime178、no_std/严格Clippy/格式、15项严格编译后指定业务断言摘门全部通过。公开程序独立16帧、20/15字节、两端DAD/ND/FIN ACK及四项oracle篡改拒绝；四条UDP4/TCP4/listener4/UDP6真实Ring3各新盘/重启，共8次exit33，Shell和原块设备完整回归。20份历史JSON原字节不变。
 
-8个UDP6正例覆盖INTx/MSI-X与max/core2duo各初启/重启，每次5个双向数据报、11帧、各1003 wire bytes，真实DAD等待和两端NS/NA、fork/exec/cloexec及原Shell/块设备场景均通过；6个UDP4/TCP4/listener回归与2个严格构建的指定Ring3反例通过。原Network/Service/ABI/SDK及23项授权守卫未改，旧19份网络JSON原字节保持。没有新公网证据；整体网络尚未完成。
+当前准备逐文件复审后的中文里程碑提交、main安全快进、分别Gitee/GitHub推送和实际ls-remote；完成精确HEAD/main/远端及恢复ZIP以最新target/network-dns-pipeline/checkpoint-latest.json为准。未双推核验前不报告已交付。README和network账本/源码/工具保持正式回执冻结字节，不改历史JSON。目录与新增文件、生产双族tuple/清退/初始化回滚、15项测试、两个新验收工具均已审查，Python语法、Markdown本地链接、diff及无pycache检查通过。
 
-06:19正在逐文件复核后的中文提交、快进main、双推及ls-remote交付；精确新HEAD/main、远端结果及恢复ZIP以target/network-dns-pipeline/checkpoint-latest.json和现场Git为准，不凭这段认定已推送。下一块沿原TCP核心扩展TCP6，先审查原握手/队列/共享端口/清退/FIN确认门与有类型双族端点，再实现及逐项验收；不另建Runtime或池。完成一里程碑就提交和双推，不攒大提交。
+接下来继续TCP6原Runtime授权/syscall49/C SDK，再做真实Ring3；还未实现该用户接线、IPv6共享backlog或公网。拟复用SocketAddress6、原tcp_descriptions/Pool，四种协议独立PolicySet；必须修同一个Pending授权门的poll_tcp和tcp_ready两条调用路径，按族验证被动peer，不能只接open。先读旧保留字/测试；协议号与正式ABI待实现时确认，不能将本段设计当代码。不得扩大原4槽、8槽、栈/内存或等待阈值让测试通过。
 
-06:12完整恢复包686文件已经逐字节/fsync回读验证；最新恢复索引target/network-dns-pipeline/checkpoint-latest.json，手动保存工具target/network-dns-pipeline/save-checkpoint.py，最迟按JSON.next_save_due保存，不建立定时任务。只操作C:/Users/Administrator/.codex/worktrees/network-stack/elara_os的codex/network-stack，D盘Shell会话改动不碰；绝不修改Windows网络配置，实际公网仅百度/YouTube robots.txt，不派子代理，中间产物仅target/。
+整个七项与全部用户态NET仍active；IPv4百度HTTP200和YouTube301为27fa073历史实测，没有新公网或TLS/HTTPS证据。网络工作区C:/Users/Administrator/.codex/worktrees/network-stack/elara_os，codex/network-stack；D盘其他Shell会话不碰。绝不改Windows网卡、路由、DNS、代理、防火墙、服务、注册表或驱动；不派子代理、不建定时任务；中间产物仅target/。每半小时手动完整ZIP逐字节/fsync回读，下一保存时刻以checkpoint-latest.json.next_save_due为准。
 
 ## 以下为历史执行记录
 

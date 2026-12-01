@@ -2,9 +2,29 @@
 
 ## 状态、入口与唯一权威
 
-2026-11-30，从 main 的 aef747a5083e6d7d937dc525048d463f167adb8c 创建独立 worktree，在 codex/network-stack 开发。当前已实现范围为**有界 Ethernet/ARP/IPv4/ICMP/UDP/TCP 协议核心、共享资源上的IPv6回环及显式静态Ethernet UDP、有限NS/NA与DAD及地址族过滤、DNS客户端、Ring3最小用户态DNS/HTTP出网基础，以及独立x86-64/QEMU内核中的现代VirtIO网卡、显式轮询/共享PIC INTx完成门、共享物理页DMA和复位回收**。用户已授权继续补齐完整网络子系统；整体仍为 in_progress，完整范围和当前缺项统一列在下方覆盖矩阵，不把局部验收冒充整个模块完成。
+2026-11-30，从 main 的 aef747a5083e6d7d937dc525048d463f167adb8c 创建独立 worktree，在 codex/network-stack 开发。当前已实现范围为**有界 Ethernet/ARP/IPv4/ICMP/UDP/TCP 协议核心、共享资源上的IPv6回环及显式静态Ethernet UDP/TCP、有限NS/NA与DAD及地址族过滤、DNS客户端、Ring3最小用户态DNS/HTTP出网基础，以及独立x86-64/QEMU内核中的现代VirtIO网卡、显式轮询/共享PIC INTx完成门、共享物理页DMA和复位回收**。用户已授权继续补齐完整网络子系统；整体仍为 in_progress，完整范围和当前缺项统一列在下方覆盖矩阵，不把局部验收冒充整个模块完成。
 
 本文件是该模块能力和边界的唯一账本。核心入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，核心验收为 [acceptance.py](../tools/network/acceptance.py)。前轮Socket里程碑入口为[Ring3 UDP4回执](network-socket-acceptance-2026-11-30.json)，复现[socket_acceptance.py](../tools/network/socket_acceptance.py)，该轮回执冻结535项共享测试、原521项身份全部保留加14项新守卫、12项新策略/2项新硬件摘门及58次启动，20a1edd已合main并分别核对两远端。监听历史574项共享测试及77次门见监听节，IPv6历史增量588项/77次门见IPv6节，本轮外网594项/10次门见顶部，TCP通道543项/59次为历史冻结门，该UDP4历史JSON不反填新数量。[统一用户内核IRQ历史回执](network-unified-irq-acceptance-2026-11-30.json)对应已合main并核对两远端的884274a，复现[unified_irq_acceptance.py](../tools/network/unified_irq_acceptance.py)，冻结521项共享源码、根库同名6项路由与17项adapter、7项路由策略和3项新硬件摘门、48次QEMU启动；原Runtime NIC/DMA里程碑c73bcd4已合main并核对两远端，其[历史回执](network-dma-acceptance-2026-11-30.json)，记录515项共享源码（内存53、设备75、网络184、调度策略42、用户运行时144、原接口接线12及新增DMA5）、根库同名17项、原9项加本轮7项策略对照、本轮4项硬件对照及37次QEMU启动。[Runtime共享I/O历史回执](network-runtime-acceptance-2026-11-30.json)对应已合main并核对两远端的903af46，其435/12/9及31次旧硬件启动冻结值不变；当前复现完整数量以顶部IPv6增量和census逐名集合为准，不能把新数量反填旧JSON。[已发包关联历史回执](network-history-acceptance-2026-11-30.json)对应已合main并核对两远端的fbf9b97，其冻结验收为75项设备、184项/105对照核心及原轮询/IRQ NIC、分片、ICMP、待发与旧块设备回归，总计31次启动；其中四次原错误来宾增加发送候选及到期不关联断言，不另加重复启动。[ICMP待发历史回执](network-deferred-acceptance-2026-11-30.json)对应已合main并核对两远端的2aa6a84（168项/88对照、31次启动）；[ICMP错误历史回执](network-icmp-acceptance-2026-11-30.json)对应ae91e75（150项/77对照、29次启动）；[IPv4分片历史回执](network-fragment-acceptance-2026-11-30.json)对应4eb52ae（133项/65对照）；[共享IRQ历史回执](network-irq-acceptance-2026-11-30.json)对应4a5423f（112项/49对照）；[轮询NIC历史回执](network-nic-acceptance-2026-11-30.json)对应f97f3ce，[DNS/TCP回执](network-dns-tcp-acceptance-2026-11-30.json)对应5112615，[TCP历史回执](network-acceptance-2026-11-30.json)对应1350794，此前七份历史JSON及已发包关联JSON均原样保留。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
+
+## 静态 TCP6 原核心与可复用通道（2026-12-02）
+
+在4709e3a真实UDP6 Ring3基线上，[TCP6入口](../src/network/tcp/ipv6/mod.rs)、[双族tuple](../src/network/tcp/flow/mod.rs)、[原引擎接线](../src/network/engine/ipv6_tcp/mod.rs)及[原Pool扩展](../src/network/tcp/channels/ipv6/mod.rs)复用同一个tcp::Service、SocketSet、4槽描述、调用者rx/tx、原端口历史位图和原Network接口代际。IPv4接口继续运行时可懒接静态IPv6地址，初始化路由失败会撤销新地址；不创建第二套Runtime、协议池、宿主Socket或worker。
+
+- connect6/listen6/reconnect6/listen6_reserved/accept6及Pool connect6/listen6/peer6沿原Reno、绝对时钟、过滤、DAD Preferred、ND、MTU及预算门。单个被动通道仍只接一条流；IPv6共享监听/backlog/accept尚未接入。全Service保守地禁止同一个数值本地端口跨族复用；仅原被动槽可重用自身原族原端口，不能换族绕过历史门。
+- 双族共用原4槽TCP接收FIFO、4槽staging和接口TX；端点携带显式AddressFamily/IpAddress，Resolving6携带IPv6下一跳。FIN观察、staging/core TX/RX清退和peer隔离均走双族tuple。Closed仍是ClosedUnconfirmed，不把reset/timeout/被动Closed误报为FIN已确认；这也不代表DMA停止证明。
+- 开发15项已通过，涵盖真实Ethernet/ND双向流与半关闭、::1、双族共享4槽、Pool并存/释放/再用、跨族端口历史、原身份/缓冲回滚、原过滤/预算及伪源/MTU/陈旧lease拒绝。同源[公开可执行程序](../src/network/tcp/ipv6/harness.rs)使用16字节缓冲，实际20字节二进制请求和15字节回包、5/3字节分段读取，独立Python按16帧复核两端DAD/NS/NA、IPv6伪首部校验和、完整流序号与双方FIN确认，并要求四项oracle篡改被拒绝。
+
+完整门入口为[tcp6_acceptance.py](../tools/network/tcp6_acceptance.py)，[独立字节判据](../tools/network/tcp6_wire.py)。正式回执为network-tcp6-core-acceptance-2026-12-02.json；只有实际存在、status=milestone_passed且--verify-receipt成功才认领本里程碑。要求原660项逐名身份保留加15项，总675项（network284），根库network284/network_runtime39/user_runtime178、no_std、全目标严格Clippy/格式；15项关键摘门均先-D warnings编译成功，再命中指定业务断言。因原smoltcp增加proto-ipv6，同源重建UDP4/TCP4/共享监听4/UDP6四条真实Ring3场景，每条新盘/重启共8次；只用QEMU私有hubport，原块设备与Shell测试也必须完成。20份历史JSON原字节不变，不把旧77/16/10次或旧外网当本轮结果。
+
+~~~powershell
+python -X utf8 -B -u tools/network/tcp6_acceptance.py --full --qemu D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/qemu-20260811/qemu-system-x86_64.exe --zig D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe --receipt docs/network-tcp6-core-acceptance-2026-12-02.json
+python -X utf8 -B -u tools/network/tcp6_acceptance.py --verify-receipt docs/network-tcp6-core-acceptance-2026-12-02.json
+.\target\network-tcp6\tcp6-stream.exe
+~~~
+
+正式回执不可覆盖，重验另选target/network-tcp6/中新的JSON。普通/--controls只生成development_passed。运行中冻结本账本、README及全部源码/工具。修订记录：初版新测要求被动Closed也FinAcknowledged，与原契约不符，现场诊断实际11/6字节已送达、TimeWait/Closed后仅修新判据；reserve占唯一槽后误用要求空槽的free()，改为验证unused_port。新IPv4测试夹具须剥离Ethernet最小帧填充，畸形源/端口夹具须独立修复校验和以命中目标门；没有改原协议门、旧测试、栈、内存、等待次数或业务阈值。
+
+本增量仍未接TCP6 Runtime权限、syscall49、C SDK及真实Ring3 TCP6、IPv6共享listener/backlog、IPv6公网、RA/SLAAC/完整NUD/扩展头等。整体七项和用户态NET继续in_progress；绝不修改Windows网络配置。后续以原Service接TCP6用户能力和真实Ring3，再推进每socket wire归属/公平排队及其余覆盖矩阵。
 
 ## 真实 UDP6 Ring3、VirtIO 与 DAD/ND（2026-12-02）
 
@@ -542,13 +562,13 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 收发队列、批处理与 CPU 分工 | 有界FIFO/背压、每轮最多4次及独立BSP共享INTx完成门已有；统一双核用户内核另验原始Ethernet/块设备多来源IRQ；connected UDP4协议睡眠唤醒已接，多CPU网络分工和多队列待接 | 部分实现 |
 | Ethernet 与其他链路封装 | Ethernet II 已有；VLAN 等封装仍未实现 | 部分实现 |
 | ARP / IPv6 邻居发现 | ARP重试/到期及共享8槽的有限IPv6 NS/NA、单地址DAD已有；完整NUD/MLD、RA/SLAAC仍待实现 | 部分实现 |
-| IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6固定头/完整伪首部、::1及显式静态Ethernet UDP、单地址DAD已接；通用多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
+| IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6固定头/完整伪首部、::1及显式静态Ethernet UDP/TCP核心、单地址DAD已接；通用多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
 | 路由与转发 | IPv4静态最长前缀及IPv6单前缀/显式网关已有；IPv6通用路由表、转发与跳数/MTU错误待实现 | 部分实现 |
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
-| TCP | 可靠流/Reno/FIN及借用缓冲已有；TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现，正式门见顶部；TCP6、安全熵和更广规模仍待补 | 部分实现 |
+| TCP | 可靠流/Reno/FIN及借用缓冲已有；TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现，正式门见顶部；静态TCP6核心/复用通道见顶部，TCP6用户ABI/共享backlog、安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
-| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6共享服务/ABI及真实Ring3完整门见顶部，TCP6和每socket wire任务归属/公平服务待接 | 部分实现 |
-| 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
+| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6共享服务/ABI及真实Ring3完整门见顶部，静态TCP6核心/Pool见顶部，其用户ABI/Ring3及每socket wire任务归属/公平服务待接 | 部分实现 |
+| 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/TCP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
 | QoS / 整形 | 可信接口worker可显式复用原全局/主TaskKey桶，按真实帧/失败尝试收费；真实NIC已验证同一worker任务桶；每socket整形、优先级和公平排队待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |

@@ -20,7 +20,7 @@ network-external-probe = ["network-socket-probe"]
 network-socket-msix-probe = ["network-msix-probe", "network-socket-probe"]
 network-msix-probe = ["device-msix", "network-irq-probe"]
 [dependencies]
-smoltcp = { version = "=0.14.0", optional = true, default-features = false, features = ["medium-ip", "proto-ipv4", "socket-tcp", "socket-tcp-reno"] }
+smoltcp = { version = "=0.14.0", optional = true, default-features = false, features = ["medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-reno"] }
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("memory-host"))'] }
 [[bin]]

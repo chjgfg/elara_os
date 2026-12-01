@@ -154,6 +154,17 @@ impl Network {
                 }
             }
         }
+        if ip.protocol == 6 {
+            wire6::tcp(&ip)?;
+            if !self.interface(at).tcp_active {
+                return Ok(Receive::Ignored(Ignore::UnsupportedProtocol));
+            }
+            self.interface_mut(at)
+                .tcp_receive
+                .push(Frame::from_bytes(&bytes[..40 + ip.data.len()])?)
+                .map_err(|_| Error::ReceiveFull)?;
+            return Ok(Receive::Tcp);
+        }
         if ip.protocol != 17 {
             return Ok(Receive::Ignored(Ignore::UnsupportedProtocol));
         }

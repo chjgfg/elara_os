@@ -18,6 +18,7 @@ mod deferred;
 mod history;
 mod ipv6;
 mod ipv6_nd;
+mod ipv6_tcp;
 use super::{ipv6::nd::Address6, Ipv6};
 static INSTANCES: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy)]
@@ -576,17 +577,8 @@ impl Network {
         let mut purged = 0;
         for _ in 0..i.transmit.len() {
             let frame = i.transmit.pop().expect("bounded queue");
-            let ip_bytes = match i.config.link {
-                Link::Loopback => Some(frame.as_bytes()),
-                Link::Ethernet(_) => wire::ethernet(frame.as_bytes())
-                    .ok()
-                    .and_then(|e| (e.protocol == 0x0800).then_some(e.data)),
-            };
-            let remove = ip_bytes
-                .and_then(|b| wire::ip(b).ok())
-                .filter(|p| p.protocol == 6)
-                .and_then(|p| wire::tcp(&p).ok())
-                .is_some_and(|(source, _)| port.is_none_or(|p| p == source));
+            let remove = super::tcp::flow::packet(i.config.link, frame.as_bytes())
+                .is_some_and(|(source, _)| port.is_none_or(|p| p == source.port));
             if remove {
                 purged += 1;
                 let (frames, _) = frame.cost(i.config.link, i.config.mtu);
@@ -597,10 +589,8 @@ impl Network {
         }
         for _ in 0..i.tcp_receive.len() {
             let frame = i.tcp_receive.pop().expect("bounded receive queue");
-            let remove = wire::ip(frame.as_bytes())
-                .ok()
-                .and_then(|p| wire::tcp(&p).ok())
-                .is_some_and(|(_, destination)| port.is_none_or(|p| p == destination));
+            let remove = super::tcp::flow::packet(Link::Loopback, frame.as_bytes())
+                .is_some_and(|(_, destination)| port.is_none_or(|p| p == destination.port));
             if !remove {
                 assert!(i.tcp_receive.push(frame).is_ok(), "vacated receive slot");
             }
@@ -616,75 +606,49 @@ impl Network {
         i.tcp_active = false;
         Ok(())
     }
-    /// Observe only complete frames still owned by this core for one flow.
+    /// Observe only complete frames still owned by this core for one typed flow.
     pub(crate) fn tcp_flow_pending(
         &self,
         lease: super::tcp::Lease,
         port: u16,
-        peer: Endpoint,
+        peer: impl Into<super::tcp::flow::Peer>,
     ) -> Result<bool, Error> {
-        let at = self.tcp_index(lease)?;
-        let i = self.interface(at);
+        let peer = peer.into();
+        let i = self.interface(self.tcp_index(lease)?);
         let tx = i.transmit.iter().any(|frame| {
-            let bytes = match i.config.link {
-                Link::Loopback => Some(frame.as_bytes()),
-                Link::Ethernet(_) => wire::ethernet(frame.as_bytes())
-                    .ok()
-                    .and_then(|e| (e.protocol == 0x0800).then_some(e.data)),
-            };
-            bytes.and_then(|b| wire::ip(b).ok()).is_some_and(|p| {
-                p.protocol == 6
-                    && p.destination == peer.address
-                    && wire::tcp(&p).ok() == Some((port, peer.port))
-            })
+            super::tcp::flow::packet(i.config.link, frame.as_bytes())
+                .is_some_and(|(source, destination)| source.port == port && destination == peer)
         });
         let rx = i.tcp_receive.iter().any(|frame| {
-            wire::ip(frame.as_bytes()).ok().is_some_and(|p| {
-                p.protocol == 6
-                    && p.source == peer.address
-                    && wire::tcp(&p).ok() == Some((peer.port, port))
-            })
+            super::tcp::flow::packet(Link::Loopback, frame.as_bytes())
+                .is_some_and(|(source, destination)| source == peer && destination.port == port)
         });
         Ok(tx || rx)
     }
-    /// Revoke one shared-port connection, preserving sibling TX/RX and history.
+    /// Revoke a shared-port flow without crossing family, peer, or epoch.
     pub(crate) fn tcp_purge_flow(
         &mut self,
         lease: super::tcp::Lease,
         port: u16,
-        peer: Endpoint,
+        peer: impl Into<super::tcp::flow::Peer>,
     ) -> Result<(), Error> {
+        let peer = peer.into();
         let at = self.tcp_index(lease)?;
-        self.revoke_sent_origin_matching(
-            lease.interface,
-            |origin| {
-                matches!(origin, super::history::SentOrigin::Tcp { transport_epoch, local_port, peer: remote }
-                    if transport_epoch == lease.epoch && local_port == port && remote == peer)
-            },
-            |quote| {
-                quote.protocol() == 6
-                    && quote.destination() == peer.address
-                    && wire::word(quote.transport_prefix(), 0) == port
-                    && wire::word(quote.transport_prefix(), 2) == peer.port
-            },
-        );
-        // A non-initial fragment has no TCP ports. Retain the existing conservative
-        // partial-reassembly invalidation, while complete packets are tuple-scoped.
-        self.reassembly.clear(lease.interface, Some(6));
+        if let Some(peer) = peer.v4() {
+            self.revoke_sent_origin_matching(lease.interface,
+                |origin| matches!(origin, super::history::SentOrigin::Tcp { transport_epoch, local_port, peer: remote }
+                    if transport_epoch==lease.epoch && local_port==port && remote==peer),
+                |quote| quote.protocol()==6 && quote.destination()==peer.address
+                    && wire::word(quote.transport_prefix(),0)==port
+                    && wire::word(quote.transport_prefix(),2)==peer.port);
+            // Preserve the original conservative IPv4 fragment revocation.
+            self.reassembly.clear(lease.interface, Some(6));
+        }
         let i = self.interface_mut(at);
         for _ in 0..i.transmit.len() {
             let frame = i.transmit.pop().expect("bounded queue");
-            let bytes = match i.config.link {
-                Link::Loopback => Some(frame.as_bytes()),
-                Link::Ethernet(_) => wire::ethernet(frame.as_bytes())
-                    .ok()
-                    .and_then(|e| (e.protocol == 0x0800).then_some(e.data)),
-            };
-            let remove = bytes.and_then(|b| wire::ip(b).ok()).is_some_and(|p| {
-                p.protocol == 6
-                    && p.destination == peer.address
-                    && wire::tcp(&p).ok() == Some((port, peer.port))
-            });
+            let remove = super::tcp::flow::packet(i.config.link, frame.as_bytes())
+                .is_some_and(|(source, destination)| source.port == port && destination == peer);
             if remove {
                 let (frames, _) = frame.cost(i.config.link, i.config.mtu);
                 i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(frames as u64);
@@ -694,11 +658,8 @@ impl Network {
         }
         for _ in 0..i.tcp_receive.len() {
             let frame = i.tcp_receive.pop().expect("bounded receive queue");
-            let remove = wire::ip(frame.as_bytes()).ok().is_some_and(|p| {
-                p.protocol == 6
-                    && p.source == peer.address
-                    && wire::tcp(&p).ok() == Some((peer.port, port))
-            });
+            let remove = super::tcp::flow::packet(Link::Loopback, frame.as_bytes())
+                .is_some_and(|(source, destination)| source == peer && destination.port == port);
             if !remove {
                 assert!(i.tcp_receive.push(frame).is_ok(), "vacated receive slot");
             }

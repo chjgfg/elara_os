@@ -1,5 +1,5 @@
 //! Observable local close progress, never a claim of DMA or peer application completion.
-use super::{instant, wire, Failure, Id, Network, Owned, Service, State, CONNECTIONS};
+use super::{instant, Failure, Id, Network, Owned, Service, State, CONNECTIONS};
 use core::matches;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,9 +23,9 @@ impl<'a> Service<'a> {
             };
         }
         let staged = self.outgoing.iter().any(|frame| {
-            wire::ip(frame.as_bytes()).ok().is_some_and(|p| {
-                p.destination == peer.address && wire::tcp(&p).ok() == Some((entry.port, peer.port))
-            })
+            super::flow::packet(crate::network::Link::Loopback, frame.as_bytes()).is_some_and(
+                |(source, destination)| source.port == entry.port && destination == peer,
+            )
         });
         if staged || network.tcp_flow_pending(self.lease, entry.port, peer)? {
             return Ok(Quiescence::Pending);

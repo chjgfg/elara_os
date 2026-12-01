@@ -1,6 +1,6 @@
 //! RFC 8200 base header and RFC 8200 section 8.1 UDP pseudo-header.
 //! Extension headers (including atomic fragments) and jumbograms are rejected.
-//! TCP6 remains undelivered; extension bytes cannot become transport ports.
+//! Extension bytes cannot become transport ports.
 use super::{Endpoint6, Ipv6, UDP6_BYTES};
 use crate::network::{wire, Error, Frame, PacketError, MTU};
 use core::matches;
@@ -71,6 +71,20 @@ pub(crate) fn transport_checksum(
         total = (total & 65535) + (total >> 16);
     }
     !(total as u16)
+}
+pub(crate) fn tcp(ip: &Packet<'_>) -> Result<(u16, u16), PacketError> {
+    use smoltcp::wire::TcpPacket;
+    if ip.protocol != 6 {
+        return Err(PacketError::Tcp);
+    }
+    let packet = TcpPacket::new_checked(ip.data).map_err(|_| PacketError::Tcp)?;
+    if packet.src_port() == 0 || packet.dst_port() == 0 {
+        return Err(PacketError::Tcp);
+    }
+    if transport_checksum(ip.source, ip.destination, 6, ip.data) != 0 {
+        return Err(PacketError::Checksum);
+    }
+    Ok((packet.src_port(), packet.dst_port()))
 }
 pub(crate) fn udp<'a>(ip: &Packet<'a>) -> Result<wire::Udp<'a>, PacketError> {
     let bytes = ip.data;

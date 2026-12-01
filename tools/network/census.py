@@ -155,8 +155,26 @@ UDP6_RUNTIME_TESTS = frozenset([
     'user_runtime::tests::service_tests::socket_tests::udp6_tests::udp6_usercopy_rights_short_buffer_and_empty_datagrams_reuse_original_gates',
     'user_runtime::tests::service_tests::socket_tests::udp6_tests::udp6_wrong_provider_cannot_transfer_or_partially_release_file_and_socket',
 ])
-TOTAL = 660
-GROUPS = {'memory':53, 'device':81, 'network':269, 'network_runtime':39,
+TCP6_TESTS = frozenset(
+    'network::tcp::ipv6::tests::'+name for name in [
+        'tcp6_and_tcp4_compete_for_same_four_ingress_slots_in_fifo_order',
+        'tcp6_and_tcp4_share_four_descriptors_and_never_reuse_cross_family_ports',
+        'tcp6_corrupt_checksum_header_ports_and_source_never_enter_receive_queue',
+        'tcp6_ethernet_nd_real_stream_half_close_quiescence_and_reclaim',
+        'tcp6_filter_ports_reject_before_neighbor_disclosure',
+        'tcp6_flow_pending_and_purge_distinguish_both_families_and_remote_peers',
+        'tcp6_forged_source_mtu_and_stale_lease_fail_before_nd_or_queue_commit',
+        'tcp6_loopback_real_handshake_stream_uses_same_service_and_two_original_slots',
+        'tcp6_original_four_ingress_slots_and_budget_remain_bounded',
+        'tcp6_original_pool_dual_family_streams_release_rearm_and_preserve_buffers',
+        'tcp6_reserved_failure_keeps_buffers_identity_port_and_passive_family',
+        'tcp6_retirement_purges_staged_core_tx_and_rx_but_keeps_ipv4_sibling',
+        'tcp6_route_capacity_failure_rolls_back_address_port_identity_and_buffers',
+        'tcp6_tentative_and_absent_routes_do_not_consume_reserved_buffers_or_ports',
+        'tcp6_wire_rejection_retains_frame_credit_and_explicit_history_exemption',
+    ])
+TOTAL = 675
+GROUPS = {'memory':53, 'device':81, 'network':284, 'network_runtime':39,
           'runtime_policy':42, 'user_runtime':172, 'timekeeping':4}
 
 def expected():
@@ -190,6 +208,9 @@ def expected():
     if len(result) != 643 or result & UDP6_RUNTIME_TESTS or len(UDP6_RUNTIME_TESTS) != 17:
         raise AssertionError("all original 643 identities plus seventeen connected UDP6 Runtime/ABI tests")
     result |= UDP6_RUNTIME_TESTS
+    if len(result) != 660 or result & TCP6_TESTS or len(TCP6_TESTS) != 15:
+        raise AssertionError('all original 660 identities plus fifteen explicit dual-family TCP6 core tests')
+    result |= TCP6_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

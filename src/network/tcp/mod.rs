@@ -1,14 +1,20 @@
-//! Reliable IPv4 streams using smoltcp 0.14, through the existing core gates.
+//! Reliable IPv4 and static IPv6 streams using smoltcp 0.14, through the existing core gates.
 //! No host backend, allocation, hidden clock, worker or Runtime is created.
 pub mod channels;
 mod quiescence;
 pub use quiescence::Quiescence;
 mod device;
+pub(crate) mod flow;
+mod ipv6;
+#[cfg(test)]
+use super::wire;
 use super::{
-    queue::Queue, wire, Endpoint, Error, Frame, InterfaceId, Ipv4, Network, SendOutcome,
+    queue::Queue, AddressFamily, Endpoint, Error, Frame, InterfaceId, Ipv4, Network, SendOutcome,
     QUEUE_DEPTH,
 };
 use core::matches;
+use flow::Peer;
+pub use ipv6::Accept6;
 pub use smoltcp::{iface::SocketStorage, socket::tcp::State};
 use smoltcp::{
     iface::{Config, Interface, SocketHandle, SocketSet},
@@ -74,7 +80,14 @@ pub enum Retirement {
 pub enum Egress {
     Idle,
     Drained,
-    Resolving { next_hop: Ipv4, retry_at: u64 },
+    Resolving {
+        next_hop: Ipv4,
+        retry_at: u64,
+    },
+    Resolving6 {
+        next_hop: super::Ipv6,
+        retry_at: u64,
+    },
     Backpressured,
     Rejected(Error),
 }
@@ -99,7 +112,8 @@ struct Entry {
     port: u16,
     passive: bool,
     shared: bool,
-    peer: Option<Endpoint>,
+    peer: Option<Peer>,
+    family: AddressFamily,
     completed: Option<u64>,
 }
 #[derive(Clone, Copy)]
@@ -118,13 +132,8 @@ impl Entry {
 fn address(ip: Ipv4) -> IpAddress {
     IpAddress::v4(ip.0[0], ip.0[1], ip.0[2], ip.0[3])
 }
-fn socket_peer(socket: &protocol::Socket<'_>) -> Option<Endpoint> {
-    let remote = socket.remote_endpoint()?;
-    let IpAddress::Ipv4(ip) = remote.addr;
-    Some(Endpoint {
-        address: Ipv4(ip.octets()),
-        port: remote.port,
-    })
+fn socket_peer(socket: &protocol::Socket<'_>) -> Option<Peer> {
+    socket.remote_endpoint().map(Peer::from)
 }
 fn instant(now: u64) -> Result<Instant, Failure> {
     // Leave signed timer arithmetic a large explicit horizon; never cast a
@@ -273,6 +282,7 @@ impl<'a> Service<'a> {
         slot: usize,
         generation: u64,
         passive: bool,
+        family: AddressFamily,
     ) -> Id {
         let handle = self.sockets.add(socket);
         self.entries[slot] = Some(Entry {
@@ -282,6 +292,7 @@ impl<'a> Service<'a> {
             passive,
             shared: false,
             peer: socket_peer(self.sockets.get::<protocol::Socket>(handle)),
+            family,
             completed: None,
         });
         self.generations[slot] = generation;
@@ -305,7 +316,7 @@ impl<'a> Service<'a> {
         socket
             .listen((address(network.tcp_config(self.lease)?.address), port))
             .map_err(|_| Failure::InvalidConfig)?;
-        Ok(self.insert(socket, port, slot, generation, true))
+        Ok(self.insert(socket, port, slot, generation, true, AddressFamily::Ipv4))
     }
     pub fn connect(
         &mut self,
@@ -329,7 +340,14 @@ impl<'a> Service<'a> {
                 (address(network.tcp_config(self.lease)?.address), local_port),
             )
             .map_err(|_| Failure::InvalidConfig)?;
-        Ok(self.insert(socket, local_port, slot, generation, false))
+        Ok(self.insert(
+            socket,
+            local_port,
+            slot,
+            generation,
+            false,
+            AddressFamily::Ipv4,
+        ))
     }
     pub fn interface_id(&self, network: &Network) -> Result<InterfaceId, Failure> {
         self.validate(network)?;
@@ -354,6 +372,7 @@ impl<'a> Service<'a> {
             passive: false,
             shared: false,
             peer: None,
+            family: AddressFamily::Ipv4,
             completed: None,
         });
         self.generations[slot] = generation;
@@ -380,6 +399,7 @@ impl<'a> Service<'a> {
         generation: u64,
         port: u16,
         passive: bool,
+        family: AddressFamily,
     ) -> Id {
         self.entries[id.slot] = Some(Entry {
             owned: Owned::Active(handle),
@@ -388,6 +408,7 @@ impl<'a> Service<'a> {
             passive,
             shared: false,
             peer: socket_peer(self.sockets.get::<protocol::Socket>(handle)),
+            family,
             completed: None,
         });
         self.generations[id.slot] = generation;
@@ -427,7 +448,7 @@ impl<'a> Service<'a> {
             self.retired[id.slot] = Some(self.sockets.remove(handle));
             return Err(Failure::InvalidConfig);
         }
-        Ok(self.publish_reused(id, handle, generation, port, false))
+        Ok(self.publish_reused(id, handle, generation, port, false, AddressFamily::Ipv4))
     }
     /// Bind already registered buffers to a passive endpoint. Failure retains
     /// the reserved slot and its original buffers. Only this same passive slot
@@ -435,7 +456,11 @@ impl<'a> Service<'a> {
     /// never-reused-port guard. This does not allocate a listener backlog.
     pub fn listen_reserved(&mut self, network: &Network, id: Id, port: u16) -> Result<Id, Failure> {
         let (entry, generation) = self.reusable(network, id)?;
-        if !entry.passive || entry.port != port || entry.shared {
+        if !entry.passive
+            || entry.port != port
+            || entry.shared
+            || entry.family != AddressFamily::Ipv4
+        {
             self.unused_port(port)?;
         }
         let local = address(network.tcp_config(self.lease)?.address);
@@ -453,7 +478,7 @@ impl<'a> Service<'a> {
             self.retired[id.slot] = Some(self.sockets.remove(handle));
             return Err(Failure::InvalidConfig);
         }
-        Ok(self.publish_reused(id, handle, generation, port, true))
+        Ok(self.publish_reused(id, handle, generation, port, true, AddressFamily::Ipv4))
     }
     /// Only Pool's validated listener owner may share an already claimed port.
     fn listen_shared_reserved(
@@ -475,7 +500,7 @@ impl<'a> Service<'a> {
             self.retired[id.slot] = Some(self.sockets.remove(handle));
             return Err(Failure::InvalidConfig);
         }
-        let fresh = self.publish_reused(id, handle, generation, port, true);
+        let fresh = self.publish_reused(id, handle, generation, port, true, AddressFamily::Ipv4);
         self.entries[id.slot]
             .as_mut()
             .expect("published slot")
@@ -489,7 +514,10 @@ impl<'a> Service<'a> {
         if !entry.passive {
             return Err(Failure::InvalidState);
         }
-        self.listen_reserved(network, id, entry.port)
+        match entry.family {
+            AddressFamily::Ipv4 => self.listen_reserved(network, id, entry.port),
+            AddressFamily::Ipv6 => self.listen6_reserved(network, id, entry.port),
+        }
     }
     pub fn state(&self, network: &Network, id: Id) -> Result<State, Failure> {
         Ok(match self.entry(network, id)?.owned {
@@ -498,6 +526,9 @@ impl<'a> Service<'a> {
         })
     }
     pub fn accept(&self, network: &Network, id: Id) -> Result<Accept, Failure> {
+        if self.entry(network, id)?.family != AddressFamily::Ipv4 {
+            return Err(Failure::Core(Error::AddressFamilyMismatch));
+        }
         let socket = self
             .sockets
             .get::<protocol::Socket>(self.entry(network, id)?.handle()?);
@@ -508,11 +539,11 @@ impl<'a> Service<'a> {
             return Err(Failure::InvalidState);
         }
         let endpoint = socket.remote_endpoint().ok_or(Failure::InvalidState)?;
-        let IpAddress::Ipv4(ip) = endpoint.addr;
-        Ok(Accept::Connected(Endpoint {
-            address: Ipv4(ip.octets()),
-            port: endpoint.port,
-        }))
+        Ok(Accept::Connected(
+            Peer::from(endpoint)
+                .v4()
+                .ok_or(Failure::Core(Error::AddressFamilyMismatch))?,
+        ))
     }
     pub fn send(&mut self, network: &Network, id: Id, bytes: &[u8]) -> Result<usize, Failure> {
         let entry = self.entry(network, id)?;
@@ -629,15 +660,11 @@ impl<'a> Service<'a> {
     fn purge_staged(&mut self, entry: Entry) {
         for _ in 0..self.outgoing.len() {
             let frame = self.outgoing.pop().expect("bounded queue");
-            let remove = wire::ip(frame.as_bytes()).ok().is_some_and(|ip| {
-                wire::tcp(&ip).ok().is_some_and(|(source, destination)| {
-                    source == entry.port
-                        && (!entry.shared
-                            || entry.peer.is_some_and(|peer| {
-                                ip.destination == peer.address && destination == peer.port
-                            }))
-                })
-            });
+            let remove = flow::packet(super::Link::Loopback, frame.as_bytes()).is_some_and(
+                |(source, destination)| {
+                    source.port == entry.port && (!entry.shared || entry.peer == Some(destination))
+                },
+            );
             if !remove {
                 assert!(self.outgoing.push(frame).is_ok());
             }
@@ -775,6 +802,24 @@ impl<'a> Service<'a> {
                 return status;
             };
             *left -= 1;
+            if frame.as_bytes().first().is_some_and(|byte| byte >> 4 == 6) {
+                match network.tcp_send6(self.lease, frame.clone(), now) {
+                    Ok(SendOutcome::Queued { .. }) => {
+                        self.outgoing.pop();
+                        *queued += 1;
+                        status = Egress::Drained;
+                        continue;
+                    }
+                    Ok(SendOutcome::Resolving {
+                        next_hop, retry_at, ..
+                    }) => return Egress::Resolving6 { next_hop, retry_at },
+                    Err(Error::TransmitFull) => return Egress::Backpressured,
+                    Err(error) => {
+                        self.outgoing.pop();
+                        return Egress::Rejected(error);
+                    }
+                }
+            }
             match network.tcp_send(self.lease, frame.clone(), now) {
                 Ok(SendOutcome::Queued { .. }) => {
                     self.outgoing.pop();
@@ -820,7 +865,10 @@ impl<'a> Service<'a> {
         let mut generated = 0;
         if !matches!(
             egress,
-            Egress::Resolving { .. } | Egress::Backpressured | Egress::Rejected(_)
+            Egress::Resolving { .. }
+                | Egress::Resolving6 { .. }
+                | Egress::Backpressured
+                | Egress::Rejected(_)
         ) {
             for _ in 0..limit {
                 self.order_ingress();

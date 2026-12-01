@@ -72,6 +72,11 @@ def policy(flags):
     formatted = [ROOT/'src/network_runtime/harness.rs', *[
         ROOT/path for path in [
             'src/network/tcp/channels/mod.rs', 'src/network/tcp/channels/tests.rs',
+            'src/network/tcp/ipv6/mod.rs', 'src/network/tcp/ipv6/tests.rs',
+            'src/network/tcp/ipv6/harness.rs', 'src/network/tcp/flow/mod.rs',
+            'src/network/tcp/channels/ipv6/mod.rs', 'src/network/engine/ipv6_tcp/mod.rs',
+            'src/network/engine/ipv6_nd/mod.rs', 'src/network/engine/ipv6.rs',
+            'src/network/ipv6/wire.rs', 'src/network/filter.rs',
             'src/network/tcp/mod.rs', 'src/network_runtime/sockets/mod.rs',
             'src/network/tcp/quiescence/mod.rs', 'src/network/queue.rs',
             'src/network/engine.rs', 'src/network/engine/history.rs',
@@ -98,7 +103,7 @@ def policy(flags):
     tests = n.run([OUT/'shared-tests.exe', '--test-threads=1'], env=n.environment())
     identities = re.findall(r'^test (\S+) \.\.\. ok$', tests['output'], re.M)
     n.require(len(identities) == len(set(identities)) == census.TOTAL, 'unique complete shared census')
-    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS | census.LISTENER_TESTS | census.IPV6_TESTS | census.POLICY_SET_TESTS | census.DNS_PIPELINE_TESTS | census.EDNS_TESTS | census.ND_TESTS | census.UDP6_RUNTIME_TESTS)
+    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS | census.LISTENER_TESTS | census.IPV6_TESTS | census.POLICY_SET_TESTS | census.DNS_PIPELINE_TESTS | census.EDNS_TESTS | census.ND_TESTS | census.UDP6_RUNTIME_TESTS | census.TCP6_TESTS)
               and len(NEW_TESTS) == 19,
               'every original identity retained plus named socket ABI and TCP channel guards')
     groups = census.validate(identities)

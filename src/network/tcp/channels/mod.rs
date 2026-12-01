@@ -1,6 +1,7 @@
 //! Reusable, caller-owned TCP buffers. No allocator, Runtime or clock is created.
 //! This is transport ownership; user capabilities and admission belong above it.
 mod listeners;
+mod ipv6;
 use super::{
     Accept, Endpoint, Failure, Id, InterfaceId, Network, PollReport, Read, Remove, Retirement,
     Service, SocketStorage, State, MAX_BUFFER_BYTES,

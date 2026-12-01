@@ -127,6 +127,24 @@ impl Network {
                 || ip.destination == Ipv6::ALL_NODES)
             && frame.destination == ip.destination.multicast_mac())
     }
+    pub(super) fn ipv6_next_hop(&self, at: usize, destination: Ipv6) -> Result<Ipv6, Error> {
+        if self.interface(at).config.link == Link::Loopback {
+            return if destination == Ipv6::LOOPBACK {
+                Ok(destination)
+            } else {
+                Err(Error::NoRoute)
+            };
+        }
+        let a = self.interface(at).ipv6.ok_or(Error::InvalidConfig)?.config;
+        if !destination.unicast() || (a.address.link_local() && !destination.link_local()) {
+            return Err(Error::NoRoute);
+        }
+        if a.on_link(destination) {
+            Ok(destination)
+        } else {
+            a.gateway.ok_or(Error::NoRoute)
+        }
+    }
     pub(super) fn send_ethernet6(
         &mut self,
         at: usize,
@@ -139,17 +157,10 @@ impl Network {
         let Link::Ethernet(mac) = i.config.link else {
             return Err(Error::InvalidConfig);
         };
-        if !destination.unicast() || (a.address.link_local() && !destination.link_local()) {
-            return Err(Error::NoRoute);
-        }
+        let hop = self.ipv6_next_hop(at, destination)?;
         if packet.len > i.config.mtu {
             return Err(Error::MessageTooLarge);
         }
-        let hop = if a.on_link(destination) {
-            destination
-        } else {
-            a.gateway.ok_or(Error::NoRoute)?
-        };
         let decision = i.filter.decide(
             Direction::Egress,
             filter::frame(Link::Loopback, packet.as_bytes())?,

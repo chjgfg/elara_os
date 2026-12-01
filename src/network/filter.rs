@@ -335,6 +335,8 @@ fn ip6(bytes: &[u8]) -> Result<View, Error> {
     let ports = if packet.protocol == 17 {
         let udp = ipv6::wire::udp(&packet)?;
         Some((udp.source, udp.destination))
+    } else if packet.protocol == 6 {
+        Some(ipv6::wire::tcp(&packet)?)
     } else {
         None
     };
