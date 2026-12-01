@@ -6,9 +6,27 @@
 
 本文件是该模块能力和边界的唯一账本。核心入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，核心验收为 [acceptance.py](../tools/network/acceptance.py)。前轮Socket里程碑入口为[Ring3 UDP4回执](network-socket-acceptance-2026-11-30.json)，复现[socket_acceptance.py](../tools/network/socket_acceptance.py)，该轮回执冻结535项共享测试、原521项身份全部保留加14项新守卫、12项新策略/2项新硬件摘门及58次启动，20a1edd已合main并分别核对两远端。监听历史574项共享测试及77次门见监听节，IPv6历史增量588项/77次门见IPv6节，本轮外网594项/10次门见顶部，TCP通道543项/59次为历史冻结门，该UDP4历史JSON不反填新数量。[统一用户内核IRQ历史回执](network-unified-irq-acceptance-2026-11-30.json)对应已合main并核对两远端的884274a，复现[unified_irq_acceptance.py](../tools/network/unified_irq_acceptance.py)，冻结521项共享源码、根库同名6项路由与17项adapter、7项路由策略和3项新硬件摘门、48次QEMU启动；原Runtime NIC/DMA里程碑c73bcd4已合main并核对两远端，其[历史回执](network-dma-acceptance-2026-11-30.json)，记录515项共享源码（内存53、设备75、网络184、调度策略42、用户运行时144、原接口接线12及新增DMA5）、根库同名17项、原9项加本轮7项策略对照、本轮4项硬件对照及37次QEMU启动。[Runtime共享I/O历史回执](network-runtime-acceptance-2026-11-30.json)对应已合main并核对两远端的903af46，其435/12/9及31次旧硬件启动冻结值不变；当前复现完整数量以顶部IPv6增量和census逐名集合为准，不能把新数量反填旧JSON。[已发包关联历史回执](network-history-acceptance-2026-11-30.json)对应已合main并核对两远端的fbf9b97，其冻结验收为75项设备、184项/105对照核心及原轮询/IRQ NIC、分片、ICMP、待发与旧块设备回归，总计31次启动；其中四次原错误来宾增加发送候选及到期不关联断言，不另加重复启动。[ICMP待发历史回执](network-deferred-acceptance-2026-11-30.json)对应已合main并核对两远端的2aa6a84（168项/88对照、31次启动）；[ICMP错误历史回执](network-icmp-acceptance-2026-11-30.json)对应ae91e75（150项/77对照、29次启动）；[IPv4分片历史回执](network-fragment-acceptance-2026-11-30.json)对应4eb52ae（133项/65对照）；[共享IRQ历史回执](network-irq-acceptance-2026-11-30.json)对应4a5423f（112项/49对照）；[轮询NIC历史回执](network-nic-acceptance-2026-11-30.json)对应f97f3ce，[DNS/TCP回执](network-dns-tcp-acceptance-2026-11-30.json)对应5112615，[TCP历史回执](network-acceptance-2026-11-30.json)对应1350794，此前七份历史JSON及已发包关联JSON均原样保留。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
 
-## DNS 持久连接与流水线（2026-12-02）
+## 原核心 EDNS0 有界增量（2026-12-02）
 
-当前新增量是原Rust DNS核心的显式可选TCP流水线，入口为[状态机](../src/network/dns/pipeline/mod.rs)、[同源测试](../src/network/dns/pipeline/tests.rs)和[验收工具](../tools/network/dns_pipeline_acceptance.py)。正式回执为[DNS流水线回执](network-dns-pipeline-acceptance-2026-12-02.json)，只有文件存在、status=milestone_passed、当前源码冻结一致且下列全部门通过才认领。断电恢复先读[接续记录](network-resume.md)，能力和覆盖范围仍以本账本为唯一权威。
+当前增量在原Resolver上显式opt-in EDNS0，入口为[EDNS模块](../src/network/dns/edns/mod.rs)、[同源测试](../src/network/dns/edns/tests.rs)及[完整验收工具](../tools/network/dns_edns_acceptance.py)。正式回执预定为network-dns-edns-acceptance-2026-12-02.json；仅文件实际存在、status=milestone_passed且冻结源码核对一致时认领完成。DNSSEC认证、NSS、权限及完整用户态NET仍未完成。
+
+- EdnsConfig::new、Resolver::open_with_edns和edns_status复用原Network/UDP、4查询槽、重试、原单次TCP及4槽持久流水线；默认open仍发原legacy字节。UDP广告容量512..=1472，超过本地广告的应答不接收；TCP仍受65535和调用者借出缓冲双重限制，不扩张池或Runtime。
+- OPT须在additional内、唯一且为字面root名称；拒绝压缩、重复、错误位置及未请求OPT。有界检查TLV长度，最多32个选项，未知选项跳过。12位RCODE明确ExtendedServer，不能截成成功。
+- EdnsFallback::AcceptLegacy接受缺OPT的512字节内UDP并报告LegacyResponse；RequireEdns明确EdnsRequired。远端接收容量小于512按512处理，只是元数据，不扩大本地接收上限；OPT不进入地址TTL或缓存。DO仅请求DNSSEC记录，远端DO/AD不证明签名认证。远端version是观测值，不表示已协商升级；当前仅发送EDNS0，未实现自适应版本协商。
+- 设计核对RFC 6891第6节，但不宣称完整RFC覆盖；本轮没有外部EDNS服务器、Ring3 C用户DNS集成或新QEMU启动。原外网10次和百度HTTP200/YouTube HTTPS跳转仍属于历史外网轮。
+
+完整门要求原608项身份全部保留加12项EDNS测试，总620项；原根库network_runtime31/user_runtime169、同名DNS58、严格no_std/全目标Clippy及格式检查，并要求14项EDNS和原10项流水线摘门均严格编译成功后命中指定业务断言。包含原Network实际UDP的大应答/扩展错误/严格降级及原TCP单次/流水线的握手、分段查询和大应答。16份历史JSON原字节保留；fresh_qemu_boots=0、host_socket_operations=0。
+
+~~~powershell
+python -X utf8 -B -u tools/network/dns_edns_acceptance.py --full --receipt docs/network-dns-edns-acceptance-2026-12-02.json
+python -X utf8 -B -u tools/network/dns_edns_acceptance.py --verify-receipt docs/network-dns-edns-acceptance-2026-12-02.json
+~~~
+
+完整门不覆盖已有正式回执；重跑须指定target/network-edns/下尚不存在的JSON。普通运行和--controls仅development_passed。修订记录：第14项摘门曾把pipeline父模块误写为network，导致变异体编译失败；仅修工具的模块路径，失败轮不计必要性通过，不改生产可见性或判据。断电恢复先读[接续记录](network-resume.md)。
+
+## DNS 持久连接与流水线（2026-12-02，历史608项快照）
+
+上一里程碑是原Rust DNS核心的显式可选TCP流水线，入口为[状态机](../src/network/dns/pipeline/mod.rs)、[同源测试](../src/network/dns/pipeline/tests.rs)和[验收工具](../tools/network/dns_pipeline_acceptance.py)。历史正式回执为[DNS流水线回执](network-dns-pipeline-acceptance-2026-12-02.json)，其608项和源码冻结对应bc687bc；新增EDNS后的当前同源验证以顶部EDNS完整门为准。断电恢复先读[接续记录](network-resume.md)，能力和覆盖范围仍以本账本为唯一权威。
 
 - Resolver::attach_tcp_pipeline与poll_with_tcp_pipeline复用原Resolver的4个查询槽、事务ID禁复用图、UDP TC回退、缓存和绝对deadline，并复用原tcp::Service及调用者借出的rx/tx/响应缓冲；不另建Runtime、网络栈或宿主socket。原单次TCP回退API保持兼容。
 - 同一TCP连接至多4个在途请求，完整写完当前两字节长度前缀及消息后才写下一条，支持拆分前缀/消息、合并读取及乱序应答。响应同时核对nonce和原question/type/class；未知ID、错问题和重复响应不完成兄弟查询。读写交替，每次最多min(work_limit,QUEUE_DEPTH)步。
@@ -26,7 +44,7 @@ python -X utf8 -B -u tools/network/dns_pipeline_acceptance.py --verify-receipt d
 
 修订记录：初版变异体递归内联遗漏engine子模块路径，编译失败不计必要性成功；改用原工具的完整inline_source。两项等待夹具原以panic报告业务超时，现直接断言实际请求字节及已完成QueryId数量，不加等待次数、不改生产门；布尔比较触发Clippy后改为数量核对。partial-prefix夹具把完整应答与下一帧首字节一次发送，避免Nagle/ACK使测试字节尚未到达；未扩大idle阈值。取消已超时目标的other_failed少计问题已修复并有独立回归。
 
-当前仍未交付：Ring3 C用户DNS库的TCP回退/持久/流水线集成、外部持久DNS服务器实测、EDNS/DNSSEC、系统熵/配置权限与NSS。不能把本节核心实现外推为完整用户态解析服务；网络整体及七项仍in_progress。
+当前仍未交付：Ring3 C用户DNS库的TCP回退/持久/流水线集成、外部持久DNS服务器实测、DNSSEC、系统熵/配置权限与NSS；EDNS核心增量见顶部。不能把本节核心实现外推为完整用户态解析服务；网络整体及七项仍in_progress。
 
 ## Ring3 实际外网与用户态 NET 基础（2026-12-02）
 
@@ -478,7 +496,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 请求/租期/续租/回退、服务器来源与原配置原子更新 | 未实现 |
 | 网络配置服务 | 受权查询/修改分离、地址冲突、接口变化与回滚 | 未实现 |
-| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心新增显式可选4槽持久/流水线TCP，验收门和准确边界见顶部；Ring3用户库TCP、外部持久DNS实测、EDNS/DNSSEC、系统熵/配置权限、NSS待接 | 部分实现 |
+| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心新增显式可选4槽持久/流水线TCP，验收门和准确边界见顶部；原核心显式EDNS0及typed legacy策略见顶部；Ring3用户库TCP/EDNS、外部DNS实测、DNSSEC、系统熵/配置权限、NSS待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |

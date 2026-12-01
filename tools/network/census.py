@@ -95,8 +95,23 @@ DNS_PIPELINE_TESTS = frozenset(
         'unknown_id_wrong_question_and_duplicate_reply_never_complete_sibling',
         'zero_work_port_wait_and_clock_reversal_cannot_extend_absolute_deadline',
     ])
-TOTAL = 608
-GROUPS = {'memory':53, 'device':81, 'network':234, 'network_runtime':31,
+EDNS_TESTS = frozenset(
+    'network::dns::edns::tests::'+name for name in [
+        'configured_udp_capacity_never_relaxes_legacy_or_tcp_limits',
+        'duplicate_misplaced_compressed_and_unsolicited_opt_are_rejected',
+        'extended_rcodes_cannot_be_truncated_into_success_or_nxdomain',
+        'hostile_edns_sweep_is_bounded_without_panics',
+        'invalid_payload_sizes_fail_before_any_network_reservation',
+        'legacy_downgrade_is_typed_and_cannot_accept_oversized_udp',
+        'malformed_opt_preserves_pending_metadata_and_empty_cache',
+        'opt_metadata_is_not_ttl_authentication_or_cached_server_configuration',
+        'option_lengths_boundaries_unknown_options_and_work_limit_are_checked',
+        'query_opt_bytes_are_exact_and_legacy_advertises_nothing',
+        'retries_preserve_opt_identity_and_original_deadline',
+        'tcp_fallback_preserves_opt_for_single_and_persistent_core',
+    ])
+TOTAL = 620
+GROUPS = {'memory':53, 'device':81, 'network':246, 'network_runtime':31,
           'runtime_policy':42, 'user_runtime':163, 'timekeeping':4}
 
 def expected():
@@ -121,6 +136,9 @@ def expected():
     if len(result) != 594 or result & DNS_PIPELINE_TESTS or len(DNS_PIPELINE_TESTS) != 14:
         raise AssertionError('all original 594 identities plus fourteen bounded DNS pipeline tests')
     result |= DNS_PIPELINE_TESTS
+    if len(result) != 608 or result & EDNS_TESTS or len(EDNS_TESTS) != 12:
+        raise AssertionError('all original 608 identities plus twelve bounded EDNS tests')
+    result |= EDNS_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

@@ -1,8 +1,7 @@
 //! Bounded persistent DNS TCP on the caller's original service and query slots.
 //! RFC 7766 sections 6-8: reuse, pipelining, reordered replies and split framing.
 use super::{
-    wire, Answer, Failure, PortCredit, QueryId, Resolver, Retirement, Transport, MESSAGE_BYTES,
-    QUERIES,
+    Answer, Failure, PortCredit, QueryId, Resolver, Retirement, Transport, MESSAGE_BYTES, QUERIES,
 };
 use crate::network::{tcp, Network, QUEUE_DEPTH};
 use core::matches;
@@ -242,7 +241,7 @@ impl TcpPipeline<'_> {
                 generation: p.generation,
             };
             let mut query = [0; MESSAGE_BYTES];
-            let length = wire::query(p.nonce, p.name, p.kind, &mut query);
+            let length = resolver.encode_query(p.nonce, p.name, p.kind, &mut query);
             self.query[..2].copy_from_slice(&(length as u16).to_be_bytes());
             self.query[2..length + 2].copy_from_slice(&query[..length]);
             self.query_len = length + 2;
@@ -310,8 +309,7 @@ impl TcpPipeline<'_> {
         if let Some(id) = candidate {
             let slot = resolver.slot(id)?;
             let p = resolver.pending[slot].expect("matched live flight");
-            let result =
-                wire::tcp_response(&self.response[..self.expected], p.nonce, p.name, p.kind);
+            let result = resolver.parse_response(slot, &self.response[..self.expected], true);
             if result == Err(Failure::Mismatched) {
                 report.ignored += 1;
             } else {
