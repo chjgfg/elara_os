@@ -48,6 +48,9 @@ pub struct Pool<'a> {
     bytes: usize,
 }
 impl<'a> Pool<'a> {
+    pub fn interface_id(&self, network: &Network) -> Result<InterfaceId, Failure> {
+        self.transport.interface_id(network)
+    }
     /// Validate every input before taking any buffer or opening the transport.
     /// Success consumes all options. Failure leaves them all with the caller.
     pub fn open(

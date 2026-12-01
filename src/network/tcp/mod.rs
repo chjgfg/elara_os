@@ -482,11 +482,17 @@ impl<'a> Service<'a> {
         bytes: &mut [u8],
     ) -> Result<Read, Failure> {
         let entry = self.entry(network, id)?;
-        match self
-            .sockets
-            .get_mut::<protocol::Socket>(entry.handle()?)
-            .recv_slice(bytes)
-        {
+        let result = match entry.owned {
+            Owned::Active(handle) => self
+                .sockets
+                .get_mut::<protocol::Socket>(handle)
+                .recv_slice(bytes),
+            Owned::Closed => match self.retired[id.slot].as_mut() {
+                Some(smoltcp::socket::Socket::Tcp(socket)) => socket.recv_slice(bytes),
+                _ => return Err(Failure::ConnectionClosed),
+            },
+        };
+        match result {
             Ok(0) if !bytes.is_empty() => Ok(Read::WouldBlock),
             Ok(count) => Ok(Read::Bytes(count)),
             Err(protocol::RecvError::Finished) => Ok(Read::EndOfStream),

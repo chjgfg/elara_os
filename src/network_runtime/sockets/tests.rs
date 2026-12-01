@@ -1,7 +1,11 @@
 use super::*;
+use crate::network::tcp::{
+    channels::{Buffers, Pool},
+    SocketStorage,
+};
 use crate::network_runtime::sockets::{Policy, Retirement, Service};
-use crate::user_runtime::{Errno, SocketAddress, SocketServices, UdpOpen};
-struct Io(Service);
+use crate::user_runtime::{Errno, SocketAddress, SocketServices, TcpOpen, UdpOpen};
+struct Io(Service<'static>);
 impl DeviceIo for Io {
     fn sockets(&mut self) -> Option<&mut dyn SocketServices> {
         Some(&mut self.0)
@@ -92,6 +96,40 @@ fn udp_domains_are_default_deny_and_enforce_interface_port_prefix_and_direction(
     assert_eq!(s.stats().sockets, 1);
     assert_eq!(s.retire(id), Ok(Retirement::Closed));
     assert_eq!(s.send(id, b"stale"), Err(Errno::BadHandle));
+    for peer in [None, Some(permitted.peer)] {
+        assert_eq!(
+            s.open_tcp(
+                p.pid,
+                TcpOpen {
+                    local_port: 1000,
+                    peer,
+                    read: true,
+                    write: false,
+                }
+            ),
+            Err(Errno::Permission),
+            "UDP permission must not authorize TCP connect or listen"
+        );
+    }
+    s.authorize(
+        &mut r,
+        q.pid,
+        Policy::tcp(
+            i,
+            [1000, 1000],
+            Ipv4::LOOPBACK,
+            32,
+            [2000, 2000],
+            [true, false],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s.open_udp(q.pid, permitted),
+        Err(Errno::Permission),
+        "TCP permission must not authorize UDP"
+    );
 }
 #[test]
 fn real_core_connected_receive_rejects_foreign_peer_preserves_short_buffer_and_zero_message() {
@@ -202,4 +240,70 @@ fn root_domain_without_open_is_bound_to_exact_provider_and_forgotten_on_exit() {
     assert_eq!(io.0.stats().actors, 1);
     r.flush_io(&mut *io).unwrap();
     assert_eq!((io.0.stats().actors, io.0.stats().sockets), (0, 0));
+}
+
+#[test]
+fn denied_tcp_channel_keeps_tombstone_until_every_inherited_reference_closes() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            #[inline(never)]
+            fn with_pool<'a>(
+                mut network: Network,
+                interface: InterfaceId,
+                storage: &'a mut [SocketStorage<'a>],
+                buffers: &mut [Option<Buffers<'a>>],
+            ) -> Box<Service<'a>> {
+                let pool =
+                    Pool::open(&mut network, interface, storage, buffers, 0, 17, 5000).unwrap();
+                Box::new(Service::with_tcp_pools(network, [(interface, pool)]).unwrap())
+            }
+            let mut runtime = runtime(100_000);
+            let process = spawn(&mut runtime, 100_000);
+            let mut network = Network::new().unwrap();
+            let interface = network.add_interface(InterfaceConfig::loopback()).unwrap();
+            let mut storage = [SocketStorage::EMPTY];
+            let (mut rx, mut tx) = ([0; 64], [0; 64]);
+            let mut buffers = [Some(Buffers::new(&mut rx, &mut tx).unwrap())];
+            let mut service = with_pool(network, interface, &mut storage, &mut buffers);
+            let policy = Policy::tcp(
+                interface,
+                [1000, 1000],
+                Ipv4::LOOPBACK,
+                32,
+                [80, 80],
+                [true, true],
+            )
+            .unwrap();
+            service
+                .authorize(&mut runtime, process.pid, policy)
+                .unwrap();
+            let object = service
+                .open_tcp(
+                    process.pid,
+                    TcpOpen {
+                        local_port: 1000,
+                        peer: None,
+                        read: true,
+                        write: true,
+                    },
+                )
+                .unwrap();
+            service.retain(object).unwrap();
+            service.deny_tcp_for_test(object).unwrap();
+            assert_eq!(service.send(object, &[1]), Err(Errno::Permission));
+            assert_eq!(service.stats().references, 2);
+            assert_eq!(
+                service.retire(object),
+                Ok(Retirement::Retained { references: 1 })
+            );
+            SocketServices::close(&mut *service, object);
+            assert_eq!(
+                (service.stats().sockets, service.stats().references),
+                (0, 0)
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

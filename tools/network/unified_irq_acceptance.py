@@ -328,7 +328,8 @@ def main():
         n.require(snapshot() == before and histories() == old_receipts, 'development source drift')
         print('UNIFIED_IRQ_DEVELOPMENT_OK boots=4 raw_frames=8 ring3_socket_network=false', flush=True)
         return
-    formatting = n.run(['rustfmt', '--check', '--edition=2021', '--config', 'reorder_modules=false',
+    formatting = n.run(['rustfmt', '--check', '--edition=2021', '--config',
+                        'reorder_modules=false,skip_children=true',
                         ROOT/'src/device/interrupt.rs', ROOT/'src/device/baremetal/irq.rs',
                         ROOT/'src/user_runtime/baremetal/main.rs'], env=n.environment())
     command = n.run_chain([sys.executable, '-X', 'utf8', '-B', '-u', ROOT/'tools/network/dma_acceptance.py',
@@ -372,7 +373,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8')) == receipt, 'unified receipt roundtrip')
-    print('NETWORK_UNIFIED_IRQ_ACCEPTANCE_OK shared='+str(census.TOTAL)+' routing=6 root_adapter=22 policy_controls=7 hardware_controls=3 qemu=48 ring3_socket_network=false source='+before['sha256'], flush=True)
+    print('NETWORK_UNIFIED_IRQ_ACCEPTANCE_OK shared='+str(census.TOTAL)+' routing=6 root_adapter='+str(census.GROUPS['network_runtime'])+' policy_controls=7 hardware_controls=3 qemu=48 ring3_socket_network=false source='+before['sha256'], flush=True)
 
 
 if __name__ == '__main__':

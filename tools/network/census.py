@@ -14,11 +14,23 @@ STREAM_TESTS = frozenset([
     'network::tcp::tests::reserved_tests::prebound_passive_buffers_survive_failed_open_rearm_and_stale_generation',
     'network::tcp::tests::reserved_tests::prebound_passive_open_rejects_foreign_lease_and_retains_original_slot',
     'network::tcp::tests::reserved_tests::prebound_passive_open_uses_real_handshake_and_original_byte_buffers',
+    'network::tcp::channels::tests::closed_tcp_channel_drains_buffered_payload_before_fin_eof',
+])
+ABI_TESTS = frozenset([
+    'user_runtime::tests::service_tests::socket_tests::tcp4_connect_listen_and_half_close_use_network_stream_capabilities',
+    'user_runtime::tests::service_tests::socket_tests::tcp4_open_rejects_malformed_listener_tuple_and_keeps_udp_abi_unchanged',
+    'user_runtime::tests::service_tests::socket_tests::tcp4_shutdown_requires_write_capability_before_backend_or_charge',
+    'user_runtime::tests::service_tests::socket_tests::tcp4_shutdown_uses_original_task_metadata_budget_and_retries_without_side_effects',
+    'network_runtime::tests::socket_tests::denied_tcp_channel_keeps_tombstone_until_every_inherited_reference_closes',
+])
+BASELINE_TESTS = frozenset([
+    'user_runtime::tests::signal_tests::foreground_ticket_capacity_rejects_without_mutation_and_exit_preserves_outer_return',
+    'user_runtime::tests::signal_tests::nested_shell_foreground_returns_are_lifo_and_cannot_be_forged',
 ])
 BASE_RECEIPT = 'docs/network-socket-acceptance-2026-11-30.json'
-TOTAL = 543
-GROUPS = {'memory':53, 'device':81, 'network':192, 'network_runtime':22,
-          'runtime_policy':42, 'user_runtime':153}
+TOTAL = 551
+GROUPS = {'memory':53, 'device':81, 'network':193, 'network_runtime':23,
+          'runtime_policy':42, 'user_runtime':159}
 
 def expected():
     frozen = json.loads((ROOT/BASE_RECEIPT).read_text(encoding='utf-8'))
@@ -27,9 +39,9 @@ def expected():
     original = frozen['evidence']['shared']['test_identities']
     if len(original) != len(set(original)) or len(original) != 535:
         raise AssertionError('exact 535 original shared-source identities')
-    if set(original) & STREAM_TESTS or len(STREAM_TESTS) != 8:
-        raise AssertionError('exactly eight new nonoverlapping TCP identities')
-    result = set(original) | STREAM_TESTS
+    if set(original) & (STREAM_TESTS | ABI_TESTS) or len(STREAM_TESTS) != 9 or len(ABI_TESTS) != 5:
+        raise AssertionError('exactly named nonoverlapping TCP identities')
+    result = set(original) | STREAM_TESTS | ABI_TESTS | BASELINE_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

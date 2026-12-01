@@ -1,6 +1,10 @@
 //! Two real Ring3 endpoints use the existing Runtime and VirtIO DMA owner.
 use super::device_hardware::net::{Receive, Stack};
 use super::{machine, Processes};
+use crate::network::tcp::{
+    channels::{Buffers, Pool},
+    SocketStorage,
+};
 use crate::{
     network::{Budget, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, TransmitStatus},
     network_runtime::{
@@ -13,7 +17,7 @@ use alloc::boxed::Box;
 use core::format_args;
 
 pub(super) struct SocketProbe {
-    pub service: Box<Service>,
+    pub service: Box<Service<'static>>,
     ids: [InterfaceId; 2],
     owners: Option<[IoOwner; 2]>,
     started: u64,
@@ -21,6 +25,26 @@ pub(super) struct SocketProbe {
     rx: u64,
 }
 impl SocketProbe {
+    fn tcp_pool(network: &mut Network, interface: InterfaceId, seed: u64) -> Pool<'static> {
+        let storage: &'static mut [SocketStorage<'static>; 1] =
+            Box::leak(Box::new([SocketStorage::EMPTY]));
+        let rx: &'static mut [u8; 4096] = Box::leak(Box::new([0; 4096]));
+        let tx: &'static mut [u8; 4096] = Box::leak(Box::new([0; 4096]));
+        let buffers: &'static mut [Option<Buffers<'static>>; 1] = Box::leak(Box::new([Some(
+            Buffers::new(rx.as_mut_slice(), tx.as_mut_slice()).unwrap(),
+        )]));
+        Pool::open(
+            network,
+            interface,
+            storage.as_mut_slice(),
+            buffers.as_mut_slice(),
+            0,
+            seed,
+            5000,
+        )
+        .unwrap()
+    }
+
     #[inline(never)]
     pub fn new(stack: &Stack) -> Self {
         let mut n = Network::new().unwrap();
@@ -36,7 +60,10 @@ impl SocketProbe {
             )
             .unwrap()
         });
-        let service = Box::new(Service::new(n).unwrap());
+        let first = Self::tcp_pool(&mut n, ids[0], 0x454c_4152_415f_0001);
+        let second = Self::tcp_pool(&mut n, ids[1], 0x454c_4152_415f_0002);
+        let service =
+            Box::new(Service::with_tcp_pools(n, [(ids[0], first), (ids[1], second)]).unwrap());
         Self {
             service,
             ids,
@@ -49,16 +76,21 @@ impl SocketProbe {
     pub fn start(&mut self, runtime: &mut Processes, pids: [Pid; 2]) {
         assert!(self.owners.is_none());
         for (i, pid) in pids.into_iter().enumerate() {
+            let policy = if cfg!(feature = "network-tcp-probe") {
+                Policy::tcp
+            } else {
+                Policy::udp
+            };
             self.service
                 .authorize(
                     runtime,
                     pid,
-                    Policy::udp(
+                    policy(
                         self.ids[i],
-                        [20000 + i as u16; 2],
+                        [20000 + i as u16, 21000 + i as u16],
                         Ipv4([10, 0, 0, (2 - i) as u8]),
                         32,
-                        [20001 - i as u16; 2],
+                        [20001 - i as u16, 21001 - i as u16],
                         [true, true],
                     )
                     .unwrap(),
@@ -76,6 +108,7 @@ impl SocketProbe {
         self.service
             .advance(runtime.now().checked_mul(10).unwrap())
             .unwrap();
+        self.service.poll_tcp(4).unwrap();
         for (i, owner) in owners.into_iter().enumerate() {
             if runtime.validate_io_owner(owner).is_err() {
                 continue;

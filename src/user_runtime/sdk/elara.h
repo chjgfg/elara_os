@@ -89,6 +89,24 @@ static inline el_i64 el_udp_send(el_u64 h,const void *p,el_u64 n,int blocking) {
 static inline el_i64 el_udp_receive(el_u64 h,void *p,el_u64 n,int blocking) {
     el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,2,(el_u64)r,sizeof(r));
 }
+/* Bounded TCP4 byte streams use the same syscall 49 request frame. Connect
+ * takes a fixed peer; listen uses a zero IPv4/port tuple. open rights are
+ * EL_READ|EL_WRITE, and send/receive may complete partially. */
+static inline el_i64 el_tcp_connect(el_u64 local_port,el_u64 ipv4,el_u64 peer_port,el_u64 rights,int cloexec) {
+    el_u64 r[8]={2,local_port,ipv4,peer_port,rights,(el_u64)cloexec,0,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_tcp_listen(el_u64 local_port,el_u64 rights,int cloexec) {
+    el_u64 r[8]={3,local_port,0,0,rights,(el_u64)cloexec,0,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_tcp_send(el_u64 h,const void *p,el_u64 n,int blocking) {
+    el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,1,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_tcp_receive(el_u64 h,void *p,el_u64 n,int blocking) {
+    el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,2,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_tcp_shutdown_write(el_u64 h) {
+    el_u64 r[8]={h,0,0,0,0,0,0,0};return el_call(49,3,(el_u64)r,sizeof(r));
+}
 static inline el_i64 el_socketpair(el_u64 pair[2]) {return el_call(39,(el_u64)pair,0,0);}
 enum {EL_SIGHUP=1,EL_SIGINT=2,EL_SIGQUIT=3,EL_SIGKILL=9,EL_SIGUSR1=10,EL_SIGPIPE=13,EL_SIGTERM=15,EL_SIGCHLD=17,EL_SIGCONT=18,EL_SIGSTOP=19,EL_SIGTSTP=20,EL_SIGTTIN=21,EL_SIGTTOU=22};
 void el_signal_restorer(void);
