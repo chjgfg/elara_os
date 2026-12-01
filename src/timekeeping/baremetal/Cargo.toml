@@ -1,0 +1,13 @@
+[package]
+name = "elara-timekeeping-kernel"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[workspace]
+[[bin]]
+name = "elara-timekeeping-kernel"
+path = "main.rs"
+[profile.release]
+panic = "abort"
+opt-level = 2
+codegen-units = 1

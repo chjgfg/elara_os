@@ -1,0 +1,25 @@
+//! UTC wall time and calendar. No host clock is read by this module.
+mod calendar;
+mod clock;
+mod command;
+mod format;
+mod rtc;
+mod service;
+
+pub use calendar::{
+    CalendarError, Seconds, UtcDateTime, UtcTimestamp, MAX_UNIX_SECONDS, MIN_UNIX_SECONDS,
+};
+pub use clock::{
+    ClockDomain, ClockError, ClockQuality, ClockReading, ClockSource, Correction, MonotonicSample,
+    TickRate, WallClock,
+};
+pub use command::{execute_command, CommandAuthority, CommandError, CommandOutput, CommandRtc};
+pub use format::{format_iso8601, format_unix, parse_iso8601, FormatError};
+pub use rtc::{
+    decode_rtc, encode_rtc, CenturyPolicy, RtcError, RtcFields, RtcMode, RtcRetryReason,
+};
+pub use service::{ClockControl, RtcWritePermit, ServiceError, TimeService};
+
+#[cfg(test)]
+#[path = "../../tests/timekeeping/core.rs"]
+mod tests;

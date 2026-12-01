@@ -11,6 +11,7 @@ pub mod pci;
 pub mod power;
 pub mod spi;
 mod registry;
+pub mod rtc;
 pub mod virtqueue;
 use core::sync::atomic::{AtomicU64, Ordering};
 static NEXT: AtomicU64 = AtomicU64::new(1);

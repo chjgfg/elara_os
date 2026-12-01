@@ -16,6 +16,7 @@ pub mod shell;
 pub mod task_runtime;
 pub mod tasks;
 mod terminal;
+pub mod timekeeping;
 pub mod user_runtime;
 pub mod users;
 pub mod virtual_path;
