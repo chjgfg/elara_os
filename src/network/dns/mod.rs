@@ -1,12 +1,17 @@
 //! Caller-owned DNS over this module's UDP; never host name resolution.
 //! Authorized server, ephemeral port, unpredictable IDs and time are supplied
 //! by the caller. No resolver, worker, entropy source or fallback is invented.
+mod pipeline;
 mod stream;
 mod wire;
 use super::{Endpoint, Error, InterfaceId, Ipv4, Network, SendOutcome, SocketId, UDP_BYTES};
 use core::{
     matches,
     sync::atomic::{AtomicU64, Ordering},
+};
+pub use pipeline::{
+    PipelineCancel, PipelineConfig, PipelineConnection, PipelineReport, PipelineRetirement,
+    TcpPipeline,
 };
 pub use stream::{CombinedReport, PortCredit, TcpChannel, TcpPhase, TcpReport};
 pub const MESSAGE_BYTES: usize = 512;

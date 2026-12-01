@@ -81,7 +81,7 @@ def probe(flags):
     compiled = n.run([*common, '--test', ROOT/'src/network/standalone.rs', '-o', binary], env=n.environment())
     tests = n.run([binary, '--test-threads=1'], env=n.environment())
     identities = re.findall(r'^test (network::\S+) \.\.\. ok$', tests['output'], re.M)
-    n.require(census.validate_network(identities) == 220, 'all original 206 and fourteen named new network tests')
+    n.require(census.validate_network(identities) == census.GROUPS['network'], 'all original and named current network tests')
     harness = OUT/'network-demo.exe'
     harness_build = n.run([*common, ROOT/'src/network/harness.rs', '--extern', 'elara_network='+str(library),
                            '-o', harness], env=n.environment())
@@ -213,7 +213,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8')) == value, 'complete receipt JSON roundtrip')
-    print('NETWORK_IPV6_LOOPBACK_OK stage='+args.stage+' network=220 shared='+str(value['shared_tests'])
+    print('NETWORK_IPV6_LOOPBACK_OK stage='+args.stage+' network='+str(census.GROUPS['network'])+' shared='+str(value['shared_tests'])
           +' controls='+str(len(evidence.get('controls', [])))+' qemu='+('77' if formal else '0')
           +' source='+before['sha256'], flush=True)
 

@@ -78,8 +78,25 @@ POLICY_SET_TESTS = frozenset(
         'full_policy_set_is_inherited_and_forget_preserves_existing_references',
         'combined_grants_reject_foreign_runtime_and_exited_process_before_mutation',
     ])
-TOTAL = 594
-GROUPS = {'memory':53, 'device':81, 'network':220, 'network_runtime':31,
+DNS_PIPELINE_TESTS = frozenset(
+    'network::dns::pipeline::tests::'+name for name in [
+        'bad_frame_lengths_and_early_eof_fail_all_flights_without_cache',
+        'cancelling_expired_query_reports_every_collateral_failure',
+        'cancelling_partly_written_query_aborts_connection_and_accounts_for_sibling',
+        'cancelling_queued_query_preserves_live_connection_and_other_request',
+        'completed_queries_reuse_connection_without_new_port_or_storage',
+        'expired_flight_keeps_timeout_and_fails_only_other_inflight_queries',
+        'foreign_network_and_revocation_teardown_do_not_consume_wrong_ownership',
+        'four_queries_pipeline_before_any_response_and_match_reverse_split_replies',
+        'idle_deadline_retires_connection_and_clears_partial_unsolicited_frame',
+        'invalid_configuration_and_exclusive_attachment_do_not_consume_reserved_slot',
+        'peer_fin_drains_complete_response_before_retirement',
+        'query_budget_retires_then_reconnects_original_buffers_with_fresh_identity',
+        'unknown_id_wrong_question_and_duplicate_reply_never_complete_sibling',
+        'zero_work_port_wait_and_clock_reversal_cannot_extend_absolute_deadline',
+    ])
+TOTAL = 608
+GROUPS = {'memory':53, 'device':81, 'network':234, 'network_runtime':31,
           'runtime_policy':42, 'user_runtime':163, 'timekeeping':4}
 
 def expected():
@@ -101,6 +118,9 @@ def expected():
     if len(result) != 588 or result & POLICY_SET_TESTS or len(POLICY_SET_TESTS) != 6:
         raise AssertionError('all original 588 identities plus six distinct bounded transport grant tests')
     result |= POLICY_SET_TESTS
+    if len(result) != 594 or result & DNS_PIPELINE_TESTS or len(DNS_PIPELINE_TESTS) != 14:
+        raise AssertionError('all original 594 identities plus fourteen bounded DNS pipeline tests')
+    result |= DNS_PIPELINE_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

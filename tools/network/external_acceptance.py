@@ -163,7 +163,7 @@ def formal(args, before):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8')) == value, 'formal evidence JSON round trip')
-    print('NETWORK_EXTERNAL_MILESTONE_OK shared=594 native_groups=5 rust_controls=6 native_controls=8 qemu_boots=10', flush=True)
+    print(f'NETWORK_EXTERNAL_MILESTONE_OK shared={census.TOTAL} native_groups=5 rust_controls=6 native_controls=8 qemu_boots=10', flush=True)
 
 
 def verify_receipt(path):
@@ -198,7 +198,7 @@ def verify_receipt(path):
     runs = s.qemu_runs(evidence)
     n.require(value['qemu_boots'] == len(runs) == 10 and all(run['exit_code'] == 33 for run in runs),
               'ten recorded successful actual guest boots')
-    print('NETWORK_EXTERNAL_RECEIPT_OK shared=594 recorded_boots=10 fresh_boots=0 sha256='+
+    print(f'NETWORK_EXTERNAL_RECEIPT_OK shared={census.TOTAL} recorded_boots=10 fresh_boots=0 sha256='+
           hashlib.sha256(path.read_bytes()).hexdigest(), flush=True)
 
 

@@ -91,7 +91,7 @@ impl Resolver {
             closed: false,
         })
     }
-    fn request_tcp(&mut self) {
+    pub(super) fn request_tcp(&mut self) {
         for p in self.pending.iter_mut().flatten() {
             if p.transport == Transport::Udp && p.result == Some(Err(Failure::TcpRequired)) {
                 p.transport = Transport::WaitingTcp;
