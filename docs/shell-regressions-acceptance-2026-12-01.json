@@ -397,7 +397,7 @@
     "src/user_runtime/versions.rs": "480b6fc1e546e769555096fbce9b2462fb518db39b3ec9561201cd2456fff8ab",
     "src/users.rs": "c7097a54eb8259f1db3bc531064b8241d9cb16a500bedbc5d9bf1e374602f7bb",
     "src/virtual_path.rs": "e9292547f4eb18f40e4acd3a839bb5a34be0026ec2af94e14e628a3d5351271d",
-    "tests/accounting_cli.rs": "dd5ea310faf362d2355ec624f30134601a7be24faa2e456e5eafaa840e6ffc95",
+    "tests/accounting_cli.rs": "bc41c4877cd55e949596fe814a687429156bc7a4ed0e52149db5745ed2c3eeca",
     "tests/accounting_global_cli.rs": "6e805c5c154ae4142bbff7dc5c460a64fa7092d592d1ae156de7d981715c69c3",
     "tests/cache_pressure_cli.rs": "d81ebf46037b2db4417744629d8a875a29b782a9ab5225c360a8ee46f57c4b26",
     "tests/default_acl_cli.rs": "3b6e84460926830bed7aca446246cc10274a95d20998c4025b8584fd474de7fd",
@@ -492,7 +492,7 @@
     "tests/quota_cli.rs": "3729430f80e81a690ccf641208d727bcb40bfc2aea4c5dac26916b5c149c24d1",
     "tests/script/access.rs": "9e81b3d9b9f7ad21895105ed6ce33fa83e77ecb4fe820c9dcaf71de9120e0bdc",
     "tests/script/application.rs": "77804e4a3816f33e8aacdc1453d3e3081edd984b4fe84a4773c2d08faab7b658",
-    "tests/script/cancellation.rs": "d94c3df98bf07dff2b9285ee6868511a0922a02eaf62cd66572daa11b1de587c",
+    "tests/script/cancellation.rs": "cd40c9930110d6edbda220536ec5807a16c1fb90ee6508b86f1b89675f76f976",
     "tests/script/case.rs": "33e08799a1bc5b5acf3d7c1218489b39b7502fdd030e6c095446c56c573db6c1",
     "tests/script/common-v1.json": "1691647e6c70dd0aa5c6fd520d0c67af9f1381a4eb640b47e48a2a59dc766078",
     "tests/script/common_profile.rs": "ad6751a70bc624dca2cecd9d0a2dabee0c13fe949912bdf56c7d5c795f9ad07e",
@@ -691,10 +691,31 @@
       "exit_code": 0,
       "duration_seconds": 64.0,
       "output": "Finished dev profile [unoptimized + debuginfo] target(s) in 1m 04s\n"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--test",
+        "accounting_cli",
+        "--",
+        "--quiet"
+      ],
+      "exit_code": 0,
+      "duration_seconds": 131.18,
+      "output": "accounting_cli: 15 passed; 0 failed; 0 ignored; finished in 131.18s\n",
+      "test_summaries": [
+        [
+          15,
+          0,
+          0
+        ]
+      ]
     }
   ],
   "source_unchanged": false,
-  "status": "failed",
+  "status": "passed",
   "affected_scope_checks": [
     {
       "command": [
@@ -778,6 +799,6 @@
     }
   ],
   "affected_scope_status": "passed",
-  "repository_all_targets_status": "failed",
-  "payload_sha256": "9bf02f9e7915a5700ebf027e222d84cc8f0bec6d98c2f25a263d084ae56e5cc0"
+  "repository_all_targets_status": "passed",
+  "payload_sha256": "0392bb764d5b0b5d06061eef56e2355b81cb12218bf817fd7dcc9a129fda702e"
 }

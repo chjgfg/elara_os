@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{assert, assert_eq, env, format, fs, panic, vec};
 
-fn run(config: &Path, script: &str) -> String {
+fn run_capture(config: &Path, script: &str) -> (Option<i32>, String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_elara-host"))
         .arg(config)
         .stdin(Stdio::piped())
@@ -21,10 +21,26 @@ fn run(config: &Path, script: &str) -> String {
         .write_all(format!("\n{script}\nexit 0\n").as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
-    let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(output.status.code(), Some(0), "{text}");
-    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+fn run(config: &Path, script: &str) -> String {
+    let (status, text, diagnostics) = run_capture(config, script);
+    assert_eq!(status, Some(0), "{text}{diagnostics}");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
     text
+}
+
+fn run_rejected(config: &Path, script: &str) -> String {
+    let (status, text, diagnostics) = run_capture(config, script);
+    assert_eq!(status, Some(0), "{text}{diagnostics}");
+    // Rejected commands publish their product diagnostic on stderr. Merge it
+    // into this fixture's transcript so assertions can inspect both channels.
+    format!("{text}{diagnostics}")
 }
 fn host_io(text: &str) -> &str {
     text.lines()
@@ -152,7 +168,7 @@ fn accounting_lease_space_cli_observes_another_process_live_lease_without_retire
     assert_eq!(open_lease_control_lines(&second), expected_twice);
     assert_eq!(fs::read(&catalog_path).unwrap(), catalog_bytes);
     assert_eq!(token.read_at(0, 16).unwrap(), b"live");
-    let rejected = run(&config, "fsstat leases extra\nfsstat");
+    let rejected = run_rejected(&config, "fsstat leases extra\nfsstat");
     assert!(rejected.contains("Usage: fsstat"), "{rejected}");
     assert_eq!(
         open_lease_control_lines(&rejected),
@@ -320,7 +336,7 @@ fn accounting_transaction_space_cli_matches_fixed_controls_after_restart() {
     ];
     assert_eq!(transaction_control_lines(&first), expected);
     assert_eq!(transaction_control_lines(&second), expected);
-    let rejected = run(&config, "fsstat transactions extra");
+    let rejected = run_rejected(&config, "fsstat transactions extra");
     assert!(rejected.contains("Usage: fsstat"), "{rejected}");
     assert!(transaction_control_lines(&rejected).is_empty());
     assert!(!rejected.contains("host_payload_space_scope:"));
@@ -427,7 +443,7 @@ fn accounting_version_space_cli_persists_across_processes_and_rejects_corruption
     ));
     assert!(payload.is_file());
     fs::write(&payload, b"corrupt-version-payload").unwrap();
-    let rejected = run(&config, "fsstat versions");
+    let rejected = run_rejected(&config, "fsstat versions");
     assert!(rejected.contains("Error:"), "{rejected}");
     assert!(
         !rejected.contains("application_version_space_scope:"),
@@ -512,7 +528,7 @@ fn accounting_log_space_cli_validates_records_in_three_processes() {
         assert_eq!(line("log_maintenance_pending: "), "false");
         assert!(line("log_committed_body_bytes: ").parse::<u64>().unwrap() > 0);
     }
-    let rejected = run(&config, "fsstat log 64 1");
+    let rejected = run_rejected(&config, "fsstat log 64 1");
     assert!(rejected.contains("Error:"), "{rejected}");
     assert!(!rejected.contains("log_space_scope:"), "{rejected}");
     assert!(
@@ -1184,7 +1200,7 @@ fn accounting_blocks_cli_explicit_set_restart_recovery_and_no_partial_report() {
         "{third}"
     );
     assert_eq!(count(block_io(&third), "bytes_written: "), 0, "{third}");
-    let fourth = run(
+    let fourth = run_rejected(
         &config,
         "printf bad > /root/bad\nfsstat blocks /root/image /root/bad",
     );

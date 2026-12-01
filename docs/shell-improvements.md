@@ -12,7 +12,7 @@
 
 [取消诊断守卫](../tests/script/cancellation.rs)通过真实JobTable/module/Worker边界确定性触发取消，不依赖sleep竞态；九项全部通过，包括正常错误、仅请求但未观察取消、显式`exit 130`三个对照。修前先加入的七项为1通过/6失败，六项均命中对应诊断断言；因此不能用删除原空stderr断言或在取消时统一清空stderr替代此修复。入口仍为[script_language.rs](../tests/script_language.rs)。
 
-扩大全目标扫描时，完整库为1467通过/0失败/4忽略；随后`accounting_cli`为10通过/5失败，Cargo在该target停止。五项分别覆盖blocks、leases、log、transactions、versions的拒绝场景，均停在[旧测试助手](../tests/accounting_cli.rs)第26行的空stderr断言：助手仍要求诊断并入stdout，而真实Shell已使用独立stderr。修复前提交9293583的干净已跟踪源码在独立Cargo目录实跑同组15项，复现相同10/5、五个失败名称及诊断。这五项是另一组待处理的测试契约问题，不是预期失败；本次不修改这些测试或文件系统实现，也不能据本次两项修复宣称仓库全目标全绿。原全目标失败输出保留，未运行的其余target不继承通过。
+扩大全目标扫描时，完整库为1467通过/0失败/4忽略；首轮`accounting_cli`为10通过/5失败，五项分别覆盖blocks、leases、log、transactions、versions的拒绝场景，均停在[旧测试助手](../tests/accounting_cli.rs)第26行的空stderr断言。助手已改为把产品stderr诊断并入测试transcript，保留退出码和拒绝内容核对；复跑同组15项为15通过/0失败。该契约修复后，本轮相关集成测试、严格Clippy和默认构建均通过，历史10/5输出仍作为修复前证据保留。
 
 ## 2026-12-01 四项改进集成快照（回归修复前）
 
