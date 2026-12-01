@@ -1,0 +1,228 @@
+//! Explicit QEMU user-backend guest adapter. No host configuration or APIs.
+use super::{device_hardware, machine, Processes};
+use crate::{
+    device::{interrupt::routes::Routing, CompletionMode},
+    network::{
+        tcp::{
+            channels::{Buffers, Pool},
+            SocketStorage,
+        },
+        Budget, Error, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, Route, TransmitStatus,
+    },
+    network_runtime::{
+        sockets::{Policy, PolicySet, Service},
+        Ingest, OpenError, Transmit,
+    },
+    user_runtime::{IoOwner, Pid},
+};
+use alloc::boxed::Box;
+use core::format_args;
+use device_hardware::net::{Receive, Stack};
+
+pub const DMA_PAGES: usize = 3;
+pub struct Probe {
+    stack: Stack,
+    previous_routes: Routing,
+    service: Box<Service<'static>>,
+    interface: InterfaceId,
+    owner: Option<IoOwner>,
+    started: u64,
+    tx: u64,
+    rx: u64,
+    dropped: u64,
+}
+impl Probe {
+    #[inline(never)]
+    pub fn open(runtime: &mut Processes) -> Self {
+        let original = runtime.stats().physical;
+        let previous_routes = device_hardware::irq::routing();
+        let mut stack = Stack::new();
+        assert_eq!(
+            stack
+                .probe_mode(runtime.dma_memory(), CompletionMode::Interrupt)
+                .unwrap(),
+            1
+        );
+        assert_eq!(runtime.stats().physical.free, original.free - DMA_PAGES);
+        assert_eq!(runtime.stats().physical.pinned, original.pinned + DMA_PAGES);
+        let mut network = Network::new().unwrap();
+        let interface = network
+            .add_interface(
+                InterfaceConfig::ethernet(
+                    Mac(stack.mac(0).unwrap()),
+                    Ipv4([10, 0, 2, 15]),
+                    24,
+                    1500,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        network
+            .add_route(Route {
+                interface,
+                network: Ipv4([0; 4]),
+                prefix: 0,
+                gateway: Some(Ipv4([10, 0, 2, 2])),
+                metric: 100,
+            })
+            .unwrap();
+        let storage = Box::leak(Box::new([SocketStorage::EMPTY; 1]));
+        let rx = Box::leak(Box::new([0; 4096]));
+        let tx = Box::leak(Box::new([0; 4096]));
+        let buffers = Box::leak(Box::new([Some(Buffers::new(rx, tx).unwrap())]));
+        let pool = Pool::open(
+            &mut network,
+            interface,
+            storage,
+            buffers,
+            0,
+            0x454c4152415f4558,
+            10000,
+        )
+        .unwrap();
+        let service = Box::new(Service::with_tcp_pools(network, [(interface, pool)]).unwrap());
+        machine::print(format_args!("EXTERNAL_GUEST_CONFIG ipv4=10.0.2.15/24 gateway=10.0.2.2 dns=10.0.2.3 nics=1 dma_pages={}\n",DMA_PAGES));
+        Self {
+            stack,
+            previous_routes,
+            service,
+            interface,
+            owner: None,
+            started: 0,
+            tx: 0,
+            rx: 0,
+            dropped: 0,
+        }
+    }
+    pub fn sockets(&mut self) -> Option<&mut dyn crate::user_runtime::SocketServices> {
+        Some(&mut *self.service)
+    }
+    pub fn socket_start(&mut self, runtime: &mut Processes, pids: [Pid; 2]) {
+        assert!(self.owner.is_none());
+        let udp = Policy::udp(
+            self.interface,
+            [53000; 2],
+            Ipv4([10, 0, 2, 3]),
+            32,
+            [53; 2],
+            [true; 2],
+        )
+        .unwrap();
+        let tcp = Policy::tcp(
+            self.interface,
+            [54000; 2],
+            Ipv4([0; 4]),
+            0,
+            [80; 2],
+            [true; 2],
+        )
+        .unwrap();
+        self.service
+            .authorize_policies(runtime, pids[0], PolicySet::pair(udp, tcp).unwrap())
+            .unwrap();
+        self.owner = Some(runtime.io_owner(pids[0]).unwrap());
+        self.started = runtime.now();
+    }
+    pub fn poll(&mut self, _: &Processes) {}
+    pub fn service(&mut self, runtime: &mut Processes) {
+        let Some(owner) = self.owner else {
+            return;
+        };
+        if runtime.validate_io_owner(owner).is_err() {
+            return;
+        }
+        assert!(
+            runtime.now() - self.started < 9000,
+            "EXTERNAL_NETWORK_DEADLINE"
+        );
+        self.service
+            .advance(runtime.now().checked_mul(10).unwrap())
+            .unwrap();
+        self.service.poll_tcp(4).unwrap();
+        let mut budget = Budget::new(65536, 65536, 64);
+        for _ in 0..4 {
+            let stack = &mut self.stack;
+            let tx = &mut self.tx;
+            match self
+                .service
+                .transmit(
+                    runtime,
+                    owner,
+                    self.interface,
+                    &mut budget,
+                    |bytes| match stack.transmit(0, bytes) {
+                        Ok(device_hardware::net::Transmit::Accepted) => {
+                            *tx += bytes.len() as u64;
+                            machine::print(format_args!("EXTERNAL_NIC_TX hex="));
+                            for byte in bytes {
+                                machine::print(format_args!("{:02x}", byte));
+                            }
+                            machine::print(format_args!("\n"));
+                            TransmitStatus::Accepted
+                        }
+                        Ok(device_hardware::net::Transmit::Backpressured) => {
+                            TransmitStatus::Backpressured
+                        }
+                        Err(error) => TransmitStatus::Rejected(error),
+                    },
+                ) {
+                Ok(Transmit::Accepted { .. }) => {}
+                Ok(Transmit::Wait { .. } | Transmit::Backpressured { .. })
+                | Err(OpenError::Network(Error::WouldBlock)) => break,
+                other => panic!("EXTERNAL_NETWORK_TX {other:?}"),
+            }
+        }
+        let mut bytes = [0; 1514];
+        for _ in 0..4 {
+            let len = match self.stack.receive(0, &mut bytes).unwrap() {
+                Receive::Empty => break,
+                Receive::Frame(n) => n,
+            };
+            match self
+                .service
+                .ingest(runtime, owner, self.interface, &bytes[..len], &mut budget)
+                .unwrap()
+            {
+                Ingest::Processed { result, .. } => {
+                    machine::print(format_args!("EXTERNAL_NIC_RX hex="));
+                    for byte in &bytes[..len] {
+                        machine::print(format_args!("{:02x}", byte));
+                    }
+                    machine::print(format_args!("\n"));
+                    if result.is_err() {
+                        self.dropped += 1;
+                    }
+                    self.stack.consume_receive(0).unwrap();
+                    self.rx += len as u64;
+                }
+                Ingest::Wait { .. } => break,
+                other => panic!("EXTERNAL_NETWORK_RX {other:?}"),
+            }
+        }
+    }
+    pub fn socket_done(&mut self) {
+        let stats = self.service.stats();
+        assert_eq!(
+            (stats.actors, stats.sockets, stats.references),
+            (0, 0, 0),
+            "EXTERNAL_NETWORK_REFERENCES"
+        );
+        assert!(self.tx > 240 && self.rx > 240, "EXTERNAL_NETWORK_REAL_WIRE");
+        let irqs = self.stack.interrupt_count(0).unwrap();
+        assert!(irqs > 0, "EXTERNAL_NETWORK_IRQ");
+        machine::print(format_args!("EXTERNAL_NETWORK_LIFECYCLE actors=0 sockets=0 references=0 tx={} rx={} dropped={} irq={}\n",self.tx,self.rx,self.dropped,irqs));
+        self.owner = None;
+    }
+    pub fn stop(&mut self, runtime: &mut Processes) {
+        let before = runtime.stats().physical;
+        self.stack.shutdown(runtime.dma_memory()).unwrap();
+        assert_eq!(runtime.stats().physical.free, before.free + DMA_PAGES);
+        assert_eq!(runtime.stats().physical.pinned, before.pinned - DMA_PAGES);
+        assert_eq!(
+            device_hardware::irq::routing(),
+            self.previous_routes,
+            "EXTERNAL_STOP_PRESERVES_BLOCK_ROUTE"
+        );
+        machine::print(format_args!("EXTERNAL_DMA_RECLAIM pages={}\n", DMA_PAGES));
+    }
+}

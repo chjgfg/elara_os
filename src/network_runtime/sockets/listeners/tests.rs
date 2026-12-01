@@ -46,7 +46,9 @@ fn poll_local(
         ));
     }
 }
-fn with_service(run: impl FnOnce(&mut Service<'_>, &mut TestRuntime, InterfaceId, Pid, Pid)) {
+pub(super) fn with_service(
+    run: impl FnOnce(&mut Service<'_>, &mut TestRuntime, InterfaceId, Pid, Pid),
+) {
     let mut runtime = runtime(100_000);
     let server = spawn(&mut runtime, 100_000).pid;
     let client = spawn(&mut runtime, 100_000).pid;

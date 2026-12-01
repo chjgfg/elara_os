@@ -1,6 +1,8 @@
 use super::*;
 #[path = "listeners/tests.rs"]
 mod listener_tests;
+#[path = "policy_set/tests.rs"]
+mod policy_set_tests;
 use crate::network::tcp::{
     channels::{Buffers, Pool},
     SocketStorage,

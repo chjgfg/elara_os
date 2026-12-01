@@ -69,8 +69,17 @@ IPV6_TESTS = frozenset([
     'network::ipv6::tests::ipv6_policy_replacement_purges_only_newly_forbidden_family_and_enforces_both_directions',
 ])
 BASE_RECEIPT = 'docs/network-socket-acceptance-2026-11-30.json'
-TOTAL = 588
-GROUPS = {'memory':53, 'device':81, 'network':220, 'network_runtime':25,
+POLICY_SET_TESTS = frozenset(
+    'network_runtime::tests::socket_tests::policy_set_tests::'+name for name in [
+        'one_process_uses_original_udp_then_tcp_and_listener_for_both_grant_orders',
+        'transport_grants_never_mix_ports_prefixes_directions_or_interfaces',
+        'duplicate_grants_are_rejected_and_single_or_existing_domains_cannot_expand',
+        'foreign_second_interface_fails_atomically_without_binding_runtime_provider',
+        'full_policy_set_is_inherited_and_forget_preserves_existing_references',
+        'combined_grants_reject_foreign_runtime_and_exited_process_before_mutation',
+    ])
+TOTAL = 594
+GROUPS = {'memory':53, 'device':81, 'network':220, 'network_runtime':31,
           'runtime_policy':42, 'user_runtime':163, 'timekeeping':4}
 
 def expected():
@@ -89,6 +98,9 @@ def expected():
     if result & IPV6_TESTS or len(IPV6_TESTS) != 14:
         raise AssertionError('exactly fourteen named nonoverlapping IPv6 foundation tests')
     result |= IPV6_TESTS
+    if len(result) != 588 or result & POLICY_SET_TESTS or len(POLICY_SET_TESTS) != 6:
+        raise AssertionError('all original 588 identities plus six distinct bounded transport grant tests')
+    result |= POLICY_SET_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

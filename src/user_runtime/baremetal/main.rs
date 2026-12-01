@@ -12,10 +12,16 @@ mod acpi;
 #[path = "../../memory/baremetal/allocator.rs"]
 mod allocator;
 mod cpu;
-#[cfg(feature = "network-irq-probe")]
+#[cfg(all(feature = "network-irq-probe", not(feature = "network-external-probe")))]
 #[path = "network.rs"]
 mod network_probe;
-#[cfg(feature = "network-socket-probe")]
+#[cfg(feature = "network-external-probe")]
+#[path = "external/mod.rs"]
+mod network_probe;
+#[cfg(all(
+    feature = "network-socket-probe",
+    not(feature = "network-external-probe")
+))]
 mod socket_probe;
 #[cfg(feature = "device-model")]
 #[path = "../../device/mod.rs"]
@@ -687,7 +693,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     #[cfg(feature = "network-irq-probe")]
     let network = network_probe::Probe::open(&mut r);
     #[cfg(feature = "network-irq-probe")]
-    let free = free - 6;
+    let free = free - network_probe::DMA_PAGES;
     pass("unified_boot_pool");
     let mut boots = [None; 16];
     let modes: &[usize] = if EXCEPTION_PROBES {
@@ -1117,7 +1123,9 @@ fn finish(k: &mut Kernel) -> usize {
         );
         assert_eq!(k.io.volume.open_descriptions(), 0);
         assert_eq!(k.io.volume.bound_processes(), 0);
-        pass(if cfg!(feature = "network-listener-probe") {
+        pass(if cfg!(feature = "network-external-probe") {
+            "ring3_external_dns_tcp_http_original_runtime"
+        } else if cfg!(feature = "network-listener-probe") {
             "ring3_tcp_backlog_accept_and_independent_stream_lifetimes"
         } else if cfg!(feature = "network-tcp-probe") {
             "ring3_tcp_capability_usercopy_blocking_and_half_close"
@@ -1141,7 +1149,7 @@ fn finish(k: &mut Kernel) -> usize {
         #[cfg(feature = "network-irq-probe")]
         {
             k.io.network.stop(&mut k.runtime);
-            k.free += 6;
+            k.free += network_probe::DMA_PAGES;
             assert_eq!(k.runtime.stats().physical.free, k.free);
         }
         machine::print(format_args!("USER_ACCEPTANCE_OK ticks={} switches={} faults={} free={} cpu-irqs={:?} migrations={}\n",k.runtime.now(),k.switches,k.faults,k.free,k.cpu_irqs,k.ran_cpus.iter().filter(|m|**m==3).count()));
@@ -1526,7 +1534,9 @@ fn launch_network(k: &mut Kernel) -> usize {
         let role: &[u8] = if i == 0 { b"0" } else { b"1" };
         let endpoint = ready.map(|pair| pair[i]);
         let ready_text = format!("{}", endpoint.unwrap_or(0));
-        let args: &[&[u8]] = if cfg!(feature = "network-listener-probe") {
+        let args: &[&[u8]] = if cfg!(feature = "network-external-probe") {
+            &[b"network", b"external", role]
+        } else if cfg!(feature = "network-listener-probe") {
             &[b"network", b"backlog", role, ready_text.as_bytes()]
         } else if cfg!(feature = "network-tcp-probe") {
             &[b"network", b"tcp", role, ready_text.as_bytes()]

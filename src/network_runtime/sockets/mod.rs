@@ -2,6 +2,7 @@
 //! The original Network is moved in, never replaced or exposed to user numbers.
 use super::{Ingest, OpenError, Session, Transmit};
 mod listeners;
+mod policy_set;
 use crate::{
     memory::Backend,
     network::{
@@ -19,6 +20,7 @@ use crate::{
 };
 use core::sync::atomic::{AtomicU64, Ordering};
 use listeners::Description as ListenerDescription;
+pub use policy_set::PolicySet;
 static OBJECTS: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Protocol {
@@ -110,7 +112,7 @@ impl Policy {
 #[derive(Clone, Copy)]
 struct Domain {
     pid: Pid,
-    policy: Policy,
+    policies: PolicySet,
 }
 #[derive(Clone, Copy)]
 struct Description {
@@ -220,8 +222,26 @@ impl<'a> Service<'a> {
         pid: Pid,
         policy: Policy,
     ) -> Result<(), Errno> {
+        self.authorize_policies(runtime, pid, PolicySet::single(policy))
+    }
+    /// Atomically assign explicit, bounded UDP/TCP grants to one live process.
+    /// Existing domains cannot be enlarged or replaced through this operation.
+    pub fn authorize_policies<
+        B: Backend,
+        const F: usize,
+        const V: usize,
+        const M: usize,
+        const C: usize,
+    >(
+        &mut self,
+        runtime: &mut Runtime<B, F, V, M, C>,
+        pid: Pid,
+        policies: PolicySet,
+    ) -> Result<(), Errno> {
         runtime.io_owner(pid).map_err(|_| Errno::Permission)?;
-        self.network.config(policy.interface).map_err(errno)?;
+        for policy in policies.iter() {
+            self.network.config(policy.interface).map_err(errno)?;
+        }
         if self.domains.iter().flatten().any(|d| d.pid == pid) {
             return Err(Errno::Busy);
         }
@@ -231,8 +251,17 @@ impl<'a> Service<'a> {
             .position(Option::is_none)
             .ok_or(Errno::Again)?;
         runtime.bind_socket_service(pid, &self.key)?;
-        self.domains[at] = Some(Domain { pid, policy });
+        self.domains[at] = Some(Domain { pid, policies });
         Ok(())
+    }
+    fn policy(&self, caller: Pid, protocol: Protocol) -> Result<Policy, Errno> {
+        self.domains
+            .iter()
+            .flatten()
+            .find(|domain| domain.pid == caller)
+            .ok_or(Errno::Permission)?
+            .policies
+            .get(protocol)
     }
     pub fn advance(&mut self, now_ms: u64) -> Result<(), Error> {
         if now_ms < self.now_ms {
@@ -524,13 +553,7 @@ impl SocketServices for Service<'_> {
         &self.key
     }
     fn open_udp(&mut self, caller: Pid, request: UdpOpen) -> Result<u64, Errno> {
-        let policy = self
-            .domains
-            .iter()
-            .flatten()
-            .find(|d| d.pid == caller)
-            .ok_or(Errno::Permission)?
-            .policy;
+        let policy = self.policy(caller, Protocol::Udp)?;
         if !policy.allows(request) {
             return Err(Errno::Permission);
         }
@@ -560,13 +583,7 @@ impl SocketServices for Service<'_> {
         Ok(id)
     }
     fn open_tcp(&mut self, caller: Pid, request: TcpOpen) -> Result<u64, Errno> {
-        let policy = self
-            .domains
-            .iter()
-            .flatten()
-            .find(|d| d.pid == caller)
-            .ok_or(Errno::Permission)?
-            .policy;
+        let policy = self.policy(caller, Protocol::Tcp)?;
         if !policy.allows_tcp(request) {
             return Err(Errno::Permission);
         }
@@ -767,7 +784,7 @@ impl SocketServices for Service<'_> {
                 .ok_or(Errno::Again)?;
             self.domains[at] = Some(Domain {
                 pid: child,
-                policy: parent.policy,
+                policies: parent.policies,
             });
         }
         Ok(())

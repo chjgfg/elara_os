@@ -14,13 +14,7 @@ pub(super) struct Description {
 }
 impl Service<'_> {
     pub(super) fn listen_tcp(&mut self, caller: Pid, request: TcpListen) -> Result<u64, Errno> {
-        let policy = self
-            .domains
-            .iter()
-            .flatten()
-            .find(|d| d.pid == caller)
-            .ok_or(Errno::Permission)?
-            .policy;
+        let policy = self.policy(caller, Protocol::Tcp)?;
         if !policy.allows_tcp(TcpOpen {
             local_port: request.local_port,
             peer: None,

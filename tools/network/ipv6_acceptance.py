@@ -186,7 +186,7 @@ def main():
             silence_timeout=300, env=n.environment())
         base = json.loads((OUT/'listener-acceptance.json').read_text(encoding='utf-8'))
         n.require(base['status'] == 'milestone_passed' and base['source'] == before
-                  and base['shared_tests'] == 588 and base['test_groups'] == census.GROUPS, 'same-source full original chain plus fourteen new identities')
+                  and base['shared_tests'] == census.TOTAL and base['test_groups'] == census.GROUPS, 'same-source full original chain plus all named current identities')
         evidence['listener_base'] = base
         runs = s.qemu_runs(base['evidence'])
         codes = Counter(r.get('exit_code', r.get('exit')) for r in runs)
@@ -201,7 +201,7 @@ def main():
              'date': '2026-12-02', 'status': 'milestone_passed' if formal else 'development_passed',
              'source': before, 'historical_receipts': history, 'stage': args.stage, 'evidence': evidence,
              'scope': 'IPv6 UDP loopback on original dual-family socket pool, filters, TX/RX queues, credit and lifecycle',
-             'shared_tests': 588 if formal else None, 'network_tests': 220,
+             'shared_tests': census.TOTAL if formal else None, 'network_tests': census.GROUPS['network'],
              'host_network_configuration_changes': 0, 'ipv6_host_socket_operations': 0,
              'host_network_backend': 'IPv6 in-process only; existing hardware regression QEMU internal hubport; UART sockets console only',
              'not_verified': ['IPv6 Ethernet or external connectivity', 'ND/DAD/RA, IPv6 routing and source-address lifecycle',
