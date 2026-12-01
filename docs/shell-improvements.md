@@ -2,7 +2,19 @@
 
 更新日期：2026-12-01。本文件为四项改进的单一权威账本；语言参考见 [shell-scripting.md](shell-scripting.md)，Ring3 平台边界见 [user-runtime.md](user-runtime.md)。
 
-## 2026-12-01 主线集成验收
+## 2026-12-01 宿主回归修复
+
+基于时间V1交付提交9293583，修复原全库及旧运行时集成中的两项红灯。这两项是普通正向测试的实际失败；在无时间模块的基线复现，只证明问题早已存在，不属于必要性摘门的预期失败。下方四项改进集成回执保留其原始快照。
+
+- `cat`旧用例仍要求超出65536字节时报显示上限，与最终sink流式输出契约冲突。更新为精确核对65537字节、UTF-8短文件、无额外LF和退出状态0；同步修正help。报告capture及命令替换仍保留64KiB限制，相关原测试继续参与回归。
+- 已观察的合作式取消沿`Flow::Abort(130)`传播；普通命令、展开失败、管道收尾、嵌套`sh/source`及EXIT trap不再追加取消伪错误、`status 130`提示或非法控制流提示。保留取消前已交付的stderr与真实错误，不清空作业输出。
+- 原`task_runtime`真实进程用例的`result.stderr.is_empty()`及worker回收断言保持不变，定点复核通过：进程退出0、Utility workers=0。`cat`新用例定点复核亦为1通过/0失败。
+
+[取消诊断守卫](../tests/script/cancellation.rs)通过真实JobTable/module/Worker边界确定性触发取消，不依赖sleep竞态；九项全部通过，包括正常错误、仅请求但未观察取消、显式`exit 130`三个对照。修前先加入的七项为1通过/6失败，六项均命中对应诊断断言；因此不能用删除原空stderr断言或在取消时统一清空stderr替代此修复。入口仍为[script_language.rs](../tests/script_language.rs)。
+
+扩大全目标扫描时，完整库为1467通过/0失败/4忽略；随后`accounting_cli`为10通过/5失败，Cargo在该target停止。五项分别覆盖blocks、leases、log、transactions、versions的拒绝场景，均停在[旧测试助手](../tests/accounting_cli.rs)第26行的空stderr断言：助手仍要求诊断并入stdout，而真实Shell已使用独立stderr。修复前提交9293583的干净已跟踪源码在独立Cargo目录实跑同组15项，复现相同10/5、五个失败名称及诊断。这五项是另一组待处理的测试契约问题，不是预期失败；本次不修改这些测试或文件系统实现，也不能据本次两项修复宣称仓库全目标全绿。原全目标失败输出保留，未运行的其余target不继承通过。
+
+## 2026-12-01 四项改进集成快照（回归修复前）
 
 四项Shell改进及追加收口已在main的ed98d2c27d220b068b079b2b9d4ac4d6db5654c7基线上完成本轮受影响范围验收，保留网络/设备19个新增提交。源码冻结558个文件，SHA-256为 `4a7480640b412120ddc46e06d5184c6d4675ea498d8edd50b202c8faac9cbea3`。全部运行阶段及report均passed；下方11月30日两份回执仅证明各自历史快照，不拼入本轮结论。
 

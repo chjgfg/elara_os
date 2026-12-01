@@ -10,7 +10,7 @@ use elara_os::script::{
 };
 use elara_os::virtual_path::VirtualPath;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use std::{assert, assert_eq, panic, println};
 
 #[test]
@@ -270,10 +270,20 @@ fn cancellation_crosses_nested_sh_source_and_conditionals_without_running_traps(
             "nested interpreter must really reach its module effect"
         );
         // Actual ACK proves every worker is stopped, not just pause-requested.
-        assert_eq!(
-            jobs.pause(user.uid, id).unwrap(),
-            elara_os::script::jobs::PauseOutcome::Stopped
-        );
+        let pause_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match jobs.pause(user.uid, id).unwrap() {
+                elara_os::script::jobs::PauseOutcome::Stopped => break,
+                elara_os::script::jobs::PauseOutcome::Requested
+                    if Instant::now() < pause_deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                outcome => panic!(
+                    "nested job did not reach a stopped state before cancellation: {outcome:?}"
+                ),
+            }
+        }
         jobs.cancel(user.uid, id).unwrap();
         let Waited::Finished { report, cancelled } = jobs.wait(user.uid, id, None, None).unwrap()
         else {

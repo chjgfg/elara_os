@@ -131,6 +131,7 @@ fg %2
 - 登录域stdout/stderr写入原DataRoot/Account授权的0600任务临时spool，每次最多4096字节，两通道共享64MiB磁盘预算；wait/fg分块写最终sink，兼容顺序为先stderr、再stdout、再作业状态，不承诺作业生成时的跨通道总序；未wait的输出保留在作业记录，shutdown取消/join后丢弃并回收。应用域缺少/tmp授权，显式回退到64KiB capture；旧wait报告API也保持64KiB预算。不是完整POSIX异步FD继承。
 - 会话最终退出先join后代，再释放自身cwd/FD并精确回收；后台Job最终边界同样释放自己的cwd。可复用Program仍保留cwd身份，外部仍持有的对象按文件系统既有Deferred恢复契约处理。
 - jobs 显示 Running/PauseRequested/Stopped/Resuming/Cancelling/Cancelled/Exited/Panicked。Stopped 必须所有已注册 worker 实际 ACK；Cancelled 必须 worker 实际观察取消，晚到请求不改写已完成成功。
+- 已观察的合作式取消保持`Flow::Abort(130)`，不追加`Error: execution cancelled`、嵌套脚本的`status 130`或EXIT trap非法控制流诊断；取消前已交付的stderr和真实错误保留。只有取消请求而未观察到取消时，仍按实际命令结果报告；显式`exit 130`保留原有非零退出诊断。回归守卫见[cancellation.rs](../tests/script/cancellation.rs)，当前验收状态统一见[Shell改进账本](shell-improvements.md)。
 - `bg %ID` / `kill -CONT %ID` 请求恢复；`fg %ID` 恢复并等待；`wait %ID` 等待、取结果、移除记录并 join。wait/fg 回收后旧 ID 失败；不能等待自身。
 - `kill [-STOP|-CONT|-TERM|-INT] %ID` 仅合作式控制本解释环境，不操作宿主 PID。暂停时间不计入 sleep 的活动等待时间。
 - 完成而未回收也占槽，总记录最多 16；容量/身份/closing/ID 溢出门在 module fork 与 worker 创建前。ID checked_add，不 wrap，不在身份切换时复用。

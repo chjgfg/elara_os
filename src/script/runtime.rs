@@ -783,6 +783,7 @@ impl Engine<'_, '_, '_> {
         match handled {
             Ok(Flow::Exit(code)) => Ok(Flow::Exit(code)),
             Ok(Flow::Next(_)) => result,
+            Ok(Flow::Abort(130)) if self.cancellation_observed() => Ok(Flow::Abort(130)),
             Ok(_) => {
                 self.stderr.write_bytes(b"Error: invalid control flow in EXIT trap\n",
                 )?;
@@ -1148,6 +1149,9 @@ impl Engine<'_, '_, '_> {
         self.stdout.write_bytes(&output.stdout)?;
         self.stderr.write_bytes(&output.stderr)?;
         if let Some(error) = failure {
+            if self.cancellation_observed() {
+                return Ok(PipelineAttempt::Executed(Flow::Abort(130)));
+            }
             self.stderr.write_bytes(format!("Error: {error}\n").as_bytes(),
             )?;
             return Ok(PipelineAttempt::Executed(
@@ -1200,9 +1204,11 @@ impl Engine<'_, '_, '_> {
                     input = if stage + 1 == pipeline.commands.len() { DataInput::default() } else { DataInput::bytes(self.stdout.take()) };
                 }
                 Err(message) => {
-                    self.stderr.write_bytes(format!("Error: {message}\n").as_bytes(),
-                    )?;
-                    flow = if self.cancellation_observed() {
+                    let cancelled = self.cancellation_observed();
+                    if !cancelled {
+                        self.stderr.write_bytes(format!("Error: {message}\n").as_bytes())?;
+                    }
+                    flow = if cancelled {
                         Flow::Abort(130)
                     } else if self.abort_expansion {
                         Flow::Abort(2)
@@ -1401,15 +1407,16 @@ impl Engine<'_, '_, '_> {
         })();
         let result = match result {
             Err(message) => {
-                let flow = if self.cancellation_observed() { Flow::Abort(130) }
+                let cancelled = self.cancellation_observed();
+                let flow = if cancelled { Flow::Abort(130) }
                     else if self.abort_expansion || self.stdout.failure() == super::data_io::Failure::Capacity
                         || self.stderr.failure() == super::data_io::Failure::Capacity { Flow::Abort(2) }
                     else if matches!(self.stdout.failure(), super::data_io::Failure::Io(_)) { Flow::Abort(1) }
                     else { Flow::Next(1) };
                 self.abort_expansion = false;
-                let diagnostic = if self.stdout.failure() == super::data_io::Failure::Io(std::io::ErrorKind::BrokenPipe) {
-                    // The consumer intentionally closed its pipe. The stage
-                    // status reports this; live stderr must not emit then retract.
+                let diagnostic = if cancelled || self.stdout.failure() == super::data_io::Failure::Io(std::io::ErrorKind::BrokenPipe) {
+                    // Observed cancellation and a closed downstream are control
+                    // outcomes; live stderr must not emit then retract them.
                     Ok(())
                 } else {
                     self.stderr.write_bytes(format!("Error: {message}\n").as_bytes())
@@ -2116,7 +2123,7 @@ impl Engine<'_, '_, '_> {
             Flow::Next(code) | Flow::Exit(code) | Flow::Abort(code) => code,
             _ => 2,
         };
-        if status != 0 {
+        if status != 0 && !matches!(flow, Flow::Abort(130)) {
             self.stderr.write_bytes(format!("Script exited with status {status}.\n").as_bytes(),
             )?;
         }

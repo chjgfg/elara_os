@@ -1,6 +1,8 @@
 //! Tests use the same public library as the actual elara-host binary.
 #[path = "script/jobs.rs"]
 mod job_tests;
+#[path = "script/cancellation.rs"]
+mod cancellation_tests;
 #[path = "script/streaming.rs"]
 mod stream_tests;
 #[path = "script/pipe.rs"]

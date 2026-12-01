@@ -2,7 +2,7 @@
 
 本文件是本模块唯一能力和验收账本。正式状态以 [2026-12-01 回执](timekeeping-acceptance-2026-12-01.json) 的 receipt.status、scope 及各检查原始退出码为准；模块验收与全库既存失败分账，不能据模块 passed 宣称全库全绿。
 
-## 最终验收状态（2026-12-01）
+## 时间V1交付快照（2026-12-01，9293583）
 
 V1 在本账本列明的独立模块范围内完成，正式回执为 passed、phase=all、scope=timekeeping_v1_affected；628 文件源码清单在 all 及同源 Clippy 补验前后保持一致。
 
@@ -17,6 +17,8 @@ V1 在本账本列明的独立模块范围内完成，正式回执为 passed、p
 | 最终严格 Clippy | 全目标 -D warnings，实际参数核对、无警告 | exit 0 |
 | 全库回归 | 1466 通过、1 失败、4 忽略 | Shell 既存失败已隔离复现，不算全库通过 |
 | 旧 task_runtime 集成 | 5 通过、1 失败 | stderr 既存失败已隔离复现，不算该组通过 |
+
+上表及原JSON封存时间V1交付时的真实结果。上述两项宿主回归已另行修复，原运行时空stderr断言保留；后续验证和当前状态统一见[Shell改进账本](shell-improvements.md)的宿主回归修复节，不回写原回执为全绿。
 
 严格 Clippy 首轮 exit 0，但 rustc 报 Windows 增量缓存目录无法完成；保留全部原始诊断。两次 build.incremental=false 命令行补验未关闭实际 Clippy 编译进程的增量缓存，不能作为零警告证据。最终仅对子进程设置 CARGO_INCREMENTAL=0，使用独立 clippy-env0-target，再执行 cargo clippy --locked --all-targets --verbose -- -D warnings；核对真实编译参数不含 incremental=，且完整输出没有 warning:，退出 0。最终命令、环境和结果绑定 host.strict_clippy_final，失败补验记录在 post_acceptance_attempts，均封存在同一正式回执；补验没有更改源码或宿主系统配置。
 
@@ -120,7 +122,7 @@ CLI 的 --fixture-* 参数只创建/使用进程内测试能力，--rtc-unavaila
 
 旧 task_runtime 集成用例 executable_reports_live_qos_and_join_returns_worker_budget 另在 result.stderr.is_empty() 失败。脚本先核对全部既有 Rust 源码及集成测试一致（仅剥离两行新增模块声明），再在不含时间模块的同一基线成功编译并复现原始断言；候选和基线都用原用例生成的配置再次运行真实子进程，确认退出 0、worker 回收以及相同 stderr 字面值 Error: execution cancelled。此项单列 repository_runtime_regression=known_baseline_failure，不算集成测试通过。
 
-以上既存失败均不修改原断言、阈值或共享实现，也不替其他会话宣布修复。时间专项、默认构建和严格 Clippy 仍须全部成功；任一未知失败、对照编译失败或错误内容变化都会使整次验收失败。
+时间V1原验收对以上既存失败均不修改原断言、阈值或共享实现，也不替其他会话宣布修复。时间专项、默认构建和严格 Clippy 仍须全部成功；任一未知失败、对照编译失败或错误内容变化都会使整次验收失败；后续宿主修复不改变该历史判据。
 
 ## 官方资料与版本
 

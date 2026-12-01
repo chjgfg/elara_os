@@ -281,7 +281,7 @@ fn run_in_scope<'scope, 'env, R: BufRead, W: Write, S: SecretReader>(
                     )?;
                     writeln!(
                         output,
-                        "cat    - copy exact bytes; final/buffered limit {CAT_LIMIT}, eligible pipes stream"
+                        "cat    - copy exact bytes; final output streams, buffered capture limit {CAT_LIMIT}"
                     )?;
                     writeln!(
                         output,
@@ -728,7 +728,7 @@ mod tests {
     use crate::terminal::BufferedSecretReader;
     use std::io::Cursor;
     use std::path::PathBuf;
-    use std::{assert, assert_eq, env, fs, vec};
+    use std::{assert, assert_eq, env, fs};
 
     fn fixture() -> (PathBuf, DataRoot) {
         let root = crate::test_support::marked_root("shell");
@@ -888,18 +888,26 @@ mod tests {
     }
 
     #[test]
-    fn cat_prints_file_contents_and_reports_limits() {
+    fn cat_streams_exact_file_contents_past_the_capture_limit() {
         let (root, data) = fixture();
         fs::write(root.join("home/hello.txt"), "你好，星澜").unwrap();
-        fs::write(root.join("home/big.txt"), vec![b'x'; 64 * 1024 + 1]).unwrap();
+        let bytes: Vec<u8> = (0..64 * 1024 + 1).map(|i| b'a' + (i % 26) as u8).collect();
+        fs::write(root.join("home/big.txt"), &bytes).unwrap();
         let text = transcript_in(
             &data,
-            "cat /home/hello.txt\necho END\ncat /home/hello.txt | wc -c\ncat /home/big.txt\nexit\n",
+            "cat /home/hello.txt\necho END\ncat /home/hello.txt | wc -c\ncat /home/big.txt\necho $?; echo END-LARGE\nexit 0\n",
             false,
         );
         // Unified command semantics: no UI-only LF may enter cat's byte stream.
-        assert!(text.contains("你好，星澜END\n15\n"), "{text}");
-        assert!(text.contains("exceeds the 65536-byte display limit"));
+        let expected = format!(
+            "你好，星澜END\n15\n{}0\nEND-LARGE\nBye.\n",
+            String::from_utf8(bytes).unwrap()
+        );
+        assert!(
+            text.ends_with(&expected),
+            "cat must preserve the entire byte stream and exit status; transcript length={}",
+            text.len()
+        );
     }
 
     #[test]
