@@ -16,6 +16,7 @@ use core::{
 };
 mod deferred;
 mod history;
+mod ipv6;
 static INSTANCES: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy)]
 enum NeighborState {
@@ -49,6 +50,7 @@ struct Interface {
     stats: InterfaceStats,
 }
 struct Socket {
+    family: AddressFamily,
     interface: InterfaceId,
     port: u16,
     receive: Queue<Datagram, QUEUE_DEPTH>,
@@ -653,6 +655,14 @@ impl Network {
         Ok(())
     }
     pub fn bind_udp(&mut self, interface: InterfaceId, port: u16) -> Result<SocketId, Error> {
+        self.bind_udp_family(interface, port, AddressFamily::Ipv4)
+    }
+    fn bind_udp_family(
+        &mut self,
+        interface: InterfaceId,
+        port: u16,
+        family: AddressFamily,
+    ) -> Result<SocketId, Error> {
         self.interface_index(interface)?;
         if port == 0 {
             return Err(Error::InvalidEndpoint);
@@ -661,7 +671,7 @@ impl Network {
             .sockets
             .iter()
             .flatten()
-            .any(|s| s.interface == interface && s.port == port)
+            .any(|s| s.interface == interface && s.family == family && s.port == port)
         {
             return Err(Error::AddressInUse);
         }
@@ -674,6 +684,7 @@ impl Network {
             .checked_add(1)
             .ok_or(Error::IdentityExhausted)?;
         self.sockets[at] = Some(Socket {
+            family,
             interface,
             port,
             receive: Queue::new(),
@@ -696,11 +707,11 @@ impl Network {
             super::history::SentOrigin::Udp(owner) if owner == socket)
         });
         self.purge_udp_transmit(socket, |_| true)?;
-        let interface = self.sockets[at]
-            .as_ref()
-            .expect("validated socket")
-            .interface;
-        self.reassembly.clear(interface, Some(17));
+        let original = self.sockets[at].as_ref().expect("validated socket");
+        let interface = original.interface;
+        if original.family == AddressFamily::Ipv4 {
+            self.reassembly.clear(interface, Some(17));
+        }
         self.sockets[at] = None;
         Ok(())
     }
@@ -715,22 +726,30 @@ impl Network {
             .as_ref()
             .expect("validated socket");
         let port = socket.port;
+        let family = socket.family;
         let at = self.interface_index(socket.interface)?;
         let i = self.interface_mut(at);
         let mut purged = 0;
         for _ in 0..i.transmit.len() {
             let frame = i.transmit.pop().expect("bounded queue");
-            let ip_bytes = match i.config.link {
-                Link::Loopback => Some(frame.as_bytes()),
-                Link::Ethernet(_) => wire::ethernet(frame.as_bytes())
+            let remove = match (
+                family,
+                wire::network_payload(i.config.link, frame.as_bytes())?,
+            ) {
+                (AddressFamily::Ipv4, wire::NetworkPayload::Ipv4(bytes)) => wire::ip(bytes)
                     .ok()
-                    .and_then(|e| (e.protocol == 0x0800).then_some(e.data)),
+                    .filter(|p| p.protocol == 17)
+                    .and_then(|p| wire::udp(&p).ok())
+                    .is_some_and(|p| p.source == port && discard(p.data)),
+                (AddressFamily::Ipv6, wire::NetworkPayload::Ipv6(bytes)) => {
+                    super::ipv6::wire::packet(bytes)
+                        .ok()
+                        .filter(|p| p.protocol == 17)
+                        .and_then(|p| super::ipv6::wire::udp(&p).ok())
+                        .is_some_and(|p| p.source == port && discard(p.data))
+                }
+                _ => false,
             };
-            let remove = ip_bytes
-                .and_then(|b| wire::ip(b).ok())
-                .filter(|p| p.protocol == 17)
-                .and_then(|p| wire::udp(&p).ok())
-                .is_some_and(|p| p.source == port && discard(p.data));
             if remove {
                 purged += 1;
                 let (frames, _) = frame.cost(i.config.link, i.config.mtu);
@@ -743,7 +762,7 @@ impl Network {
     }
     /// Query an existing capability; this grants no access to another socket.
     pub fn udp_endpoint(&self, socket: SocketId) -> Result<Endpoint, Error> {
-        let socket = self.sockets[self.socket_index(socket)?]
+        let socket = self.sockets[self.udp_family_index(socket, AddressFamily::Ipv4)?]
             .as_ref()
             .expect("validated socket");
         let interface = self.interface(self.interface_index(socket.interface)?);
@@ -780,7 +799,7 @@ impl Network {
         now: u64,
         allow_fragmentation: bool,
     ) -> Result<SendOutcome, Error> {
-        let s = self.socket_index(socket)?;
+        let s = self.udp_family_index(socket, AddressFamily::Ipv4)?;
         let socket = self.sockets[s].as_ref().expect("validated socket");
         let at = self.interface_index(socket.interface)?;
         if destination.port == 0 {
@@ -1090,12 +1109,12 @@ impl Network {
         Ok(frame)
     }
     pub fn peek_udp(&self, socket: SocketId) -> Result<DatagramInfo, Error> {
-        let socket = self.sockets[self.socket_index(socket)?]
+        let socket = self.sockets[self.udp_family_index(socket, AddressFamily::Ipv4)?]
             .as_ref()
             .expect("validated socket");
         let data = socket.receive.front().ok_or(Error::WouldBlock)?;
         Ok(DatagramInfo {
-            source: data.source,
+            source: data.source.v4()?,
             bytes: data.len,
         })
     }
@@ -1104,7 +1123,7 @@ impl Network {
         socket: SocketId,
         output: &mut [u8],
     ) -> Result<DatagramInfo, Error> {
-        let at = self.socket_index(socket)?;
+        let at = self.udp_family_index(socket, AddressFamily::Ipv4)?;
         let socket = self.sockets[at].as_mut().expect("validated socket");
         let data = socket.receive.front().ok_or(Error::WouldBlock)?;
         if output.len() < data.len {
@@ -1113,7 +1132,7 @@ impl Network {
         let data = socket.receive.pop().expect("front was present");
         output[..data.len].copy_from_slice(&data.bytes[..data.len]);
         Ok(DatagramInfo {
-            source: data.source,
+            source: data.source.v4()?,
             bytes: data.len,
         })
     }
@@ -1187,10 +1206,13 @@ impl Network {
         }
         let config = self.interface(at).config;
         let candidate = match config.link {
-            Link::Loopback => Some((bytes, None)),
+            Link::Loopback => match wire::network_payload(config.link, bytes)? {
+                wire::NetworkPayload::Ipv4(bytes) => Some((bytes, None)),
+                _ => None,
+            },
             Link::Ethernet(mac) => {
                 let frame = wire::ethernet(bytes)?;
-                if frame.protocol == 0x0800 && frame.destination != mac {
+                if [0x0800, 0x86dd].contains(&frame.protocol) && frame.destination != mac {
                     return Ok(Receive::Ignored(Ignore::NotForUs));
                 }
                 if frame.protocol == 0x0800 && frame.destination == mac {
@@ -1275,7 +1297,10 @@ impl Network {
             return Err(PacketError::Oversize.into());
         }
         match self.interface(at).config.link {
-            Link::Loopback => self.receive_ip(at, id, bytes, None),
+            Link::Loopback => match wire::network_payload(Link::Loopback, bytes)? {
+                wire::NetworkPayload::Ipv6(bytes) => self.receive_ipv6(at, id, bytes),
+                _ => self.receive_ip(at, id, bytes, None),
+            },
             Link::Ethernet(mac) => {
                 let frame = wire::ethernet(bytes)?;
                 if frame.destination != mac
@@ -1286,6 +1311,7 @@ impl Network {
                 match frame.protocol {
                     0x0806 => self.receive_arp(at, frame.source, frame.data, now),
                     0x0800 => self.receive_ip(at, id, frame.data, Some(frame.source)),
+                    0x86dd => self.receive_ipv6(at, id, frame.data),
                     _ => Ok(Receive::Ignored(Ignore::UnsupportedProtocol)),
                 }
             }
@@ -1410,12 +1436,11 @@ impl Network {
             }
             17 => {
                 let udp = wire::udp(&ip)?;
-                let Some(socket) = self
-                    .sockets
-                    .iter_mut()
-                    .flatten()
-                    .find(|s| s.interface == id && s.port == udp.destination)
-                else {
+                let Some(socket) = self.sockets.iter_mut().flatten().find(|s| {
+                    s.interface == id
+                        && s.family == AddressFamily::Ipv4
+                        && s.port == udp.destination
+                }) else {
                     let reply = self.error_reply(
                         at,
                         IcmpErrorKind::DestinationUnreachable {
@@ -1430,10 +1455,10 @@ impl Network {
                     });
                 };
                 let datagram = Datagram {
-                    source: Endpoint {
+                    source: DatagramSource::Ipv4(Endpoint {
                         address: ip.source,
                         port: udp.source,
-                    },
+                    }),
                     len: udp.data.len(),
                     bytes: copy_payload(udp.data),
                 };

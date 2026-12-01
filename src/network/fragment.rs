@@ -1,5 +1,6 @@
 //! Bounded local IPv4 reassembly and lazy, FIFO-preserving fragmentation.
 use super::{wire, Error, Frame, InterfaceId, Ipv4, Link, Mac, PacketError, MTU};
+use core::matches;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 pub const REASSEMBLIES: usize = 4;
@@ -250,7 +251,17 @@ impl core::ops::Deref for Outbound {
 impl Outbound {
     pub fn new(mut frame: Frame, link: Link, mtu: usize) -> Result<Self, Error> {
         let header = if link == Link::Loopback { 0 } else { 14 };
-        let is_ip = header == 0 || wire::word(frame.as_bytes(), 12) == 0x0800;
+        let is_ip = match wire::network_payload(link, frame.as_bytes())? {
+            wire::NetworkPayload::Ipv4(_) => true,
+            wire::NetworkPayload::Ipv6(bytes) => {
+                let packet = super::ipv6::wire::packet(bytes)?;
+                if mtu < 1280 || packet.data.len() + 40 > mtu {
+                    return Err(Error::MessageTooLarge);
+                }
+                false
+            }
+            wire::NetworkPayload::Other => false,
+        };
         let fragmented = is_ip && wire::word(frame.as_bytes(), header + 2) as usize > mtu;
         if fragmented {
             let ip = wire::ip(&frame.as_bytes()[header..])?;
@@ -298,7 +309,10 @@ impl Outbound {
     }
     pub fn wire_cost(frame: &Frame, link: Link, mtu: usize, mut offset: usize) -> (usize, usize) {
         let header = if link == Link::Loopback { 0 } else { 14 };
-        let is_ip = header == 0 || wire::word(frame.as_bytes(), 12) == 0x0800;
+        let is_ip = matches!(
+            wire::network_payload(link, frame.as_bytes()).expect("validated outbound frame"),
+            wire::NetworkPayload::Ipv4(_)
+        );
         if !is_ip || wire::word(frame.as_bytes(), header + 2) as usize <= mtu {
             return (1, frame.len);
         }

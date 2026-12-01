@@ -9,6 +9,25 @@ static int tcp_send_all(el_u64 fd,const unsigned char *bytes,unsigned size){
 static int tcp_receive_all(el_u64 fd,unsigned char *bytes,unsigned size){
     unsigned done=0;while(done<size){el_i64 n=el_tcp_receive(fd,bytes+done,size-done,1);if(n<=0)return 0;done+=(unsigned)n;}return 1;
 }
+/* The local IPC capability carries startup readiness, never network payload.
+ * The client requests a listener, then waits for the server's successful open. */
+static int tcp_gate(el_u64 ready,int send,unsigned char expected){
+    unsigned char byte=expected;
+    if(send)return el_write_wait(ready,&byte,1)==1;
+    return el_read_wait(ready,&byte,1)==1&&byte==expected;
+}
+static int tcp_request(unsigned side,el_u64 ready){
+    if(!tcp_gate(ready,!side,'L'))return 0;
+    if(!side&&!tcp_gate(ready,0,'R'))return 0;
+    return 1;
+}
+static int tcp_ready(unsigned side,el_u64 ready){
+    if(side){
+        trace("RING3_TCP_LISTEN_READY\n");
+        if(!tcp_gate(ready,1,'R'))return 0;
+    }
+    return el_close(ready)==0;
+}
 static int tcp_quiesce_all(const el_u64 *streams,unsigned count){
     for(;;){
         int pending=0;
@@ -21,10 +40,12 @@ static int tcp_quiesce_all(const el_u64 *streams,unsigned count){
         if(el_sleep_until(el_ticks()+1))return 0;
     }
 }
-static int tcp_probe(unsigned side){
+static int tcp_probe(unsigned side,el_u64 ready){
+    if(!tcp_request(side,ready))return 230;
     el_u64 local=21000+side,peer=21001-side,ip=0x0a000002-side;
     el_i64 fd=side?el_tcp_listen(local,3,0):el_tcp_connect(local,ip,peer,3,0);
     if(fd<0)return 201;
+    if(!tcp_ready(side,ready))return 231;
     unsigned char payload[96],out[96];for(unsigned i=0;i<96;i++)payload[i]=(unsigned char)(0xa5^i);
     if(side==0){
         if(!tcp_send_all((el_u64)fd,payload,96)||el_tcp_shutdown_write((el_u64)fd))return 202;
@@ -42,11 +63,13 @@ static int tcp_probe(unsigned side){
     if(el_close(stream))return 208;
     return 80;
 }
-static int backlog_probe(unsigned side){
+static int backlog_probe(unsigned side,el_u64 ready){
+    if(!tcp_request(side,ready))return 230;
     el_u64 streams[2];
     if(side){
         el_i64 listener=el_tcp_listen_backlog(21001,2,3,0);
         if(listener<0)return 211;
+        if(!tcp_ready(side,ready))return 231;
         el_i64 copy=el_dup((el_u64)listener,0);
         if(copy<0||el_close((el_u64)listener))return 212;
         unsigned seen=0;
@@ -61,6 +84,7 @@ static int backlog_probe(unsigned side){
         if(seen!=3||el_close((el_u64)copy))return 215;
         trace("RING3_BACKLOG_LISTENER_CLOSED accepted=2\n");
     }else{
+        if(!tcp_ready(side,ready))return 231;
         for(unsigned flow=0;flow<2;flow++){
             el_i64 fd=el_tcp_connect(flow?20998:21000,0x0a000002,21001,3,0);
             if(fd<0)return 216;streams[flow]=(el_u64)fd;
@@ -93,10 +117,10 @@ int el_main(el_u64 argc,char **argv,char **envp) {
         const char *s=envp[i],*key="ELARA_STDOUT=";while(*key&&*s==*key){s++;key++;}
         if(!*key){while(*s)output=output*10+(el_u64)(*s++-'0');}
     }
-    if(argc==3&&el_equal(argv[1],"backlog")&&argv[2][1]==0&&(argv[2][0]=='0'||argv[2][0]=='1'))
-        return backlog_probe((unsigned)(argv[2][0]-'0'));
-    if(argc==3&&el_equal(argv[1],"tcp")&&argv[2][1]==0&&(argv[2][0]=='0'||argv[2][0]=='1'))
-        return tcp_probe((unsigned)(argv[2][0]-'0'));
+    if(argc==4&&el_equal(argv[1],"backlog")&&argv[2][1]==0&&(argv[2][0]=='0'||argv[2][0]=='1')&&number(argv[3]))
+        return backlog_probe((unsigned)(argv[2][0]-'0'),number(argv[3]));
+    if(argc==4&&el_equal(argv[1],"tcp")&&argv[2][1]==0&&(argv[2][0]=='0'||argv[2][0]=='1')&&number(argv[3]))
+        return tcp_probe((unsigned)(argv[2][0]-'0'),number(argv[3]));
     int after=argc==4&&el_equal(argv[1],"after");
     if(!after&&(argc!=2||argv[1][1]||argv[1][0]<'0'||argv[1][0]>'1'))return 101;
     el_u64 side=after?0:(el_u64)(argv[1][0]-'0'),port=20000+side,peer=20001-side,ip=0x0a000002-side;

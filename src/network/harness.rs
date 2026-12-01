@@ -9,6 +9,8 @@ mod fragments_demo;
 mod history_demo;
 #[path = "icmp/harness.rs"]
 mod icmp_demo;
+#[path = "ipv6/harness.rs"]
+mod ipv6_demo;
 fn credit() -> Budget {
     Budget::new(4096, 4096, 64)
 }
@@ -442,15 +444,19 @@ fn main() -> Result<(), Error> {
     if args.len() == 3 && args[1] == "--dns" {
         return dns_roundtrip(Some(&args[2]));
     }
+    if args.len() == 3 && args[1] == "--ipv6" {
+        return ipv6_demo::run(Some(&args[2]));
+    }
     if args.len() == 3 && args[1] == "--dns-tcp" {
         return dns_demo::run(Some(decode(&args[2])?.as_bytes()));
     }
     assert_eq!(
         args.len(),
         1,
-        "expected no args, --wire UDP_HEX ARP_REPLY_HEX, --dns RESPONSE_HEX, or --dns-tcp RESPONSE_HEX"
+        "expected no args, --wire UDP_HEX ARP_REPLY_HEX, --dns RESPONSE_HEX, --dns-tcp RESPONSE_HEX, or --ipv6 PACKET_HEX"
     );
     loopback()?;
+    ipv6_demo::run(None)?;
     ethernet()?;
     filtering()?;
     dns_roundtrip(None)?;

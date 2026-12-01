@@ -1,5 +1,5 @@
 //! Ordered, bounded per-interface filtering. This is stateless, not conntrack.
-use super::{wire, Error, Ipv4, Link, PacketError, FRAME_BYTES};
+use super::{ipv6, wire, Error, Ipv4, Ipv6, Link, PacketError, Prefix6, FRAME_BYTES};
 use core::matches;
 pub const FILTER_RULES: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +53,13 @@ impl PortRange {
 pub enum Matcher {
     Any,
     Arp,
+    Ipv6 {
+        source: Option<Prefix6>,
+        destination: Option<Prefix6>,
+        protocol: Option<u8>,
+        source_port: Option<PortRange>,
+        destination_port: Option<PortRange>,
+    },
     Ipv4 {
         source: Option<Prefix>,
         destination: Option<Prefix>,
@@ -142,6 +149,12 @@ impl Policy {
             source_port,
             destination_port,
             ..
+        }
+        | Matcher::Ipv6 {
+            protocol,
+            source_port,
+            destination_port,
+            ..
         } = rule.matcher
         {
             if (source_port.is_some() || destination_port.is_some())
@@ -185,6 +198,29 @@ impl Matcher {
     fn accepts(self, view: View) -> bool {
         match (self, view) {
             (Self::Any, _) | (Self::Arp, View::Arp) => true,
+            (
+                Self::Ipv6 {
+                    source: source6,
+                    destination: destination6,
+                    protocol: protocol6,
+                    source_port: source_port6,
+                    destination_port: destination_port6,
+                },
+                View::Ipv6 {
+                    source: src6,
+                    destination: dst6,
+                    protocol: next6,
+                    ports: ports6,
+                },
+            ) => {
+                source6.is_none_or(|prefix6| prefix6.contains(src6))
+                    && destination6.is_none_or(|prefix6| prefix6.contains(dst6))
+                    && protocol6.is_none_or(|wanted6| wanted6 == next6)
+                    && source_port6
+                        .is_none_or(|range6| ports6.is_some_and(|(s, _)| range6.contains(s)))
+                    && destination_port6
+                        .is_none_or(|range6| ports6.is_some_and(|(_, d)| range6.contains(d)))
+            }
             (
                 Self::Ipv4 {
                     source,
@@ -264,6 +300,12 @@ pub(crate) struct Decision {
 pub(crate) enum View {
     Arp,
     Other,
+    Ipv6 {
+        source: Ipv6,
+        destination: Ipv6,
+        protocol: u8,
+        ports: Option<(u16, u16)>,
+    },
     Ipv4 {
         source: Ipv4,
         destination: Ipv4,
@@ -288,16 +330,31 @@ pub(crate) fn ip(bytes: &[u8]) -> Result<View, Error> {
         ports,
     })
 }
+fn ip6(bytes: &[u8]) -> Result<View, Error> {
+    let packet = ipv6::wire::packet(bytes)?;
+    let ports = if packet.protocol == 17 {
+        let udp = ipv6::wire::udp(&packet)?;
+        Some((udp.source, udp.destination))
+    } else {
+        None
+    };
+    Ok(View::Ipv6 {
+        source: packet.source,
+        destination: packet.destination,
+        protocol: packet.protocol,
+        ports,
+    })
+}
 pub(crate) fn frame(link: Link, bytes: &[u8]) -> Result<View, Error> {
     if bytes.len() > FRAME_BYTES {
         return Err(PacketError::Oversize.into());
     }
-    match link {
-        Link::Loopback => ip(bytes),
-        Link::Ethernet(_) => {
+    match wire::network_payload(link, bytes)? {
+        wire::NetworkPayload::Ipv4(bytes) => ip(bytes),
+        wire::NetworkPayload::Ipv6(bytes) => ip6(bytes),
+        wire::NetworkPayload::Other => {
             let ethernet = wire::ethernet(bytes)?;
             match ethernet.protocol {
-                0x0800 => ip(ethernet.data),
                 0x0806 => {
                     wire::arp(ethernet.data)?;
                     Ok(View::Arp)

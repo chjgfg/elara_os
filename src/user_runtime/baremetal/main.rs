@@ -1517,16 +1517,24 @@ fn launch_network(k: &mut Kernel) -> usize {
     k.io.volume.bind(parent.pid).unwrap();
     let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
     let env = format!("ELARA_STDOUT={output}");
+    // Both programs run concurrently. A real inherited local stream orders
+    // listen before connect; scheduler/storage timing is not readiness proof.
+    let ready =
+        cfg!(feature = "network-tcp-probe").then(|| k.runtime.pipe(parent.pid, true).unwrap());
     for i in 0..2 {
         k.runtime.tick().unwrap();
         let role: &[u8] = if i == 0 { b"0" } else { b"1" };
+        let endpoint = ready.map(|pair| pair[i]);
+        let ready_text = format!("{}", endpoint.unwrap_or(0));
         let args: &[&[u8]] = if cfg!(feature = "network-listener-probe") {
-            &[b"network", b"backlog", role]
+            &[b"network", b"backlog", role, ready_text.as_bytes()]
         } else if cfg!(feature = "network-tcp-probe") {
-            &[b"network", b"tcp", role]
+            &[b"network", b"tcp", role, ready_text.as_bytes()]
         } else {
             &[b"network", role]
         };
+        let inherited = [output, endpoint.unwrap_or(0)];
+        let inherited = &inherited[..if endpoint.is_some() { 2 } else { 1 }];
         let child = k
             .runtime
             .spawn_path(
@@ -1534,7 +1542,7 @@ fn launch_network(k: &mut Kernel) -> usize {
                 "/bin/network",
                 args,
                 &[env.as_bytes()],
-                &[output],
+                inherited,
                 &mut k.io,
             )
             .unwrap();

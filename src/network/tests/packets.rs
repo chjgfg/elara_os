@@ -108,7 +108,8 @@ fn malformed_ipv4_lengths_ttl_and_options_are_rejected() {
     }
     for (index, value, error) in [
         (0, 0x44, PacketError::Ipv4),
-        (0, 0x65, PacketError::Ipv4),
+        // IPv6 now has its own dispatch: this 31-byte fixture lacks its header.
+        (0, 0x65, PacketError::Truncated),
         (0, 0x46, PacketError::Options),
         (8, 0, PacketError::Ipv4),
         (3, 19, PacketError::Ipv4),

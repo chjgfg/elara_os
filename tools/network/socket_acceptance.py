@@ -95,7 +95,7 @@ def policy(flags):
     tests = n.run([OUT/'shared-tests.exe', '--test-threads=1'], env=n.environment())
     identities = re.findall(r'^test (\S+) \.\.\. ok$', tests['output'], re.M)
     n.require(len(identities) == len(set(identities)) == census.TOTAL, 'unique complete shared census')
-    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS | census.LISTENER_TESTS)
+    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS | census.LISTENER_TESTS | census.IPV6_TESTS)
               and len(NEW_TESTS) == 19,
               'every original identity retained plus named socket ABI and TCP channel guards')
     groups = census.validate(identities)
@@ -327,7 +327,41 @@ def wire(out):
             'actual_fork_exec_cloexec': True, 'final_actors': 0, 'final_sockets': 0, 'final_references': 0}
 
 
+def tcp_startup(out):
+    marker = 'RING3_TCP_LISTEN_READY\n'
+    n.require(out.count(marker) == 1, 'one TCP listener readiness marker')
+    ready = out.index(marker)
+    syns = []
+    for match in re.finditer(r'^SOCKET_NIC_TX index=([01]) hex=([0-9a-f]+)$', out, re.M):
+        frame = bytes.fromhex(match[2])
+        if len(frame) >= 54 and frame[12:14] == b'\x08\x00' and frame[23] == 6:
+            header = (frame[14] & 15)*4
+            if header >= 20 and len(frame) >= 14+header+20 and frame[14+header+13] & 2:
+                syns.append(match.start())
+    n.require(syns and all(ready < position for position in syns), 'TCP listen readiness precedes every SYN')
+    return {'readiness_markers': 1, 'syn_frames': len(syns), 'listen_before_every_syn': True}
+
+
+def tcp_startup_controls(out):
+    marker = 'RING3_TCP_LISTEN_READY\n'
+    n.require(out.count(marker) == 1, 'unique startup control authority')
+    removed = out.replace(marker, '', 1)
+    results = []
+    for name, candidate, reason in [
+        ('missing-ready', removed, 'one TCP listener readiness marker'),
+        ('late-ready', removed+'\n'+marker, 'TCP listen readiness precedes every SYN')]:
+        try:
+            tcp_startup(candidate)
+        except AssertionError as error:
+            n.require(str(error) == reason, 'designated startup log rejection: '+name)
+            results.append({'name': name, 'rejected': reason})
+        else:
+            raise AssertionError('startup log guard missing: '+name)
+    return results
+
+
 def tcp_wire(out):
+    startup = tcp_startup(out)
     frames = re.findall(r'^SOCKET_NIC_TX index=([01]) hex=([0-9a-f]+)$', out, re.M)
     payloads, fins, syns, total, tcp_frames = [bytearray(), bytearray()], [0, 0], [0, 0], 0, 0
     expected = bytes(0xa5 ^ i for i in range(96))
@@ -375,7 +409,8 @@ def tcp_wire(out):
     n.require(lifecycle is not None and int(lifecycle.group(1)) > 0 and int(lifecycle.group(2)) > 0,
               'TCP socket lifecycle reclamation')
     return {'frames': tcp_frames, 'raw_frames': len(frames), 'bytes': total, 'payload_hex': [bytes(p).hex() for p in payloads],
-            'syns': syns, 'fins': fins, 'final_actors': 0, 'final_sockets': 0, 'final_references': 0}
+            'syns': syns, 'fins': fins, 'startup': startup,
+            'final_actors': 0, 'final_sockets': 0, 'final_references': 0}
 
 
 
@@ -405,7 +440,8 @@ def tcp_guests(a, binary, output, mode, *, cpu='max'):
         finally:
             u.disk = disk
     def combined_wire(out, current_mode):
-        return {'raw_irq': original_wire(out, current_mode), 'socket': tcp_wire(out)}
+        return {'raw_irq': original_wire(out, current_mode), 'socket': tcp_wire(out),
+                'startup_oracle_controls': tcp_startup_controls(out)}
     u.disk, u.wire, u.EXTRA = disk, combined_wire, [*extra, TCP_EXTRA]
     try:
         return u.guests(a, binary, output, mode, cpu=cpu)

@@ -130,6 +130,7 @@ def controls(flags):
 
 
 def wire(out):
+    startup = s.tcp_startup(out)
     frames = re.findall(r'^SOCKET_NIC_TX index=([01]) hex=([0-9a-f]+)$', out, re.M)
     flows = {port: {'payloads': [bytearray(), bytearray()], 'syns': [0, 0],
                     'fins': [0, 0], 'next': [None, None], 'base': [None, None],
@@ -215,7 +216,7 @@ def wire(out):
     return {'tcp_frames': tcp_frames, 'raw_frames': len(frames), 'bytes': total, 'arp': arp,
             'flows': {str(port): {'payload_hex': [bytes(p).hex() for p in f['payloads']],
                                   'syns': f['syns'], 'fins': f['fins']} for port, f in flows.items()},
-            'final_actors': 0, 'final_sockets': 0, 'final_references': 0}
+            'startup': startup, 'final_actors': 0, 'final_sockets': 0, 'final_references': 0}
 
 
 def wire_controls(out):
@@ -270,7 +271,8 @@ def guests(a, binary, output, mode, *, cpu='max', failure=None):
             s.u.disk = disk
     def combined_wire(out, current_mode):
         return {'raw_irq': original_wire(out, current_mode), 'listener': wire(out),
-                'oracle_controls': wire_controls(out)}
+                'oracle_controls': wire_controls(out),
+                'startup_oracle_controls': s.tcp_startup_controls(out)}
     s.u.disk, s.u.wire, s.u.EXTRA = disk, combined_wire, [*extra, EXTRA]
     try:
         return s.u.guests(a, binary, output, mode, cpu=cpu, failure=failure)

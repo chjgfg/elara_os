@@ -1,4 +1,27 @@
-use super::types::{Frame, Ipv4, Mac, PacketError};
+use super::types::{Frame, Ipv4, Link, Mac, PacketError};
+/// EtherType remains authoritative on Ethernet; loopback carries a raw IP
+/// packet. Unknown loopback versions reach the validating IPv4 rejection gate.
+pub(crate) enum NetworkPayload<'a> {
+    Ipv4(&'a [u8]),
+    Ipv6(&'a [u8]),
+    Other,
+}
+pub(crate) fn network_payload(link: Link, bytes: &[u8]) -> Result<NetworkPayload<'_>, PacketError> {
+    match link {
+        Link::Loopback if bytes.first().is_some_and(|b| b >> 4 == 6) => {
+            Ok(NetworkPayload::Ipv6(bytes))
+        }
+        Link::Loopback => Ok(NetworkPayload::Ipv4(bytes)),
+        Link::Ethernet(_) => {
+            let frame = ethernet(bytes)?;
+            Ok(match frame.protocol {
+                0x0800 => NetworkPayload::Ipv4(frame.data),
+                0x86dd => NetworkPayload::Ipv6(frame.data),
+                _ => NetworkPayload::Other,
+            })
+        }
+    }
+}
 pub(crate) fn word(bytes: &[u8], at: usize) -> u16 {
     u16::from_be_bytes([bytes[at], bytes[at + 1]])
 }
@@ -246,7 +269,12 @@ pub(crate) fn wrap_ethernet(mut ip: Frame, source: Mac, destination: Mac) -> Fra
     ip.len += 14;
     ip.bytes[..6].copy_from_slice(&destination.0);
     ip.bytes[6..12].copy_from_slice(&source.0);
-    put(&mut ip.bytes, 12, 0x0800);
+    let protocol = if ip.bytes[14] >> 4 == 6 {
+        0x86dd
+    } else {
+        0x0800
+    };
+    put(&mut ip.bytes, 12, protocol);
     ip.len = ip.len.max(60);
     ip
 }

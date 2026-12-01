@@ -104,14 +104,10 @@ impl Network {
         now: u64,
     ) -> Result<Prepared, Error> {
         let at = self.interface_index(id)?;
-        let bytes = match self.interface(at).config.link {
-            Link::Loopback => frame.as_bytes(),
-            Link::Ethernet(_) => {
-                let ethernet = wire::ethernet(frame.as_bytes())?;
-                if ethernet.protocol != 0x0800 {
-                    return Ok(Prepared::Exempt(TrackingExemption::NotIpv4));
-                }
-                ethernet.data
+        let bytes = match wire::network_payload(self.interface(at).config.link, frame.as_bytes())? {
+            wire::NetworkPayload::Ipv4(bytes) => bytes,
+            wire::NetworkPayload::Ipv6(_) | wire::NetworkPayload::Other => {
+                return Ok(Prepared::Exempt(TrackingExemption::NotIpv4));
             }
         };
         let ip = wire::ip_header(bytes)?;
@@ -125,8 +121,9 @@ impl Network {
             17 => {
                 let port = wire::word(ip.data, 0);
                 let slot = self.sockets.iter().position(|s| {
-                    s.as_ref()
-                        .is_some_and(|s| s.interface == id && s.port == port)
+                    s.as_ref().is_some_and(|s| {
+                        s.interface == id && s.family == AddressFamily::Ipv4 && s.port == port
+                    })
                 });
                 let Some(slot) = slot else {
                     return Ok(Prepared::Exempt(TrackingExemption::UnsupportedOrigin));

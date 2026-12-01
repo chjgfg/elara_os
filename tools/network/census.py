@@ -52,9 +52,25 @@ LISTENER_TESTS = frozenset([
     'user_runtime::tests::service_tests::socket_tests::tcp4_backlog_accept_interruption_restarts_and_revalidates_original_service_identity',
     'user_runtime::tests::service_tests::socket_tests::tcp4_backlog_malformed_requests_and_full_handle_table_do_not_consume_pending_peer',
 ])
+IPV6_TESTS = frozenset([
+    'network::ipv6::tests::dual_family_same_port_uses_shared_eight_socket_slots_and_distinct_datagrams',
+    'network::ipv6::tests::wrong_family_and_foreign_handles_cannot_inspect_send_or_consume_the_other_family',
+    'network::ipv6::tests::closing_either_family_purges_only_its_own_same_port_wire_and_preserves_fifo',
+    'network::ipv6::tests::selective_udp6_purge_keeps_shared_queue_siblings_and_owned_payload_order',
+    'network::ipv6::tests::ipv6_checksum_is_mandatory_and_covers_payload_both_addresses_and_length',
+    'network::ipv6::tests::ipv6_base_header_lengths_extensions_and_ethertype_never_become_ipv4_fragments',
+    'network::ipv6::tests::ipv6_hop_zero_is_local_and_tx_preserves_flow_label_without_ipv4_id_or_checksum_writes',
+    'network::ipv6::tests::ipv6_max_datagram_and_zero_payload_charge_original_packet_and_byte_budgets',
+    'network::ipv6::tests::ipv6_send_and_receive_backpressure_keep_payload_and_share_four_entry_queues',
+    'network::ipv6::tests::ipv6_recorded_handoff_is_typed_exemption_and_preserves_ipv4_same_port_history',
+    'network::ipv6::tests::ipv6_routes_sources_interfaces_time_and_link_lifecycle_are_explicit',
+    'network::ipv6::tests::closing_ipv6_does_not_revoke_incomplete_ipv4_reassembly',
+    'network::ipv6::tests::ipv6_filter_prefix_boundaries_family_scope_ports_and_order_are_exact',
+    'network::ipv6::tests::ipv6_policy_replacement_purges_only_newly_forbidden_family_and_enforces_both_directions',
+])
 BASE_RECEIPT = 'docs/network-socket-acceptance-2026-11-30.json'
-TOTAL = 574
-GROUPS = {'memory':53, 'device':81, 'network':206, 'network_runtime':25,
+TOTAL = 588
+GROUPS = {'memory':53, 'device':81, 'network':220, 'network_runtime':25,
           'runtime_policy':42, 'user_runtime':163, 'timekeeping':4}
 
 def expected():
@@ -70,6 +86,9 @@ def expected():
     if previous & LISTENER_TESTS or len(LISTENER_TESTS) != 19:
         raise AssertionError('exactly nineteen new nonoverlapping listener identities')
     result = previous | LISTENER_TESTS
+    if result & IPV6_TESTS or len(IPV6_TESTS) != 14:
+        raise AssertionError('exactly fourteen named nonoverlapping IPv6 foundation tests')
+    result |= IPV6_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

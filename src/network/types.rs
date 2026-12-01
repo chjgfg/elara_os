@@ -140,6 +140,8 @@ pub struct InterfaceStats {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PacketError {
+    Ipv6,
+    ExtensionHeader,
     Tcp,
     Truncated,
     Oversize,
@@ -155,6 +157,7 @@ pub enum PacketError {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    AddressFamilyMismatch,
     TransportInUse,
     StaleTransport,
     InvalidConfig,
@@ -321,8 +324,32 @@ impl Budget {
         Ok(())
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddressFamily {
+    Ipv4,
+    Ipv6,
+}
+#[derive(Clone, Copy)]
+pub(crate) enum DatagramSource {
+    Ipv4(Endpoint),
+    Ipv6(super::Endpoint6),
+}
+impl DatagramSource {
+    pub fn v4(self) -> Result<Endpoint, Error> {
+        match self {
+            Self::Ipv4(peer) => Ok(peer),
+            Self::Ipv6(_) => Err(Error::AddressFamilyMismatch),
+        }
+    }
+    pub fn v6(self) -> Result<super::Endpoint6, Error> {
+        match self {
+            Self::Ipv6(peer) => Ok(peer),
+            Self::Ipv4(_) => Err(Error::AddressFamilyMismatch),
+        }
+    }
+}
 pub(crate) struct Datagram {
-    pub source: Endpoint,
+    pub source: DatagramSource,
     pub len: usize,
     pub bytes: [u8; UDP_BYTES],
 }
