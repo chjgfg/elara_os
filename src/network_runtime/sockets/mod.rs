@@ -4,15 +4,25 @@ use super::{Ingest, OpenError, Session, Transmit};
 use crate::{
     memory::Backend,
     network::{
+        tcp::{
+            channels::{Channel, Pool, Release as TcpRelease},
+            Accept as TcpAccept, Failure as TcpFailure, Read as TcpRead, Remove as TcpRemove,
+        },
         Budget, Endpoint, Error, InterfaceId, Ipv4, Network, SendOutcome, SocketId, TransmitStatus,
         QUEUE_DEPTH, SOCKETS, UDP_BYTES,
     },
-    user_runtime::{Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, UdpOpen},
+    user_runtime::{Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, TcpOpen, UdpOpen},
 };
 use core::sync::atomic::{AtomicU64, Ordering};
 static OBJECTS: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Protocol {
+    Udp,
+    Tcp,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
+    protocol: Protocol,
     interface: InterfaceId,
     local: [u16; 2],
     network: Ipv4,
@@ -41,6 +51,7 @@ impl Policy {
             return Err(Errno::Invalid);
         }
         Ok(Self {
+            protocol: Protocol::Udp,
             interface,
             local,
             network,
@@ -50,14 +61,45 @@ impl Policy {
             write: rights[1],
         })
     }
+    pub fn tcp(
+        interface: InterfaceId,
+        local: [u16; 2],
+        network: Ipv4,
+        prefix: u8,
+        remote: [u16; 2],
+        rights: [bool; 2],
+    ) -> Result<Self, Errno> {
+        let mut policy = Self::udp(interface, local, network, prefix, remote, rights)?;
+        policy.protocol = Protocol::Tcp;
+        Ok(policy)
+    }
     fn allows(self, request: UdpOpen) -> bool {
-        (self.local[0]..=self.local[1]).contains(&request.local_port)
+        self.protocol == Protocol::Udp
+            && (self.local[0]..=self.local[1]).contains(&request.local_port)
             && (self.remote[0]..=self.remote[1]).contains(&request.peer.port)
             && self.network.contains(Ipv4(request.peer.ipv4), self.prefix)
             && Ipv4(request.peer.ipv4).unicast()
             && (request.read || request.write)
             && (!request.read || self.read)
             && (!request.write || self.write)
+    }
+    fn allows_tcp(self, request: TcpOpen) -> bool {
+        self.protocol == Protocol::Tcp
+            && (self.local[0]..=self.local[1]).contains(&request.local_port)
+            && (request.read || request.write)
+            && (!request.read || self.read)
+            && (!request.write || self.write)
+            && request.peer.is_none_or(|peer| {
+                self.allows_endpoint(Endpoint {
+                    address: Ipv4(peer.ipv4),
+                    port: peer.port,
+                })
+            })
+    }
+    fn allows_endpoint(self, peer: Endpoint) -> bool {
+        (self.remote[0]..=self.remote[1]).contains(&peer.port)
+            && self.network.contains(peer.address, self.prefix)
+            && peer.address.unicast()
     }
 }
 #[derive(Clone, Copy)]
@@ -74,6 +116,23 @@ struct Description {
     read: bool,
     write: bool,
 }
+#[derive(Clone, Copy)]
+struct TcpDescription {
+    id: u64,
+    channel: Channel,
+    interface: InterfaceId,
+    references: usize,
+    read: bool,
+    write: bool,
+    policy: Policy,
+    access: TcpAccess,
+}
+#[derive(Clone, Copy)]
+enum TcpAccess {
+    Pending,
+    Allowed,
+    Denied,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Retirement {
     Closed,
@@ -87,24 +146,58 @@ pub struct Stats {
     pub references: usize,
     pub filtered_datagrams: u64,
 }
-pub struct Service {
+pub struct Service<'a> {
     key: ServiceKey,
     network: Network,
     domains: [Option<Domain>; 16],
     descriptions: [Option<Description>; SOCKETS],
+    tcp_pools: [Option<(InterfaceId, Pool<'a>)>; crate::network::INTERFACES],
+    tcp_descriptions: [Option<TcpDescription>; SOCKETS],
     now_ms: u64,
     filtered: u64,
 }
-impl Service {
+impl<'a> Service<'a> {
     pub fn new(network: Network) -> Result<Self, Errno> {
         Ok(Self {
             key: ServiceKey::new()?,
             network,
             domains: [None; 16],
             descriptions: [None; SOCKETS],
+            tcp_pools: [const { None }; crate::network::INTERFACES],
+            tcp_descriptions: [None; SOCKETS],
             now_ms: 0,
             filtered: 0,
         })
+    }
+    pub fn with_tcp_pools<const N: usize>(
+        network: Network,
+        pools: [(InterfaceId, Pool<'a>); N],
+    ) -> Result<Self, Errno> {
+        let mut service = Self::new(network)?;
+        if N == 0 || N > crate::network::INTERFACES {
+            return Err(Errno::Invalid);
+        }
+        for (at, (id, pool)) in pools.into_iter().enumerate() {
+            service.network.config(id).map_err(errno)?;
+            if pool.interface_id(&service.network).map_err(tcp_errno)? != id {
+                return Err(Errno::Invalid);
+            }
+            if service.tcp_pools[..at]
+                .iter()
+                .flatten()
+                .any(|(old, _)| *old == id)
+            {
+                return Err(Errno::Invalid);
+            }
+            service.tcp_pools[at] = Some((id, pool));
+        }
+        Ok(service)
+    }
+    fn tcp_pool_index(&self, interface: InterfaceId) -> Result<usize, Errno> {
+        self.tcp_pools
+            .iter()
+            .position(|slot| slot.as_ref().is_some_and(|(id, _)| *id == interface))
+            .ok_or(Errno::NotImplemented)
     }
     /// Privileged policy assignment to a live process in the supplied Runtime.
     /// No default allow-domain, implicit public DNS or host network is created.
@@ -139,23 +232,173 @@ impl Service {
     pub fn stats(&self) -> Stats {
         Stats {
             actors: self.domains.iter().flatten().count(),
-            sockets: self.descriptions.iter().flatten().count(),
+            sockets: self.descriptions.iter().flatten().count()
+                + self.tcp_descriptions.iter().flatten().count(),
             references: self
                 .descriptions
                 .iter()
                 .flatten()
                 .map(|s| s.references)
-                .sum(),
+                .sum::<usize>()
+                + self
+                    .tcp_descriptions
+                    .iter()
+                    .flatten()
+                    .map(|s| s.references)
+                    .sum::<usize>(),
             filtered_datagrams: self.filtered,
         }
     }
+    /// Advance the bounded TCP service on the same Network used by UDP and the
+    /// existing interface worker. Actual frames still pass through transmit().
+    pub fn poll_tcp(&mut self, limit: usize) -> Result<(), Errno> {
+        for (_, pool) in self.tcp_pools.iter_mut().flatten() {
+            pool.poll(&mut self.network, self.now_ms, limit)
+                .map_err(tcp_errno)?;
+        }
+        for at in 0..self.tcp_descriptions.len() {
+            let Some(description) = self.tcp_descriptions[at] else {
+                continue;
+            };
+            if matches!(description.access, TcpAccess::Denied) {
+                continue;
+            }
+            let pool_at = self.tcp_pool_index(description.interface)?;
+            let state = self.tcp_pools[pool_at]
+                .as_ref()
+                .map(|(_, pool)| pool)
+                .ok_or(Errno::NotImplemented)?
+                .state(&self.network, description.channel)
+                .map_err(tcp_errno)?;
+            if matches!(
+                state,
+                crate::network::tcp::State::Established | crate::network::tcp::State::CloseWait
+            ) && matches!(description.access, TcpAccess::Pending)
+            {
+                let peer = self.tcp_pools[pool_at]
+                    .as_ref()
+                    .map(|(_, pool)| pool)
+                    .ok_or(Errno::NotImplemented)?
+                    .peer(&self.network, description.channel)
+                    .map_err(tcp_errno)?;
+                match peer {
+                    TcpAccept::Connected(peer) if description.policy.allows_endpoint(peer) => {
+                        self.tcp_descriptions[at]
+                            .as_mut()
+                            .expect("description")
+                            .access = TcpAccess::Allowed;
+                    }
+                    TcpAccept::Connected(_) => self.deny_tcp(at)?,
+                    TcpAccept::Pending => {}
+                }
+            }
+        }
+        Ok(())
+    }
+    fn tcp_index(&self, object: u64) -> Result<usize, Errno> {
+        self.tcp_descriptions
+            .iter()
+            .position(|s| s.is_some_and(|s| s.id == object))
+            .ok_or(Errno::BadHandle)
+    }
+    fn deny_tcp(&mut self, at: usize) -> Result<(), Errno> {
+        let description = self.tcp_descriptions[at].ok_or(Errno::BadHandle)?;
+        let pool_at = self.tcp_pool_index(description.interface)?;
+        match self.tcp_pools[pool_at]
+            .as_mut()
+            .map(|(_, pool)| pool)
+            .ok_or(Errno::NotImplemented)?
+            .release(
+                &mut self.network,
+                description.channel,
+                TcpRemove::AbortUnconfirmed,
+            ) {
+            Ok(TcpRelease::Reusable | TcpRelease::Revoked) | Err(TcpFailure::StaleSocket) => {
+                self.tcp_descriptions[at]
+                    .as_mut()
+                    .expect("description")
+                    .access = TcpAccess::Denied;
+                Ok(())
+            }
+            Err(error) => Err(tcp_errno(error)),
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn deny_tcp_for_test(&mut self, object: u64) -> Result<(), Errno> {
+        let at = self.tcp_index(object)?;
+        self.deny_tcp(at)
+    }
+    fn tcp_ready(&mut self, at: usize, read: bool) -> Result<TcpDescription, Errno> {
+        let mut description = self.tcp_descriptions[at].ok_or(Errno::BadHandle)?;
+        if matches!(description.access, TcpAccess::Denied) {
+            return Err(Errno::Permission);
+        }
+        let pool_at = self.tcp_pool_index(description.interface)?;
+        let state = self.tcp_pools[pool_at]
+            .as_ref()
+            .map(|(_, pool)| pool)
+            .ok_or(Errno::NotImplemented)?
+            .state(&self.network, description.channel)
+            .map_err(tcp_errno)?;
+        let usable = if read {
+            matches!(
+                state,
+                crate::network::tcp::State::Established
+                    | crate::network::tcp::State::FinWait1
+                    | crate::network::tcp::State::FinWait2
+                    | crate::network::tcp::State::CloseWait
+                    | crate::network::tcp::State::Closing
+                    | crate::network::tcp::State::LastAck
+                    | crate::network::tcp::State::TimeWait
+                    | crate::network::tcp::State::Closed
+            )
+        } else {
+            matches!(
+                state,
+                crate::network::tcp::State::Established | crate::network::tcp::State::CloseWait
+            )
+        };
+        if usable {
+            if matches!(description.access, TcpAccess::Allowed) {
+                return Ok(description);
+            }
+            if state != crate::network::tcp::State::Closed {
+                match self.tcp_pools[pool_at]
+                    .as_ref()
+                    .map(|(_, pool)| pool)
+                    .ok_or(Errno::NotImplemented)?
+                    .peer(&self.network, description.channel)
+                    .map_err(tcp_errno)?
+                {
+                    TcpAccept::Pending => return Err(Errno::Again),
+                    TcpAccept::Connected(peer) if description.policy.allows_endpoint(peer) => {
+                        description.access = TcpAccess::Allowed;
+                        self.tcp_descriptions[at] = Some(description);
+                        return Ok(description);
+                    }
+                    TcpAccept::Connected(_) => {}
+                }
+            }
+            self.deny_tcp(at)
+                .map_or_else(Err, |_| Err(Errno::Permission))
+        } else if matches!(
+            state,
+            crate::network::tcp::State::Listen
+                | crate::network::tcp::State::SynSent
+                | crate::network::tcp::State::SynReceived
+        ) {
+            Err(Errno::Again)
+        } else {
+            Err(Errno::Io)
+        }
+    }
     /// The caller chooses the original interface worker and Budget explicitly.
-    fn session<'a, B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>(
-        &'a mut self,
-        runtime: &'a mut Runtime<B, F, V, M, C>,
+    fn session<'b, B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>(
+        &'b mut self,
+        runtime: &'b mut Runtime<B, F, V, M, C>,
         owner: IoOwner,
         interface: InterfaceId,
-    ) -> Result<Session<'a, B, F, V, M, C>, OpenError> {
+    ) -> Result<Session<'b, B, F, V, M, C>, OpenError> {
         Session::open(runtime, &mut self.network, owner, interface)
     }
     pub fn ingest<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>(
@@ -198,6 +441,36 @@ impl Service {
             .ok_or(Errno::BadHandle)
     }
     pub fn retire(&mut self, object: u64) -> Result<Retirement, Errno> {
+        if let Some(at) = self
+            .tcp_descriptions
+            .iter()
+            .position(|s| s.is_some_and(|s| s.id == object))
+        {
+            let mut d = self.tcp_descriptions[at].expect("description");
+            if d.references > 1 {
+                d.references -= 1;
+                self.tcp_descriptions[at] = Some(d);
+                return Ok(Retirement::Retained {
+                    references: d.references,
+                });
+            }
+            let pool_at = self.tcp_pool_index(d.interface)?;
+            let pool = self.tcp_pools[pool_at]
+                .as_mut()
+                .map(|(_, pool)| pool)
+                .ok_or(Errno::NotImplemented)?;
+            let result = if matches!(d.access, TcpAccess::Denied) {
+                Retirement::AlreadyRemoved
+            } else {
+                match pool.release(&mut self.network, d.channel, TcpRemove::AbortUnconfirmed) {
+                    Ok(TcpRelease::Reusable | TcpRelease::Revoked) => Retirement::Closed,
+                    Err(TcpFailure::StaleSocket) => Retirement::AlreadyRemoved,
+                    Err(error) => return Err(tcp_errno(error)),
+                }
+            };
+            self.tcp_descriptions[at] = None;
+            return Ok(result);
+        }
         let at = self.index(object)?;
         let mut d = self.descriptions[at].expect("description");
         if d.references > 1 {
@@ -216,7 +489,7 @@ impl Service {
         Ok(result)
     }
 }
-impl SocketServices for Service {
+impl SocketServices for Service<'_> {
     fn key(&self) -> &ServiceKey {
         &self.key
     }
@@ -256,7 +529,70 @@ impl SocketServices for Service {
         });
         Ok(id)
     }
+    fn open_tcp(&mut self, caller: Pid, request: TcpOpen) -> Result<u64, Errno> {
+        let policy = self
+            .domains
+            .iter()
+            .flatten()
+            .find(|d| d.pid == caller)
+            .ok_or(Errno::Permission)?
+            .policy;
+        if !policy.allows_tcp(request) {
+            return Err(Errno::Permission);
+        }
+        let at = self
+            .tcp_descriptions
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Errno::TooManyFiles)?;
+        let id = OBJECTS
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .map_err(|_| Errno::Again)?;
+        let pool_at = self.tcp_pool_index(policy.interface)?;
+        let pool = self.tcp_pools[pool_at]
+            .as_mut()
+            .map(|(_, pool)| pool)
+            .ok_or(Errno::NotImplemented)?;
+        let channel = match request.peer {
+            Some(peer) => pool.connect(
+                &self.network,
+                request.local_port,
+                Endpoint {
+                    address: Ipv4(peer.ipv4),
+                    port: peer.port,
+                },
+            ),
+            None => pool.listen(&self.network, request.local_port),
+        }
+        .map_err(tcp_errno)?;
+        self.tcp_descriptions[at] = Some(TcpDescription {
+            id,
+            channel,
+            interface: policy.interface,
+            references: 1,
+            read: request.read,
+            write: request.write,
+            policy,
+            access: request
+                .peer
+                .map_or(TcpAccess::Pending, |_| TcpAccess::Allowed),
+        });
+        Ok(id)
+    }
     fn retain(&mut self, object: u64) -> Result<(), Errno> {
+        if let Some(d) = self
+            .tcp_descriptions
+            .iter_mut()
+            .flatten()
+            .find(|s| s.id == object)
+        {
+            d.references = d
+                .references
+                .checked_add(1)
+                .filter(|n| *n <= 128)
+                .ok_or(Errno::TooManyFiles)?;
+            return Ok(());
+        }
         let at = self.index(object)?;
         let d = self.descriptions[at].as_mut().expect("description");
         d.references = d
@@ -270,6 +606,19 @@ impl SocketServices for Service {
         self.retire(object).expect("owned socket reference");
     }
     fn send(&mut self, object: u64, bytes: &[u8]) -> Result<usize, Errno> {
+        if let Ok(at) = self.tcp_index(object) {
+            let description = self.tcp_ready(at, false)?;
+            if !description.write {
+                return Err(Errno::Permission);
+            }
+            let pool_at = self.tcp_pool_index(description.interface)?;
+            return self.tcp_pools[pool_at]
+                .as_mut()
+                .map(|(_, pool)| pool)
+                .ok_or(Errno::NotImplemented)?
+                .send(&self.network, description.channel, bytes)
+                .map_err(tcp_errno);
+        }
         let d = self.descriptions[self.index(object)?].expect("description");
         if !d.write {
             return Err(Errno::Permission);
@@ -284,6 +633,24 @@ impl SocketServices for Service {
         }
     }
     fn receive(&mut self, object: u64, bytes: &mut [u8]) -> Result<usize, Errno> {
+        if let Ok(at) = self.tcp_index(object) {
+            let description = self.tcp_ready(at, true)?;
+            if !description.read {
+                return Err(Errno::Permission);
+            }
+            let pool_at = self.tcp_pool_index(description.interface)?;
+            return match self.tcp_pools[pool_at]
+                .as_mut()
+                .map(|(_, pool)| pool)
+                .ok_or(Errno::NotImplemented)?
+                .receive(&self.network, description.channel, bytes)
+                .map_err(tcp_errno)?
+            {
+                TcpRead::Bytes(count) => Ok(count),
+                TcpRead::WouldBlock => Err(Errno::Again),
+                TcpRead::EndOfStream => Ok(0),
+            };
+        }
         let d = self.descriptions[self.index(object)?].expect("description");
         if !d.read {
             return Err(Errno::Permission);
@@ -304,6 +671,20 @@ impl SocketServices for Service {
             self.filtered = self.filtered.saturating_add(1);
         }
         Err(Errno::Again)
+    }
+    fn close_write(&mut self, object: u64) -> Result<(), Errno> {
+        let at = self.tcp_index(object)?;
+        let description = self.tcp_ready(at, false)?;
+        if !description.write {
+            return Err(Errno::Permission);
+        }
+        let pool_at = self.tcp_pool_index(description.interface)?;
+        self.tcp_pools[pool_at]
+            .as_mut()
+            .map(|(_, pool)| pool)
+            .ok_or(Errno::NotImplemented)?
+            .close_write(&self.network, description.channel)
+            .map_err(tcp_errno)
     }
     fn inherit(&mut self, parent: Pid, child: Pid) -> Result<(), Errno> {
         if self.domains.iter().flatten().any(|d| d.pid == child) {
@@ -350,5 +731,18 @@ fn errno(error: Error) -> Errno {
             Errno::Io
         }
         _ => Errno::Invalid,
+    }
+}
+fn tcp_errno(error: TcpFailure) -> Errno {
+    match error {
+        TcpFailure::WouldBlock => Errno::Again,
+        TcpFailure::ConnectionClosed | TcpFailure::EndOfStream => Errno::BrokenPipe,
+        TcpFailure::InvalidConfig | TcpFailure::InvalidState | TcpFailure::PortUsed => {
+            Errno::Invalid
+        }
+        TcpFailure::Capacity => Errno::TooManyFiles,
+        TcpFailure::StaleSocket | TcpFailure::Closed => Errno::BadHandle,
+        TcpFailure::ClockReversed | TcpFailure::TimeOverflow => Errno::Invalid,
+        TcpFailure::Core(error) => errno(error),
     }
 }

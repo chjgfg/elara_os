@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::VecDeque;
+use std::vec;
 struct Sockets {
     key: ServiceKey,
     objects: BTreeMap<u64, usize>,
@@ -10,6 +11,9 @@ struct Sockets {
     fail_retain: bool,
     fail_inherit: bool,
     fail_send: bool,
+    tcp_opened: Vec<(Pid, TcpOpen)>,
+    half_closed: Vec<u64>,
+    tcp_streams: Vec<u64>,
 }
 struct Both {
     files: Files,
@@ -29,6 +33,9 @@ impl Both {
                 fail_retain: false,
                 fail_inherit: false,
                 fail_send: false,
+                tcp_opened: Vec::new(),
+                half_closed: Vec::new(),
+                tcp_streams: Vec::new(),
             },
         }
     }
@@ -44,6 +51,30 @@ impl SocketServices for Sockets {
         let id = (1..).find(|id| !self.objects.contains_key(id)).unwrap();
         self.objects.insert(id, 1);
         Ok(id)
+    }
+    fn open_tcp(&mut self, pid: Pid, request: TcpOpen) -> Result<u64, Errno> {
+        if !self.actors.contains(&pid) {
+            return Err(Errno::Permission);
+        }
+        let id = (10_000..)
+            .find(|id| !self.objects.contains_key(id))
+            .unwrap();
+        self.objects.insert(id, 1);
+        if request.peer.is_some() {
+            self.tcp_streams.push(id);
+        }
+        self.tcp_opened.push((pid, request));
+        Ok(id)
+    }
+    fn close_write(&mut self, id: u64) -> Result<(), Errno> {
+        if !self.objects.contains_key(&id) {
+            return Err(Errno::BadHandle);
+        }
+        if !self.tcp_streams.contains(&id) {
+            return Err(Errno::Invalid);
+        }
+        self.half_closed.push(id);
+        Ok(())
     }
     fn retain(&mut self, id: u64) -> Result<(), Errno> {
         if self.fail_retain {
@@ -125,12 +156,166 @@ fn socket(r: &mut TestRuntime, p: Boot, io: &mut impl DeviceIo, flags: u64) -> u
     assert!(result.abi() > 0, "open {result:?}");
     result.abi() as u64
 }
+fn tcp_open(
+    r: &mut TestRuntime,
+    p: Boot,
+    io: &mut impl DeviceIo,
+    protocol: u64,
+    peer: Option<SocketAddress>,
+) -> SysResult {
+    let (ip, port) = peer.map_or((0, 0), |peer| {
+        (u32::from_be_bytes(peer.ipv4) as u64, peer.port as u64)
+    });
+    request(r, p, io, 0, [protocol, 1200, ip, port, 3, 0, 0, 0])
+}
 fn setup() -> (TestRuntime, Boot, Both) {
     let mut r = runtime();
     let p = r.spawn(&elf(), Spawn::default()).unwrap();
     r.dispatch().unwrap();
     let io = Both::new(p.pid);
     (r, p, io)
+}
+#[test]
+fn tcp4_connect_listen_and_half_close_use_network_stream_capabilities() {
+    let (mut r, p, mut io) = setup();
+    let peer = SocketAddress {
+        ipv4: [10, 2, 3, 4],
+        port: 443,
+    };
+    let connected = tcp_open(&mut r, p, &mut io, 2, Some(peer));
+    assert!(connected.abi() > 0, "TCP4 connect open: {connected:?}");
+    let connected = connected.abi() as u64;
+    assert_eq!(
+        io.net.tcp_opened,
+        vec![(
+            p.pid,
+            TcpOpen {
+                local_port: 1200,
+                peer: Some(peer),
+                read: true,
+                write: true,
+            }
+        )]
+    );
+    assert_eq!(
+        request(&mut r, p, &mut io, 3, [connected, 0, 0, 0, 0, 0, 0, 0]),
+        SysResult::Return(0)
+    );
+    assert_eq!(
+        io.net.half_closed,
+        vec![io
+            .net
+            .objects
+            .keys()
+            .copied()
+            .find(|id| *id >= 10_000)
+            .unwrap()]
+    );
+    let listener = tcp_open(&mut r, p, &mut io, 3, None);
+    assert!(listener.abi() > 0, "TCP4 listen open: {listener:?}");
+    assert_eq!(
+        io.net.tcp_opened[1].1,
+        TcpOpen {
+            local_port: 1200,
+            peer: None,
+            read: true,
+            write: true,
+        }
+    );
+    assert_eq!(
+        request(
+            &mut r,
+            p,
+            &mut io,
+            3,
+            [listener.abi() as u64, 0, 0, 0, 0, 0, 0, 0]
+        ),
+        SysResult::Error(Errno::Invalid)
+    );
+    assert_eq!(
+        io.net.half_closed.len(),
+        1,
+        "a listener cannot half-close a stream"
+    );
+}
+
+#[test]
+fn tcp4_open_rejects_malformed_listener_tuple_and_keeps_udp_abi_unchanged() {
+    let (mut r, p, mut io) = setup();
+    assert_eq!(
+        tcp_open(
+            &mut r,
+            p,
+            &mut io,
+            3,
+            Some(SocketAddress {
+                ipv4: [10, 0, 0, 1],
+                port: 80
+            })
+        ),
+        SysResult::Error(Errno::Invalid)
+    );
+    let udp = socket(&mut r, p, &mut io, 0);
+    assert_eq!(io.net.objects.len(), 1);
+    assert_eq!(
+        request(&mut r, p, &mut io, 3, [udp, 0, 0, 0, 0, 0, 0, 0]),
+        SysResult::Error(Errno::BadHandle)
+    );
+}
+#[test]
+fn tcp4_shutdown_requires_write_capability_before_backend_or_charge() {
+    let (mut r, p, mut io) = setup();
+    let handle = request(&mut r, p, &mut io, 0, [2, 1200, 0x0a000001, 80, 1, 0, 0, 0]);
+    assert!(handle.abi() > 0);
+    let before = r.io_totals();
+    assert_eq!(
+        request(
+            &mut r,
+            p,
+            &mut io,
+            3,
+            [handle.abi() as u64, 0, 0, 0, 0, 0, 0, 0]
+        ),
+        SysResult::Error(Errno::Permission),
+        "read-only stream cannot shut down the shared write half"
+    );
+    assert!(io.net.half_closed.is_empty());
+    assert_eq!(r.io_totals(), before);
+}
+#[test]
+fn tcp4_shutdown_uses_original_task_metadata_budget_and_retries_without_side_effects() {
+    use crate::task_runtime::policy::Bandwidth;
+    let mut r = runtime();
+    let p = r
+        .spawn(
+            &elf(),
+            Spawn {
+                bandwidth: Bandwidth {
+                    bytes: 1,
+                    period: 1,
+                    burst: 1,
+                },
+                ..Spawn::default()
+            },
+        )
+        .unwrap();
+    r.dispatch().unwrap();
+    let mut io = Both::new(p.pid);
+    let h = request(&mut r, p, &mut io, 0, [2, 1200, 0x0a000001, 80, 3, 0, 0, 0]);
+    assert!(h.abi() > 0);
+    assert_eq!(r.io_totals(), (1, 0));
+    let args = [h.abi() as u64, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(
+        request(&mut r, p, &mut io, 3, args),
+        SysResult::Error(Errno::Again),
+        "shutdown cannot bypass the original exhausted task budget"
+    );
+    assert!(io.net.half_closed.is_empty());
+    assert_eq!(r.io_totals(), (1, 0));
+    r.tick().unwrap();
+    assert_eq!(request(&mut r, p, &mut io, 3, args), SysResult::Return(0));
+    assert_eq!(io.net.half_closed.len(), 1);
+    assert_eq!(r.io_totals(), (2, 0));
 }
 #[test]
 fn datagram_handles_cannot_alias_files_or_local_streams_and_dup_closes_exact_service() {

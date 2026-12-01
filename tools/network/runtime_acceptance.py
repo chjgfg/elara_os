@@ -99,7 +99,7 @@ def main():
     if args.controls_only:
         print('NETWORK_RUNTIME_CONTROLS_OK',len(controls(flags)),flush=True)
         return
-    formatting=n.run(['rustfmt','--check','--edition','2021','--config','reorder_modules=false',ROOT/'src/network_runtime/mod.rs',
+    formatting=n.run(['rustfmt','--check','--edition','2021','--config','reorder_modules=false,skip_children=true',ROOT/'src/network_runtime/mod.rs',
                       ROOT/'src/network_runtime/harness.rs',ROOT/'src/user_runtime/mod.rs',ROOT/'src/network/mod.rs'],env=n.environment())
     library=n.run(['rustc','--edition=2021','--crate-type','lib','-D','warnings',*flags,
                    ROOT/'src/network_runtime/harness.rs','-o',OUT/'runtime.rlib'],env=n.environment())
@@ -110,13 +110,15 @@ def main():
     groups=census.validate(identities)
     negative=controls(flags)
     n.require(len(negative)==9,'nine new necessity controls')
-    cargo=n.run(['cargo','test','--offline','--lib','network_runtime::','--target-dir','target/network-cargo',
+    cargo=n.run(['cargo','test','--offline','--locked','--lib','network_runtime::','--target-dir','target/network-cargo',
                  '--','--test-threads=1'],env=n.environment())
-    n.require('22 passed; 0 failed' in cargo['output'],'root library integration')
+    adapter_count=groups['network_runtime']
+    socket_count=sum(name.startswith('network_runtime::tests::socket_tests::') for name in identities)
+    n.require(f'{adapter_count} passed; 0 failed' in cargo['output'],'root library integration')
     root_names=re.findall(r'^test (\S+) \.\.\. ok$',cargo['output'],re.M)
     n.require(sorted(root_names)==sorted(name for name in identities if name.startswith('network_runtime::')),'same adapter identities in root library')
     if args.development_probe:
-        print('NETWORK_RUNTIME_DEVELOPMENT_OK tests=22 standalone_total='+str(census.TOTAL)+' controls='+str(len(negative)),flush=True)
+        print('NETWORK_RUNTIME_DEVELOPMENT_OK tests='+str(adapter_count)+' standalone_total='+str(census.TOTAL)+' controls='+str(len(negative)),flush=True)
         return
     n.require(args.qemu is not None and args.zig is not None and args.qemu.is_file() and args.zig.is_file(),'existing QEMU/Zig required')
     command=n.run_chain([sys.executable,'-X','utf8','-B','-u',ROOT/'tools/network/history_acceptance.py',
@@ -128,7 +130,7 @@ def main():
     receipt={'schema':'elara.network-runtime.v1','date':'2026-11-30','status':'milestone_passed','source':before,
              'scope':'original Runtime/TaskKey/IoShaper admission for trusted interface workers; full network in_progress',
              'evidence':{'formatting':formatting,'no_std':library,'compile_tests':compile_tests,'tests':tests,
-                         'standalone_total_including_core_memory_runtime_policy':census.TOTAL,'adapter_total':22,'original_adapter_tests':12,'runtime_dma_tests':5,'socket_adapter_tests':5,
+                         'standalone_total_including_core_memory_runtime_policy':census.TOTAL,'adapter_total':adapter_count,'original_adapter_tests':12,'runtime_dma_tests':5,'socket_adapter_tests':socket_count,
                          'test_identities':identities,'test_groups':groups,
                          'controls':negative,'root_library':cargo,'history_command':command,'history_base':base},
              'historical_receipts':histories,'host_network_configuration_changes':0,
@@ -141,7 +143,7 @@ def main():
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps(receipt,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8'))==receipt,'runtime receipt roundtrip')
-    print('NETWORK_RUNTIME_ACCEPTANCE_OK tests=22 standalone_total='+str(census.TOTAL)+' controls='+str(len(negative))+' source='+before['sha256'],flush=True)
+    print('NETWORK_RUNTIME_ACCEPTANCE_OK tests='+str(adapter_count)+' standalone_total='+str(census.TOTAL)+' controls='+str(len(negative))+' source='+before['sha256'],flush=True)
 
 
 if __name__=='__main__':

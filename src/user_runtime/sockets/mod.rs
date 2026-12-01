@@ -17,12 +17,26 @@ pub struct UdpOpen {
     pub read: bool,
     pub write: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TcpOpen {
+    pub local_port: u16,
+    /// None creates one passive connection slot; Some connects to one peer.
+    pub peer: Option<SocketAddress>,
+    pub read: bool,
+    pub write: bool,
+}
 /// The kernel supplies one exact service instance. Raw user numbers never name
 /// backend sockets. Successful open/retain owns one reference; close consumes it.
 /// Failed receive MUST preserve the authorized datagram, including short buffers.
 pub trait SocketServices {
     fn key(&self) -> &ServiceKey;
     fn open_udp(&mut self, caller: Pid, request: UdpOpen) -> Result<u64, Errno>;
+    fn open_tcp(&mut self, _caller: Pid, _request: TcpOpen) -> Result<u64, Errno> {
+        Err(Errno::NotImplemented)
+    }
+    fn close_write(&mut self, _object: u64) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
     fn retain(&mut self, object: u64) -> Result<(), Errno>;
     fn close(&mut self, object: u64);
     fn send(&mut self, object: u64, bytes: &[u8]) -> Result<usize, Errno>;
@@ -55,10 +69,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     }
 }
 /// Elara syscall 49: op in rdi, 64-byte request at rsi, rdx=64.
-/// open(0): [UDP4=1, local_port, IPv4 big-endian integer, peer_port, rights,
-///           cloexec, 0, 0]. send(1)/receive(2): [handle, ptr, len, blocking,0,0,0,0].
-/// This connected datagram ABI preserves zero-length messages; ordinary byte
-/// read/write cannot silently turn datagrams into streams.
+/// open(0): [UDP4=1/TCP4-connect=2/TCP4-listen=3, local_port, IPv4 big-endian
+/// integer, peer_port, rights, cloexec, 0, 0]. TCP listen uses a zero peer.
+/// send(1)/receive(2): [handle, ptr, len, blocking,0,0,0,0].
+/// shutdown-write(3): [handle,0,0,0,0,0,0,0]. Datagram handles keep message
+/// boundaries; TCP handles provide bounded byte-stream operations.
 pub(super) fn execute<
     B: Backend,
     const F: usize,
@@ -89,7 +104,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     block: bool,
 ) -> SysResult {
     let mut header = [0; 64];
-    if call.args[0] > 2 || call.args[2] != 64 {
+    if call.args[0] > 3 || call.args[2] != 64 {
         return SysResult::Error(Errno::Invalid);
     }
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
@@ -98,13 +113,14 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     if word(&header, 6) != 0 || word(&header, 7) != 0 {
         return SysResult::Error(Errno::Invalid);
     }
-    let result = if call.args[0] == 0 {
-        open(r, pid, &header, io)
-    } else {
-        transfer(r, pid, call.args[0] == 2, &header, io)
+    let result = match call.args[0] {
+        0 => open(r, pid, &header, io),
+        1 | 2 => transfer(r, pid, call.args[0] == 2, &header, io),
+        3 => shutdown_write(r, pid, &header, io),
+        _ => unreachable!("operation range checked"),
     };
     if block
-        && call.args[0] != 0
+        && matches!(call.args[0], 1 | 2)
         && word(&header, 3) == 1
         && matches!(result, SysResult::Error(Errno::Again))
     {
@@ -121,15 +137,26 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
     io: &mut impl DeviceIo,
 ) -> SysResult {
     let result = (|| {
-        if word(header, 0) != 1
+        let protocol = word(header, 0);
+        if !(1..=3).contains(&protocol)
             || !(1..=65535).contains(&word(header, 1))
-            || word(header, 2) > u32::MAX as u64
-            || !(1..=65535).contains(&word(header, 3))
             || !(1..=3).contains(&word(header, 4))
             || word(header, 5) > 1
         {
             return Err(Errno::Invalid);
         }
+        let peer = match protocol {
+            1 | 2
+                if word(header, 2) <= u32::MAX as u64 && (1..=65535).contains(&word(header, 3)) =>
+            {
+                Some(SocketAddress {
+                    ipv4: (word(header, 2) as u32).to_be_bytes(),
+                    port: word(header, 3) as u16,
+                })
+            }
+            3 if word(header, 2) == 0 && word(header, 3) == 0 => None,
+            _ => return Err(Errno::Invalid),
+        };
         r.handle_capacity(pid)?;
         let p = r.process(pid).map_err(super::program::as_errno)?;
         let sockets = io.sockets().ok_or(Errno::NotImplemented)?;
@@ -138,16 +165,27 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
             IoAdmission::Wait { .. } => return Err(Errno::Again),
             _ => return Err(Errno::Permission),
         };
-        let request = UdpOpen {
-            local_port: word(header, 1) as u16,
-            peer: SocketAddress {
-                ipv4: (word(header, 2) as u32).to_be_bytes(),
-                port: word(header, 3) as u16,
-            },
-            read: word(header, 4) & 1 != 0,
-            write: word(header, 4) & 2 != 0,
+        let opened = match protocol {
+            1 => sockets.open_udp(
+                pid,
+                UdpOpen {
+                    local_port: word(header, 1) as u16,
+                    peer: peer.expect("UDP peer validated"),
+                    read: word(header, 4) & 1 != 0,
+                    write: word(header, 4) & 2 != 0,
+                },
+            ),
+            2 | 3 => sockets.open_tcp(
+                pid,
+                TcpOpen {
+                    local_port: word(header, 1) as u16,
+                    peer,
+                    read: word(header, 4) & 1 != 0,
+                    write: word(header, 4) & 2 != 0,
+                },
+            ),
+            _ => unreachable!("protocol range checked"),
         };
-        let opened = sockets.open_udp(pid, request);
         r.io.complete(permit, 0).expect("socket metadata");
         let object = opened?;
         let options = super::OpenOptions::new(
@@ -171,7 +209,11 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
             .flatten()
             .find(|h| h.token == token)
             .expect("new handle")
-            .kind = super::ipc::Kind::Network;
+            .kind = if protocol == 1 {
+            super::ipc::Kind::Network
+        } else {
+            super::ipc::Kind::NetworkStream
+        };
         Ok(token as i64)
     })();
     match result {
@@ -203,7 +245,10 @@ fn transfer<B: Backend, const F: usize, const V: usize, const M: usize, const C:
     else {
         return SysResult::Error(Errno::BadHandle);
     };
-    if h.kind != super::ipc::Kind::Network {
+    if !matches!(
+        h.kind,
+        super::ipc::Kind::Network | super::ipc::Kind::NetworkStream
+    ) {
         return SysResult::Error(Errno::BadHandle);
     }
     if if input { !h.read } else { !h.write } {
@@ -268,7 +313,10 @@ fn transfer<B: Backend, const F: usize, const V: usize, const M: usize, const C:
         let completed = progress.as_ref().copied().unwrap_or(0);
         assert!(completed <= count, "socket exceeded authorized buffer");
         assert!(
-            input || progress.is_err() || completed == count,
+            input
+                || h.kind == super::ipc::Kind::NetworkStream
+                || progress.is_err()
+                || completed == count,
             "partial datagram send"
         );
         r.io.complete(permit, completed as u64)
@@ -290,4 +338,45 @@ fn transfer<B: Backend, const F: usize, const V: usize, const M: usize, const C:
         r.memory.unpin(p.space, page).expect("user socket pin");
     }
     result
+}
+
+fn shutdown_write<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    header: &[u8; 64],
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    if word(header, 0) == 0 || header[8..].iter().any(|byte| *byte != 0) {
+        return SysResult::Error(Errno::Invalid);
+    }
+    let p = match r.process(pid) {
+        Ok(p) => p,
+        Err(error) => return SysResult::Error(super::program::as_errno(error)),
+    };
+    let Some(handle) = p
+        .handles
+        .iter()
+        .flatten()
+        .find(|h| h.token == word(header, 0))
+    else {
+        return SysResult::Error(Errno::BadHandle);
+    };
+    if handle.kind != super::ipc::Kind::NetworkStream {
+        return SysResult::Error(Errno::BadHandle);
+    }
+    if !handle.write {
+        return SysResult::Error(Errno::Permission);
+    }
+    let (object, task) = (handle.object, p.task);
+    let permit = match r.io.admit(task, 1, r.now()) {
+        IoAdmission::Permit(permit) => permit,
+        IoAdmission::Wait { .. } => return SysResult::Error(Errno::Again),
+        _ => return SysResult::Error(Errno::Permission),
+    };
+    let Some(sockets) = io.sockets() else {
+        return SysResult::Error(Errno::NotImplemented);
+    };
+    let result = sockets.close_write(object);
+    r.io.complete(permit, 0).expect("original socket bucket");
+    result.map_or_else(SysResult::Error, |_| SysResult::Return(0))
 }

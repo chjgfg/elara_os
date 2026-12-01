@@ -20,6 +20,7 @@ import unified_irq_acceptance as u
 ROOT = n.ROOT
 OUT = ROOT/'target/network-socket'
 EXTRA = 'ring3_udp_capability_usercopy_blocking_dup_and_reclaim'
+TCP_EXTRA = 'ring3_tcp_capability_usercopy_blocking_and_half_close'
 USER = 'user_runtime::tests::service_tests::socket_tests::'
 NET = 'network_runtime::tests::socket_tests::'
 NEW_TESTS = {
@@ -32,6 +33,11 @@ NEW_TESTS = {
     USER+'fork_network_retain_and_domain_failures_roll_back_all_prior_service_effects',
     USER+'exec_cloexec_and_explicit_spawn_inheritance_preserve_exact_socket_references',
     USER+'wrong_socket_service_cannot_partially_drain_original_file_or_network_cleanup',
+    USER+'tcp4_connect_listen_and_half_close_use_network_stream_capabilities',
+    USER+'tcp4_open_rejects_malformed_listener_tuple_and_keeps_udp_abi_unchanged',
+    USER+'tcp4_shutdown_requires_write_capability_before_backend_or_charge',
+    USER+'tcp4_shutdown_uses_original_task_metadata_budget_and_retries_without_side_effects',
+    NET+'denied_tcp_channel_keeps_tombstone_until_every_inherited_reference_closes',
     NET+'udp_domains_are_default_deny_and_enforce_interface_port_prefix_and_direction',
     NET+'real_core_connected_receive_rejects_foreign_peer_preserves_short_buffer_and_zero_message',
     NET+'last_reference_purges_unsent_udp_before_port_reuse_and_never_reuses_object_identity',
@@ -61,8 +67,19 @@ def prior_identities():
 
 
 def policy(flags):
-    formatting = n.run(['rustfmt', '--check', '--edition=2021', '--config', 'reorder_modules=false',
-                        ROOT/'src/network_runtime/harness.rs', ROOT/'src/user_runtime/baremetal/main.rs'], env=n.environment())
+    # Check every source changed by the TCP ABI increment explicitly. Traversing
+    # the whole user module also pulls in pre-existing Shell signal formatting.
+    formatted = [ROOT/'src/network_runtime/harness.rs', *[
+        ROOT/path for path in [
+            'src/network/tcp/channels/mod.rs', 'src/network/tcp/channels/tests.rs',
+            'src/network/tcp/mod.rs', 'src/network_runtime/sockets/mod.rs',
+            'src/network_runtime/sockets/tests.rs', 'src/user_runtime/baremetal/main.rs',
+            'src/user_runtime/baremetal/socket_probe.rs', 'src/user_runtime/ipc.rs',
+            'src/user_runtime/mod.rs', 'src/user_runtime/program.rs',
+            'src/user_runtime/sockets/mod.rs', 'src/user_runtime/sockets/runtime_tests.rs']]]
+    formatting = n.run(['rustfmt', '--check', '--edition=2021', '--config',
+                        'reorder_modules=false,skip_children=true',
+                        *formatted], env=n.environment())
     common = ['rustc', '--edition=2021', '-D', 'warnings', *flags, ROOT/'src/network_runtime/harness.rs']
     library = n.run([*common, '--crate-type', 'lib', '-o', OUT/'libsocket.rlib'], env=n.environment())
     user_library = n.run(['rustc', '--edition=2021', '-D', 'warnings', '--crate-type', 'lib',
@@ -71,8 +88,9 @@ def policy(flags):
     tests = n.run([OUT/'shared-tests.exe', '--test-threads=1'], env=n.environment())
     identities = re.findall(r'^test (\S+) \.\.\. ok$', tests['output'], re.M)
     n.require(len(identities) == len(set(identities)) == census.TOTAL, 'unique complete shared census')
-    n.require(set(identities) == prior_identities() | NEW_TESTS | census.STREAM_TESTS and len(NEW_TESTS) == 14,
-              'every original identity retained plus fourteen named Socket and eight TCP channel guards')
+    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS)
+              and len(NEW_TESTS) == 19,
+              'every original identity retained plus named socket ABI and TCP channel guards')
     groups = census.validate(identities)
     roots = []
     frozen = json.loads((ROOT/'docs/network-unified-irq-acceptance-2026-11-30.json').read_text(encoding='utf-8'))
@@ -216,10 +234,13 @@ def entry_layout(binary):
             'text_start': text_start, 'text_end': text_end}
 
 
-def build(a, root, output, mode):
+def build(a, root, output, mode, *, tcp=False):
     output.mkdir(parents=True, exist_ok=True)
-    feature = 'network-socket-msix-probe' if mode == 'msix' else 'network-socket-probe'
-    binary = a.build_kernel(candidate=None if root == ROOT else root, output=output, features=[feature])
+    if tcp:
+        features = ['network-tcp-probe'] + (['network-msix-probe'] if mode == 'msix' else [])
+    else:
+        features = ['network-socket-msix-probe' if mode == 'msix' else 'network-socket-probe']
+    binary = a.build_kernel(candidate=None if root == ROOT else root, output=output, features=features)
     value = json.loads((output/'kernel-build.json').read_text(encoding='utf-8'))
     n.require(value['build']['exit_code'] == value['clippy']['exit_code'] == 0, 'strict socket guest build')
     value['entry_layout'] = entry_layout(output/'kernel/x86_64-unknown-none/release/elara-user-kernel')
@@ -297,6 +318,58 @@ def wire(out):
             'actual_fork_exec_cloexec': True, 'final_actors': 0, 'final_sockets': 0, 'final_references': 0}
 
 
+def tcp_wire(out):
+    frames = re.findall(r'^SOCKET_NIC_TX index=([01]) hex=([0-9a-f]+)$', out, re.M)
+    payloads, fins, syns, total, tcp_frames = [bytearray(), bytearray()], [0, 0], [0, 0], 0, 0
+    expected = bytes(0xa5 ^ i for i in range(96))
+    for index, encoded in frames:
+        side = int(index)
+        frame = bytes.fromhex(encoded)
+        total += len(frame)
+        own, peer = side + 1, 2 - side
+        mac, other = bytes([2, 0, 0, 0, 0, own]), bytes([2, 0, 0, 0, 0, peer])
+        n.require(60 <= len(frame) <= 1514 and frame[6:12] == mac, 'TCP Ethernet source')
+        ethertype = struct.unpack_from('!H', frame, 12)[0]
+        if ethertype == 0x806:
+            continue
+        tcp_frames += 1
+        n.require(frame[:6] == other and ethertype == 0x800, 'TCP Ethernet destination and IPv4 EtherType')
+        ip = frame[14:]
+        ip_length = struct.unpack_from('!H', ip, 2)[0]
+        n.require(ip[0] == 0x45 and 40 <= ip_length <= len(ip) and ip[9] == 6
+                  and n.checksum(ip[:20]) == 0 and ip[12:16] == bytes([10, 0, 0, own])
+                  and ip[16:20] == bytes([10, 0, 0, peer]), 'TCP IPv4 header and checksum')
+        tcp = ip[20:ip_length]
+        n.require(len(tcp) >= 20, 'TCP header length')
+        source, target, sequence, acknowledgement, offset_flags, window, checksum, urgent = struct.unpack_from('!HHIIHHHH', tcp)
+        header = (offset_flags >> 12) * 4
+        flags = offset_flags & 0x01ff
+        n.require(header >= 20 and header <= len(tcp)
+                  and (source, target) == (21000 + side, 21001 - side)
+                  and not flags & 0x004, 'TCP ports and no reset')
+        pseudo = ip[12:20] + struct.pack('!BBH', 0, 6, len(tcp))
+        n.require(n.checksum(pseudo + tcp) == 0 and urgent == 0 and window != 0,
+                  'TCP checksum and window')
+        if flags & 0x002:
+            syns[side] += 1
+        if flags & 0x001:
+            fins[side] += 1
+        payloads[side].extend(tcp[header:])
+        n.require(len(frame) == max(60, 14 + ip_length) and ip[ip_length:] == bytes(len(ip) - ip_length),
+                  'TCP Ethernet padding')
+        _ = sequence, acknowledgement, checksum
+    n.require(tcp_frames >= 5 and all(syns) and all(fins) and all(payload == expected for payload in payloads),
+              'TCP SYN, bidirectional payload and FIN/EOF')
+    n.require('RING3_TCP_CLIENT_OK' in out and 'RING3_TCP_SERVER_OK' in out,
+              'Ring3 TCP client/server markers')
+    lifecycle = re.search(r'RING3_SOCKET_LIFECYCLE actors=0 sockets=0 references=0 tx=(\d+) rx=(\d+)', out)
+    n.require(lifecycle is not None and int(lifecycle.group(1)) > 0 and int(lifecycle.group(2)) > 0,
+              'TCP socket lifecycle reclamation')
+    return {'frames': tcp_frames, 'raw_frames': len(frames), 'bytes': total, 'payload_hex': [bytes(p).hex() for p in payloads],
+            'syns': syns, 'fins': fins, 'final_actors': 0, 'final_sockets': 0, 'final_references': 0}
+
+
+
 def guests(a, binary, output, mode, *, cpu='max', failure=None):
     original_disk, original_wire, extra = u.disk, u.wire, u.EXTRA
     def disk(a, output):
@@ -310,6 +383,23 @@ def guests(a, binary, output, mode, *, cpu='max', failure=None):
     u.disk, u.wire, u.EXTRA = disk, combined_wire, [*extra, EXTRA]
     try:
         return u.guests(a, binary, output, mode, cpu=cpu, failure=failure)
+    finally:
+        u.disk, u.wire, u.EXTRA = original_disk, original_wire, extra
+
+
+def tcp_guests(a, binary, output, mode, *, cpu='max'):
+    original_disk, original_wire, extra = u.disk, u.wire, u.EXTRA
+    def disk(a, output):
+        u.disk = original_disk
+        try:
+            return socket_disk(a, output)
+        finally:
+            u.disk = disk
+    def combined_wire(out, current_mode):
+        return {'raw_irq': original_wire(out, current_mode), 'socket': tcp_wire(out)}
+    u.disk, u.wire, u.EXTRA = disk, combined_wire, [*extra, TCP_EXTRA]
+    try:
+        return u.guests(a, binary, output, mode, cpu=cpu)
     finally:
         u.disk, u.wire, u.EXTRA = original_disk, original_wire, extra
 
@@ -356,6 +446,7 @@ def main():
     parser.add_argument('--policy-only', action='store_true')
     parser.add_argument('--controls-only', action='store_true')
     parser.add_argument('--development-probe', action='store_true')
+    parser.add_argument('--tcp-probe', action='store_true')
     parser.add_argument('--receipt', type=Path, default=Path('target/network-socket/acceptance.json'))
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -371,10 +462,33 @@ def main():
         result = policy(flags)
         n.require(u.snapshot() == before and historical() == history, 'policy source drift')
         (OUT/'policy.json').write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
-        print('NETWORK_SOCKET_POLICY_OK shared='+str(census.TOTAL)+' socket_guards=14 tcp_channel_guards=8 root_network=22 root_user=159 host_only=6', flush=True)
+        roots = [len(re.findall(r'^test (\S+) \.\.\. ok$', root['output'], re.M)) for root in result['roots']]
+        print('NETWORK_SOCKET_POLICY_OK shared='+str(census.TOTAL)+' socket_guards=19 tcp_channel_guards=9 root_network='+str(roots[0])+' root_user='+str(roots[1])+' host_only=6', flush=True)
         return
     n.require(args.qemu and args.zig and args.qemu.is_file() and args.zig.is_file(), 'existing QEMU/Zig required')
     a = users(args.qemu, args.zig)
+    if args.tcp_probe:
+        builds, boots = [], []
+        for mode in ['intx', 'msix']:
+            output = OUT/('tcp-'+mode)
+            binary, compiled = build(a, ROOT, output, mode, tcp=True)
+            builds.append({'mode': mode, 'result': compiled})
+            boots.append(tcp_guests(a, binary, output, mode))
+        value = {'schema': 'elara.network-socket-tcp.v1', 'date': '2026-12-01',
+                 'status': 'milestone_passed',
+                 'scope': 'TCP4 Ring3 connect/listen/send/receive/write-half-close on the internal QEMU hubport',
+                 'builds': builds, 'boots': boots, 'source': before,
+                 'host_network_configuration_changes': 0,
+                 'host_network_backend': 'QEMU internal hubport only; UART socket is console',
+                 'not_verified': ['TCP6/UDP6', 'shared listen backlog and accept queue',
+                                  'per-socket wire attribution and fair multiqueue scheduling',
+                                  'external host or Internet connectivity']}
+        path = OUT/'tcp-acceptance.json'
+        path.write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+        n.require(json.loads(path.read_text(encoding='utf-8')) == value, 'TCP receipt roundtrip')
+        n.require(u.snapshot() == before and historical() == history, 'TCP source or historical receipt drift')
+        print('NETWORK_SOCKET_TCP_ACCEPTANCE_OK qemu=4 ring3_tcp_connect_listen_half_close=true host_network_configuration_changes=0 source='+before['sha256'], flush=True)
+        return
     if args.development_probe:
         output = OUT/'development'
         binary, compiled = build(a, ROOT, output, 'intx')
@@ -433,7 +547,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8')) == value, 'socket receipt field-by-field roundtrip')
-    print('NETWORK_SOCKET_ACCEPTANCE_OK shared='+str(census.TOTAL)+' socket_guards=14 tcp_channel_guards=8 policy_controls=12 hardware_controls=2 qemu=58 ring3_udp_fork_exec=true source='+before['sha256'], flush=True)
+    print('NETWORK_SOCKET_ACCEPTANCE_OK shared='+str(census.TOTAL)+' socket_guards=19 tcp_channel_guards=9 policy_controls=12 hardware_controls=2 qemu=58 ring3_udp_fork_exec=true source='+before['sha256'], flush=True)
 
 
 if __name__ == '__main__':

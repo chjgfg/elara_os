@@ -315,3 +315,60 @@ fn real_tcp_channel_handshake_partial_stream_fin_and_eof_use_original_core() {
         assert_eq!(node.pool.stats().free, 1);
     }
 }
+
+#[test]
+fn closed_tcp_channel_drains_buffered_payload_before_fin_eof() {
+    let mut a_storage = [SocketStorage::EMPTY];
+    let mut b_storage = [SocketStorage::EMPTY];
+    let (mut ar, mut at, mut br, mut bt) = ([0; 128], [0; 128], [0; 128], [0; 128]);
+    let mut ab = [Some(Buffers::new(&mut ar, &mut at).unwrap())];
+    let mut bb = [Some(Buffers::new(&mut br, &mut bt).unwrap())];
+    let mut a = node(1, &mut a_storage, &mut ab);
+    let mut b = node(2, &mut b_storage, &mut bb);
+    let client = a.pool.connect(&a.network, 53000, peer()).unwrap();
+    let server = b.pool.listen(&b.network, 80).unwrap();
+    let mut established = false;
+    for now in (0..5000).step_by(10) {
+        tick(&mut a, &mut b, now);
+        if a.pool.state(&a.network, client) == Ok(State::Established)
+            && b.pool.state(&b.network, server) == Ok(State::Established)
+        {
+            established = true;
+            break;
+        }
+    }
+    assert!(established, "actual TCP handshake");
+    let payload = [0x6d; 73];
+    assert_eq!(a.pool.send(&a.network, client, &payload), Ok(payload.len()));
+    a.pool.close_write(&a.network, client).unwrap();
+    b.pool.close_write(&b.network, server).unwrap();
+    let mut closed = false;
+    for now in (5000..30_000).step_by(10) {
+        tick(&mut a, &mut b, now);
+        if b.pool.state(&b.network, server) == Ok(State::Closed) {
+            closed = true;
+            break;
+        }
+    }
+    assert!(
+        closed,
+        "server transport must reach Closed before buffered receive"
+    );
+    let mut received = [0; 96];
+    assert_eq!(
+        b.pool.receive(&b.network, server, &mut received),
+        Ok(Read::Bytes(73))
+    );
+    assert_eq!(&received[..73], &payload);
+    assert_eq!(
+        b.pool.receive(&b.network, server, &mut received),
+        Ok(Read::EndOfStream)
+    );
+    for (node, channel) in [(&mut a, client), (&mut b, server)] {
+        assert_eq!(
+            node.pool
+                .release(&mut node.network, channel, Remove::AbortUnconfirmed),
+            Ok(Release::Reusable)
+        );
+    }
+}

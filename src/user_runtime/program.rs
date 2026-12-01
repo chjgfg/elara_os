@@ -5,6 +5,7 @@ use super::{
 };
 use crate::memory::{Access, Backend};
 use crate::task_runtime::policy::IoAdmission;
+use core::matches;
 
 /// ABI request: eight LE u64 words: path ptr/len, argv ptr/count, env ptr/count,
 /// inherited capability array ptr/count. String vectors contain (ptr,len) pairs.
@@ -359,14 +360,20 @@ pub(super) fn retain_reference(
     if !handle.owned {
         return Ok(());
     }
-    if handle.kind == super::ipc::Kind::Network {
+    if matches!(
+        handle.kind,
+        super::ipc::Kind::Network | super::ipc::Kind::NetworkStream
+    ) {
         io.sockets().ok_or(Errno::Permission)?.retain(handle.object)
     } else {
         io.files().ok_or(Errno::Permission)?.retain(handle.object)
     }
 }
 fn close_retired(io: &mut impl DeviceIo, reference: Retired) {
-    if reference.kind == super::ipc::Kind::Network {
+    if matches!(
+        reference.kind,
+        super::ipc::Kind::Network | super::ipc::Kind::NetworkStream
+    ) {
         io.sockets()
             .expect("bound socket service")
             .close(reference.object);
