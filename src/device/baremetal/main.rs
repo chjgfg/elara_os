@@ -7,6 +7,8 @@ pub mod task_runtime {
 }
 #[path = "../mod.rs"]
 pub mod device;
+#[path = "../../timekeeping/mod.rs"]
+pub mod timekeeping;
 #[path = "../../memory/baremetal/disk.rs"]
 mod disk;
 #[allow(dead_code)]

@@ -464,6 +464,63 @@ fn interface_and_origin_revocation_preserve_other_notifications_in_fifo() {
 }
 
 #[test]
+fn tcp_flow_revocation_preserves_sibling_and_udp_ambiguous_notifications() {
+    let (mut n, i, socket) = local();
+    let lease = n.tcp_open(i, 0).unwrap();
+    for remote in [53000u16, 53001] {
+        let mut tcp = [0; 20];
+        tcp[..2].copy_from_slice(&80u16.to_be_bytes());
+        tcp[2..4].copy_from_slice(&remote.to_be_bytes());
+        tcp[12] = 0x50;
+        tcp[13] = 2;
+        tcp[14..16].copy_from_slice(&128u16.to_be_bytes());
+        let mut pseudo = [0; 32];
+        pseudo[..4].copy_from_slice(&Ipv4::LOOPBACK.0);
+        pseudo[4..8].copy_from_slice(&Ipv4::LOOPBACK.0);
+        pseudo[9] = 6;
+        pseudo[11] = 20;
+        pseudo[12..].copy_from_slice(&tcp);
+        tcp[16..18].copy_from_slice(&wire::checksum(&pseudo).to_be_bytes());
+        let frame = wire::ipv4(Ipv4::LOOPBACK, Ipv4::LOOPBACK, 6, &tcp);
+        for _ in 0..2 {
+            n.tcp_send(lease, frame.clone(), 0).unwrap();
+            recorded(accept(&mut n, i, 0).1);
+        }
+        error(&mut n, i, &frame, 0);
+    }
+    let mut udp = Frame::empty();
+    for _ in 0..2 {
+        queue(&mut n, socket, 7, 0);
+        udp = accept(&mut n, i, 0).0;
+    }
+    error(&mut n, i, &udp, 0);
+    n.tcp_purge_flow(
+        lease,
+        80,
+        Endpoint {
+            address: Ipv4::LOOPBACK,
+            port: 53000,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        n.icmp_stats().notifications_revoked,
+        1,
+        "only this flow's ambiguity is revoked"
+    );
+    for (protocol, remote) in [(6, 53001), (17, 9)] {
+        let notice = n.receive_icmp_notification(i).unwrap();
+        assert_eq!(
+            notice.association,
+            IcmpAssociation::Ambiguous { candidates: 2 }
+        );
+        assert_eq!(notice.error.quote.protocol(), protocol);
+        assert_eq!(wire::word(notice.error.quote.transport_prefix(), 2), remote);
+    }
+    assert_eq!(n.receive_icmp_notification(i), Err(Error::WouldBlock));
+}
+
+#[test]
 fn malformed_short_budget_and_notification_full_cannot_replace_live_candidates() {
     let (mut n, i, s) = local();
     queue(&mut n, s, 1, 0);

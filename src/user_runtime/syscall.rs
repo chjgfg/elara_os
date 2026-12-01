@@ -320,7 +320,10 @@ pub(super) fn transfer<
     let Some(h) = p.handles.iter().flatten().find(|h| h.token == a) else {
         return SysResult::Error(Errno::BadHandle);
     };
-    if h.kind == super::ipc::Kind::Network {
+    if matches!(
+        h.kind,
+        super::ipc::Kind::Network | super::ipc::Kind::NetworkListener
+    ) {
         return SysResult::Error(Errno::Invalid);
     }
     let input = call.number == 0;

@@ -1,6 +1,8 @@
 //! Reliable IPv4 streams using smoltcp 0.14, through the existing core gates.
 //! No host backend, allocation, hidden clock, worker or Runtime is created.
 pub mod channels;
+mod quiescence;
+pub use quiescence::Quiescence;
 mod device;
 use super::{
     queue::Queue, wire, Endpoint, Error, Frame, InterfaceId, Ipv4, Network, SendOutcome,
@@ -96,6 +98,9 @@ struct Entry {
     generation: u64,
     port: u16,
     passive: bool,
+    shared: bool,
+    peer: Option<Endpoint>,
+    completed: Option<u64>,
 }
 #[derive(Clone, Copy)]
 enum Owned {
@@ -112,6 +117,14 @@ impl Entry {
 }
 fn address(ip: Ipv4) -> IpAddress {
     IpAddress::v4(ip.0[0], ip.0[1], ip.0[2], ip.0[3])
+}
+fn socket_peer(socket: &protocol::Socket<'_>) -> Option<Endpoint> {
+    let remote = socket.remote_endpoint()?;
+    let IpAddress::Ipv4(ip) = remote.addr;
+    Some(Endpoint {
+        address: Ipv4(ip.octets()),
+        port: remote.port,
+    })
 }
 fn instant(now: u64) -> Result<Instant, Failure> {
     // Leave signed timer arithmetic a large explicit horizon; never cast a
@@ -133,6 +146,7 @@ pub struct Service<'a> {
     outgoing: Queue<Frame, QUEUE_DEPTH>,
     now: u64,
     timeout_ms: u64,
+    completions: u64,
     closed: bool,
 }
 impl<'a> Service<'a> {
@@ -189,6 +203,7 @@ impl<'a> Service<'a> {
             outgoing,
             now,
             timeout_ms,
+            completions: 0,
             closed: false,
         })
     }
@@ -265,6 +280,9 @@ impl<'a> Service<'a> {
             generation,
             port,
             passive,
+            shared: false,
+            peer: socket_peer(self.sockets.get::<protocol::Socket>(handle)),
+            completed: None,
         });
         self.generations[slot] = generation;
         self.ports[port as usize / 64] |= 1u64 << (port % 64);
@@ -334,6 +352,9 @@ impl<'a> Service<'a> {
             generation,
             port: 0,
             passive: false,
+            shared: false,
+            peer: None,
+            completed: None,
         });
         self.generations[slot] = generation;
         Ok(Id {
@@ -365,6 +386,9 @@ impl<'a> Service<'a> {
             generation,
             port,
             passive,
+            shared: false,
+            peer: socket_peer(self.sockets.get::<protocol::Socket>(handle)),
+            completed: None,
         });
         self.generations[id.slot] = generation;
         self.ports[port as usize / 64] |= 1u64 << (port % 64);
@@ -411,7 +435,7 @@ impl<'a> Service<'a> {
     /// never-reused-port guard. This does not allocate a listener backlog.
     pub fn listen_reserved(&mut self, network: &Network, id: Id, port: u16) -> Result<Id, Failure> {
         let (entry, generation) = self.reusable(network, id)?;
-        if !entry.passive || entry.port != port {
+        if !entry.passive || entry.port != port || entry.shared {
             self.unused_port(port)?;
         }
         let local = address(network.tcp_config(self.lease)?.address);
@@ -430,6 +454,33 @@ impl<'a> Service<'a> {
             return Err(Failure::InvalidConfig);
         }
         Ok(self.publish_reused(id, handle, generation, port, true))
+    }
+    /// Only Pool's validated listener owner may share an already claimed port.
+    fn listen_shared_reserved(
+        &mut self,
+        network: &Network,
+        id: Id,
+        port: u16,
+    ) -> Result<Id, Failure> {
+        let (_, generation) = self.reusable(network, id)?;
+        if port == 0 {
+            return Err(Failure::InvalidConfig);
+        }
+        let local = address(network.tcp_config(self.lease)?.address);
+        let socket = self.retired[id.slot].take().ok_or(Failure::Capacity)?;
+        let handle = self.sockets.add(socket);
+        let socket = self.sockets.get_mut::<protocol::Socket>(handle);
+        socket.set_congestion_control(protocol::CongestionControl::Reno);
+        if socket.listen((local, port)).is_err() {
+            self.retired[id.slot] = Some(self.sockets.remove(handle));
+            return Err(Failure::InvalidConfig);
+        }
+        let fresh = self.publish_reused(id, handle, generation, port, true);
+        self.entries[id.slot]
+            .as_mut()
+            .expect("published slot")
+            .shared = true;
+        Ok(fresh)
     }
     /// Rearm a retired passive endpoint. This remains one connection per slot,
     /// not a POSIX accept backlog. A new generation and fresh ISN are mandatory.
@@ -539,7 +590,7 @@ impl<'a> Service<'a> {
             Err(error) => return Err(error.into()),
         }
         // Core revocation already removed owned TX/RX; only local copies remain.
-        self.purge_staged(entry.port);
+        self.purge_staged(entry);
         if let Owned::Active(handle) = entry.owned {
             self.sockets.remove(handle);
         }
@@ -553,8 +604,7 @@ impl<'a> Service<'a> {
         if mode == Remove::OnlyClosed && self.state(network, id)? != State::Closed {
             return Err(Failure::InvalidState);
         }
-        network.tcp_purge(self.lease, Some(entry.port))?;
-        self.purge_staged(entry.port);
+        self.purge_owned(network, entry)?;
         if let Owned::Active(handle) = entry.owned {
             self.sockets.get_mut::<protocol::Socket>(handle).abort();
             self.retired[id.slot] = Some(self.sockets.remove(handle));
@@ -565,14 +615,30 @@ impl<'a> Service<'a> {
             .owned = Owned::Closed;
         Ok(())
     }
-    fn purge_staged(&mut self, local_port: u16) {
+    fn purge_owned(&mut self, network: &mut Network, entry: Entry) -> Result<(), Failure> {
+        if entry.shared {
+            if let Some(peer) = entry.peer {
+                network.tcp_purge_flow(self.lease, entry.port, peer)?;
+            }
+        } else {
+            network.tcp_purge(self.lease, Some(entry.port))?;
+        }
+        self.purge_staged(entry);
+        Ok(())
+    }
+    fn purge_staged(&mut self, entry: Entry) {
         for _ in 0..self.outgoing.len() {
             let frame = self.outgoing.pop().expect("bounded queue");
-            if wire::ip(frame.as_bytes())
-                .ok()
-                .and_then(|p| wire::tcp(&p).ok())
-                .is_none_or(|(port, _)| port != local_port)
-            {
+            let remove = wire::ip(frame.as_bytes()).ok().is_some_and(|ip| {
+                wire::tcp(&ip).ok().is_some_and(|(source, destination)| {
+                    source == entry.port
+                        && (!entry.shared
+                            || entry.peer.is_some_and(|peer| {
+                                ip.destination == peer.address && destination == peer.port
+                            }))
+                })
+            });
+            if !remove {
                 assert!(self.outgoing.push(frame).is_ok());
             }
         }
@@ -589,8 +655,7 @@ impl<'a> Service<'a> {
             if self.sockets.get::<protocol::Socket>(handle).state() != State::Closed {
                 continue;
             }
-            network.tcp_purge(self.lease, Some(entry.port))?;
-            self.purge_staged(entry.port);
+            self.purge_owned(network, entry)?;
             self.retired[at] = Some(self.sockets.remove(handle));
             self.entries[at].as_mut().expect("live entry").owned = Owned::Closed;
             closed += 1;
@@ -631,6 +696,71 @@ impl<'a> Service<'a> {
                     Owned::Active(self.sockets.add(socket));
             }
         }
+    }
+    fn order_ingress(&mut self) {
+        // smoltcp scans SocketSet in storage order. A bare retransmitted SYN
+        // also matches Listen, so exact tuples must precede wildcard listeners.
+        // Move descriptors only, retaining every original caller byte buffer.
+        let mut held: [Option<smoltcp::socket::Socket<'a>>; CONNECTIONS] =
+            core::array::from_fn(|_| None);
+        for (at, entry) in self.entries.iter().enumerate() {
+            if let Some(Entry {
+                owned: Owned::Active(handle),
+                ..
+            }) = entry
+            {
+                held[at] = Some(self.sockets.remove(*handle));
+            }
+        }
+        for listening in [false, true] {
+            for (at, socket) in held.iter_mut().enumerate() {
+                let Some(smoltcp::socket::Socket::Tcp(tcp)) = socket.as_ref() else {
+                    continue;
+                };
+                if (tcp.state() == State::Listen) == listening {
+                    let handle = self.sockets.add(socket.take().expect("selected socket"));
+                    self.entries[at].as_mut().expect("active entry").owned = Owned::Active(handle);
+                }
+            }
+        }
+    }
+    fn capture_peers(&mut self, network: &mut Network) -> Result<(), Failure> {
+        let mut resets = [None; CONNECTIONS];
+        for (at, slot) in self.entries.iter_mut().enumerate() {
+            let Some(entry) = slot else { continue };
+            if let Owned::Active(handle) = entry.owned {
+                let socket = self.sockets.get::<protocol::Socket>(handle);
+                let peer = socket_peer(socket);
+                // smoltcp returns a reset half-open passive socket to Listen,
+                // clearing its tuple. Revoke old replies before another SYN
+                // can give this reservation a different peer in the same poll.
+                if entry.shared && socket.state() == State::Listen {
+                    if let Some(old) = entry.peer.take() {
+                        resets[at] = Some(Entry {
+                            peer: Some(old),
+                            ..*entry
+                        });
+                    }
+                    entry.completed = None;
+                }
+                if let Some(peer) = peer {
+                    entry.peer = Some(peer);
+                }
+                if entry.completed.is_none()
+                    && matches!(socket.state(), State::Established | State::CloseWait)
+                {
+                    self.completions = self.completions.checked_add(1).ok_or(Failure::Capacity)?;
+                    entry.completed = Some(self.completions);
+                }
+            }
+        }
+        // A rejected ACK can generate a direct reply during ingress, before
+        // a later RST returns the reservation to Listen in this same poll.
+        // Revoke both local staging and core ownership before the next packet.
+        for reset in resets.into_iter().flatten() {
+            self.purge_owned(network, reset)?;
+        }
+        Ok(())
     }
     fn flush(
         &mut self,
@@ -681,6 +811,7 @@ impl<'a> Service<'a> {
         let limit = work_limit.min(QUEUE_DEPTH);
         let mut left = limit;
         let mut queued = 0;
+        self.capture_peers(network)?;
         self.interface.poll_maintenance(time);
         self.maintain(time, network.tcp_config(self.lease)?.mtu());
         let mut closed_connections = self.reap_closed(network)?;
@@ -691,16 +822,31 @@ impl<'a> Service<'a> {
             egress,
             Egress::Resolving { .. } | Egress::Backpressured | Egress::Rejected(_)
         ) {
-            let mut device = device::Device::new(network, self.lease, &mut self.outgoing, limit);
             for _ in 0..limit {
-                if self
-                    .interface
-                    .poll_ingress_single(time, &mut device, &mut self.sockets)
-                    == smoltcp::iface::PollIngressSingleResult::None
-                {
+                self.order_ingress();
+                let (result, rx, tx) = {
+                    let mut device = device::Device::new(
+                        network,
+                        self.lease,
+                        &mut self.outgoing,
+                        limit - generated,
+                    );
+                    let result =
+                        self.interface
+                            .poll_ingress_single(time, &mut device, &mut self.sockets);
+                    (result, device.received, device.generated)
+                };
+                received += rx;
+                generated += tx;
+                // Cache every transition before the next ingress can clear its
+                // remote tuple, and sequence completed handshakes in wire order.
+                self.capture_peers(network)?;
+                if result == smoltcp::iface::PollIngressSingleResult::None {
                     break;
                 }
             }
+            let mut device =
+                device::Device::new(network, self.lease, &mut self.outgoing, limit - generated);
             for _ in 0..limit {
                 if self
                     .interface
@@ -710,8 +856,8 @@ impl<'a> Service<'a> {
                     break;
                 }
             }
-            received = device.received;
-            generated = device.generated;
+            generated += device.generated;
+            self.capture_peers(network)?;
             closed_connections += self.reap_closed(network)?;
             let after = self.flush(network, now, &mut left, &mut queued);
             if after != Egress::Idle {

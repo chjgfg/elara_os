@@ -2,6 +2,8 @@
 #![no_main]
 #[path = "../../mod.rs"]
 pub mod device;
+#[path = "../../../timekeeping/mod.rs"]
+pub mod timekeeping;
 #[path = "../../../memory/mod.rs"]
 pub mod memory;
 #[path = "../../../task_runtime/policy/mod.rs"]

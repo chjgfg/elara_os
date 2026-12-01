@@ -9,6 +9,8 @@ pub mod task_runtime {
 }
 #[path = "../device/mod.rs"]
 pub mod device;
+#[path = "../timekeeping/mod.rs"]
+pub mod timekeeping;
 #[path = "../network/mod.rs"]
 pub mod network;
 #[path = "../user_runtime/mod.rs"]

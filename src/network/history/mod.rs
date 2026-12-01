@@ -1,6 +1,6 @@
 //! Bounded history of trusted-backend handoffs. A quote match is advisory,
 //! never source authentication or permission to modify transport/path state.
-use super::{Error, InterfaceId, QuotedPacket, SocketId, UnverifiedIcmpError};
+use super::{Endpoint, Error, InterfaceId, QuotedPacket, SocketId, UnverifiedIcmpError};
 
 pub const SENT_PACKETS: usize = 32;
 pub const SENT_PACKET_MS: u64 = 30_000;
@@ -16,6 +16,7 @@ pub enum SentOrigin {
     Tcp {
         transport_epoch: u64,
         local_port: u16,
+        peer: Endpoint,
     },
     Echo {
         kind: u8,

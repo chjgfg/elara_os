@@ -21,6 +21,9 @@ mod socket_probe;
 #[path = "../../device/mod.rs"]
 pub mod device;
 #[cfg(feature = "device-model")]
+#[path = "../../timekeeping/mod.rs"]
+pub mod timekeeping;
+#[cfg(feature = "device-model")]
 #[allow(dead_code)]
 #[path = "../../device/baremetal/mod.rs"]
 mod device_hardware;
@@ -1094,12 +1097,17 @@ fn finish(k: &mut Kernel) -> usize {
     }
     #[cfg(feature = "network-socket-probe")]
     if k.socket_probe {
-        for i in 0..2 {
-            assert_eq!(
-                k.runtime.reap_root(k.boots[i].unwrap().pid).unwrap(),
-                Exit::Code(80),
-                "RING3_SOCKET_PROGRAM"
-            );
+        let results = core::array::from_fn::<_, 2, _>(|i| {
+            k.runtime.reap_root(k.boots[i].unwrap().pid).unwrap()
+        });
+        for (i, result) in results.into_iter().enumerate() {
+            machine::print(format_args!(
+                "RING3_SOCKET_EXIT index={} result={:?}\n",
+                i, result
+            ));
+        }
+        for result in results {
+            assert_eq!(result, Exit::Code(80), "RING3_SOCKET_PROGRAM");
         }
         k.io.network.socket_done();
         assert_eq!(
@@ -1109,7 +1117,9 @@ fn finish(k: &mut Kernel) -> usize {
         );
         assert_eq!(k.io.volume.open_descriptions(), 0);
         assert_eq!(k.io.volume.bound_processes(), 0);
-        pass(if cfg!(feature = "network-tcp-probe") {
+        pass(if cfg!(feature = "network-listener-probe") {
+            "ring3_tcp_backlog_accept_and_independent_stream_lifetimes"
+        } else if cfg!(feature = "network-tcp-probe") {
             "ring3_tcp_capability_usercopy_blocking_and_half_close"
         } else {
             "ring3_udp_capability_usercopy_blocking_dup_and_reclaim"
@@ -1510,7 +1520,9 @@ fn launch_network(k: &mut Kernel) -> usize {
     for i in 0..2 {
         k.runtime.tick().unwrap();
         let role: &[u8] = if i == 0 { b"0" } else { b"1" };
-        let args: &[&[u8]] = if cfg!(feature = "network-tcp-probe") {
+        let args: &[&[u8]] = if cfg!(feature = "network-listener-probe") {
+            &[b"network", b"backlog", role]
+        } else if cfg!(feature = "network-tcp-probe") {
             &[b"network", b"tcp", role]
         } else {
             &[b"network", role]

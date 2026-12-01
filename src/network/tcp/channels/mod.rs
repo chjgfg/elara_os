@@ -1,9 +1,12 @@
 //! Reusable, caller-owned TCP buffers. No allocator, Runtime or clock is created.
 //! This is transport ownership; user capabilities and admission belong above it.
+mod listeners;
 use super::{
     Accept, Endpoint, Failure, Id, InterfaceId, Network, PollReport, Read, Remove, Retirement,
     Service, SocketStorage, State, MAX_BUFFER_BYTES,
 };
+use listeners::Listener;
+pub use listeners::{Accepted, ListenerId, ListenerStats};
 
 pub struct Buffers<'a> {
     rx: &'a mut [u8],
@@ -28,11 +31,17 @@ enum Slot {
     Unused,
     Free(Id),
     Active(Id),
+    Pending {
+        id: Id,
+        owner: ListenerId,
+        queued: bool,
+    },
     Revoked,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Release {
     Reusable,
+    IdentityExhausted,
     Revoked,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,11 +49,14 @@ pub struct Stats {
     pub free: usize,
     pub active: usize,
     pub revoked: usize,
+    pub identity_exhausted: usize,
     pub buffer_bytes: usize,
 }
 pub struct Pool<'a> {
     transport: Service<'a>,
     slots: [Slot; super::CONNECTIONS],
+    listeners: [Option<Listener>; super::CONNECTIONS],
+    listener_generations: [u64; super::CONNECTIONS],
     bytes: usize,
 }
 impl<'a> Pool<'a> {
@@ -79,6 +91,8 @@ impl<'a> Pool<'a> {
         Ok(Self {
             transport,
             slots,
+            listeners: core::array::from_fn(|_| None),
+            listener_generations: [0; super::CONNECTIONS],
             bytes,
         })
     }
@@ -87,7 +101,7 @@ impl<'a> Pool<'a> {
             .iter()
             .enumerate()
             .find_map(|(at, slot)| match slot {
-                Slot::Free(id) => Some((at, *id)),
+                Slot::Free(id) if id.generation != u64::MAX => Some((at, *id)),
                 _ => None,
             })
             .ok_or(Failure::Capacity)
@@ -103,14 +117,19 @@ impl<'a> Pool<'a> {
             free: self
                 .slots
                 .iter()
-                .filter(|s| core::matches!(s, Slot::Free(_)))
+                .filter(|s| core::matches!(s, Slot::Free(id) if id.generation != u64::MAX))
                 .count(),
             active: self
                 .slots
                 .iter()
-                .filter(|s| core::matches!(s, Slot::Active(_)))
+                .filter(|s| core::matches!(s, Slot::Active(_) | Slot::Pending { .. }))
                 .count(),
             revoked: self.slots.iter().filter(|s| **s == Slot::Revoked).count(),
+            identity_exhausted: self
+                .slots
+                .iter()
+                .filter(|s| core::matches!(s, Slot::Free(id) if id.generation == u64::MAX))
+                .count(),
             buffer_bytes: self.bytes,
         }
     }
@@ -135,6 +154,9 @@ impl<'a> Pool<'a> {
         // that reservation even when an earlier unrelated slot is free.
         for (index, slot) in self.slots.iter().enumerate() {
             if let Slot::Free(id) = *slot {
+                if id.generation == u64::MAX {
+                    continue;
+                }
                 let (entry, _) = self.transport.reusable(network, id)?;
                 if entry.passive && entry.port == port {
                     (at, reserved) = (index, id);
@@ -176,6 +198,14 @@ impl<'a> Pool<'a> {
         self.active(channel)?;
         self.transport.close_write(network, channel.0)
     }
+    pub fn quiescence(
+        &mut self,
+        network: &Network,
+        channel: Channel,
+    ) -> Result<super::Quiescence, Failure> {
+        self.active(channel)?;
+        self.transport.quiescence(network, channel.0)
+    }
     /// Abort retires the local transport copy; it does not prove DMA completion
     /// or peer confirmation. The original NIC still owns any published frame.
     pub fn release(
@@ -185,13 +215,26 @@ impl<'a> Pool<'a> {
         mode: Remove,
     ) -> Result<Release, Failure> {
         let at = self.active(channel)?;
-        match self.transport.retire(network, channel.0, mode) {
+        self.release_slot(network, at, channel.0, mode)
+    }
+    fn release_slot(
+        &mut self,
+        network: &mut Network,
+        at: usize,
+        id: Id,
+        mode: Remove,
+    ) -> Result<Release, Failure> {
+        match self.transport.retire(network, id, mode) {
             Ok(()) => {
-                self.slots[at] = Slot::Free(channel.0);
-                Ok(Release::Reusable)
+                self.slots[at] = Slot::Free(id);
+                Ok(if id.generation == u64::MAX {
+                    Release::IdentityExhausted
+                } else {
+                    Release::Reusable
+                })
             }
             Err(Failure::Core(super::Error::StaleInterface | super::Error::StaleTransport)) => {
-                self.transport.remove_channel(network, channel.0)?;
+                self.transport.remove_channel(network, id)?;
                 self.slots[at] = Slot::Revoked;
                 Ok(Release::Revoked)
             }
@@ -204,10 +247,13 @@ impl<'a> Pool<'a> {
         now: u64,
         limit: usize,
     ) -> Result<PollReport, Failure> {
-        self.transport.poll(network, now, limit)
+        let report = self.transport.poll(network, now, limit)?;
+        self.poll_listeners(network)?;
+        Ok(report)
     }
     pub fn shutdown(&mut self, network: &mut Network) -> Result<Retirement, Failure> {
         let retired = self.transport.shutdown(network)?;
+        self.listeners = core::array::from_fn(|_| None);
         for slot in &mut self.slots {
             if *slot != Slot::Unused {
                 *slot = Slot::Revoked;

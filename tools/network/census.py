@@ -24,13 +24,38 @@ ABI_TESTS = frozenset([
     'network_runtime::tests::socket_tests::denied_tcp_channel_keeps_tombstone_until_every_inherited_reference_closes',
 ])
 BASELINE_TESTS = frozenset([
+    'timekeeping::tests::calendar_vectors_and_boundaries',
+    'timekeeping::tests::sample_units_fraction_clock_identity_and_wall_adjustment_are_independent',
+    'timekeeping::tests::strict_format_and_offset_keep_epoch',
+    'timekeeping::tests::rtc_bcd_binary_12_24_and_century',
     'user_runtime::tests::signal_tests::foreground_ticket_capacity_rejects_without_mutation_and_exit_preserves_outer_return',
     'user_runtime::tests::signal_tests::nested_shell_foreground_returns_are_lifo_and_cannot_be_forged',
 ])
+LISTENER_TESTS = frozenset([
+    'network::tcp::channels::tests::tcp_quiescence_requires_fin_confirmation_and_drained_flow_queues_without_blocking_siblings',
+    'network::tcp::channels::tests::listener_preflight_is_atomic_and_foreign_tokens_cannot_consume_backlog',
+    'network::tcp::channels::tests::shared_channel_retirement_isolates_sibling_staged_core_receive_and_sent_history',
+    'network::tcp::channels::tests::shared_listener_accepts_distinct_streams_and_close_preserves_accepted_data_and_history',
+    'network::tcp::channels::tests::shared_listener_buffer_exhaustion_is_explicit_and_release_rearms_with_fresh_identity',
+    'network::tcp::channels::tests::shared_listener_exact_connection_precedes_rearmed_wildcard_for_retransmitted_syn',
+    'network::tcp::channels::tests::shared_listener_fifo_follows_handshake_completion_instead_of_socket_slot',
+    'network::tcp::channels::tests::shared_listener_fin_before_accept_preserves_payload_then_eof_and_other_ready_peer',
+    'network::tcp::channels::tests::shared_listener_half_open_reset_revokes_old_peer_before_same_poll_rebind',
+    'network::tcp::channels::tests::shared_listener_queued_reset_discards_only_aborted_peer_and_replenishes_backlog',
+    'network::tcp::channels::tests::shared_listener_timeout_prunes_ready_tokens_and_rearms_original_buffers',
+    'network::tcp::channels::tests::shared_reservation_cannot_bypass_listener_port_ownership_through_legacy_listen',
+    'network::tests::sent_history::tcp_flow_revocation_preserves_sibling_and_udp_ambiguous_notifications',
+    'network_runtime::tests::socket_tests::listener_tests::tcp4_backlog_provider_accepts_real_streams_and_final_listener_close_preserves_accepted_references',
+    'network_runtime::tests::socket_tests::listener_tests::tcp4_backlog_provider_filters_peer_without_exposing_stream_and_enforces_accepted_rights',
+    'user_runtime::tests::service_tests::socket_tests::tcp4_backlog_accept_budget_wait_is_free_and_blocking_wait_drops_pins_before_retry',
+    'user_runtime::tests::service_tests::socket_tests::tcp4_backlog_accept_checks_rights_peer_copy_and_distinct_listener_kind_before_dequeue',
+    'user_runtime::tests::service_tests::socket_tests::tcp4_backlog_accept_interruption_restarts_and_revalidates_original_service_identity',
+    'user_runtime::tests::service_tests::socket_tests::tcp4_backlog_malformed_requests_and_full_handle_table_do_not_consume_pending_peer',
+])
 BASE_RECEIPT = 'docs/network-socket-acceptance-2026-11-30.json'
-TOTAL = 551
-GROUPS = {'memory':53, 'device':81, 'network':193, 'network_runtime':23,
-          'runtime_policy':42, 'user_runtime':159}
+TOTAL = 574
+GROUPS = {'memory':53, 'device':81, 'network':206, 'network_runtime':25,
+          'runtime_policy':42, 'user_runtime':163, 'timekeeping':4}
 
 def expected():
     frozen = json.loads((ROOT/BASE_RECEIPT).read_text(encoding='utf-8'))
@@ -41,7 +66,10 @@ def expected():
         raise AssertionError('exact 535 original shared-source identities')
     if set(original) & (STREAM_TESTS | ABI_TESTS) or len(STREAM_TESTS) != 9 or len(ABI_TESTS) != 5:
         raise AssertionError('exactly named nonoverlapping TCP identities')
-    result = set(original) | STREAM_TESTS | ABI_TESTS | BASELINE_TESTS
+    previous = set(original) | STREAM_TESTS | ABI_TESTS | BASELINE_TESTS
+    if previous & LISTENER_TESTS or len(LISTENER_TESTS) != 19:
+        raise AssertionError('exactly nineteen new nonoverlapping listener identities')
+    result = previous | LISTENER_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

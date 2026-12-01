@@ -8,6 +8,8 @@
 
 Ring3网络能力增量（2026-11-30）：Elara syscall 49提供固定peer的connected UDP4，沿用原能力表、用户拷贝/pin、TaskKey共享I/O、阻塞/interrupt/restart、dup/fork/spawn/exec及退出清退。真实双端程序包含fork→exec、CLOEXEC和最后引用回收，原统一IRQ/块设备/Shell链保留。实现、容量、费用与正式入口统一见[网络唯一账本](network.md#ring3-connected-udp4-能力与原-runtime-生命周期)及[Socket回执](network-socket-acceptance-2026-11-30.json)；TCP/UDP6、每wire Socket归属和公平服务仍待补，不外推为完整网络或Linux Socket兼容。
 
+TCP4与监听增量（2026-12-01）：TCP4 connect、单被动流及shutdown已接入同一syscall49和原Network能力服务；本轮继续加入独立listener能力、共享端口、1..=4 backlog、accept FIFO和peer copyout。两条accepted stream在最后listener引用关闭后继续独立收发，准入仍经过原能力/用户写权限/pin/TaskKey预算及interrupt/restart身份门。实现、明确边界与当前正式验收状态统一见[网络唯一账本](network.md#tcp4-ring3-与共享监听端口2026-12-01)；旧UDP4段落和回执对应历史快照，TCP6/UDP6、wire费用归属与公平调度、外网连通和完整用户态NET仍未交付。
+
 ## 状态与归属
 
 2026-11-30，六项剩余能力已完成并通过九阶段同源验收，整个模块在本账本列明的Elara ABI、硬件规模与容量范围内为 **complete**。本轮开发分支为codex/user-runtime-completion，基线be67e55771ef1a0cfbbc233fc015c854ab22159c。内核线程、多线程exec、ELF版本符号与PT_INTERP的历史回执原样保留，只背书各自快照。用户授权直接落盘、一个模块一个目录，完成验收的里程碑按项目约定交付。本文件为能力单一账本，入口 [mod.rs](../src/user_runtime/mod.rs)；unsafe 仅在独立 baremetal crate，根库保持 forbid(unsafe_code)。

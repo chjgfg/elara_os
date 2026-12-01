@@ -65,6 +65,14 @@ impl Network {
         id: InterfaceId,
         predicate: impl Fn(SentOrigin) -> bool,
     ) {
+        self.revoke_sent_origin_matching(id, predicate, |_| true);
+    }
+    pub(super) fn revoke_sent_origin_matching(
+        &mut self,
+        id: InterfaceId,
+        predicate: impl Fn(SentOrigin) -> bool,
+        ambiguous: impl Fn(&icmp::QuotedPacket) -> bool,
+    ) {
         self.sent_history.revoke(id, &predicate, false);
         let Ok(at) = self.interface_index(id) else {
             return;
@@ -75,7 +83,7 @@ impl Network {
             let notice = queue.pop().expect("bounded notification queue");
             let discard = match notice.association {
                 IcmpAssociation::Candidate(p) => predicate(p.origin),
-                IcmpAssociation::Ambiguous { .. } => true,
+                IcmpAssociation::Ambiguous { .. } => ambiguous(&notice.error.quote),
                 IcmpAssociation::Unmatched(_) => false,
             };
             if discard {
@@ -132,6 +140,10 @@ impl Network {
             6 if self.interface(at).tcp_active => SentOrigin::Tcp {
                 transport_epoch: self.interface(at).tcp_epoch,
                 local_port: wire::word(ip.data, 0),
+                peer: Endpoint {
+                    address: ip.destination,
+                    port: wire::word(ip.data, 2),
+                },
             },
             1 if icmp::is_error(ip.data[0]) => {
                 return Ok(Prepared::Exempt(TrackingExemption::IcmpError))

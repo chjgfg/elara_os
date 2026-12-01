@@ -362,7 +362,9 @@ pub(super) fn retain_reference(
     }
     if matches!(
         handle.kind,
-        super::ipc::Kind::Network | super::ipc::Kind::NetworkStream
+        super::ipc::Kind::Network
+            | super::ipc::Kind::NetworkStream
+            | super::ipc::Kind::NetworkListener
     ) {
         io.sockets().ok_or(Errno::Permission)?.retain(handle.object)
     } else {
@@ -372,7 +374,9 @@ pub(super) fn retain_reference(
 fn close_retired(io: &mut impl DeviceIo, reference: Retired) {
     if matches!(
         reference.kind,
-        super::ipc::Kind::Network | super::ipc::Kind::NetworkStream
+        super::ipc::Kind::Network
+            | super::ipc::Kind::NetworkStream
+            | super::ipc::Kind::NetworkListener
     ) {
         io.sockets()
             .expect("bound socket service")

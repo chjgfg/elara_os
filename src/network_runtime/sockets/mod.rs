@@ -1,6 +1,7 @@
 //! Connected UDP descriptions and explicit per-process network domains.
 //! The original Network is moved in, never replaced or exposed to user numbers.
 use super::{Ingest, OpenError, Session, Transmit};
+mod listeners;
 use crate::{
     memory::Backend,
     network::{
@@ -11,9 +12,13 @@ use crate::{
         Budget, Endpoint, Error, InterfaceId, Ipv4, Network, SendOutcome, SocketId, TransmitStatus,
         QUEUE_DEPTH, SOCKETS, UDP_BYTES,
     },
-    user_runtime::{Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, TcpOpen, UdpOpen},
+    user_runtime::{
+        Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, TcpAccepted, TcpListen, TcpOpen,
+        TcpQuiescence, UdpOpen,
+    },
 };
 use core::sync::atomic::{AtomicU64, Ordering};
+use listeners::Description as ListenerDescription;
 static OBJECTS: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Protocol {
@@ -153,6 +158,7 @@ pub struct Service<'a> {
     descriptions: [Option<Description>; SOCKETS],
     tcp_pools: [Option<(InterfaceId, Pool<'a>)>; crate::network::INTERFACES],
     tcp_descriptions: [Option<TcpDescription>; SOCKETS],
+    listeners: [Option<ListenerDescription>; SOCKETS],
     now_ms: u64,
     filtered: u64,
 }
@@ -165,6 +171,7 @@ impl<'a> Service<'a> {
             descriptions: [None; SOCKETS],
             tcp_pools: [const { None }; crate::network::INTERFACES],
             tcp_descriptions: [None; SOCKETS],
+            listeners: [None; SOCKETS],
             now_ms: 0,
             filtered: 0,
         })
@@ -177,21 +184,27 @@ impl<'a> Service<'a> {
         if N == 0 || N > crate::network::INTERFACES {
             return Err(Errno::Invalid);
         }
-        for (at, (id, pool)) in pools.into_iter().enumerate() {
-            service.network.config(id).map_err(errno)?;
-            if pool.interface_id(&service.network).map_err(tcp_errno)? != id {
-                return Err(Errno::Invalid);
-            }
-            if service.tcp_pools[..at]
-                .iter()
-                .flatten()
-                .any(|(old, _)| *old == id)
-            {
-                return Err(Errno::Invalid);
-            }
-            service.tcp_pools[at] = Some((id, pool));
+        for (id, pool) in pools {
+            service.attach_tcp_pool(id, pool)?;
         }
         Ok(service)
+    }
+    /// Attach caller-owned storage without moving the existing network again.
+    /// The pool must belong to this network instance and interface.
+    pub fn attach_tcp_pool(&mut self, id: InterfaceId, pool: Pool<'a>) -> Result<(), Errno> {
+        self.network.config(id).map_err(errno)?;
+        if pool.interface_id(&self.network).map_err(tcp_errno)? != id
+            || self.tcp_pools.iter().flatten().any(|(old, _)| *old == id)
+        {
+            return Err(Errno::Invalid);
+        }
+        let slot = self
+            .tcp_pools
+            .iter_mut()
+            .find(|slot| slot.is_none())
+            .ok_or(Errno::NoMemory)?;
+        *slot = Some((id, pool));
+        Ok(())
     }
     fn tcp_pool_index(&self, interface: InterfaceId) -> Result<usize, Errno> {
         self.tcp_pools
@@ -233,7 +246,8 @@ impl<'a> Service<'a> {
         Stats {
             actors: self.domains.iter().flatten().count(),
             sockets: self.descriptions.iter().flatten().count()
-                + self.tcp_descriptions.iter().flatten().count(),
+                + self.tcp_descriptions.iter().flatten().count()
+                + self.listeners.iter().flatten().count(),
             references: self
                 .descriptions
                 .iter()
@@ -242,6 +256,12 @@ impl<'a> Service<'a> {
                 .sum::<usize>()
                 + self
                     .tcp_descriptions
+                    .iter()
+                    .flatten()
+                    .map(|s| s.references)
+                    .sum::<usize>()
+                + self
+                    .listeners
                     .iter()
                     .flatten()
                     .map(|s| s.references)
@@ -313,7 +333,8 @@ impl<'a> Service<'a> {
                 description.channel,
                 TcpRemove::AbortUnconfirmed,
             ) {
-            Ok(TcpRelease::Reusable | TcpRelease::Revoked) | Err(TcpFailure::StaleSocket) => {
+            Ok(TcpRelease::Reusable | TcpRelease::IdentityExhausted | TcpRelease::Revoked)
+            | Err(TcpFailure::StaleSocket) => {
                 self.tcp_descriptions[at]
                     .as_mut()
                     .expect("description")
@@ -442,6 +463,13 @@ impl<'a> Service<'a> {
     }
     pub fn retire(&mut self, object: u64) -> Result<Retirement, Errno> {
         if let Some(at) = self
+            .listeners
+            .iter()
+            .position(|l| l.is_some_and(|l| l.id == object))
+        {
+            return self.retire_listener(at);
+        }
+        if let Some(at) = self
             .tcp_descriptions
             .iter()
             .position(|s| s.is_some_and(|s| s.id == object))
@@ -463,7 +491,9 @@ impl<'a> Service<'a> {
                 Retirement::AlreadyRemoved
             } else {
                 match pool.release(&mut self.network, d.channel, TcpRemove::AbortUnconfirmed) {
-                    Ok(TcpRelease::Reusable | TcpRelease::Revoked) => Retirement::Closed,
+                    Ok(
+                        TcpRelease::Reusable | TcpRelease::IdentityExhausted | TcpRelease::Revoked,
+                    ) => Retirement::Closed,
                     Err(TcpFailure::StaleSocket) => Retirement::AlreadyRemoved,
                     Err(error) => return Err(tcp_errno(error)),
                 }
@@ -579,7 +609,21 @@ impl SocketServices for Service<'_> {
         });
         Ok(id)
     }
+    fn open_listener(&mut self, caller: Pid, request: TcpListen) -> Result<u64, Errno> {
+        self.listen_tcp(caller, request)
+    }
+    fn accept(&mut self, listener: u64, read: bool, write: bool) -> Result<TcpAccepted, Errno> {
+        self.accept_listener(listener, read, write)
+    }
     fn retain(&mut self, object: u64) -> Result<(), Errno> {
+        if let Some(description) = self.listeners.iter_mut().flatten().find(|d| d.id == object) {
+            description.references = description
+                .references
+                .checked_add(1)
+                .filter(|n| *n <= 128)
+                .ok_or(Errno::TooManyFiles)?;
+            return Ok(());
+        }
         if let Some(d) = self
             .tcp_descriptions
             .iter_mut()
@@ -685,6 +729,25 @@ impl SocketServices for Service<'_> {
             .ok_or(Errno::NotImplemented)?
             .close_write(&self.network, description.channel)
             .map_err(tcp_errno)
+    }
+    fn quiescence(&mut self, object: u64) -> Result<TcpQuiescence, Errno> {
+        let at = self.tcp_index(object)?;
+        let description = self.tcp_ready(at, true)?;
+        if !description.write {
+            return Err(Errno::Permission);
+        }
+        let pool_at = self.tcp_pool_index(description.interface)?;
+        let state = self.tcp_pools[pool_at]
+            .as_mut()
+            .map(|(_, pool)| pool)
+            .ok_or(Errno::NotImplemented)?
+            .quiescence(&self.network, description.channel)
+            .map_err(tcp_errno)?;
+        Ok(match state {
+            crate::network::tcp::Quiescence::Pending => TcpQuiescence::Pending,
+            crate::network::tcp::Quiescence::FinAcknowledged => TcpQuiescence::FinAcknowledged,
+            crate::network::tcp::Quiescence::ClosedUnconfirmed => TcpQuiescence::ClosedUnconfirmed,
+        })
     }
     fn inherit(&mut self, parent: Pid, child: Pid) -> Result<(), Errno> {
         if self.domains.iter().flatten().any(|d| d.pid == child) {

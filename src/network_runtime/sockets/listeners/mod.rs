@@ -1,0 +1,142 @@
+//! Capability-owned TCP listeners; accepted streams have independent references.
+use super::*;
+use crate::network::tcp::channels::ListenerId;
+
+#[derive(Clone, Copy)]
+pub(super) struct Description {
+    pub id: u64,
+    listener: ListenerId,
+    interface: InterfaceId,
+    pub references: usize,
+    read: bool,
+    write: bool,
+    policy: Policy,
+}
+impl Service<'_> {
+    pub(super) fn listen_tcp(&mut self, caller: Pid, request: TcpListen) -> Result<u64, Errno> {
+        let policy = self
+            .domains
+            .iter()
+            .flatten()
+            .find(|d| d.pid == caller)
+            .ok_or(Errno::Permission)?
+            .policy;
+        if !policy.allows_tcp(TcpOpen {
+            local_port: request.local_port,
+            peer: None,
+            read: request.read,
+            write: request.write,
+        }) {
+            return Err(Errno::Permission);
+        }
+        let at = self
+            .listeners
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Errno::TooManyFiles)?;
+        let id = OBJECTS
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .map_err(|_| Errno::Again)?;
+        let pool_at = self.tcp_pool_index(policy.interface)?;
+        let pool = &mut self.tcp_pools[pool_at]
+            .as_mut()
+            .ok_or(Errno::NotImplemented)?
+            .1;
+        let listener = pool
+            .bind_listener(&mut self.network, request.local_port, request.backlog)
+            .map_err(tcp_errno)?;
+        self.listeners[at] = Some(Description {
+            id,
+            listener,
+            interface: policy.interface,
+            references: 1,
+            read: request.read,
+            write: request.write,
+            policy,
+        });
+        Ok(id)
+    }
+    pub(super) fn accept_listener(
+        &mut self,
+        object: u64,
+        read: bool,
+        write: bool,
+    ) -> Result<TcpAccepted, Errno> {
+        let description = *self
+            .listeners
+            .iter()
+            .flatten()
+            .find(|d| d.id == object)
+            .ok_or(Errno::BadHandle)?;
+        if !(read || write) || (read && !description.read) || (write && !description.write) {
+            return Err(Errno::Permission);
+        }
+        // Capacity and identity are reserved before removing anything from the
+        // backlog. Failed admission cannot lose an established peer.
+        let at = self
+            .tcp_descriptions
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Errno::TooManyFiles)?;
+        let id = OBJECTS
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .map_err(|_| Errno::Again)?;
+        let pool_at = self.tcp_pool_index(description.interface)?;
+        let pool = &mut self.tcp_pools[pool_at]
+            .as_mut()
+            .ok_or(Errno::NotImplemented)?
+            .1;
+        let accepted = pool
+            .accept(&self.network, description.listener)
+            .map_err(tcp_errno)?;
+        if !description.policy.allows_endpoint(accepted.peer) {
+            pool.release(
+                &mut self.network,
+                accepted.channel,
+                TcpRemove::AbortUnconfirmed,
+            )
+            .map_err(tcp_errno)?;
+            return Err(Errno::Permission);
+        }
+        self.tcp_descriptions[at] = Some(TcpDescription {
+            id,
+            channel: accepted.channel,
+            interface: description.interface,
+            references: 1,
+            read,
+            write,
+            policy: description.policy,
+            access: TcpAccess::Allowed,
+        });
+        Ok(TcpAccepted {
+            object: id,
+            peer: crate::user_runtime::SocketAddress {
+                ipv4: accepted.peer.address.0,
+                port: accepted.peer.port,
+            },
+        })
+    }
+    pub(super) fn retire_listener(&mut self, at: usize) -> Result<Retirement, Errno> {
+        let description = self.listeners[at].as_mut().ok_or(Errno::BadHandle)?;
+        if description.references > 1 {
+            description.references -= 1;
+            return Ok(Retirement::Retained {
+                references: description.references,
+            });
+        }
+        let description = *description;
+        let pool_at = self.tcp_pool_index(description.interface)?;
+        let pool = &mut self.tcp_pools[pool_at]
+            .as_mut()
+            .ok_or(Errno::NotImplemented)?
+            .1;
+        let result = pool
+            .close_listener(&mut self.network, description.listener)
+            .map_err(tcp_errno)?;
+        self.listeners[at] = None;
+        Ok(match result {
+            TcpRelease::Reusable | TcpRelease::IdentityExhausted => Retirement::Closed,
+            TcpRelease::Revoked => Retirement::AlreadyRemoved,
+        })
+    }
+}

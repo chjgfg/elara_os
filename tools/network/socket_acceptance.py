@@ -54,7 +54,7 @@ def historical():
 
 
 def source_copy(root):
-    for path in (ROOT/'src').rglob('*'):
+    for path in [*(ROOT/'src').rglob('*'), *(ROOT/'tests').rglob('*')]:
         if path.is_file() and path.suffix in ['.rs', '.S', '.c', '.h', '.ld', '.toml', '.lock']:
             dest = root/path.relative_to(ROOT)
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -73,6 +73,13 @@ def policy(flags):
         ROOT/path for path in [
             'src/network/tcp/channels/mod.rs', 'src/network/tcp/channels/tests.rs',
             'src/network/tcp/mod.rs', 'src/network_runtime/sockets/mod.rs',
+            'src/network/tcp/quiescence/mod.rs', 'src/network/queue.rs',
+            'src/network/engine.rs', 'src/network/engine/history.rs',
+            'src/network/history/mod.rs', 'src/network/tests/sent_history.rs',
+            'src/network/tcp/channels/listeners/mod.rs',
+            'src/network_runtime/sockets/listeners/mod.rs',
+            'src/network_runtime/sockets/listeners/tests.rs',
+            'src/user_runtime/sockets/listeners/mod.rs',
             'src/network_runtime/sockets/tests.rs', 'src/user_runtime/baremetal/main.rs',
             'src/user_runtime/baremetal/socket_probe.rs', 'src/user_runtime/ipc.rs',
             'src/user_runtime/mod.rs', 'src/user_runtime/program.rs',
@@ -88,7 +95,7 @@ def policy(flags):
     tests = n.run([OUT/'shared-tests.exe', '--test-threads=1'], env=n.environment())
     identities = re.findall(r'^test (\S+) \.\.\. ok$', tests['output'], re.M)
     n.require(len(identities) == len(set(identities)) == census.TOTAL, 'unique complete shared census')
-    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS)
+    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS | census.LISTENER_TESTS)
               and len(NEW_TESTS) == 19,
               'every original identity retained plus named socket ABI and TCP channel guards')
     groups = census.validate(identities)
@@ -234,9 +241,11 @@ def entry_layout(binary):
             'text_start': text_start, 'text_end': text_end}
 
 
-def build(a, root, output, mode, *, tcp=False):
+def build(a, root, output, mode, *, tcp=False, listener=False):
     output.mkdir(parents=True, exist_ok=True)
-    if tcp:
+    if listener:
+        features = ['network-listener-probe'] + (['network-msix-probe'] if mode == 'msix' else [])
+    elif tcp:
         features = ['network-tcp-probe'] + (['network-msix-probe'] if mode == 'msix' else [])
     else:
         features = ['network-socket-msix-probe' if mode == 'msix' else 'network-socket-probe']
@@ -498,6 +507,15 @@ def main():
         (OUT/'development.json').write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
         print('NETWORK_SOCKET_DEVELOPMENT_OK boots=2 real_ring3_udp_fork_exec=true', flush=True)
         return
+    # Reject guest ABI/policy regressions before the long recursive core chain.
+    builds, boots = [], []
+    for mode in ['intx', 'msix']:
+        output = OUT/mode
+        binary, compiled = build(a, ROOT, output, mode)
+        builds.append({'mode': mode, 'result': compiled})
+        for cpu in ['max', 'qemu64']:
+            boots.append(guests(a, binary, output, mode, cpu=cpu))
+    hardware = hardware_controls(a)
     shared = policy(flags)
     negative = controls(flags)
     n.require(len(negative) == 12, 'twelve independently compiled necessary socket authorities')
@@ -509,14 +527,6 @@ def main():
               'same-source entire IRQ/DMA/protocol and original guest regression')
     original_shared = base['evidence']['dma_base']['evidence']['runtime_base']['evidence']
     n.require(set(original_shared['test_identities']) == set(shared['test_identities']), 'same original shared-source census')
-    builds, boots = [], []
-    for mode in ['intx', 'msix']:
-        output = OUT/mode
-        binary, compiled = build(a, ROOT, output, mode)
-        builds.append({'mode': mode, 'result': compiled})
-        for cpu in ['max', 'qemu64']:
-            boots.append(guests(a, binary, output, mode, cpu=cpu))
-    hardware = hardware_controls(a)
     n.require(u.snapshot() == before and historical() == history and len(history) == 11,
               'same final source and eleven unchanged historical receipts')
     evidence = {'shared': shared, 'controls': negative, 'irq_command': command,

@@ -26,13 +26,24 @@ pub(super) struct SocketProbe {
 }
 impl SocketProbe {
     fn tcp_pool(network: &mut Network, interface: InterfaceId, seed: u64) -> Pool<'static> {
-        let storage: &'static mut [SocketStorage<'static>; 1] =
-            Box::leak(Box::new([SocketStorage::EMPTY]));
-        let rx: &'static mut [u8; 4096] = Box::leak(Box::new([0; 4096]));
-        let tx: &'static mut [u8; 4096] = Box::leak(Box::new([0; 4096]));
-        let buffers: &'static mut [Option<Buffers<'static>>; 1] = Box::leak(Box::new([Some(
-            Buffers::new(rx.as_mut_slice(), tx.as_mut_slice()).unwrap(),
-        )]));
+        const COUNT: usize = if cfg!(feature = "network-listener-probe") {
+            4
+        } else {
+            1
+        };
+        const BYTES: usize = if cfg!(feature = "network-listener-probe") {
+            128
+        } else {
+            4096
+        };
+        let storage: &'static mut [SocketStorage<'static>; COUNT] =
+            Box::leak(Box::new([SocketStorage::EMPTY; COUNT]));
+        let buffers: &'static mut [Option<Buffers<'static>>; COUNT] =
+            Box::leak(Box::new(core::array::from_fn(|_| {
+                let rx = Box::leak(Box::new([0; BYTES]));
+                let tx = Box::leak(Box::new([0; BYTES]));
+                Some(Buffers::new(rx.as_mut_slice(), tx.as_mut_slice()).unwrap())
+            })));
         Pool::open(
             network,
             interface,
@@ -76,21 +87,28 @@ impl SocketProbe {
     pub fn start(&mut self, runtime: &mut Processes, pids: [Pid; 2]) {
         assert!(self.owners.is_none());
         for (i, pid) in pids.into_iter().enumerate() {
-            let policy = if cfg!(feature = "network-tcp-probe") {
-                Policy::tcp
-            } else {
-                Policy::udp
-            };
+            let tcp = cfg!(feature = "network-tcp-probe");
+            let policy = if tcp { Policy::tcp } else { Policy::udp };
+            let base = if tcp { 21000 } else { 20000 };
+            let mut local = [base + i as u16; 2];
+            let mut remote = [base + 1 - i as u16; 2];
+            if cfg!(feature = "network-listener-probe") {
+                if i == 0 {
+                    local[0] -= 2;
+                } else {
+                    remote[0] -= 2;
+                }
+            }
             self.service
                 .authorize(
                     runtime,
                     pid,
                     policy(
                         self.ids[i],
-                        [20000 + i as u16, 21000 + i as u16],
+                        local,
                         Ipv4([10, 0, 0, (2 - i) as u8]),
                         32,
-                        [20001 - i as u16, 21001 - i as u16],
+                        remote,
                         [true, true],
                     )
                     .unwrap(),

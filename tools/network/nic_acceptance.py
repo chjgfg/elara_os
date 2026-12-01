@@ -188,6 +188,17 @@ def snapshot():
     return {'sha256': digest, 'files': len(entries), 'entries': entries}
 
 
+def device_format():
+    # Enumerate every device source explicitly. Recursive rustfmt follows the
+    # guest's cross-module paths into unrelated Shell files; compilation still
+    # checks those dependencies, while their owners retain formatting control.
+    paths = sorted((ROOT/'src/device').rglob('*.rs'))
+    result = run(['rustfmt', '--check', '--edition', '2021', '--config',
+                  'reorder_modules=false,skip_children=true', *paths], env=environment())
+    result['sources'] = [path.relative_to(ROOT).as_posix() for path in paths]
+    return result
+
+
 def checksum(data):
     if len(data) % 2:
         data += b'\0'
@@ -288,6 +299,7 @@ def independent_wire(output):
 
 
 def inline_policy(changes):
+    timekeeping = '#[path='+json.dumps((ROOT/'src/timekeeping/mod.rs').as_posix())+'] pub mod timekeeping;'+chr(10)
     def read(name):
         return changes.get(name, (ROOT/name).read_text(encoding='utf-8'))
     net = read('src/device/net/mod.rs').replace('mod tests;', 'mod tests {\n'+read('src/device/net/tests.rs')+'\n}')
@@ -309,7 +321,7 @@ def inline_policy(changes):
             '#[path="'+(ROOT/'src/task_runtime/policy/mod.rs').as_posix()+'"] pub mod runtime_policy;\n'
             'pub mod task_runtime {pub use crate::runtime_policy as policy;}\n'
             '#[path="'+(ROOT/'src/memory/mod.rs').as_posix()+'"] pub mod memory;\n'
-            'pub mod device {\n'+device+'\n}')
+            'pub mod device {\n'+device+'\n}') + timekeeping
 
 
 def policy_controls():
@@ -386,7 +398,7 @@ def main():
     before=snapshot()
     evidence={}
     if not args.development_probe:
-        evidence['format']=run(['rustfmt','--check','--edition','2021','--config','reorder_modules=false',ROOT/'src/device/mod.rs',ROOT/'src/device/baremetal/net.rs',ROOT/'src/device/baremetal/network/main.rs'],env=environment())
+        evidence['format']=device_format()
         tests=OUT/'device-tests.exe'
         evidence['no_std']=run(['rustc','--edition','2021','-D','warnings','--crate-type','lib',ROOT/'src/device/harness.rs','-o',OUT/'libdevice.rlib'],env=environment())
         evidence['test_build']=run(['rustc','--edition','2021','-D','warnings','--test',ROOT/'src/device/harness.rs','-o',tests],env=environment())

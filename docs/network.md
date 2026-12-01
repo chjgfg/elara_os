@@ -4,9 +4,49 @@
 
 2026-11-30，从 main 的 aef747a5083e6d7d937dc525048d463f167adb8c 创建独立 worktree，在 codex/network-stack 开发。当前已实现范围为**有界 Ethernet/ARP/IPv4/ICMP/UDP/TCP 协议核心、统一过滤与DNS客户端，以及独立x86-64/QEMU内核中的现代VirtIO网卡、显式轮询/共享PIC INTx完成门、共享物理页DMA和复位回收**。用户已授权继续补齐完整网络子系统；整体仍为 in_progress，完整范围和当前缺项统一列在下方覆盖矩阵，不把局部验收冒充整个模块完成。
 
-本文件是该模块能力和边界的唯一账本。核心入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，核心验收为 [acceptance.py](../tools/network/acceptance.py)。前轮Socket里程碑入口为[Ring3 UDP4回执](network-socket-acceptance-2026-11-30.json)，复现[socket_acceptance.py](../tools/network/socket_acceptance.py)，该轮回执冻结535项共享测试、原521项身份全部保留加14项新守卫、12项新策略/2项新硬件摘门及58次启动，20a1edd已合main并分别核对两远端。当前增量的TCP通道与543项/59次门见下节，该UDP4历史JSON不反填新数量。[统一用户内核IRQ历史回执](network-unified-irq-acceptance-2026-11-30.json)对应已合main并核对两远端的884274a，复现[unified_irq_acceptance.py](../tools/network/unified_irq_acceptance.py)，冻结521项共享源码、根库同名6项路由与17项adapter、7项路由策略和3项新硬件摘门、48次QEMU启动；原Runtime NIC/DMA里程碑c73bcd4已合main并核对两远端，其[历史回执](network-dma-acceptance-2026-11-30.json)，记录515项共享源码（内存53、设备75、网络184、调度策略42、用户运行时144、原接口接线12及新增DMA5）、根库同名17项、原9项加本轮7项策略对照、本轮4项硬件对照及37次QEMU启动。[Runtime共享I/O历史回执](network-runtime-acceptance-2026-11-30.json)对应已合main并核对两远端的903af46，其435/12/9及31次旧硬件启动冻结值不变；当前复现另含14项Socket及8项TCP通道守卫，为543/22，不能把新数量反填旧JSON。[已发包关联历史回执](network-history-acceptance-2026-11-30.json)对应已合main并核对两远端的fbf9b97，其冻结验收为75项设备、184项/105对照核心及原轮询/IRQ NIC、分片、ICMP、待发与旧块设备回归，总计31次启动；其中四次原错误来宾增加发送候选及到期不关联断言，不另加重复启动。[ICMP待发历史回执](network-deferred-acceptance-2026-11-30.json)对应已合main并核对两远端的2aa6a84（168项/88对照、31次启动）；[ICMP错误历史回执](network-icmp-acceptance-2026-11-30.json)对应ae91e75（150项/77对照、29次启动）；[IPv4分片历史回执](network-fragment-acceptance-2026-11-30.json)对应4eb52ae（133项/65对照）；[共享IRQ历史回执](network-irq-acceptance-2026-11-30.json)对应4a5423f（112项/49对照）；[轮询NIC历史回执](network-nic-acceptance-2026-11-30.json)对应f97f3ce，[DNS/TCP回执](network-dns-tcp-acceptance-2026-11-30.json)对应5112615，[TCP历史回执](network-acceptance-2026-11-30.json)对应1350794，此前七份历史JSON及已发包关联JSON均原样保留。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
+本文件是该模块能力和边界的唯一账本。核心入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，核心验收为 [acceptance.py](../tools/network/acceptance.py)。前轮Socket里程碑入口为[Ring3 UDP4回执](network-socket-acceptance-2026-11-30.json)，复现[socket_acceptance.py](../tools/network/socket_acceptance.py)，该轮回执冻结535项共享测试、原521项身份全部保留加14项新守卫、12项新策略/2项新硬件摘门及58次启动，20a1edd已合main并分别核对两远端。当前574项共享测试及完整77次门见下节，TCP通道543项/59次为历史冻结门，该UDP4历史JSON不反填新数量。[统一用户内核IRQ历史回执](network-unified-irq-acceptance-2026-11-30.json)对应已合main并核对两远端的884274a，复现[unified_irq_acceptance.py](../tools/network/unified_irq_acceptance.py)，冻结521项共享源码、根库同名6项路由与17项adapter、7项路由策略和3项新硬件摘门、48次QEMU启动；原Runtime NIC/DMA里程碑c73bcd4已合main并核对两远端，其[历史回执](network-dma-acceptance-2026-11-30.json)，记录515项共享源码（内存53、设备75、网络184、调度策略42、用户运行时144、原接口接线12及新增DMA5）、根库同名17项、原9项加本轮7项策略对照、本轮4项硬件对照及37次QEMU启动。[Runtime共享I/O历史回执](network-runtime-acceptance-2026-11-30.json)对应已合main并核对两远端的903af46，其435/12/9及31次旧硬件启动冻结值不变；当前复现完整数量以顶部监听增量和census逐名集合为准，不能把新数量反填旧JSON。[已发包关联历史回执](network-history-acceptance-2026-11-30.json)对应已合main并核对两远端的fbf9b97，其冻结验收为75项设备、184项/105对照核心及原轮询/IRQ NIC、分片、ICMP、待发与旧块设备回归，总计31次启动；其中四次原错误来宾增加发送候选及到期不关联断言，不另加重复启动。[ICMP待发历史回执](network-deferred-acceptance-2026-11-30.json)对应已合main并核对两远端的2aa6a84（168项/88对照、31次启动）；[ICMP错误历史回执](network-icmp-acceptance-2026-11-30.json)对应ae91e75（150项/77对照、29次启动）；[IPv4分片历史回执](network-fragment-acceptance-2026-11-30.json)对应4eb52ae（133项/65对照）；[共享IRQ历史回执](network-irq-acceptance-2026-11-30.json)对应4a5423f（112项/49对照）；[轮询NIC历史回执](network-nic-acceptance-2026-11-30.json)对应f97f3ce，[DNS/TCP回执](network-dns-tcp-acceptance-2026-11-30.json)对应5112615，[TCP历史回执](network-acceptance-2026-11-30.json)对应1350794，此前七份历史JSON及已发包关联JSON均原样保留。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
 
-## 可复用 TCP 通道与外部缓冲
+## TCP4 Ring3 与共享监听端口（2026-12-01）
+
+TCP4用户能力增量已由f3abefa接入，并经c466c1e合入main；本轮继续实现独立listener能力、共享本地端口、有界backlog和accept FIFO。整体网络仍为 **in_progress**。本轮正式入口为[listener_acceptance.py](../tools/network/listener_acceptance.py)，交付判据为同轮生成的network-listener-acceptance-2026-12-01.json中status=milestone_passed、源码清单相等及下面的完整验收门；单独guests/controls/policy/hardware只产生development_passed，不代表已交付。下方各历史里程碑段落内的测试数量和“当前/尚未”均对应其冻结时点，不反填历史JSON；现状以本节和覆盖矩阵为准。
+
+实现分别位于[无分配监听池](../src/network/tcp/channels/listeners/mod.rs)、[原Network能力服务](../src/network_runtime/sockets/listeners/mod.rs)和[原Runtime accept准入](../src/user_runtime/sockets/listeners/mod.rs)，对外仍从各模块入口导出。复用同一Network、smoltcp、借用缓冲、Runtime、TaskKey、IoShaper和MemoryManager。
+
+- 每接口最多4对预先登记的TCP缓冲；backlog只能为1..=4，半连接和已完成但未accept的连接共用此界限。accept后缓冲属于独立流，listener仅用剩余空闲对补位；无空闲缓冲时ListenerStats.buffer_wait明确报告，不隐藏分配。一个listener独占端口，不授予SO_REUSEPORT；同一service epoch内close后不能重新bind历史端口。
+- accept按实际握手完成顺序FIFO，记录每次入站状态变化；精确四元组先于Listen通配槽匹配，重复SYN不能偷占新backlog。RST、超时清退未接受连接并补位；FIN先于accept时仍保留原载荷和EOF。完成序号溢出明确Capacity，不回绕。
+- listener与accepted stream为不同能力类型，普通read/write、transfer、shutdown不能把listener当流。dup/fork/spawn/exec/exit仍走原服务引用门；关闭最后listener引用只撤销未接受连接，已经accept的流继续独立收发。Service::attach_tcp_pool验证原Network实例、接口和重复登记，避免构造链反复搬运大对象。
+- 共享流清退按本地端口、peer地址/端口撤销staged TX、核心完整TX/RX及发送历史；TCP SentOrigin增加peer。Ambiguous ICMP按原quote四元组筛选，保留兄弟流和UDP通知FIFO。尚未完成的IPv4片段缺少端口信息，仍保守清空该接口TCP重组槽；不宣称兄弟分片完全隔离。
+- 不回绕代际耗尽的缓冲返回Release::IdentityExhausted，并在Pool/ListenerStats中单列；后续连接和补位跳过耗尽槽。不能把Closed映射成“缓冲一定可复用”。
+- TCP4 connect/type2与单被动流/type3保持原ABI；新增syscall49 open/op0请求[4,local_port,0,0,rights,cloexec,backlog,0]，accept/op4请求[listener,optional_peer_ptr,rights,cloexec,blocking,0,0,0]。peer为8字节：IPv4四字节、LE u16端口、zero u16。SDK为el_tcp_listen_backlog、el_tcp_accept、el_socket_address。新增quiescence/op5请求[stream,0,0,0,0,0,0,0]，同样要求写能力与原TaskKey的一单位元数据预算；返回0 Pending、1 FinAcknowledged、2 ClosedUnconfirmed。
+- accept出队前检查能力类型/权限、句柄容量、输出范围及写权限、最多跨两页pin和原TaskKey元数据预算；等待不调用backend，阻塞前unpin。interrupt/restart重验原ServiceKey。最后stream close仍是AbortUnconfirmed语义，可能取消未确认发送；应用须在关闭前完成协议交换；收尾查询观察本地FIN状态、本四元组staged/core完整帧及原协议poll_at/ack_delay，不能证明DMA完成、对端应用接收或未来无重传。Closed可能来自RST/超时，因此显式返回ClosedUnconfirmed，不承诺POSIX graceful close。
+
+完整命令（只使用已有工具和QEMU内部hub）：
+
+~~~powershell
+python -X utf8 -B -u tools/network/listener_acceptance.py --stage full --qemu D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/qemu-20260811/qemu-system-x86_64.exe --zig D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe --receipt docs/network-listener-acceptance-2026-12-01.json
+~~~
+
+完整门逐名要求574项共享源码测试（内存53、设备81、网络206、network_runtime25、调度策略42、user_runtime163、timekeeping4），根库25项network_runtime及163+6项user_runtime须同名相等；no_std与全目标严格Clippy通过。19项新增监听及收尾守卫、此前TCP ABI/通道守卫和4项时间依赖测试均由[census.py](../tools/network/census.py)逐名登记，不只比较数量。
+
+24项新必要性对照分别摘除backlog界限、完成FIFO、精确tuple优先、端口所有权、兄弟流清退隔离、RST历史清退与同轮直接响应清退、ICMP歧义隔离、耗尽槽隔离、accept所有权、peer策略、dup引用、accept权限、完整写权限门、unpin、预算时钟、restart服务身份及句柄预检，并独立摘除收尾staged/core TX/core RX、协议待发ACK、原ACK时延窗口与provider写权限门。写权限有check_access和pin_access两道门，必须一起摘除才能证明完整权限契约；单摘一道仍被另一道拒绝不是生产缺陷。旧105项核心对照及4项通道对照完整保留；重构后abort/timeout只摘权威helper的staged purge，保留core purge及原控制身份。
+
+完整门要求77次QEMU启动：原通道/Socket/IRQ/DMA/协议/块设备59次，TCP4 Ring3两种块配置×两种CPU×首次/重启8次，backlog同矩阵8次，真实accept及quiescence系统调用摘门各1次；57个正例exit33、20个指定反例exit35。新双流分别从21000/20998连接21001，每流96字节、两条流和两个方向载荷不同；先dup listener并关闭原引用，accept两条流后关闭最后listener，继续双向载荷、FIN/EOF，再验证域/Socket/引用全部归零及原Shell/IRQ/DMA回收。新探针每对128字节、固定原内核堆和栈；旧探针仍用原4096字节缓冲。
+
+独立Python校验Ethernet/ARP、IPv4/TCP checksum、每个四元组连续seq、单调且不越过已发送字节的累积ACK，最后必须确认双方FIN、逐字节匹配不同载荷并核对全部wire字节及最终引用。TX日志早于对端实际接收，不能要求每个ACK都覆盖日志内最新发送；每次还在内存中重算checksum后注入未来ACK、另破坏TCP checksum，两者必须命中各自拒绝门。真实accept摘门副本必须先build/Clippy成功，在原Ring3/异步块/OOM之后观察server Code(213)和指定RING3_SOCKET_PROGRAM断言，不能拿编译错误、超时或OOM当反例。
+
+开发修订：半连接同轮SYN→RST→新SYN测试没有复现猜测的额外staged残留，保留测试而未添生产补丁。provider默认测试栈的真实构造溢出通过分离构造/原地attach解决，没有扩大线程栈。时间模块合入后独立harness缺少crate::timekeeping接线，补齐原模块依赖而不改时间实现。首个4×4096缓冲探针超出固定堆，改用仍大于96字节载荷的128字节借用缓冲；首个探针立即close取消了尚未排出的回复，改为完成双流交换并让原worker处理最终ACK后再归还最后引用。这些失败均不记作通过。
+
+恢复与验收修订：本轮执行期间network-stack工作目录及worktree登记消失，原因尚未确认；用户确认未操作。按本会话35份成功补丁、原命令中的字段补写与格式步骤恢复39份文件，另同步两份入口文档；恢复预检首次发现漏回放的3处ListenerStats字段，已按原记录补齐，失败不计通过。接入main的931ae6d后重新冻结源码，旧开发结果不替代本轮完整验收。RST必要性对照初版使network形参未用、被严格编译拒绝；改为保留不可执行引用后，编译成功并命中旧peer历史未撤销的指定断言，没有修改生产判据。恢复源码另有Git内部refs/codex/network-listener-recovery树保护，不作为已验收提交。
+
+恢复后首轮完整链通过573项共享测试及原Socket/Runtime对照，随后在NIC格式门退出1：递归rustfmt沿来宾跨模块path进入main已有的Shell signals.rs/signal_tests.rs，因其原有排版差异拒绝，尚未执行该轮硬件矩阵。设备格式门现参照原设备quality入口，逐名枚举全部43份src/device Rust源码并用skip_children=true独立检查，保留所有设备子模块与测试，依赖仍全部参加严格编译；监听入口前置执行同一门，避免深层才发现格式问题。43份真实文件检查exit0，实际网卡源码副本移除常量空格后以文件输入检查exit1；stdin检查虽打印diff却exit0，未当作有效反例。两份Shell源文件保持与main逐字相同。修订后重新冻结完整链，不将本轮失败计入76次门。
+
+后续顺序保持用户授权：先交付此监听增量，再实现TCP/UDP6、每Socket wire归属/公平排队/多队列及SMP分工；继续IPv6/ND/DAD/RA、NAT/连接跟踪、桥接/VLAN、DHCP/配置服务、DNS持久与流水线TCP/EDNS/DNSSEC/NSS及权限、VPN/TLS/HTTP/Shell网络诊断。用户态NET随后分能力SDK、事件循环与连接管理、网络配置服务、解析/NSS、TLS/HTTP应用及诊断工具逐模块建设，每个里程碑单独验收和交付；没有把这些计划标为实现。尚无外网连通验收，不能称已能上网。
+
+恢复后第二轮完整链通过原48次IRQ/DMA矩阵，但在首个UDP4 Ring3来宾得到双方Code(103)，整轮退出1且未生成监听通过回执。读取实际Policy::allows与C程序第103号拒绝检查后，确认TCP4探针此前共用20000..21000本地端口范围，误授权原UDP的port+2；没有改原拒绝断言。探针现按UDP4与单流TCP4使用精确本地/远端端口，仅backlog客户端本地及服务端peer开放20998..21000。监听新增对照、TCP/backlog及真实accept摘门前置，原UDP矩阵也移到其递归核心链之前；全部原命令、身份与76次门保持，执行顺序改变以尽早暴露跨协议回归。前轮结果不转抄为修复后证明，必须重新冻结并完整执行。
+
+端口修复开发预检首版因不同函数项放进同一元组而被严格编译以E0308拒绝，改为独立选择原Policy构造器与端口基数后重跑；编译失败没有记作守卫通过。定向INTx/AVX首次与重启两次均得到双方Code(80)、tx=rx=576、fork/exec/CLOEXEC及最终引用归零，命令输出NETWORK_SOCKET_DEVELOPMENT_OK boots=2；这只证明定向回归恢复，不能替代新的76次正式门。
+
+## 可复用 TCP 通道与外部缓冲（历史里程碑）
 
 当前增量入口为[channels/mod.rs](../src/network/tcp/channels/mod.rs)，可执行流程序为[harness.rs](../src/network/tcp/channels/harness.rs)，完整复现为[stream_acceptance.py](../tools/network/stream_acceptance.py)，正式证据为[TCP通道回执](network-stream-acceptance-2026-11-30.json)。这是原TCP Service和Network上的外部借用缓冲池；不分配内存、不新建Runtime、不读取隐藏时钟、不接宿主网络。用户TCP ABI及监听backlog仍继续开发，整体网络仍为in_progress。
 
@@ -117,10 +157,10 @@
 - 所有缓冲和元数据内嵌于 Network；实际结构字节数由运行程序输出，不将静态容量上限当性能或硬件规模验收。按固定槽数扫描，报文复制成本为 O(frame bytes)，不会随运行时间积累隐藏列表。
 - ARP 最多三次请求，最早间隔 1000 ms；首次请求起 3000 ms 为绝对截止期，调用延迟不能延长。Reachable 邻居有效期为 60000 ms。live 表满不驱逐其他 live 记录。
 - SendOutcome::Resolving 明示 next_hop/retry_at/probes_sent，**不保留 payload**。调用者仍持有原始数据，在学习邻居后显式重试。成功入队和实际发出是不同阶段；Queued.bytes 是 IP 长度，链路 Budget 按包括 Ethernet padding 的真实 frame 长度扣减。
-- take_transmit 只把 frame 所有权交给调用者，tx_frames/tx_bytes 统计该交接；不冒充硬件发送成功。transmit_with 在回调前检查接口和包/字节额度；后端返回 Backpressured 或 Rejected(E) 时保留队首、额度和统计，Accepted 才复用原出队计费路径，恰好提交一次。Accepted 仅表示可信后端已拥有副本，不是物理完成；回调不得在拒收时发布请求，不得在发布后 unwind，也不能将借用 slice 保留给异步 DMA。独立VirtIO后端现已验证轮询/共享INTx used完成与DMA回收；统一用户内核另已验证原始Ethernet IRQ共存，协议睡眠唤醒仍待接入；核心不持有硬件指针。
+- take_transmit 只把 frame 所有权交给调用者，tx_frames/tx_bytes 统计该交接；不冒充硬件发送成功。transmit_with 在回调前检查接口和包/字节额度；后端返回 Backpressured 或 Rejected(E) 时保留队首、额度和统计，Accepted 才复用原出队计费路径，恰好提交一次。Accepted 仅表示可信后端已拥有副本，不是物理完成；回调不得在拒收时发布请求，不得在发布后 unwind，也不能将借用 slice 保留给异步 DMA。独立VirtIO后端现已验证轮询/共享INTx used完成与DMA回收；统一用户内核另已验证原始Ethernet IRQ共存及UDP4/TCP4能力协议睡眠唤醒；核心不持有硬件指针。
 - RX 校验失败、非本地、未绑定端口、队列满均保持可观察结果。rx_rejected 包括错误和显式 Ignored；不是“成功交给应用”的计数。
-- 核心Budget仍是独立API调用额度，不会自动计入Runtime。新增可信接口worker接线须显式借用原Runtime、IoOwner和Network，通过原TaskKey/IoShaper准入；原MemoryManager留在同一Runtime内，不新建默认Runtime、调度器或页池。独立真实NIC已显式归属可信worker且DMA复用原MemoryManager，统一用户内核已有connected UDP4协议服务及用户Socket能力，TCP/UDP6仍待接；原始Ethernet IRQ共存本轮另验，不据同步接线宣称这些集成完成。
-- 本轮管理 API 在调用者内部可信域内使用；尚未提供用户权限门、跨进程 socket 能力继承或设备服务 ID 映射，不能外推为 OS 级网络隔离。
+- 核心Budget仍是独立API调用额度，不会自动计入Runtime。新增可信接口worker接线须显式借用原Runtime、IoOwner和Network，通过原TaskKey/IoShaper准入；原MemoryManager留在同一Runtime内，不新建默认Runtime、调度器或页池。独立真实NIC已显式归属可信worker且DMA复用原MemoryManager，统一用户内核已有connected UDP4/TCP4协议服务及用户Socket能力，TCP6/UDP6仍待接；原始Ethernet IRQ共存本轮另验，不据同步接线宣称这些集成完成。
+- Network管理API仍在调用者内部可信域内使用；用户UDP4/TCP4能力已接原Runtime权限、跨进程继承及ServiceKey，管理配置权限、逐Socket wire归属和网络SMP仍未交付，不能外推为完整OS网络隔离。
 
 ### 有界 IPv4 分片、重组与撤销契约
 
@@ -349,16 +389,16 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 范围 | 当前实证与剩余工作 | 状态 |
 |---|---|---|
 | 物理、虚拟、回环接口 | 回环、进程内Ethernet及独立QEMU现代VirtIO网卡注册/轮询收发/受控移除已验收；设备平台另有E1000原始Ethernet/VT-d，尚待与本协议栈及统一Runtime贯通；其余网卡待接 | 部分实现 |
-| 包缓冲与生命周期 | 固定帧/FIFO及实例代际已有；VirtIO独立内核的共享物理页pin、完成/取消/超时/复位回收已有；可信worker的原Runtime内存池和I/O归属已接，connected UDP4用户socket生命周期已接，TCP/UDP6待接 | 部分实现 |
+| 包缓冲与生命周期 | 固定帧/FIFO及实例代际、共享物理页DMA及停止后回收已有；UDP4/TCP4用户能力和listener/accepted独立生命周期已实现；IPv6及共享流分片完全隔离待接 | 部分实现 |
 | 收发队列、批处理与 CPU 分工 | 有界FIFO/背压、每轮最多4次及独立BSP共享INTx完成门已有；统一双核用户内核另验原始Ethernet/块设备多来源IRQ；connected UDP4协议睡眠唤醒已接，多CPU网络分工和多队列待接 | 部分实现 |
 | Ethernet 与其他链路封装 | Ethernet II 已有；VLAN 等封装仍未实现 | 部分实现 |
 | ARP / IPv6 邻居发现 | ARP 重试/到期已有；ND/DAD/RA 待实现 | 部分实现 |
 | IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6、广播/多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
 | 路由与转发 | IPv4 静态最长前缀已有；IPv6 路由、转发与跳数/MTU 错误待实现 | 部分实现 |
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
-| TCP | 自有字节链路上的握手/可靠流、重传/乱序/重复、窗口背压、Reno、FIN半关闭、异常RST拒绝和超时清退已有；新增外部缓冲可复用通道和真实VirtIO轮询/INTx接线；共享监听backlog、Runtime/用户ABI与安全熵待接 | 部分实现 |
+| TCP | 可靠流/Reno/FIN及借用缓冲已有；TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现，正式门见顶部；TCP6、安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；IPv6、组播和通用Socket选项待接 | 部分实现 |
-| Socket / Runtime / Ring3 | 核心UDP/TCP及可信接口worker显式原TaskKey/共享IoShaper接线已有；connected UDP4已接显式权限、用户拷贝、可中断/重启阻塞、继承和退出清退；TCP/UDP6及每socket wire任务归属待接 | 部分实现 |
+| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；IPv6及每socket wire任务归属/公平服务待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
 | QoS / 整形 | 可信接口worker可显式复用原全局/主TaskKey桶，按真实帧/失败尝试收费；真实NIC已验证同一worker任务桶；每socket整形、优先级和公平排队待接 | 部分接入 |
@@ -407,3 +447,9 @@ VirtIO网络头、MRG_RXBUF协商及num_buffers语义按OASIS官方规范源码�
 | 2026-11-30 | 用户授权直接补齐网络模块；新增完整覆盖矩阵。同步发送门候选先通过内存同源 48 项测试和16项必要性对照后落地；正式磁盘源码、Cargo 集成和冻结结果以本页 JSON 回执为准。旧41/13回执为前轮历史，不重复累计。 |
 | 2026-11-30 | 首轮 35 项专项为 34 通过、1 失败：过期 ARP pending 槽位复用于另一地址时继承旧重试次数。读状态机后判定为引擎缺陷，按地址与有效期共同约束继承，未修改测试阈值；增加必要性对照锁定该门。最终结果以本页 JSON 回执为准。 |
 | 2026-11-30 | 补验先在内存源码中复现显式直连静态路由被 ARP 来源门拒绝：断言得到 Packet(Source)，不是测试阈值问题。统一 on_link 判定为 connected 子网或本接口显式无网关路由，加入双栈 ARP/UDP 实测和第 13 项摘门对照；前轮冻结随源码变化失效，最终重新验收。 |
+
+TCP收尾修订：端口政策修复后，第三轮完整链通过17项新必要性对照，但首个TCP Ring3来宾虽双方Code(80)，独立wire检查仍发现RST而退出1；未生成通过回执。读最后引用close的AbortUnconfirmed门确认可能提前清退ACK。新增有类型quiescence查询，原TCP与backlog探针共用状态等待，替换固定tick等待；ClosedUnconfirmed仍不是交付成功证明，原wire无RST、完整载荷与双方FIN确认门保持。新测试先在错误地预期外来Network返回StaleSocket处失败；读取原Service::entry→validate门后按原精确Core(StaleInterface)契约修正预期，没有改生产身份门。新增三层队列与provider权限必要性对照，真实op5摘门须Code(225)及指定Ring3断言；当前完整门改为574项、21项新对照、77次启动，前轮573/17/76记录只描述失败时的运行范围。
+
+延迟ACK修订：21项开发对照通过后，backlog来宾Code(80)仍被原wire连续seq门拒绝；逐帧复现得到第二流server data+FIN三次发送，而client没有最终ACK，tx=1764/rx=1464，因此检查器拒绝正确，未放宽重传、最终ACK或总字节判据。确定性单测在真实data+FIN入站后、外层队列为空时复现quiescence过早返回FinAcknowledged。查询现临时隔离本流原协议描述符，通过原Interface::poll_at和Socket::ack_delay检查协议仍持有的ACK；使用原Service时间加实际ACK配置作为保守窗口，无固定sleep证明、隐藏时钟或新Runtime，保留原延迟ACK策略。临近的其他本流定时器可能额外保持Pending，代价显式保守，不把它映射为Ready；兄弟流描述符复原且其待发工作不阻塞本流。单测分别覆盖协议仍持有ACK、实际ACK产生/排出及兄弟协议待发；新增协议门和时延窗口两项严格摘门，完整门现为574项、23项新对照、77次启动。
+
+同轮RST响应修订：逐文件复核读取原smoltcp的SYN-RECEIVED非法ACK直接响应门后，在内存副本把原SYN/RST/新SYN序列扩展为SYN/非法ACK/RST/新SYN，严格编译成功而原端口断言失败（53000而非53001）。旧版本完整链虽已通过574项共享测试、25/169项根库检查及Clippy，仍主动停止，退出1，不生成本轮通过回执。根因是半开RST返回Listen时只清核心队列和历史，漏掉本轮ingress刚产生的staged响应；capture_peers现先保存原tuple，再统一复用purge_owned同时清退staged/core/history，仍在下一次ingress前完成，不增加缓冲或放宽预算。原无非法ACK序列保留，并增加有直接响应序列；新reset-peer-staging对照保留core purge、仅摘同轮staging清退。当前完整门为574项、24项新对照和77次启动，必须在更新后的同一冻结源码上全部重跑。

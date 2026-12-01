@@ -3,6 +3,7 @@ use super::{Call, DeviceIo, Errno, Pid, Runtime, ServiceKey, SysResult};
 use crate::memory::{Access, Backend, PAGE_SIZE};
 use crate::task_runtime::policy::IoAdmission;
 use core::matches;
+mod listeners;
 
 pub const DATAGRAM_BYTES: usize = 1472;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +26,24 @@ pub struct TcpOpen {
     pub read: bool,
     pub write: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TcpListen {
+    pub local_port: u16,
+    pub backlog: usize,
+    pub read: bool,
+    pub write: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TcpAccepted {
+    pub object: u64,
+    pub peer: SocketAddress,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TcpQuiescence {
+    Pending,
+    FinAcknowledged,
+    ClosedUnconfirmed,
+}
 /// The kernel supplies one exact service instance. Raw user numbers never name
 /// backend sockets. Successful open/retain owns one reference; close consumes it.
 /// Failed receive MUST preserve the authorized datagram, including short buffers.
@@ -34,7 +53,16 @@ pub trait SocketServices {
     fn open_tcp(&mut self, _caller: Pid, _request: TcpOpen) -> Result<u64, Errno> {
         Err(Errno::NotImplemented)
     }
+    fn open_listener(&mut self, _caller: Pid, _request: TcpListen) -> Result<u64, Errno> {
+        Err(Errno::NotImplemented)
+    }
+    fn accept(&mut self, _listener: u64, _read: bool, _write: bool) -> Result<TcpAccepted, Errno> {
+        Err(Errno::NotImplemented)
+    }
     fn close_write(&mut self, _object: u64) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
+    fn quiescence(&mut self, _object: u64) -> Result<TcpQuiescence, Errno> {
         Err(Errno::NotImplemented)
     }
     fn retain(&mut self, object: u64) -> Result<(), Errno>;
@@ -71,9 +99,14 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
 /// Elara syscall 49: op in rdi, 64-byte request at rsi, rdx=64.
 /// open(0): [UDP4=1/TCP4-connect=2/TCP4-listen=3, local_port, IPv4 big-endian
 /// integer, peer_port, rights, cloexec, 0, 0]. TCP listen uses a zero peer.
+/// TCP4-backlog=4 uses [4,local_port,0,0,rights,cloexec,backlog,0], backlog 1..=4.
 /// send(1)/receive(2): [handle, ptr, len, blocking,0,0,0,0].
 /// shutdown-write(3): [handle,0,0,0,0,0,0,0]. Datagram handles keep message
 /// boundaries; TCP handles provide bounded byte-stream operations.
+/// accept(4): [listener, optional_peer_ptr, rights, cloexec, blocking,0,0,0].
+/// The optional 8-byte peer is IPv4 octets, little-endian u16 port, zero u16.
+/// quiescence(5): [stream,0,0,0,0,0,0,0], write authority and one metadata unit.
+/// Returns 0=Pending, 1=FinAcknowledged, 2=ClosedUnconfirmed; never DMA/peer proof.
 pub(super) fn execute<
     B: Backend,
     const F: usize,
@@ -104,24 +137,31 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     block: bool,
 ) -> SysResult {
     let mut header = [0; 64];
-    if call.args[0] > 3 || call.args[2] != 64 {
+    if call.args[0] > 5 || call.args[2] != 64 {
         return SysResult::Error(Errno::Invalid);
     }
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
         return SysResult::Error(error);
     }
-    if word(&header, 6) != 0 || word(&header, 7) != 0 {
+    if (word(&header, 6) != 0 && !(call.args[0] == 0 && word(&header, 0) == 4))
+        || word(&header, 7) != 0
+    {
         return SysResult::Error(Errno::Invalid);
     }
     let result = match call.args[0] {
         0 => open(r, pid, &header, io),
         1 | 2 => transfer(r, pid, call.args[0] == 2, &header, io),
-        3 => shutdown_write(r, pid, &header, io),
+        3 => shutdown_write(r, pid, &header, io, false),
+        4 => listeners::accept(r, pid, &header, io),
+        5 => shutdown_write(r, pid, &header, io, true),
         _ => unreachable!("operation range checked"),
     };
     if block
-        && matches!(call.args[0], 1 | 2)
-        && word(&header, 3) == 1
+        && match call.args[0] {
+            1 | 2 => word(&header, 3) == 1,
+            4 => word(&header, 4) == 1,
+            _ => false,
+        }
         && matches!(result, SysResult::Error(Errno::Again))
     {
         r.block(pid, super::blocking::Pending::Network(call))
@@ -138,10 +178,11 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
 ) -> SysResult {
     let result = (|| {
         let protocol = word(header, 0);
-        if !(1..=3).contains(&protocol)
+        if !(1..=4).contains(&protocol)
             || !(1..=65535).contains(&word(header, 1))
             || !(1..=3).contains(&word(header, 4))
             || word(header, 5) > 1
+            || (protocol == 4 && !(1..=4).contains(&word(header, 6)))
         {
             return Err(Errno::Invalid);
         }
@@ -154,7 +195,7 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
                     port: word(header, 3) as u16,
                 })
             }
-            3 if word(header, 2) == 0 && word(header, 3) == 0 => None,
+            3 | 4 if word(header, 2) == 0 && word(header, 3) == 0 => None,
             _ => return Err(Errno::Invalid),
         };
         r.handle_capacity(pid)?;
@@ -180,6 +221,15 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
                 TcpOpen {
                     local_port: word(header, 1) as u16,
                     peer,
+                    read: word(header, 4) & 1 != 0,
+                    write: word(header, 4) & 2 != 0,
+                },
+            ),
+            4 => sockets.open_listener(
+                pid,
+                TcpListen {
+                    local_port: word(header, 1) as u16,
+                    backlog: word(header, 6) as usize,
                     read: word(header, 4) & 1 != 0,
                     write: word(header, 4) & 2 != 0,
                 },
@@ -211,6 +261,8 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
             .expect("new handle")
             .kind = if protocol == 1 {
             super::ipc::Kind::Network
+        } else if protocol == 4 {
+            super::ipc::Kind::NetworkListener
         } else {
             super::ipc::Kind::NetworkStream
         };
@@ -345,6 +397,7 @@ fn shutdown_write<B: Backend, const F: usize, const V: usize, const M: usize, co
     pid: Pid,
     header: &[u8; 64],
     io: &mut impl DeviceIo,
+    query: bool,
 ) -> SysResult {
     if word(header, 0) == 0 || header[8..].iter().any(|byte| *byte != 0) {
         return SysResult::Error(Errno::Invalid);
@@ -376,7 +429,15 @@ fn shutdown_write<B: Backend, const F: usize, const V: usize, const M: usize, co
     let Some(sockets) = io.sockets() else {
         return SysResult::Error(Errno::NotImplemented);
     };
-    let result = sockets.close_write(object);
+    let result = if query {
+        sockets.quiescence(object).map(|state| match state {
+            TcpQuiescence::Pending => 0,
+            TcpQuiescence::FinAcknowledged => 1,
+            TcpQuiescence::ClosedUnconfirmed => 2,
+        })
+    } else {
+        sockets.close_write(object).map(|()| 0)
+    };
     r.io.complete(permit, 0).expect("original socket bucket");
-    result.map_or_else(SysResult::Error, |_| SysResult::Return(0))
+    result.map_or_else(SysResult::Error, SysResult::Return)
 }

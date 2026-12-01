@@ -98,12 +98,25 @@ static inline el_i64 el_tcp_connect(el_u64 local_port,el_u64 ipv4,el_u64 peer_po
 static inline el_i64 el_tcp_listen(el_u64 local_port,el_u64 rights,int cloexec) {
     el_u64 r[8]={3,local_port,0,0,rights,(el_u64)cloexec,0,0};return el_call(49,0,(el_u64)r,sizeof(r));
 }
+/* Backlog listeners are independent of accepted streams. backlog=1..4.
+ * peer may be null; otherwise it receives exactly eight bytes. Closing the
+ * listener retains accepted streams. The older el_tcp_listen is one stream. */
+typedef struct { unsigned char ipv4[4]; unsigned short port,reserved; } el_socket_address;
+_Static_assert(sizeof(el_socket_address)==8,"socket peer ABI");
+static inline el_i64 el_tcp_listen_backlog(el_u64 port,el_u64 backlog,el_u64 rights,int cloexec) {
+    el_u64 r[8]={4,port,0,0,rights,(el_u64)cloexec,backlog,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_tcp_accept(el_u64 listener,el_socket_address *peer,el_u64 rights,int cloexec,int blocking) {
+    el_u64 r[8]={listener,(el_u64)peer,rights,(el_u64)cloexec,(el_u64)blocking,0,0,0};return el_call(49,4,(el_u64)r,sizeof(r));
+}
 static inline el_i64 el_tcp_send(el_u64 h,const void *p,el_u64 n,int blocking) {
     el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,1,(el_u64)r,sizeof(r));
 }
 static inline el_i64 el_tcp_receive(el_u64 h,void *p,el_u64 n,int blocking) {
     el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,2,(el_u64)r,sizeof(r));
 }
+enum {EL_TCP_PENDING=0,EL_TCP_FIN_ACKNOWLEDGED=1,EL_TCP_CLOSED_UNCONFIRMED=2};
+static inline el_i64 el_tcp_quiescence(el_u64 h) {el_u64 r[8]={h,0,0,0,0,0,0,0};return el_call(49,5,(el_u64)r,64);}
 static inline el_i64 el_tcp_shutdown_write(el_u64 h) {
     el_u64 r[8]={h,0,0,0,0,0,0,0};return el_call(49,3,(el_u64)r,sizeof(r));
 }

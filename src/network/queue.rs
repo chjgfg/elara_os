@@ -18,6 +18,9 @@ impl<T, const N: usize> Queue<T, N> {
     pub fn len(&self) -> usize {
         self.len
     }
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        self.entries.iter().flatten()
+    }
     pub fn push(&mut self, value: T) -> Result<(), QueueFull> {
         if self.full() {
             return Err(QueueFull);

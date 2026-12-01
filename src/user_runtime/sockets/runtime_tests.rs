@@ -13,7 +13,12 @@ struct Sockets {
     fail_send: bool,
     tcp_opened: Vec<(Pid, TcpOpen)>,
     half_closed: Vec<u64>,
+    quiescence_queries: Vec<u64>,
+    quiescence_state: TcpQuiescence,
     tcp_streams: Vec<u64>,
+    listeners: Vec<(u64, TcpListen)>,
+    accept_peers: VecDeque<SocketAddress>,
+    accepts: usize,
 }
 struct Both {
     files: Files,
@@ -35,7 +40,12 @@ impl Both {
                 fail_send: false,
                 tcp_opened: Vec::new(),
                 half_closed: Vec::new(),
+                quiescence_queries: Vec::new(),
+                quiescence_state: TcpQuiescence::Pending,
                 tcp_streams: Vec::new(),
+                listeners: Vec::new(),
+                accept_peers: VecDeque::new(),
+                accepts: 0,
             },
         }
     }
@@ -66,6 +76,29 @@ impl SocketServices for Sockets {
         self.tcp_opened.push((pid, request));
         Ok(id)
     }
+    fn open_listener(&mut self, pid: Pid, request: TcpListen) -> Result<u64, Errno> {
+        if !self.actors.contains(&pid) {
+            return Err(Errno::Permission);
+        }
+        let id = (20_000..)
+            .find(|id| !self.objects.contains_key(id))
+            .unwrap();
+        self.objects.insert(id, 1);
+        self.listeners.push((id, request));
+        Ok(id)
+    }
+    fn accept(&mut self, listener: u64, _: bool, _: bool) -> Result<TcpAccepted, Errno> {
+        assert!(self.objects.contains_key(&listener));
+        assert!(self.listeners.iter().any(|(id, _)| *id == listener));
+        self.accepts += 1;
+        let peer = self.accept_peers.pop_front().ok_or(Errno::Again)?;
+        let id = (30_000..)
+            .find(|id| !self.objects.contains_key(id))
+            .unwrap();
+        self.objects.insert(id, 1);
+        self.tcp_streams.push(id);
+        Ok(TcpAccepted { object: id, peer })
+    }
     fn close_write(&mut self, id: u64) -> Result<(), Errno> {
         if !self.objects.contains_key(&id) {
             return Err(Errno::BadHandle);
@@ -75,6 +108,13 @@ impl SocketServices for Sockets {
         }
         self.half_closed.push(id);
         Ok(())
+    }
+    fn quiescence(&mut self, id: u64) -> Result<TcpQuiescence, Errno> {
+        if !self.objects.contains_key(&id) || !self.tcp_streams.contains(&id) {
+            return Err(Errno::BadHandle);
+        }
+        self.quiescence_queries.push(id);
+        Ok(self.quiescence_state)
     }
     fn retain(&mut self, id: u64) -> Result<(), Errno> {
         if self.fail_retain {
@@ -174,6 +214,225 @@ fn setup() -> (TestRuntime, Boot, Both) {
     r.dispatch().unwrap();
     let io = Both::new(p.pid);
     (r, p, io)
+}
+fn backlog(r: &mut TestRuntime, p: Boot, io: &mut Both, rights: u64) -> u64 {
+    let result = request(r, p, io, 0, [4, 1200, 0, 0, rights, 0, 2, 0]);
+    assert!(result.abi() > 0, "backlog listener: {result:?}");
+    result.abi() as u64
+}
+fn ready_peer(io: &mut Both) {
+    io.net.accept_peers.push_back(SocketAddress {
+        ipv4: [10, 2, 3, 4],
+        port: 53000,
+    });
+}
+
+#[test]
+fn tcp4_backlog_accept_checks_rights_peer_copy_and_distinct_listener_kind_before_dequeue() {
+    let (mut r, p, mut io) = setup();
+    let listener = backlog(&mut r, p, &mut io, 1);
+    ready_peer(&mut io);
+    let before = r.io_totals();
+    for (words, error) in [
+        (
+            [listener, STACK_BASE + 512, 3, 0, 0, 0, 0, 0],
+            Errno::Permission,
+        ),
+        ([listener, USER_BASE + 4096, 1, 0, 0, 0, 0, 0], Errno::Fault),
+        ([listener, STACK_BASE - 4, 1, 0, 0, 0, 0, 0], Errno::Fault),
+        ([listener, u64::MAX - 3, 1, 0, 0, 0, 0, 0], Errno::Fault),
+    ] {
+        assert_eq!(
+            request(&mut r, p, &mut io, 4, words),
+            SysResult::Error(error)
+        );
+    }
+    assert_eq!(io.net.accepts, 0);
+    assert_eq!(r.io_totals(), before);
+    assert_eq!(io.net.accept_peers.len(), 1);
+    assert_eq!(
+        invoke(&mut r, &mut io, 0, [listener, STACK_BASE + 512, 1]),
+        SysResult::Error(Errno::Invalid)
+    );
+    assert_eq!(
+        request(
+            &mut r,
+            p,
+            &mut io,
+            1,
+            [listener, STACK_BASE + 512, 1, 0, 0, 0, 0, 0]
+        ),
+        SysResult::Error(Errno::BadHandle)
+    );
+    assert_eq!(
+        request(&mut r, p, &mut io, 3, [listener, 0, 0, 0, 0, 0, 0, 0]),
+        SysResult::Error(Errno::BadHandle)
+    );
+    let peer_ptr = STACK_BASE + PAGE_SIZE - 4;
+    let result = request(
+        &mut r,
+        p,
+        &mut io,
+        4,
+        [listener, peer_ptr, 1, 1, 0, 0, 0, 0],
+    );
+    assert!(result.abi() > 0, "accepted capability: {result:?}");
+    let token = result.abi() as u64;
+    let mut bytes = [0; 8];
+    r.memory.read(p.space, peer_ptr, &mut bytes).unwrap();
+    assert_eq!(bytes, [10, 2, 3, 4, 8, 207, 0, 0]);
+    let handle = r
+        .process(p.pid)
+        .unwrap()
+        .handles
+        .iter()
+        .flatten()
+        .copied()
+        .find(|h| h.token == token)
+        .unwrap();
+    assert_eq!(
+        (handle.read, handle.write, handle.cloexec),
+        (true, false, true)
+    );
+    assert!(handle.kind == crate::user_runtime::ipc::Kind::NetworkStream);
+    assert_eq!(r.stats().physical.pinned, 0);
+    let duplicate = invoke(&mut r, &mut io, 16, [listener, 0, 0]);
+    assert!(duplicate.abi() > 0);
+    assert_eq!(io.net.objects[&20_000], 2);
+    assert_eq!(
+        invoke(&mut r, &mut io, 8, [listener, 0, 0]),
+        SysResult::Return(0)
+    );
+    assert_eq!(
+        invoke(&mut r, &mut io, 8, [duplicate.abi() as u64, 0, 0]),
+        SysResult::Return(0)
+    );
+    assert_eq!(
+        io.net.objects[&30_000], 1,
+        "accepted stream outlives final listener reference"
+    );
+    r.exit(p.pid, Exit::Code(0)).unwrap();
+    r.dispatch().unwrap();
+    r.flush_io(&mut io).unwrap();
+    assert!(io.net.objects.is_empty());
+}
+
+#[test]
+fn tcp4_backlog_malformed_requests_and_full_handle_table_do_not_consume_pending_peer() {
+    let (mut r, p, mut io) = setup();
+    let before = r.io_totals();
+    for words in [
+        [4, 1200, 0, 0, 3, 0, 0, 0],
+        [4, 1200, 0, 0, 3, 0, 5, 0],
+        [4, 1200, 1, 0, 3, 0, 2, 0],
+        [3, 1200, 0, 0, 3, 0, 2, 0],
+    ] {
+        assert_eq!(
+            request(&mut r, p, &mut io, 0, words),
+            SysResult::Error(Errno::Invalid)
+        );
+    }
+    assert_eq!(r.io_totals(), before);
+    assert!(io.net.listeners.is_empty());
+    let listener = backlog(&mut r, p, &mut io, 3);
+    ready_peer(&mut io);
+    let wrong = socket(&mut r, p, &mut io, 0);
+    assert_eq!(
+        request(&mut r, p, &mut io, 4, [wrong, 0, 3, 0, 0, 0, 0, 0]),
+        SysResult::Error(Errno::BadHandle)
+    );
+    while r.grant(p.pid, 88, true, true).is_ok() {}
+    let before = r.io_totals();
+    assert_eq!(
+        request(&mut r, p, &mut io, 4, [listener, 0, 3, 0, 0, 0, 0, 0]),
+        SysResult::Error(Errno::TooManyFiles)
+    );
+    assert_eq!(r.io_totals(), before);
+    assert_eq!(io.net.accepts, 0);
+    assert_eq!(io.net.accept_peers.len(), 1);
+}
+
+#[test]
+fn tcp4_backlog_accept_budget_wait_is_free_and_blocking_wait_drops_pins_before_retry() {
+    use crate::task_runtime::policy::Bandwidth;
+    let mut r = runtime();
+    let p = r
+        .spawn(
+            &elf(),
+            Spawn {
+                bandwidth: Bandwidth {
+                    bytes: 1,
+                    period: 1,
+                    burst: 1,
+                },
+                ..Spawn::default()
+            },
+        )
+        .unwrap();
+    r.dispatch().unwrap();
+    let mut io = Both::new(p.pid);
+    let listener = backlog(&mut r, p, &mut io, 3);
+    assert_eq!(
+        request(&mut r, p, &mut io, 4, [listener, 0, 3, 0, 0, 0, 0, 0]),
+        SysResult::Error(Errno::Again)
+    );
+    assert_eq!(io.net.accepts, 0);
+    assert_eq!(r.io_totals(), (1, 0));
+    r.tick().unwrap();
+    assert_eq!(
+        request(
+            &mut r,
+            p,
+            &mut io,
+            4,
+            [listener, STACK_BASE + 512, 3, 0, 1, 0, 0, 0]
+        ),
+        SysResult::Switch
+    );
+    assert_eq!(io.net.accepts, 1);
+    assert_eq!(r.stats().physical.pinned, 0);
+    ready_peer(&mut io);
+    r.tick().unwrap();
+    r.poll_io(&mut io).unwrap();
+    assert_eq!(io.net.accepts, 2);
+    assert!(io.net.objects.contains_key(&30_000));
+    assert_eq!(r.stats().physical.pinned, 0);
+    assert_eq!(r.io_totals(), (3, 0));
+}
+
+#[test]
+fn tcp4_backlog_accept_interruption_restarts_and_revalidates_original_service_identity() {
+    let (mut r, p, mut io) = setup();
+    let listener = backlog(&mut r, p, &mut io, 3);
+    let parent = p;
+    let p = r.fork(parent.pid, &mut io).unwrap();
+    while r.dispatch().unwrap().unwrap().pid != p.pid {}
+    assert_eq!(
+        request(&mut r, p, &mut io, 4, [listener, 0, 3, 0, 1, 0, 0, 0]),
+        SysResult::Switch
+    );
+    r.interrupt(parent.pid, p.pid).unwrap();
+    let resumed = loop {
+        let next = r.dispatch().unwrap().unwrap();
+        if next.pid == p.pid {
+            break next;
+        }
+    };
+    assert_eq!(resumed.resume, Some(-(Errno::Interrupted as i64)));
+    ready_peer(&mut io);
+    let key = core::mem::replace(&mut io.net.key, ServiceKey::new().unwrap());
+    assert_eq!(
+        invoke(&mut r, &mut io, 25, [0, 0, 0]),
+        SysResult::Error(Errno::Permission)
+    );
+    assert_eq!(io.net.accepts, 1);
+    io.net.key = key;
+    let accepted = invoke(&mut r, &mut io, 25, [0, 0, 0]);
+    assert!(
+        accepted.abi() > 0,
+        "restart accepts exactly once: {accepted:?}"
+    );
+    assert_eq!(io.net.accepts, 2);
 }
 #[test]
 fn tcp4_connect_listen_and_half_close_use_network_stream_capabilities() {
@@ -281,6 +540,19 @@ fn tcp4_shutdown_requires_write_capability_before_backend_or_charge() {
     );
     assert!(io.net.half_closed.is_empty());
     assert_eq!(r.io_totals(), before);
+    assert_eq!(
+        request(
+            &mut r,
+            p,
+            &mut io,
+            5,
+            [handle.abi() as u64, 0, 0, 0, 0, 0, 0, 0]
+        ),
+        SysResult::Error(Errno::Permission),
+        "read-only stream cannot query write-half progress"
+    );
+    assert!(io.net.quiescence_queries.is_empty());
+    assert_eq!(r.io_totals(), before);
 }
 #[test]
 fn tcp4_shutdown_uses_original_task_metadata_budget_and_retries_without_side_effects() {
@@ -316,6 +588,27 @@ fn tcp4_shutdown_uses_original_task_metadata_budget_and_retries_without_side_eff
     assert_eq!(request(&mut r, p, &mut io, 3, args), SysResult::Return(0));
     assert_eq!(io.net.half_closed.len(), 1);
     assert_eq!(r.io_totals(), (2, 0));
+    assert_eq!(
+        request(&mut r, p, &mut io, 5, args),
+        SysResult::Error(Errno::Again)
+    );
+    assert!(io.net.quiescence_queries.is_empty());
+    assert_eq!(r.io_totals(), (2, 0));
+    for (state, result) in [
+        (TcpQuiescence::Pending, 0),
+        (TcpQuiescence::FinAcknowledged, 1),
+        (TcpQuiescence::ClosedUnconfirmed, 2),
+    ] {
+        r.tick().unwrap();
+        io.net.quiescence_state = state;
+        assert_eq!(
+            request(&mut r, p, &mut io, 5, args),
+            SysResult::Return(result)
+        );
+    }
+    assert_eq!(io.net.quiescence_queries.len(), 3);
+    assert_eq!(io.net.half_closed.len(), 1, "queries never repeat shutdown");
+    assert_eq!(r.io_totals(), (5, 0));
 }
 #[test]
 fn datagram_handles_cannot_alias_files_or_local_streams_and_dup_closes_exact_service() {
