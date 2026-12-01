@@ -89,6 +89,14 @@ static inline el_i64 el_udp_send(el_u64 h,const void *p,el_u64 n,int blocking) {
 static inline el_i64 el_udp_receive(el_u64 h,void *p,el_u64 n,int blocking) {
     el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,2,(el_u64)r,sizeof(r));
 }
+/* Connected UDP6: explicit independent IPv6 grant, 1452 bytes at MTU1500
+ * (1232 at MTU1280). Same send/receive and short-buffer/close semantics.
+ * Address is sixteen network-order bytes; request words are little-endian. */
+static inline el_i64 el_udp6_open(el_u64 port,const unsigned char ipv6[16],el_u64 peer,el_u64 rights,int cloexec) {
+    el_u64 high=0,low=0;
+    for (int i=0;i<8;i++) {high=(high<<8)|ipv6[i];low=(low<<8)|ipv6[i+8];}
+    el_u64 r[8]={5,port,high,low,rights,(el_u64)cloexec,peer,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
 /* Bounded TCP4 byte streams use the same syscall 49 request frame. Connect
  * takes a fixed peer; listen uses a zero IPv4/port tuple. open rights are
  * EL_READ|EL_WRITE, and send/receive may complete partially. */

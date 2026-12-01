@@ -1,3 +1,5 @@
+#[path = "udp6/tests.rs"]
+mod udp6_tests;
 use super::*;
 use std::collections::VecDeque;
 use std::vec;
@@ -12,6 +14,7 @@ struct Sockets {
     fail_inherit: bool,
     fail_send: bool,
     tcp_opened: Vec<(Pid, TcpOpen)>,
+    udp6_opened: Vec<(Pid, Udp6Open)>,
     half_closed: Vec<u64>,
     quiescence_queries: Vec<u64>,
     quiescence_state: TcpQuiescence,
@@ -39,6 +42,7 @@ impl Both {
                 fail_inherit: false,
                 fail_send: false,
                 tcp_opened: Vec::new(),
+                udp6_opened: Vec::new(),
                 half_closed: Vec::new(),
                 quiescence_queries: Vec::new(),
                 quiescence_state: TcpQuiescence::Pending,
@@ -60,6 +64,17 @@ impl SocketServices for Sockets {
         }
         let id = (1..).find(|id| !self.objects.contains_key(id)).unwrap();
         self.objects.insert(id, 1);
+        Ok(id)
+    }
+    fn open_udp6(&mut self, pid: Pid, request: Udp6Open) -> Result<u64, Errno> {
+        if !self.actors.contains(&pid) {
+            return Err(Errno::Permission);
+        }
+        let id = (40_000..)
+            .find(|id| !self.objects.contains_key(id))
+            .unwrap();
+        self.objects.insert(id, 1);
+        self.udp6_opened.push((pid, request));
         Ok(id)
     }
     fn open_tcp(&mut self, pid: Pid, request: TcpOpen) -> Result<u64, Errno> {

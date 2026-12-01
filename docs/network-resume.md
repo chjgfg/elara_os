@@ -1,5 +1,19 @@
 # 网络任务断电接续记录
 
+## 当前状态：2026-12-02 05:57，北京时间
+
+静态Ethernet UDP6/有限ND/DAD已交付：HEAD/main为65d970c4a7cb330c8329c0dbf3cb4f3a87bf8e6b，两个远端main已通过ls-remote核对。正式回执为docs/network-ipv6-nd-acceptance-2026-12-02.json；643项共享和70项指定对照通过。下方05:18“正在交付”属于历史记录。
+
+当前未提交增量为connected UDP6 Service及syscall49 protocol5用户ABI。新增8项Runtime/真实Service整链和9项用户ABI测试共17项全部通过；开发完整门session33120已exit0：共享660、根库network269/network_runtime39/user_runtime178、no_std/全目标Clippy/格式/C SDK严格编译均通过。3项指定业务断言对照预检session1001已exit0。以上仅development_passed，无新Ring3/QEMU/IPv6公网证据。
+
+正式完整门session85224已exit0，正式回执docs/network-udp6-runtime-acceptance-2026-12-02.json实际产生；--verify-receipt也已exit0：UDP6_RUNTIME_RECEIPT_OK shared=660 controls=23 new_tests=17 fresh_boots=0。正在点名提交、合main及双推核对；提交与远端精确状态以现场Git及checkpoint-latest.json为准。禁止poll已结束的85224、33120、1001、59498、59626、19583及历史session。逐文件审查未发现需修改的生产缺陷；第一次独立文档链接检查的辅助正则转义错误已修，未改源码或验收判据。
+
+恢复先查最新checkpoint-latest.json，再检查src/network_runtime/sockets/udp6/和src/user_runtime/sockets/udp6/。未验收代码不可当成完成；继续沿原Runtime、原8槽socket、用户拷贝/pin及预算门，不扩测试栈、不放宽断言。不改变Windows网络配置。
+
+## 以下为历史执行记录
+
+当前状态以上节和最新检查点为准；下文保留历次失败、修正及交付的溯源，不把其中“当前/正在”当现场状态。
+
 更新时间：2026-12-02 05:11，北京时间。当前任务继续执行；每半小时或关键阶段额外保存可恢复源码和上下文，不建立定时任务。最新完整恢复索引为target/network-dns-pipeline/checkpoint-latest.json，下一保存时刻仅以该JSON的next_save_due为准。能力唯一权威是[网络账本](network.md)。
 
 当前父基线为cc316cb4c8dd99b8960fdda188ad19f62baadbab；本轮静态Ethernet UDP6/有限ND/DAD正式full session88206已exit0，--verify-receipt也实际exit0。正式回执docs/network-ipv6-nd-acceptance-2026-12-02.json，SHA256 c8ce241f7c543676373dbcc89f06ff3a379890b7714a5d69e6d4a6165698a039。643共享、根库network269/network_runtime31/user_runtime169、严格no_std/全目标Clippy及70项指定业务断言摘门全部通过；三个Ethernet及五个回环独立向量通过。没有新QEMU/IPv6公网证据。

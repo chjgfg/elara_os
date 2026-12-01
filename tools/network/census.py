@@ -136,9 +136,28 @@ ND_TESTS = frozenset(
         'bounded_nd_truncation_and_mutation_sweep_never_panics_or_accepts_partial_header',
         'link_local_source_never_escapes_its_interface_scope_through_gateway',
     ])
-TOTAL = 643
-GROUPS = {'memory':53, 'device':81, 'network':269, 'network_runtime':31,
-          'runtime_policy':42, 'user_runtime':163, 'timekeeping':4}
+UDP6_RUNTIME_TESTS = frozenset([
+    'network_runtime::tests::socket_tests::udp6_tests::udp6_and_udp4_share_eight_descriptions_and_final_close_releases_exact_family',
+    'network_runtime::tests::socket_tests::udp6_tests::udp6_duplicate_is_unusable_and_service_clock_never_moves_backwards',
+    'network_runtime::tests::socket_tests::udp6_tests::udp6_ethernet_dad_and_nd_use_same_worker_time_budget_and_original_network',
+    'network_runtime::tests::socket_tests::udp6_tests::udp6_policy_inherits_without_enlargement_and_foreign_runtime_cannot_authorize',
+    'network_runtime::tests::socket_tests::udp6_tests::udp6_policy_rejects_invalid_bounds_and_every_unauthorized_tuple',
+    'network_runtime::tests::socket_tests::udp6_tests::udp6_real_connected_receive_filters_peer_keeps_short_buffer_and_zero_message',
+    'network_runtime::tests::socket_tests::udp6_tests::udp6_requires_separate_family_grants_and_triples_never_merge_bounds',
+    'network_runtime::tests::socket_tests::udp6_tests::udp6_syscall49_uses_actual_service_network_bidirectional_datagrams_and_exit_cleanup',
+    'user_runtime::tests::service_tests::socket_tests::udp6_tests::udp6_blocking_network_wait_revalidates_on_wake_without_retaining_user_pins',
+    'user_runtime::tests::service_tests::socket_tests::udp6_tests::udp6_exec_cloexec_and_explicit_spawn_inheritance_preserve_exact_socket_references',
+    'user_runtime::tests::service_tests::socket_tests::udp6_tests::udp6_fork_network_retain_and_domain_failures_roll_back_all_prior_service_effects',
+    'user_runtime::tests::service_tests::socket_tests::udp6_tests::udp6_interrupted_wait_can_restart_but_exited_process_never_replays_it',
+    'user_runtime::tests::service_tests::socket_tests::udp6_tests::udp6_malformed_words_and_request_faults_fail_before_backend_or_budget',
+    'user_runtime::tests::service_tests::socket_tests::udp6_tests::udp6_open_preserves_network_order_all_address_bits_rights_and_cloexec',
+    'user_runtime::tests::service_tests::socket_tests::udp6_tests::udp6_original_task_budget_wait_is_free_and_failure_retains_full_reservation',
+    'user_runtime::tests::service_tests::socket_tests::udp6_tests::udp6_usercopy_rights_short_buffer_and_empty_datagrams_reuse_original_gates',
+    'user_runtime::tests::service_tests::socket_tests::udp6_tests::udp6_wrong_provider_cannot_transfer_or_partially_release_file_and_socket',
+])
+TOTAL = 660
+GROUPS = {'memory':53, 'device':81, 'network':269, 'network_runtime':39,
+          'runtime_policy':42, 'user_runtime':172, 'timekeeping':4}
 
 def expected():
     frozen = json.loads((ROOT/BASE_RECEIPT).read_text(encoding='utf-8'))
@@ -168,6 +187,9 @@ def expected():
     if len(result) != 620 or result & ND_TESTS or len(ND_TESTS) != 23:
         raise AssertionError('all original 620 identities plus twenty-three bounded Ethernet ND/DAD tests')
     result |= ND_TESTS
+    if len(result) != 643 or result & UDP6_RUNTIME_TESTS or len(UDP6_RUNTIME_TESTS) != 17:
+        raise AssertionError("all original 643 identities plus seventeen connected UDP6 Runtime/ABI tests")
+    result |= UDP6_RUNTIME_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

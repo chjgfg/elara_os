@@ -83,7 +83,10 @@ def policy(flags):
             'src/network_runtime/sockets/tests.rs', 'src/user_runtime/baremetal/main.rs',
             'src/user_runtime/baremetal/socket_probe.rs', 'src/user_runtime/ipc.rs',
             'src/user_runtime/mod.rs', 'src/user_runtime/program.rs',
-            'src/user_runtime/sockets/mod.rs', 'src/user_runtime/sockets/runtime_tests.rs']]]
+            'src/user_runtime/sockets/mod.rs', 'src/user_runtime/sockets/runtime_tests.rs',
+            'src/network_runtime/sockets/policy_set/mod.rs',
+            'src/network_runtime/sockets/udp6/mod.rs', 'src/network_runtime/sockets/udp6/tests.rs',
+            'src/user_runtime/sockets/udp6/mod.rs', 'src/user_runtime/sockets/udp6/tests.rs']]]
     formatting = n.run(['rustfmt', '--check', '--edition=2021', '--config',
                         'reorder_modules=false,skip_children=true',
                         *formatted], env=n.environment())
@@ -95,7 +98,7 @@ def policy(flags):
     tests = n.run([OUT/'shared-tests.exe', '--test-threads=1'], env=n.environment())
     identities = re.findall(r'^test (\S+) \.\.\. ok$', tests['output'], re.M)
     n.require(len(identities) == len(set(identities)) == census.TOTAL, 'unique complete shared census')
-    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS | census.LISTENER_TESTS | census.IPV6_TESTS | census.POLICY_SET_TESTS | census.DNS_PIPELINE_TESTS | census.EDNS_TESTS | census.ND_TESTS)
+    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS | census.LISTENER_TESTS | census.IPV6_TESTS | census.POLICY_SET_TESTS | census.DNS_PIPELINE_TESTS | census.EDNS_TESTS | census.ND_TESTS | census.UDP6_RUNTIME_TESTS)
               and len(NEW_TESTS) == 19,
               'every original identity retained plus named socket ABI and TCP channel guards')
     groups = census.validate(identities)
@@ -131,7 +134,7 @@ def controls(flags):
     cases = [
         ('explicit-policy', backend, 'if !policy.allows(request) {', 'if !policy.allows(request) && false {',
          NET+'udp_domains_are_default_deny_and_enforce_interface_port_prefix_and_direction'),
-        ('fixed-peer', backend, 'if data.source == d.peer {', 'if data.source == d.peer || true {',
+        ('fixed-peer', backend, 'if data.source == peer {', 'if data.source == peer || true {',
          NET+'real_core_connected_receive_rejects_foreign_peer_preserves_short_buffer_and_zero_message'),
         ('original-clock', s, 'r.io.admit(p.task, count.max(1) as u64, r.now())',
          'r.io.admit(p.task, count.max(1) as u64, r.now().saturating_add(1))',

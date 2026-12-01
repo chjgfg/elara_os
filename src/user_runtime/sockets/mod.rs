@@ -4,6 +4,8 @@ use crate::memory::{Access, Backend, PAGE_SIZE};
 use crate::task_runtime::policy::IoAdmission;
 use core::matches;
 mod listeners;
+mod udp6;
+pub use udp6::{SocketAddress6, Udp6Open};
 
 pub const DATAGRAM_BYTES: usize = 1472;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +52,9 @@ pub enum TcpQuiescence {
 pub trait SocketServices {
     fn key(&self) -> &ServiceKey;
     fn open_udp(&mut self, caller: Pid, request: UdpOpen) -> Result<u64, Errno>;
+    fn open_udp6(&mut self, _caller: Pid, _request: Udp6Open) -> Result<u64, Errno> {
+        Err(Errno::NotImplemented)
+    }
     fn open_tcp(&mut self, _caller: Pid, _request: TcpOpen) -> Result<u64, Errno> {
         Err(Errno::NotImplemented)
     }
@@ -100,6 +105,8 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
 /// open(0): [UDP4=1/TCP4-connect=2/TCP4-listen=3, local_port, IPv4 big-endian
 /// integer, peer_port, rights, cloexec, 0, 0]. TCP listen uses a zero peer.
 /// TCP4-backlog=4 uses [4,local_port,0,0,rights,cloexec,backlog,0], backlog 1..=4.
+/// UDP6=5 uses [5,local_port,IPv6 high64 big-endian integer,low64 integer,
+/// rights,cloexec,peer_port,0]; same connected datagram handles and lifecycle.
 /// send(1)/receive(2): [handle, ptr, len, blocking,0,0,0,0].
 /// shutdown-write(3): [handle,0,0,0,0,0,0,0]. Datagram handles keep message
 /// boundaries; TCP handles provide bounded byte-stream operations.
@@ -143,7 +150,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
         return SysResult::Error(error);
     }
-    if (word(&header, 6) != 0 && !(call.args[0] == 0 && word(&header, 0) == 4))
+    if (word(&header, 6) != 0 && !(call.args[0] == 0 && matches!(word(&header, 0), 4 | 5)))
         || word(&header, 7) != 0
     {
         return SysResult::Error(Errno::Invalid);
@@ -178,7 +185,7 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
 ) -> SysResult {
     let result = (|| {
         let protocol = word(header, 0);
-        if !(1..=4).contains(&protocol)
+        if !(1..=5).contains(&protocol)
             || !(1..=65535).contains(&word(header, 1))
             || !(1..=3).contains(&word(header, 4))
             || word(header, 5) > 1
@@ -196,6 +203,7 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
                 })
             }
             3 | 4 if word(header, 2) == 0 && word(header, 3) == 0 => None,
+            5 if (1..=65535).contains(&word(header, 6)) => None,
             _ => return Err(Errno::Invalid),
         };
         r.handle_capacity(pid)?;
@@ -216,6 +224,7 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
                     write: word(header, 4) & 2 != 0,
                 },
             ),
+            5 => sockets.open_udp6(pid, udp6::request(header)),
             2 | 3 => sockets.open_tcp(
                 pid,
                 TcpOpen {
@@ -259,7 +268,7 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
             .flatten()
             .find(|h| h.token == token)
             .expect("new handle")
-            .kind = if protocol == 1 {
+            .kind = if matches!(protocol, 1 | 5) {
             super::ipc::Kind::Network
         } else if protocol == 4 {
             super::ipc::Kind::NetworkListener

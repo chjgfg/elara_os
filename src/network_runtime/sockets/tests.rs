@@ -1,4 +1,6 @@
 use super::*;
+#[path = "udp6/tests.rs"]
+mod udp6_tests;
 #[path = "listeners/tests.rs"]
 mod listener_tests;
 #[path = "policy_set/tests.rs"]

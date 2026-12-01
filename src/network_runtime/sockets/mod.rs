@@ -3,6 +3,7 @@
 use super::{Ingest, OpenError, Session, Transmit};
 mod listeners;
 mod policy_set;
+mod udp6;
 use crate::{
     memory::Backend,
     network::{
@@ -10,15 +11,18 @@ use crate::{
             channels::{Channel, Pool, Release as TcpRelease},
             Accept as TcpAccept, Failure as TcpFailure, Read as TcpRead, Remove as TcpRemove,
         },
-        Budget, Endpoint, Error, InterfaceId, Ipv4, Network, SendOutcome, SocketId, TransmitStatus,
-        QUEUE_DEPTH, SOCKETS, UDP_BYTES,
+        Budget, Endpoint, Endpoint6, Error, InterfaceId, Ipv4, Ipv6, Network, SendOutcome,
+        SocketId, TransmitStatus, QUEUE_DEPTH, SOCKETS, UDP_BYTES,
     },
     user_runtime::{
         Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, TcpAccepted, TcpListen, TcpOpen,
-        TcpQuiescence, UdpOpen,
+        TcpQuiescence, Udp6Open, UdpOpen,
     },
 };
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::{
+    matches,
+    sync::atomic::{AtomicU64, Ordering},
+};
 use listeners::Description as ListenerDescription;
 pub use policy_set::PolicySet;
 static OBJECTS: AtomicU64 = AtomicU64::new(1);
@@ -26,13 +30,24 @@ static OBJECTS: AtomicU64 = AtomicU64::new(1);
 enum Protocol {
     Udp,
     Tcp,
+    Udp6,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PolicyAddress {
+    V4(Ipv4),
+    V6(Ipv6),
+}
+#[derive(Clone, Copy)]
+enum Peer {
+    V4(Endpoint),
+    V6(Endpoint6),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
     protocol: Protocol,
     interface: InterfaceId,
     local: [u16; 2],
-    network: Ipv4,
+    network: PolicyAddress,
     prefix: u8,
     remote: [u16; 2],
     read: bool,
@@ -61,7 +76,7 @@ impl Policy {
             protocol: Protocol::Udp,
             interface,
             local,
-            network,
+            network: PolicyAddress::V4(network),
             prefix,
             remote,
             read: rights[0],
@@ -84,7 +99,7 @@ impl Policy {
         self.protocol == Protocol::Udp
             && (self.local[0]..=self.local[1]).contains(&request.local_port)
             && (self.remote[0]..=self.remote[1]).contains(&request.peer.port)
-            && self.network.contains(Ipv4(request.peer.ipv4), self.prefix)
+            && matches!(self.network, PolicyAddress::V4(network) if network.contains(Ipv4(request.peer.ipv4), self.prefix))
             && Ipv4(request.peer.ipv4).unicast()
             && (request.read || request.write)
             && (!request.read || self.read)
@@ -105,7 +120,7 @@ impl Policy {
     }
     fn allows_endpoint(self, peer: Endpoint) -> bool {
         (self.remote[0]..=self.remote[1]).contains(&peer.port)
-            && self.network.contains(peer.address, self.prefix)
+            && matches!(self.network, PolicyAddress::V4(network) if network.contains(peer.address, self.prefix))
             && peer.address.unicast()
     }
 }
@@ -118,7 +133,7 @@ struct Domain {
 struct Description {
     id: u64,
     socket: SocketId,
-    peer: Endpoint,
+    peer: Peer,
     references: usize,
     read: bool,
     write: bool,
@@ -572,15 +587,18 @@ impl SocketServices for Service<'_> {
         self.descriptions[at] = Some(Description {
             id,
             socket,
-            peer: Endpoint {
+            peer: Peer::V4(Endpoint {
                 address: Ipv4(request.peer.ipv4),
                 port: request.peer.port,
-            },
+            }),
             references: 1,
             read: request.read,
             write: request.write,
         });
         Ok(id)
+    }
+    fn open_udp6(&mut self, caller: Pid, request: Udp6Open) -> Result<u64, Errno> {
+        self.open6(caller, request)
     }
     fn open_tcp(&mut self, caller: Pid, request: TcpOpen) -> Result<u64, Errno> {
         let policy = self.policy(caller, Protocol::Tcp)?;
@@ -684,13 +702,24 @@ impl SocketServices for Service<'_> {
         if !d.write {
             return Err(Errno::Permission);
         }
-        match self
-            .network
-            .send_udp(d.socket, d.peer, bytes, self.now_ms)
-            .map_err(errno)?
-        {
-            SendOutcome::Queued { .. } => Ok(bytes.len()),
-            SendOutcome::Resolving { .. } => Err(Errno::Again),
+        let queued = match d.peer {
+            Peer::V4(peer) => matches!(
+                self.network
+                    .send_udp(d.socket, peer, bytes, self.now_ms)
+                    .map_err(errno)?,
+                SendOutcome::Queued { .. }
+            ),
+            Peer::V6(peer) => matches!(
+                self.network
+                    .send_udp6(d.socket, peer, bytes, self.now_ms)
+                    .map_err(errno)?,
+                SendOutcome::Queued { .. }
+            ),
+        };
+        if queued {
+            Ok(bytes.len())
+        } else {
+            Err(Errno::Again)
         }
     }
     fn receive(&mut self, object: u64, bytes: &mut [u8]) -> Result<usize, Errno> {
@@ -716,9 +745,12 @@ impl SocketServices for Service<'_> {
         if !d.read {
             return Err(Errno::Permission);
         }
+        let Peer::V4(peer) = d.peer else {
+            return self.receive_connected6(d, bytes);
+        };
         for _ in 0..QUEUE_DEPTH {
             let data = self.network.peek_udp(d.socket).map_err(errno)?;
-            if data.source == d.peer {
+            if data.source == peer {
                 return self
                     .network
                     .receive_udp(d.socket, bytes)
@@ -799,17 +831,21 @@ impl SocketServices for Service<'_> {
 }
 fn errno(error: Error) -> Errno {
     match error {
-        Error::WouldBlock | Error::TransmitFull | Error::NeighborFull | Error::SentHistoryFull => {
-            Errno::Again
-        }
+        Error::AddressTentative
+        | Error::WouldBlock
+        | Error::TransmitFull
+        | Error::NeighborFull
+        | Error::SentHistoryFull => Errno::Again,
         Error::BufferTooSmall { .. } | Error::MessageTooLarge => Errno::TooBig,
         Error::AddressInUse => Errno::Exists,
         Error::SocketFull => Errno::TooManyFiles,
         Error::Filtered => Errno::Permission,
         Error::StaleSocket => Errno::BadHandle,
-        Error::StaleInterface | Error::LinkDown | Error::NoRoute | Error::NeighborTimeout => {
-            Errno::Io
-        }
+        Error::DuplicateAddress
+        | Error::StaleInterface
+        | Error::LinkDown
+        | Error::NoRoute
+        | Error::NeighborTimeout => Errno::Io,
         _ => Errno::Invalid,
     }
 }
