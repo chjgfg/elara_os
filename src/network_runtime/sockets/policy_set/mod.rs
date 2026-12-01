@@ -3,11 +3,11 @@ use super::{Errno, Policy, Protocol};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PolicySet {
-    policies: [Option<Policy>; 3],
+    policies: [Option<Policy>; 4],
 }
 impl PolicySet {
     pub fn single(policy: Policy) -> Self {
-        let mut policies = [None; 3];
+        let mut policies = [None; 4];
         policies[Self::index(policy.protocol)] = Some(policy);
         Self { policies }
     }
@@ -29,11 +29,29 @@ impl PolicySet {
         result.policies[Self::index(third.protocol)] = Some(third);
         Ok(result)
     }
+    /// Four distinct transport/address-family grants; no bound is widened.
+    pub fn quadruple(
+        first: Policy,
+        second: Policy,
+        third: Policy,
+        fourth: Policy,
+    ) -> Result<Self, Errno> {
+        let mut result = Self::triple(first, second, third)?;
+        if fourth.protocol == first.protocol
+            || fourth.protocol == second.protocol
+            || fourth.protocol == third.protocol
+        {
+            return Err(Errno::Invalid);
+        }
+        result.policies[Self::index(fourth.protocol)] = Some(fourth);
+        Ok(result)
+    }
     fn index(protocol: Protocol) -> usize {
         match protocol {
             Protocol::Udp => 0,
             Protocol::Tcp => 1,
             Protocol::Udp6 => 2,
+            Protocol::Tcp6 => 3,
         }
     }
     pub(super) fn get(self, protocol: Protocol) -> Result<Policy, Errno> {

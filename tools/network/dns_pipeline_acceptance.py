@@ -54,16 +54,11 @@ def cases():
 
 
 def dependency(cached):
-    if not cached:
-        return s.core.protocol_dependency()
-    receipt = ROOT/'docs/network-external-acceptance-2026-12-02.json'
-    prior = json.loads(receipt.read_text(encoding='utf-8'))['evidence']['dependency']
-    digest = prior['protocol']['library_sha256']
-    libraries = [p for p in (ROOT/'target/network-cargo/debug/deps').glob('libsmoltcp-*.rlib')
-                 if hashlib.sha256(p.read_bytes()).hexdigest() == digest]
-    n.require(len(libraries) == 1, 'exact cached previously verified pinned protocol library')
-    library = libraries[0]
-    return {'cached':True, 'library_sha256':digest}, ['--extern', 'smoltcp='+str(library), '-L', 'dependency='+str(library.parent)]
+    # Keep the caller API but let Cargo select the locked current feature set.
+    # A historical IPv4-only artifact is invalid once TCP6 adds proto-ipv6.
+    # Offline Cargo already caches unchanged builds; no historical binary can
+    # stand in for resolving this source tree's actual dependency features.
+    return s.core.protocol_dependency()
 
 
 def controls(flags):

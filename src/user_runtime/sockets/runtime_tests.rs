@@ -1,3 +1,5 @@
+#[path = "tcp6/tests.rs"]
+mod tcp6_tests;
 #[path = "udp6/tests.rs"]
 mod udp6_tests;
 use super::*;
@@ -15,6 +17,7 @@ struct Sockets {
     fail_send: bool,
     tcp_opened: Vec<(Pid, TcpOpen)>,
     udp6_opened: Vec<(Pid, Udp6Open)>,
+    tcp6_opened: Vec<(Pid, Tcp6Open)>,
     half_closed: Vec<u64>,
     quiescence_queries: Vec<u64>,
     quiescence_state: TcpQuiescence,
@@ -43,6 +46,7 @@ impl Both {
                 fail_send: false,
                 tcp_opened: Vec::new(),
                 udp6_opened: Vec::new(),
+                tcp6_opened: Vec::new(),
                 half_closed: Vec::new(),
                 quiescence_queries: Vec::new(),
                 quiescence_state: TcpQuiescence::Pending,
@@ -100,6 +104,18 @@ impl SocketServices for Sockets {
             .unwrap();
         self.objects.insert(id, 1);
         self.listeners.push((id, request));
+        Ok(id)
+    }
+    fn open_tcp6(&mut self, pid: Pid, request: Tcp6Open) -> Result<u64, Errno> {
+        if !self.actors.contains(&pid) {
+            return Err(Errno::Permission);
+        }
+        let id = (50_000..)
+            .find(|id| !self.objects.contains_key(id))
+            .unwrap();
+        self.objects.insert(id, 1);
+        self.tcp6_opened.push((pid, request));
+        self.tcp_streams.push(id);
         Ok(id)
     }
     fn accept(&mut self, listener: u64, _: bool, _: bool) -> Result<TcpAccepted, Errno> {

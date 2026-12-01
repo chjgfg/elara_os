@@ -70,7 +70,7 @@ fn udp6_malformed_words_and_request_faults_fail_before_backend_or_budget() {
     let before = r.io_totals();
     for (at, bad) in [
         (0, 0),
-        (0, 6),
+        (0, 8),
         (1, 0),
         (1, 65536),
         (4, 0),

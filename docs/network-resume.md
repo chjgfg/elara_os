@@ -1,6 +1,34 @@
 # 网络任务断电接续记录
 
-## 当前状态：2026-12-02T07:01:54，北京时间
+## 当前状态：2026-12-02T07:40，北京时间
+
+静态TCP6核心已完成中文提交144cdfda4581a5445148454e299a57839afb7eaf，合main，分别推Gitee/GitHub并实际ls-remote核对；以下07:01提交前描述为历史。本轮TCP6原Runtime/syscall49/C SDK完整门session56076已exit0，回执也已独立verify成功；695项共享、根库284/49/188、no_std/严格全目标Clippy/格式、SDK及26项指定断言摘门全部通过。正式回执docs/network-tcp6-runtime-acceptance-2026-12-02.json，SHA256 a91867a2669b0e1d0b906358f8cfec3bb48c5bbfe861898d976944db164b5430。当前准备逐文件复审后的中文提交、合main、分别双推及实际ls-remote；未交付前实际HEAD仍为144cdfd。网络worktree现场存在，D盘Shell工作区不碰。没有TCP6 Ring3或IPv6公网证据。
+
+新增Tcp6Open、protocol=6主动/7单被动流（不是共享backlog）、独立Protocol::Tcp6授权与四协议PolicySet，复用原NetworkStream、TCP Pool/4槽、原Runtime预算/描述/收发及关闭；两个被动peer授权入口统一按族检查。新增Runtime10项及用户ABI10项，与原15项核心共35项TCP6已正式通过。旧未知协议测试6改8系ABI分配6/7的必要更新，原未知协议拒绝判据不变。不改历史JSON或放宽资源/等待阈值。当前无活跃测试session，56076及所有旧session均已退出，禁止再poll。
+
+每半小时手动保存未提交源码和上下文，精确时间/恢复包hash以target/network-dns-pipeline/checkpoint-latest.json为准；不自建定时任务。总体七项与用户态NET仍active，后续还需实际TCP6 Ring3及覆盖矩阵其他项。
+
+## 本轮正式验收结果
+
+完整命令为python -X utf8 -B -u tools/network/tcp6_runtime_acceptance.py --full --zig D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe --receipt docs/network-tcp6-runtime-acceptance-2026-12-02.json，实际exit0。独立--verify-receipt实际输出TCP6_RUNTIME_RECEIPT_OK shared=695 controls=26 new_tests=20 tcp6_ring3=false。最后network-retain/exec-cloexec对照均先严格编译成功，再命中指定失败断言，正式工具最终TCP6_RUNTIME_OK。README/network账本和源码工具保持正式回执冻结字节。下一步提交、main安全快进、分别双推和ls-remote后保存检查点，再继续真实TCP6 Ring3。最新保存和下一截止时刻以checkpoint-latest.json为准。
+
+## 下一里程碑设计：真实TCP6 Ring3（尚未写入）
+
+已读原socket_probe.rs、socket_probe/udp6/mod.rs、apps/network.c与network6.c、udp6_ring3_acceptance.py、tcp6_wire.py。没有独立network_tcp.c，TCP4在network.c；误探policy_set/service.rs也不存在，后续只用实际rg列表。下一步须在当前Runtime正式交付后再改冻结文件。
+
+拟新增network-tcp6-probe feature、socket_probe/tcp6/mod.rs及独立C程序network_tcp6.c。复用原SocketProbe、两VirtIO/原Runtime/DMA/IoOwner；IPv6地址及DAD配置复用已验UDP6，仅按TCP6协议授权23000/23001并打印独立TCP6 DAD标记。原IPC readiness负责先listen再connect，不当网络载荷；主动open在DAD未Preferred时明确Again，用户睡眠后重试，不绕开DAD。C程序覆盖错误IPv4/UDP6/IPv6地址或端口拒绝、原NetworkStream句柄、dup及client fork/exec/cloexec、256字节含NUL请求/15字节EOF后响应、短读/半关闭及最终清退。探针可为本场景选128字节调用者缓冲来验证256请求的实际部分写，不增加任何生产容量。
+
+独立Python按实际SOCKET_NIC_TX解Ethernet/IPv6/ICMPv6/TCP，核对两端DAD真实handoff后等待1000ms、双向NS/NA、完整128位地址/端口/checksum、seq/ack/请求与响应及双方FIN的真实相反方向ACK；不能仅看OK标记或把ClosedUnconfirmed当ACK证明。检查listen readiness在任何SYN之前、实际fork/exec及资源清零、原块设备/Shell完整回归。保持仅QEMU hubport；INTx/MSI-X块设备共存及max/core2duo四组合新盘/重启，旧UDP4/TCP4/listener4/UDP6回归、两个实际Ring3变异（SDK地址顺序与open分发）另行严格构建。新正式JSON不得覆盖历史；用户ABI共享测试不是Ring3。后续仍有IPv6共享backlog及RA/完整NUD、wire归属/公平/SMP、配置服务、DNSSEC/NSS/权限、TLS等矩阵事项。
+
+## TCP6用户态完整门前状态
+
+35项TCP6开发测试全部通过（原15核心+新增Runtime10/用户ABI10）。新增Ethernet夹具栈溢出仅由构造时临时大副本导致，已分离构造和attach，默认栈通过。后台peer拒绝单独在同步I/O前验证被动端口已回收，避免同步门遮蔽。695共享census与26项必要性对照工具已写入；SDK真实freestanding ELF64严格编译通过，object SHA256 18cd0dcfdee608b92e4aa7cae6fed095e965a6067924434638900b5d1ee9f2f4。
+
+预检53957因复用旧IPv4-only smoltcp缓存编译失败，不算对照有效；已根修dns_pipeline_acceptance.dependency，统一锁定离线Cargo选当前features。预检78023的canonical/local-port已严格编译并命中断言；因需合入Clippy要求的4..=6等最终源码修订，已按精确PID29908主动停止自身预检树，不作为完整验收。Clippy首轮96791因manual_range_patterns失败；已仅等价改为4..=6，17808为新Clippy进程。没有正式TCP6 Runtime回执、没有新提交或TCP6 Ring3证据。两个工具调用字符串解析错误均未执行命令、无文件或系统影响。
+
+下一步冻结README/network账本/全部源码工具，执行tcp6_runtime_acceptance.py --full及新docs/network-tcp6-runtime-acceptance-2026-12-02.json，完整695共享、根库284/49/188、no_std/Clippy/格式、SDK和26项摘门必须全部通过。实际verify-receipt回读之后逐文件复审、中文提交、main快进、分别双推/ls-remote、保存源码检查点，随后实际TCP6 Ring3。不能覆盖历史JSON或放宽门。原21份历史JSON及58份TCP6核心字节已核对。
+
+## 07:01核心验收交付前记录（已完成交付）
 
 本轮静态TCP6原核心/原Pool正式完整门session53106已经exit0，禁止再poll；--verify-receipt也实际exit0，输出TCP6_RECEIPT_OK shared=675 controls=15 new_tests=15 regression_boots=8 tcp6_ring3=false。正式回执docs/network-tcp6-core-acceptance-2026-12-02.json，SHA256 d77a1b8d7cc67938e0376afdf065de5e0baee9408091a1744a52e1a5c10d0b76。675共享逐名保留原660身份，根库network284/network_runtime39/user_runtime178、no_std/严格Clippy/格式、15项严格编译后指定业务断言摘门全部通过。公开程序独立16帧、20/15字节、两端DAD/ND/FIN ACK及四项oracle篡改拒绝；四条UDP4/TCP4/listener4/UDP6真实Ring3各新盘/重启，共8次exit33，Shell和原块设备完整回归。20份历史JSON原字节不变。
 

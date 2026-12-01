@@ -173,9 +173,35 @@ TCP6_TESTS = frozenset(
         'tcp6_tentative_and_absent_routes_do_not_consume_reserved_buffers_or_ports',
         'tcp6_wire_rejection_retains_frame_credit_and_explicit_history_exemption',
     ])
-TOTAL = 675
-GROUPS = {'memory':53, 'device':81, 'network':284, 'network_runtime':39,
-          'runtime_policy':42, 'user_runtime':172, 'timekeeping':4}
+TCP6_RUNTIME_TESTS = frozenset([
+    *('network_runtime::tests::socket_tests::tcp6_tests::'+name for name in [
+        'tcp6_and_tcp4_exhaust_original_four_channels_without_consuming_failed_open',
+        'tcp6_four_protocol_grants_keep_every_order_and_bound_without_extra_pools',
+        'tcp6_grants_reject_unicast_prefix_and_direction_violations_independently',
+        'tcp6_policy_validates_canonical_prefix_ports_rights_and_default_deny',
+        'tcp6_poll_rejects_unauthorized_passive_peer_and_keeps_reference_tombstone',
+        'tcp6_real_original_service_streams_partial_reads_eof_fin_and_rearm',
+        'tcp6_single_grants_never_authorize_another_transport_or_family',
+        'tcp6_synchronous_io_checks_passive_peer_before_background_authorization',
+        'tcp6_syscall49_actual_service_partial_stream_eof_dup_and_exit_reclaims_all',
+        'ethernet_tests::tcp6_ethernet_original_runtime_dad_nd_and_read_only_policy_share_same_network',
+    ]),
+    *('user_runtime::tests::service_tests::socket_tests::tcp6_tests::'+name for name in [
+        'tcp6_blocking_network_wait_revalidates_on_wake_without_retaining_user_pins',
+        'tcp6_direction_usercopy_and_half_close_rights_reuse_original_stream_gates',
+        'tcp6_exec_cloexec_and_explicit_spawn_inheritance_preserve_exact_socket_references',
+        'tcp6_fork_network_retain_and_domain_failures_roll_back_all_prior_service_effects',
+        'tcp6_interrupted_wait_can_restart_but_exited_process_never_replays_it',
+        'tcp6_malformed_connect_passive_and_reserved_words_fail_before_backend_or_charge',
+        'tcp6_old_provider_compiles_and_returns_explicit_not_implemented_without_fallback',
+        'tcp6_open_decodes_all_address_bits_passive_tuple_rights_cloexec_and_stream_kind',
+        'tcp6_original_task_budget_wait_is_free_and_failure_retains_full_reservation',
+        'tcp6_wrong_provider_cannot_transfer_or_partially_release_file_and_socket',
+    ]),
+])
+TOTAL = 695
+GROUPS = {'memory':53, 'device':81, 'network':284, 'network_runtime':49,
+          'runtime_policy':42, 'user_runtime':182, 'timekeeping':4}
 
 def expected():
     frozen = json.loads((ROOT/BASE_RECEIPT).read_text(encoding='utf-8'))
@@ -211,6 +237,9 @@ def expected():
     if len(result) != 660 or result & TCP6_TESTS or len(TCP6_TESTS) != 15:
         raise AssertionError('all original 660 identities plus fifteen explicit dual-family TCP6 core tests')
     result |= TCP6_TESTS
+    if len(result) != 675 or result & TCP6_RUNTIME_TESTS or len(TCP6_RUNTIME_TESTS) != 20:
+        raise AssertionError('all original 675 identities plus twenty explicit TCP6 Runtime/syscall49 tests')
+    result |= TCP6_RUNTIME_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

@@ -1,10 +1,12 @@
 use super::*;
-#[path = "udp6/tests.rs"]
-mod udp6_tests;
 #[path = "listeners/tests.rs"]
 mod listener_tests;
 #[path = "policy_set/tests.rs"]
 mod policy_set_tests;
+#[path = "tcp6/tests.rs"]
+mod tcp6_tests;
+#[path = "udp6/tests.rs"]
+mod udp6_tests;
 use crate::network::tcp::{
     channels::{Buffers, Pool},
     SocketStorage,

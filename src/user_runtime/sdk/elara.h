@@ -106,6 +106,17 @@ static inline el_i64 el_tcp_connect(el_u64 local_port,el_u64 ipv4,el_u64 peer_po
 static inline el_i64 el_tcp_listen(el_u64 local_port,el_u64 rights,int cloexec) {
     el_u64 r[8]={3,local_port,0,0,rights,(el_u64)cloexec,0,0};return el_call(49,0,(el_u64)r,sizeof(r));
 }
+/* TCP6 requires its own explicit grant. Address is sixteen network-order
+ * bytes; send/receive/shutdown/quiescence reuse the original stream calls.
+ * el_tcp6_listen is one passive stream, without shared-port backlog. */
+static inline el_i64 el_tcp6_connect(el_u64 port,const unsigned char ipv6[16],el_u64 peer,el_u64 rights,int cloexec) {
+    el_u64 high=0,low=0;
+    for (int i=0;i<8;i++) {high=(high<<8)|ipv6[i];low=(low<<8)|ipv6[i+8];}
+    el_u64 r[8]={6,port,high,low,rights,(el_u64)cloexec,peer,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_tcp6_listen(el_u64 port,el_u64 rights,int cloexec) {
+    el_u64 r[8]={7,port,0,0,rights,(el_u64)cloexec,0,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
 /* Backlog listeners are independent of accepted streams. backlog=1..4.
  * peer may be null; otherwise it receives exactly eight bytes. Closing the
  * listener retains accepted streams. The older el_tcp_listen is one stream. */

@@ -3,6 +3,7 @@
 use super::{Ingest, OpenError, Session, Transmit};
 mod listeners;
 mod policy_set;
+mod tcp6;
 mod udp6;
 use crate::{
     memory::Backend,
@@ -15,8 +16,8 @@ use crate::{
         SocketId, TransmitStatus, QUEUE_DEPTH, SOCKETS, UDP_BYTES,
     },
     user_runtime::{
-        Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, TcpAccepted, TcpListen, TcpOpen,
-        TcpQuiescence, Udp6Open, UdpOpen,
+        Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, Tcp6Open, TcpAccepted, TcpListen,
+        TcpOpen, TcpQuiescence, Udp6Open, UdpOpen,
     },
 };
 use core::{
@@ -31,6 +32,7 @@ enum Protocol {
     Udp,
     Tcp,
     Udp6,
+    Tcp6,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PolicyAddress {
@@ -339,21 +341,15 @@ impl<'a> Service<'a> {
                 crate::network::tcp::State::Established | crate::network::tcp::State::CloseWait
             ) && matches!(description.access, TcpAccess::Pending)
             {
-                let peer = self.tcp_pools[pool_at]
-                    .as_ref()
-                    .map(|(_, pool)| pool)
-                    .ok_or(Errno::NotImplemented)?
-                    .peer(&self.network, description.channel)
-                    .map_err(tcp_errno)?;
-                match peer {
-                    TcpAccept::Connected(peer) if description.policy.allows_endpoint(peer) => {
+                match self.stream_peer_access(description)? {
+                    TcpAccess::Allowed => {
                         self.tcp_descriptions[at]
                             .as_mut()
                             .expect("description")
                             .access = TcpAccess::Allowed;
                     }
-                    TcpAccept::Connected(_) => self.deny_tcp(at)?,
-                    TcpAccept::Pending => {}
+                    TcpAccess::Denied => self.deny_tcp(at)?,
+                    TcpAccess::Pending => {}
                 }
             }
         }
@@ -428,20 +424,14 @@ impl<'a> Service<'a> {
                 return Ok(description);
             }
             if state != crate::network::tcp::State::Closed {
-                match self.tcp_pools[pool_at]
-                    .as_ref()
-                    .map(|(_, pool)| pool)
-                    .ok_or(Errno::NotImplemented)?
-                    .peer(&self.network, description.channel)
-                    .map_err(tcp_errno)?
-                {
-                    TcpAccept::Pending => return Err(Errno::Again),
-                    TcpAccept::Connected(peer) if description.policy.allows_endpoint(peer) => {
+                match self.stream_peer_access(description)? {
+                    TcpAccess::Pending => return Err(Errno::Again),
+                    TcpAccess::Allowed => {
                         description.access = TcpAccess::Allowed;
                         self.tcp_descriptions[at] = Some(description);
                         return Ok(description);
                     }
-                    TcpAccept::Connected(_) => {}
+                    TcpAccess::Denied => {}
                 }
             }
             self.deny_tcp(at)
@@ -643,6 +633,9 @@ impl SocketServices for Service<'_> {
                 .map_or(TcpAccess::Pending, |_| TcpAccess::Allowed),
         });
         Ok(id)
+    }
+    fn open_tcp6(&mut self, caller: Pid, request: Tcp6Open) -> Result<u64, Errno> {
+        self.open_stream6(caller, request)
     }
     fn open_listener(&mut self, caller: Pid, request: TcpListen) -> Result<u64, Errno> {
         self.listen_tcp(caller, request)
