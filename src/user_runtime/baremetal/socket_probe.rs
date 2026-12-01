@@ -5,16 +5,17 @@ use crate::network::tcp::{
     channels::{Buffers, Pool},
     SocketStorage,
 };
+#[cfg(not(feature = "network-udp6-probe"))]
+use crate::network_runtime::sockets::Policy;
 use crate::{
     network::{Budget, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, TransmitStatus},
-    network_runtime::{
-        sockets::{Policy, Service},
-        Ingest, Transmit,
-    },
+    network_runtime::{sockets::Service, Ingest, Transmit},
     user_runtime::{IoOwner, Pid},
 };
 use alloc::boxed::Box;
 use core::format_args;
+#[cfg(feature = "network-udp6-probe")]
+mod udp6;
 
 pub(super) struct SocketProbe {
     pub service: Box<Service<'static>>,
@@ -71,6 +72,8 @@ impl SocketProbe {
             )
             .unwrap()
         });
+        #[cfg(feature = "network-udp6-probe")]
+        udp6::configure(&mut n, ids);
         let first = Self::tcp_pool(&mut n, ids[0], 0x454c_4152_415f_0001);
         let second = Self::tcp_pool(&mut n, ids[1], 0x454c_4152_415f_0002);
         let service =
@@ -87,33 +90,33 @@ impl SocketProbe {
     pub fn start(&mut self, runtime: &mut Processes, pids: [Pid; 2]) {
         assert!(self.owners.is_none());
         for (i, pid) in pids.into_iter().enumerate() {
-            let tcp = cfg!(feature = "network-tcp-probe");
-            let policy = if tcp { Policy::tcp } else { Policy::udp };
-            let base = if tcp { 21000 } else { 20000 };
-            let mut local = [base + i as u16; 2];
-            let mut remote = [base + 1 - i as u16; 2];
-            if cfg!(feature = "network-listener-probe") {
-                if i == 0 {
-                    local[0] -= 2;
-                } else {
-                    remote[0] -= 2;
+            #[cfg(feature = "network-udp6-probe")]
+            let grant = udp6::policy(self.ids[i], i);
+            #[cfg(not(feature = "network-udp6-probe"))]
+            let grant = {
+                let tcp = cfg!(feature = "network-tcp-probe");
+                let policy = if tcp { Policy::tcp } else { Policy::udp };
+                let base = if tcp { 21000 } else { 20000 };
+                let mut local = [base + i as u16; 2];
+                let mut remote = [base + 1 - i as u16; 2];
+                if cfg!(feature = "network-listener-probe") {
+                    if i == 0 {
+                        local[0] -= 2;
+                    } else {
+                        remote[0] -= 2;
+                    }
                 }
-            }
-            self.service
-                .authorize(
-                    runtime,
-                    pid,
-                    policy(
-                        self.ids[i],
-                        local,
-                        Ipv4([10, 0, 0, (2 - i) as u8]),
-                        32,
-                        remote,
-                        [true, true],
-                    )
-                    .unwrap(),
+                policy(
+                    self.ids[i],
+                    local,
+                    Ipv4([10, 0, 0, (2 - i) as u8]),
+                    32,
+                    remote,
+                    [true, true],
                 )
-                .unwrap();
+                .unwrap()
+            };
+            self.service.authorize(runtime, pid, grant).unwrap();
         }
         self.owners = Some(pids.map(|p| runtime.io_owner(p).unwrap()));
         self.started = runtime.now();
@@ -127,6 +130,10 @@ impl SocketProbe {
             .advance(runtime.now().checked_mul(10).unwrap())
             .unwrap();
         self.service.poll_tcp(4).unwrap();
+        #[cfg(feature = "network-udp6-probe")]
+        for (index, id) in self.ids.into_iter().enumerate() {
+            udp6::poll(&mut self.service, id, index, runtime.now() * 10);
+        }
         for (i, owner) in owners.into_iter().enumerate() {
             if runtime.validate_io_owner(owner).is_err() {
                 continue;
@@ -184,6 +191,8 @@ impl SocketProbe {
         }
     }
     pub fn done(&mut self) {
+        #[cfg(feature = "network-udp6-probe")]
+        udp6::done(&self.service, self.ids);
         let stats = self.service.stats();
         assert_eq!(
             (stats.actors, stats.sockets, stats.references),

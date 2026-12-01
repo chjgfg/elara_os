@@ -1129,6 +1129,8 @@ fn finish(k: &mut Kernel) -> usize {
             "ring3_tcp_backlog_accept_and_independent_stream_lifetimes"
         } else if cfg!(feature = "network-tcp-probe") {
             "ring3_tcp_capability_usercopy_blocking_and_half_close"
+        } else if cfg!(feature = "network-udp6-probe") {
+            "ring3_udp6_ethernet_dad_nd_capability_fork_exec_reclaim"
         } else {
             "ring3_udp_capability_usercopy_blocking_dup_and_reclaim"
         });

@@ -6,9 +6,26 @@
 
 本文件是该模块能力和边界的唯一账本。核心入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，核心验收为 [acceptance.py](../tools/network/acceptance.py)。前轮Socket里程碑入口为[Ring3 UDP4回执](network-socket-acceptance-2026-11-30.json)，复现[socket_acceptance.py](../tools/network/socket_acceptance.py)，该轮回执冻结535项共享测试、原521项身份全部保留加14项新守卫、12项新策略/2项新硬件摘门及58次启动，20a1edd已合main并分别核对两远端。监听历史574项共享测试及77次门见监听节，IPv6历史增量588项/77次门见IPv6节，本轮外网594项/10次门见顶部，TCP通道543项/59次为历史冻结门，该UDP4历史JSON不反填新数量。[统一用户内核IRQ历史回执](network-unified-irq-acceptance-2026-11-30.json)对应已合main并核对两远端的884274a，复现[unified_irq_acceptance.py](../tools/network/unified_irq_acceptance.py)，冻结521项共享源码、根库同名6项路由与17项adapter、7项路由策略和3项新硬件摘门、48次QEMU启动；原Runtime NIC/DMA里程碑c73bcd4已合main并核对两远端，其[历史回执](network-dma-acceptance-2026-11-30.json)，记录515项共享源码（内存53、设备75、网络184、调度策略42、用户运行时144、原接口接线12及新增DMA5）、根库同名17项、原9项加本轮7项策略对照、本轮4项硬件对照及37次QEMU启动。[Runtime共享I/O历史回执](network-runtime-acceptance-2026-11-30.json)对应已合main并核对两远端的903af46，其435/12/9及31次旧硬件启动冻结值不变；当前复现完整数量以顶部IPv6增量和census逐名集合为准，不能把新数量反填旧JSON。[已发包关联历史回执](network-history-acceptance-2026-11-30.json)对应已合main并核对两远端的fbf9b97，其冻结验收为75项设备、184项/105对照核心及原轮询/IRQ NIC、分片、ICMP、待发与旧块设备回归，总计31次启动；其中四次原错误来宾增加发送候选及到期不关联断言，不另加重复启动。[ICMP待发历史回执](network-deferred-acceptance-2026-11-30.json)对应已合main并核对两远端的2aa6a84（168项/88对照、31次启动）；[ICMP错误历史回执](network-icmp-acceptance-2026-11-30.json)对应ae91e75（150项/77对照、29次启动）；[IPv4分片历史回执](network-fragment-acceptance-2026-11-30.json)对应4eb52ae（133项/65对照）；[共享IRQ历史回执](network-irq-acceptance-2026-11-30.json)对应4a5423f（112项/49对照）；[轮询NIC历史回执](network-nic-acceptance-2026-11-30.json)对应f97f3ce，[DNS/TCP回执](network-dns-tcp-acceptance-2026-11-30.json)对应5112615，[TCP历史回执](network-acceptance-2026-11-30.json)对应1350794，此前七份历史JSON及已发包关联JSON均原样保留。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
 
+## 真实 UDP6 Ring3、VirtIO 与 DAD/ND（2026-12-02）
+
+在d4ae2a9原Service/syscall49增量上，仅为原统一用户内核增加network-udp6-probe选择和[受信IPv6接线](../src/user_runtime/baremetal/socket_probe/udp6/mod.rs)，沿用原[SocketProbe](../src/user_runtime/baremetal/socket_probe.rs)、两块VirtIO、同一个Runtime/IoShaper/MemoryManager/DMA及8槽数据报池。[真实用户程序](../src/user_runtime/apps/network6.c)通过原C SDK执行，不使用宿主Socket代替。当前开发双启动已实际通过；正式完整验收入口为[udp6_ring3_acceptance.py](../tools/network/udp6_ring3_acceptance.py)，正式回执文件名network-udp6-ring3-acceptance-2026-12-02.json，仅其实际存在、status=milestone_passed且--verify-receipt成功才认领里程碑。整体网络与完整用户态NET仍in_progress。
+
+- 两个2001:db8::1/64与2001:db8::2/64静态测试地址只用于QEMU私有hub；显式DAD零初始延迟仅是该封闭测试的确定性输入，不代表生产随机熵、RA或自动配置。原worker在同一单调时间批量poll两接口，不由用户调用推进时钟。两个真实多播DAD NS经VirtIO提交后等待至少1000ms，再允许UDP；两边各有真实NS/NA邻居解析，不手填邻居缓存。
+- 原syscall49 protocol5、独立IPv6权限、阻塞唤醒、短缓冲不消费、零长度数据报、dup、fork/exec/cloexec、显式close和exit回收贯通。实际程序还拒绝同端口IPv4请求、错误IPv6对端及未授权本地端口；每次成功启动5个双向数据报，11帧，真实收发各1003字节，最后actors/sockets/references均为0，原物理页和VFS描述恢复。
+- Python独立按UART记录逐帧复算Ethernet/IPv6/ICMPv6/UDP地址、端口、报文边界、NS/NA选项、单播/多播映射与强制校验和，并检查DAD ProbeQueued/Waiting/Preferred的时序。篡改UDP负载校验和和提前Preferred的两项判据自检必须拒绝，不仅检查日志中的OK。
+- 正式门重新执行660项共享原名身份、原根库network_runtime39/user_runtime178、no_std/全目标严格Clippy、格式及C用户程序严格编译。INTx/MSI-X块设备共存路径各跑max/XSAVE与core2duo/FXSAVE，四组合各新盘/重启两次，共8次真实UDP6启动；NIC仍为原共享INTx，不冒充NIC MSI-X或网络SMP分工。另重跑UDP4/TCP4/共享监听各2次，共6次；2项摘门独立严格构建，SDK地址高低64位互换、实际open分发禁用须在Ring3触发RING3_SOCKET_PROGRAM断言。总16次，14正例exit33、2指定反例exit35，超时/编译失败不算通过。
+- 原Network/Service/ABI/SDK/策略及既有守卫逐文件保持d4ae2a9正式回执字节，23项旧授权摘门仅引用历史回执，不冒充本轮重跑；19份历史JSON不变。该轮没有IPv6公网、物理网卡或新IPv4公网证据，全部网络backend仅hubport，127.0.0.1 UART仅控制台，不改Windows网络配置。
+
+~~~powershell
+python -X utf8 -B -u tools/network/udp6_ring3_acceptance.py --stage full --qemu D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/qemu-20260811/qemu-system-x86_64.exe --zig D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe --receipt docs/network-udp6-ring3-acceptance-2026-12-02.json
+python -X utf8 -B -u tools/network/udp6_ring3_acceptance.py --verify-receipt docs/network-udp6-ring3-acceptance-2026-12-02.json
+~~~
+
+复验须另选新的target/回执路径，不覆盖历史正式JSON。probe/controls只能输出development_passed。开发修订：首轮来宾完成全部原场景并exit33，但新工具日志正则在写入时丢失数字转义，故整轮exit1且未生成通过回执；仅将数字模式改成无转义的[0-9]并重新完整执行，未改生产拒绝条件或缩短DAD。接下来继续TCP6/RA/完整NUD、每socket wire归属/公平服务、配置服务、TLS与其余覆盖矩阵。
+
 ## Connected UDP6 原服务与用户 ABI（2026-12-02）
 
-当前增量沿原[Service与独立IPv6授权](../src/network_runtime/sockets/udp6/mod.rs)、[用户请求解码](../src/user_runtime/sockets/udp6/mod.rs)、[C SDK](../src/user_runtime/sdk/elara.h)接入。正式验收入口为[udp6_runtime_acceptance.py](../tools/network/udp6_runtime_acceptance.py)，正式回执文件名network-udp6-runtime-acceptance-2026-12-02.json；只有完整门实际成功、status=milestone_passed且源码冻结一致才认领。本节证明共享Rust实现的用户ABI，尚无本增量真实UDP6 Ring3或公网证据，完整网络与用户态NET仍in_progress。
+当前增量沿原[Service与独立IPv6授权](../src/network_runtime/sockets/udp6/mod.rs)、[用户请求解码](../src/user_runtime/sockets/udp6/mod.rs)、[C SDK](../src/user_runtime/sdk/elara.h)接入。正式验收入口为[udp6_runtime_acceptance.py](../tools/network/udp6_runtime_acceptance.py)，正式回执文件名network-udp6-runtime-acceptance-2026-12-02.json；只有完整门实际成功、status=milestone_passed且源码冻结一致才认领。本节是d4ae2a9共享Rust用户ABI历史证据；本轮真实UDP6 Ring3见上一节，公网仍未验收，完整网络与用户态NET仍in_progress。
 
 - 原syscall49的64字节/八个小端u64请求新增open protocol=5：[5,local_port,IPv6高64位大端整数,低64位大端整数,rights,cloexec,peer_port,0]。C SDK的el_udp6_open接收16个网络序字节；旧protocol1..4及保留字段规则保持。端口1..=65535、rights1..=3、cloexec0/1在backend和计费前校验。
 - 显式SocketAddress6/Udp6Open与独立UDP6 Policy验证128位规范前缀、本地/远端端口范围、读写权及单播对端，拒绝未指定/组播/IPv4映射地址。PolicySet增加第三个授权元数据槽和triple，重复族/传输拒绝，不合并范围，不默认扩权；原接口实例及Runtime身份、继承和撤销门保留。
@@ -529,8 +546,8 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 路由与转发 | IPv4静态最长前缀及IPv6单前缀/显式网关已有；IPv6通用路由表、转发与跳数/MTU错误待实现 | 部分实现 |
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
 | TCP | 可靠流/Reno/FIN及借用缓冲已有；TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现，正式门见顶部；TCP6、安全熵和更广规模仍待补 | 部分实现 |
-| UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3、组播和通用Socket选项待接 | 部分实现 |
-| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；IPv6及每socket wire任务归属/公平服务待接 | 部分实现 |
+| UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
+| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6共享服务/ABI及真实Ring3完整门见顶部，TCP6和每socket wire任务归属/公平服务待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
 | QoS / 整形 | 可信接口worker可显式复用原全局/主TaskKey桶，按真实帧/失败尝试收费；真实NIC已验证同一worker任务桶；每socket整形、优先级和公平排队待接 | 部分接入 |

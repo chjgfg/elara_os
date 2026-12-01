@@ -1,14 +1,14 @@
 # 网络任务断电接续记录
 
-## 当前状态：2026-12-02 05:57，北京时间
+## 当前状态：2026-12-02 06:19，北京时间
 
-静态Ethernet UDP6/有限ND/DAD已交付：HEAD/main为65d970c4a7cb330c8329c0dbf3cb4f3a87bf8e6b，两个远端main已通过ls-remote核对。正式回执为docs/network-ipv6-nd-acceptance-2026-12-02.json；643项共享和70项指定对照通过。下方05:18“正在交付”属于历史记录。
+UDP6原Service/syscall49正式里程碑d4ae2a9已合main并双推核对。当前真实UDP6 Ring3/VirtIO/DAD/ND完整门session94333已实际exit0，不再poll；--verify-receipt也实际exit0，输出UDP6_RING3_RECEIPT_OK shared=660 boots=16 udp6_boots=8 regressions=6 hardware_controls=2。正式回执docs/network-udp6-ring3-acceptance-2026-12-02.json，SHA256 e9e589c869bc5025999e0537fa47f197a7e4e8b6a9227b6858af531583546f38。
 
-当前未提交增量为connected UDP6 Service及syscall49 protocol5用户ABI。新增8项Runtime/真实Service整链和9项用户ABI测试共17项全部通过；开发完整门session33120已exit0：共享660、根库network269/network_runtime39/user_runtime178、no_std/全目标Clippy/格式/C SDK严格编译均通过。3项指定业务断言对照预检session1001已exit0。以上仅development_passed，无新Ring3/QEMU/IPv6公网证据。
+8个UDP6正例覆盖INTx/MSI-X与max/core2duo各初启/重启，每次5个双向数据报、11帧、各1003 wire bytes，真实DAD等待和两端NS/NA、fork/exec/cloexec及原Shell/块设备场景均通过；6个UDP4/TCP4/listener回归与2个严格构建的指定Ring3反例通过。原Network/Service/ABI/SDK及23项授权守卫未改，旧19份网络JSON原字节保持。没有新公网证据；整体网络尚未完成。
 
-正式完整门session85224已exit0，正式回执docs/network-udp6-runtime-acceptance-2026-12-02.json实际产生；--verify-receipt也已exit0：UDP6_RUNTIME_RECEIPT_OK shared=660 controls=23 new_tests=17 fresh_boots=0。正在点名提交、合main及双推核对；提交与远端精确状态以现场Git及checkpoint-latest.json为准。禁止poll已结束的85224、33120、1001、59498、59626、19583及历史session。逐文件审查未发现需修改的生产缺陷；第一次独立文档链接检查的辅助正则转义错误已修，未改源码或验收判据。
+06:19正在逐文件复核后的中文提交、快进main、双推及ls-remote交付；精确新HEAD/main、远端结果及恢复ZIP以target/network-dns-pipeline/checkpoint-latest.json和现场Git为准，不凭这段认定已推送。下一块沿原TCP核心扩展TCP6，先审查原握手/队列/共享端口/清退/FIN确认门与有类型双族端点，再实现及逐项验收；不另建Runtime或池。完成一里程碑就提交和双推，不攒大提交。
 
-恢复先查最新checkpoint-latest.json，再检查src/network_runtime/sockets/udp6/和src/user_runtime/sockets/udp6/。未验收代码不可当成完成；继续沿原Runtime、原8槽socket、用户拷贝/pin及预算门，不扩测试栈、不放宽断言。不改变Windows网络配置。
+06:12完整恢复包686文件已经逐字节/fsync回读验证；最新恢复索引target/network-dns-pipeline/checkpoint-latest.json，手动保存工具target/network-dns-pipeline/save-checkpoint.py，最迟按JSON.next_save_due保存，不建立定时任务。只操作C:/Users/Administrator/.codex/worktrees/network-stack/elara_os的codex/network-stack，D盘Shell会话改动不碰；绝不修改Windows网络配置，实际公网仅百度/YouTube robots.txt，不派子代理，中间产物仅target/。
 
 ## 以下为历史执行记录
 
