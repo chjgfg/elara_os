@@ -1,4 +1,4 @@
-//! Bounded, allocation-free IPv4 endpoints, IPv6 loopback UDP and filtering.
+//! Bounded, allocation-free IPv4 endpoints, static IPv6 UDP/ND/DAD and filtering.
 //! No driver, task or host socket
 //! is created here. The caller supplies monotonic time, I/O credit and frames.
 pub mod dns;
@@ -27,7 +27,10 @@ pub use icmp::{
     FragmentExpiry, IcmpErrorKind, IcmpStats, QuotedPacket, UnverifiedIcmpError, DEFERRED_ERRORS,
     ERROR_BACKOFF_MS, ERROR_BURST, ERROR_DEADLINE_MS, ERROR_REFILL_MS, QUOTE_BYTES,
 };
-pub use ipv6::{DatagramInfo6, Endpoint6, Ipv6, Prefix6, UDP6_BYTES};
+pub use ipv6::{
+    AddressState6, DadProgress6, DatagramInfo6, Endpoint6, Ipv6, Ipv6Config, Prefix6, DAD_WAIT_MS,
+    UDP6_BYTES,
+};
 pub use types::{
     AddressFamily, Budget, BudgetRemaining, DatagramInfo, EchoInfo, Endpoint, Error, Frame, Ignore,
     InterfaceConfig, InterfaceId, InterfaceStats, Ipv4, Link, Mac, PacketError, Receive, Route,

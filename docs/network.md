@@ -2,13 +2,36 @@
 
 ## 状态、入口与唯一权威
 
-2026-11-30，从 main 的 aef747a5083e6d7d937dc525048d463f167adb8c 创建独立 worktree，在 codex/network-stack 开发。当前已实现范围为**有界 Ethernet/ARP/IPv4/ICMP/UDP/TCP 协议核心、共享资源上的IPv6回环UDP与地址族过滤、DNS客户端、Ring3最小用户态DNS/HTTP出网基础，以及独立x86-64/QEMU内核中的现代VirtIO网卡、显式轮询/共享PIC INTx完成门、共享物理页DMA和复位回收**。用户已授权继续补齐完整网络子系统；整体仍为 in_progress，完整范围和当前缺项统一列在下方覆盖矩阵，不把局部验收冒充整个模块完成。
+2026-11-30，从 main 的 aef747a5083e6d7d937dc525048d463f167adb8c 创建独立 worktree，在 codex/network-stack 开发。当前已实现范围为**有界 Ethernet/ARP/IPv4/ICMP/UDP/TCP 协议核心、共享资源上的IPv6回环及显式静态Ethernet UDP、有限NS/NA与DAD及地址族过滤、DNS客户端、Ring3最小用户态DNS/HTTP出网基础，以及独立x86-64/QEMU内核中的现代VirtIO网卡、显式轮询/共享PIC INTx完成门、共享物理页DMA和复位回收**。用户已授权继续补齐完整网络子系统；整体仍为 in_progress，完整范围和当前缺项统一列在下方覆盖矩阵，不把局部验收冒充整个模块完成。
 
 本文件是该模块能力和边界的唯一账本。核心入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，核心验收为 [acceptance.py](../tools/network/acceptance.py)。前轮Socket里程碑入口为[Ring3 UDP4回执](network-socket-acceptance-2026-11-30.json)，复现[socket_acceptance.py](../tools/network/socket_acceptance.py)，该轮回执冻结535项共享测试、原521项身份全部保留加14项新守卫、12项新策略/2项新硬件摘门及58次启动，20a1edd已合main并分别核对两远端。监听历史574项共享测试及77次门见监听节，IPv6历史增量588项/77次门见IPv6节，本轮外网594项/10次门见顶部，TCP通道543项/59次为历史冻结门，该UDP4历史JSON不反填新数量。[统一用户内核IRQ历史回执](network-unified-irq-acceptance-2026-11-30.json)对应已合main并核对两远端的884274a，复现[unified_irq_acceptance.py](../tools/network/unified_irq_acceptance.py)，冻结521项共享源码、根库同名6项路由与17项adapter、7项路由策略和3项新硬件摘门、48次QEMU启动；原Runtime NIC/DMA里程碑c73bcd4已合main并核对两远端，其[历史回执](network-dma-acceptance-2026-11-30.json)，记录515项共享源码（内存53、设备75、网络184、调度策略42、用户运行时144、原接口接线12及新增DMA5）、根库同名17项、原9项加本轮7项策略对照、本轮4项硬件对照及37次QEMU启动。[Runtime共享I/O历史回执](network-runtime-acceptance-2026-11-30.json)对应已合main并核对两远端的903af46，其435/12/9及31次旧硬件启动冻结值不变；当前复现完整数量以顶部IPv6增量和census逐名集合为准，不能把新数量反填旧JSON。[已发包关联历史回执](network-history-acceptance-2026-11-30.json)对应已合main并核对两远端的fbf9b97，其冻结验收为75项设备、184项/105对照核心及原轮询/IRQ NIC、分片、ICMP、待发与旧块设备回归，总计31次启动；其中四次原错误来宾增加发送候选及到期不关联断言，不另加重复启动。[ICMP待发历史回执](network-deferred-acceptance-2026-11-30.json)对应已合main并核对两远端的2aa6a84（168项/88对照、31次启动）；[ICMP错误历史回执](network-icmp-acceptance-2026-11-30.json)对应ae91e75（150项/77对照、29次启动）；[IPv4分片历史回执](network-fragment-acceptance-2026-11-30.json)对应4eb52ae（133项/65对照）；[共享IRQ历史回执](network-irq-acceptance-2026-11-30.json)对应4a5423f（112项/49对照）；[轮询NIC历史回执](network-nic-acceptance-2026-11-30.json)对应f97f3ce，[DNS/TCP回执](network-dns-tcp-acceptance-2026-11-30.json)对应5112615，[TCP历史回执](network-acceptance-2026-11-30.json)对应1350794，此前七份历史JSON及已发包关联JSON均原样保留。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
 
+## IPv6 Ethernet UDP、有限 ND 与 DAD（2026-12-02）
+
+当前增量入口为[ND报文与配置](../src/network/ipv6/nd/mod.rs)、[原Network接线](../src/network/engine/ipv6_nd/mod.rs)、[同源测试](../src/network/ipv6/nd/tests.rs)、[公开API程序](../src/network/ipv6/nd/harness.rs)及[完整验收工具](../tools/network/ipv6_nd_acceptance.py)。正式回执文件名为network-ipv6-nd-acceptance-2026-12-02.json；仅其实际存在、status=milestone_passed且冻结一致才认领本里程碑。整体网络和完整用户态NET仍in_progress；本节不表示已经接通IPv6 Ring3或公网。
+
+- 原Ethernet接口可显式configure_ipv6一个静态单播地址、前缀及可选同链路/链路本地网关，MTU须1280..=1500。前缀内直达，前缀外经静态网关；链路本地源不得经网关离开本链路。无隐式地址、RA、SLAAC或配置服务；更换地址须移除/重建接口并更新句柄。::1旧API和默认IPv4 API保留；IPv6返回SendOutcome<Ipv6>，解析下一跳不伪装为IPv4。
+- DAD状态显式区分ProbeNeeded、ProbeQueued、ProbeSubmitted、Waiting、Preferred、Duplicate、ClockExhausted。调用者提供0..=1000ms初始随机延迟并主动poll；只发一份NS。探测进入原TX队列不启动等待，Budget不足、backend Backpressured/Rejected均不推进；真实Accepted后，下次poll才用新的单调时钟锚定1000ms等待，避免无时间参数的TX门借旧入队时间提前通过。这里Accepted是后端取得帧所有权，不是物理发包完成证明。
+- Tentative地址可bind但不能发送/接收UDP；有效冲突NS/NA将其标Duplicate并清退IPv6待发，时间溢出保持不可用。策略丢弃尚未交付的DAD探测会重置需探测状态；链路断开清原IPv6接收/邻居/待发，重连重新DAD。来自自身MAC的反射不视为远端冲突；不宣称能区分克隆MAC与本地反射。
+- IPv4/IPv6共用每接口原8个邻居槽，使用有类型地址区分；共用原8个socket、每队列4项、过滤、Budget和接口生命周期。NS/NA严格检查Hop Limit 255、Code 0、ICMPv6伪首部校验和、最小长度、有效target、非零有界选项及已知LLA唯一/8字节/与Ethernet源一致；未知选项按长度跳过。DAD源::仅允许对应solicited-node目的且无SLLA。只放行本地址solicited-node与all-nodes所需的ND，IPv6目的与33:33映射须精确对应。
+- NA只有匹配原live Pending、至少一份NS已实际交付、未过绝对期限、Solicited且目的为本地址并带TLLA时才学习；无请求/未交付/到期广告不污染邻居。回答NS不把对方直接标Reachable。有限重试复用原1000ms/3次策略，Reachable缓存60000ms；负载仍由调用者持有，Resolving后显式重试。probes_sent沿用既有API的探测入队次数，不能当实际物理发包次数。
+- 原IPv6 UDP已可通过Ethernet双向交换；按接口MTU检查，不隐式分片。出站IP策略先于ND，禁发目的不会泄露探测；入站过滤、字节/包信用、队列满、短缓冲、按族/端口关闭清退及陈旧代际仍走原门。
+
+完整门要求原620项逐名身份全部保留加23项本增量测试，总643项（network269）；根库同名network269、network_runtime31/user_runtime169、严格no_std/全目标Clippy及格式检查。22项新摘门、原IPv6的24项、EDNS14项与流水线10项，共70项，都须先严格编译成功，再命中指定业务断言；不把编译错误或栈溢出计作必要性成功。Python独立编码并逐字节比较DAD/NS/NA/UDP6的空、奇数二进制、1452字节上限三组向量，另重跑原五组IPv6回环向量。17份历史JSON原字节保留；本轮fresh_qemu_boots=0、host_socket_operations=0，旧百度/YouTube外网结果不算新IPv6公网证据。
+
+~~~powershell
+python -X utf8 -B -u tools/network/ipv6_nd_acceptance.py --full --receipt docs/network-ipv6-nd-acceptance-2026-12-02.json
+python -X utf8 -B -u tools/network/ipv6_nd_acceptance.py --verify-receipt docs/network-ipv6-nd-acceptance-2026-12-02.json
+.\target\network-ipv6-nd\network-demo.exe --ipv6-nd
+~~~
+
+正式完整门从锁定依赖重建，不覆盖已有正式JSON；重跑指定target/network-ipv6-nd/下新的JSON。普通/--controls仅development_passed。运行时冻结包含README、本账本及全部既有源码/工具，不在运行中修改它们。修订记录：首次出站误用仅IPv4的过滤入口，已改为原双族解析入口；两个畸形报文夹具分别先被L2目的和Ethernet源门拒绝，按原权威门修正构造/精确错误而未放宽生产门。公开程序原大对象返回产生栈复制，改为借用原对象初始化；第三个独立链路范围场景拆为独立测试，使每个场景独立承担固定对象成本，没有扩大栈或RAM。上述失败轮不计通过。04:45摘门轮的生产拒绝断言已触发，但自定义assert消息缺少验收器要求的assertion标记，故该轮不计通过；仅移除自定义消息，拒绝条件及验收器均不变，完整门重新执行。随后nd-checksum变异的多余外层括号被-D warnings拒绝，失败轮不计通过；仅删除工具变异外层括号，不改生产校验和门或严格编译要求。05:01完整门在旧Runtime分片测试发生栈溢出，70项对照通过仍不认领完整成功。独立旧二进制可复现；根因是Network接口/socket与通用Queue的空数组通过from_fn构造产生额外栈开销，现改为[const { None }; N]静态空槽初始化，不改变容量、对象布局、Runtime或测试栈。原溢出测试及全部643项共享测试在同一严格构建中已通过；最终仍须修正后源码从头完整验收。
+
+RFC4861/4862/8200仅作为本子集设计依据。本轮**仍未实现完整NUD状态机、邻居等待包队列/自动重发、RA/SLAAC/MLD、多IPv6地址及通用路由表、扩展头/分片/PMTU/ICMPv6错误、TCP6、UDP6 Runtime/Ring3、实际IPv6 QEMU/物理网卡或公网验收**。原调用者持载荷模式不宣称满足RFC4861每邻居至少一包排队要求。后续沿同一核心继续接入，不另造Runtime或宿主网络路径。
+
 ## 原核心 EDNS0 有界增量（2026-12-02）
 
-当前增量在原Resolver上显式opt-in EDNS0，入口为[EDNS模块](../src/network/dns/edns/mod.rs)、[同源测试](../src/network/dns/edns/tests.rs)及[完整验收工具](../tools/network/dns_edns_acceptance.py)。正式回执预定为network-dns-edns-acceptance-2026-12-02.json；仅文件实际存在、status=milestone_passed且冻结源码核对一致时认领完成。DNSSEC认证、NSS、权限及完整用户态NET仍未完成。
+上一620项里程碑在原Resolver上显式opt-in EDNS0，入口为[EDNS模块](../src/network/dns/edns/mod.rs)、[同源测试](../src/network/dns/edns/tests.rs)及[完整验收工具](../tools/network/dns_edns_acceptance.py)。历史正式回执为[EDNS回执](network-dns-edns-acceptance-2026-12-02.json)，对应cc316cb并已双推核对；当前源码的同源重验以顶部IPv6 Ethernet增量为准。DNSSEC认证、NSS、权限及完整用户态NET仍未完成。
 
 - EdnsConfig::new、Resolver::open_with_edns和edns_status复用原Network/UDP、4查询槽、重试、原单次TCP及4槽持久流水线；默认open仍发原legacy字节。UDP广告容量512..=1472，超过本地广告的应答不接收；TCP仍受65535和调用者借出缓冲双重限制，不扩张池或Runtime。
 - OPT须在additional内、唯一且为字面root名称；拒绝压缩、重复、错误位置及未请求OPT。有界检查TLV长度，最多32个选项，未知选项跳过。12位RCODE明确ExtendedServer，不能截成成功。
@@ -479,17 +502,17 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 范围 | 当前实证与剩余工作 | 状态 |
 |---|---|---|
 | 物理、虚拟、回环接口 | 回环、进程内Ethernet及独立QEMU现代VirtIO网卡注册/轮询收发/受控移除已验收；设备平台另有E1000原始Ethernet/VT-d，尚待与本协议栈及统一Runtime贯通；其余网卡待接 | 部分实现 |
-| 包缓冲与生命周期 | 固定帧/FIFO及实例代际、共享物理页DMA及停止后回收已有；UDP4/TCP4用户能力和listener/accepted独立生命周期已实现；IPv6回环UDP复用原载荷队列且按族清退；Ethernet IPv6生命周期及共享流分片完全隔离待接 | 部分实现 |
+| 包缓冲与生命周期 | 固定帧/FIFO及实例代际、共享物理页DMA及停止后回收已有；UDP4/TCP4用户能力和listener/accepted独立生命周期已实现；IPv6回环/静态Ethernet UDP复用原载荷队列且按族清退，有限DAD及链路重验见顶部；共享流分片完全隔离待接 | 部分实现 |
 | 收发队列、批处理与 CPU 分工 | 有界FIFO/背压、每轮最多4次及独立BSP共享INTx完成门已有；统一双核用户内核另验原始Ethernet/块设备多来源IRQ；connected UDP4协议睡眠唤醒已接，多CPU网络分工和多队列待接 | 部分实现 |
 | Ethernet 与其他链路封装 | Ethernet II 已有；VLAN 等封装仍未实现 | 部分实现 |
-| ARP / IPv6 邻居发现 | ARP 重试/到期已有；ND/DAD/RA 待实现 | 部分实现 |
-| IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6固定头/完整伪首部及::1 UDP回环已接，Ethernet地址/生命周期、广播/多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
-| 路由与转发 | IPv4 静态最长前缀已有；IPv6 路由、转发与跳数/MTU 错误待实现 | 部分实现 |
+| ARP / IPv6 邻居发现 | ARP重试/到期及共享8槽的有限IPv6 NS/NA、单地址DAD已有；完整NUD/MLD、RA/SLAAC仍待实现 | 部分实现 |
+| IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6固定头/完整伪首部、::1及显式静态Ethernet UDP、单地址DAD已接；通用多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
+| 路由与转发 | IPv4静态最长前缀及IPv6单前缀/显式网关已有；IPv6通用路由表、转发与跳数/MTU错误待实现 | 部分实现 |
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
 | TCP | 可靠流/Reno/FIN及借用缓冲已有；TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现，正式门见顶部；TCP6、安全熵和更广规模仍待补 | 部分实现 |
-| UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽和::1回环，Ethernet/Runtime/Ring3、组播和通用Socket选项待接 | 部分实现 |
+| UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，Runtime/Ring3、组播和通用Socket选项待接 | 部分实现 |
 | Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；IPv6及每socket wire任务归属/公平服务待接 | 部分实现 |
-| 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
+| 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
 | QoS / 整形 | 可信接口worker可显式复用原全局/主TaskKey桶，按真实帧/失败尝试收费；真实NIC已验证同一worker任务桶；每socket整形、优先级和公平排队待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |

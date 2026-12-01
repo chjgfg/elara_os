@@ -110,8 +110,34 @@ EDNS_TESTS = frozenset(
         'retries_preserve_opt_identity_and_original_deadline',
         'tcp_fallback_preserves_opt_for_single_and_persistent_core',
     ])
-TOTAL = 620
-GROUPS = {'memory':53, 'device':81, 'network':246, 'network_runtime':31,
+ND_TESTS = frozenset(
+    'network::ipv6::nd::tests::'+name for name in [
+        'configuration_requires_static_unicast_ethernet_mtu_and_unique_scoped_identity',
+        'dad_never_completes_from_queue_age_failed_budget_or_backend_backpressure',
+        'dad_probe_wire_has_unspecified_source_no_option_exact_multicast_and_checksum',
+        'tentative_conflicts_from_valid_ns_or_na_disable_address_and_purge_own_wire',
+        'malformed_nd_hop_code_checksum_target_and_options_cannot_poison_dad',
+        'policy_purge_and_link_cycle_require_a_new_dad_handoff',
+        'two_original_stacks_resolve_nd_then_exchange_ethernet_udp_both_directions',
+        'unsolicited_unpublished_expired_and_missing_option_na_never_learn_neighbors',
+        'ipv4_and_ipv6_compete_for_original_eight_neighbor_slots_and_typed_hops',
+        'intended_udp_policy_blocks_before_probe_and_ingress_policy_blocks_learning',
+        'multicast_l2_mapping_membership_and_ipv6_destination_are_exact',
+        'static_gateway_resolves_next_hop_but_keeps_remote_ipv6_destination',
+        'ethernet_udp_mtu_queue_and_byte_packet_budgets_remain_original_and_bounded',
+        'nd_unknown_options_are_skipped_but_duplicate_known_and_mac_mismatch_fail',
+        'neighbor_retry_deadline_queue_backpressure_and_reachability_expiry_are_explicit',
+        'clock_reversal_and_overflow_never_promote_an_unusable_address',
+        'minimum_mtu_and_ethernet_source_and_destination_gates_apply_before_delivery',
+        'ethernet_socket_close_purges_only_owned_udp_family_and_keeps_sibling_fifo',
+        'preferred_address_defends_dad_with_unsolicited_all_nodes_advertisement',
+        'filtered_unsent_neighbor_probe_is_revoked_and_rx_budget_is_charged_once',
+        'three_neighbor_probes_timeout_without_retaining_or_silently_sending_payload',
+        'bounded_nd_truncation_and_mutation_sweep_never_panics_or_accepts_partial_header',
+        'link_local_source_never_escapes_its_interface_scope_through_gateway',
+    ])
+TOTAL = 643
+GROUPS = {'memory':53, 'device':81, 'network':269, 'network_runtime':31,
           'runtime_policy':42, 'user_runtime':163, 'timekeeping':4}
 
 def expected():
@@ -139,6 +165,9 @@ def expected():
     if len(result) != 608 or result & EDNS_TESTS or len(EDNS_TESTS) != 12:
         raise AssertionError('all original 608 identities plus twelve bounded EDNS tests')
     result |= EDNS_TESTS
+    if len(result) != 620 or result & ND_TESTS or len(ND_TESTS) != 23:
+        raise AssertionError('all original 620 identities plus twenty-three bounded Ethernet ND/DAD tests')
+    result |= ND_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

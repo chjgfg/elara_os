@@ -157,6 +157,8 @@ pub enum PacketError {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    AddressTentative,
+    DuplicateAddress,
     AddressFamilyMismatch,
     TransportInUse,
     StaleTransport,
@@ -199,6 +201,8 @@ impl From<PacketError> for Error {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ignore {
+    UnsolicitedNeighbor,
+    TentativeAddress,
     Filtered,
     NotForUs,
     UnsupportedProtocol,
@@ -207,6 +211,7 @@ pub enum Ignore {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Receive {
+    DuplicateAddress,
     IcmpError,
     ErrorReply {
         reason: Ignore,
@@ -222,12 +227,12 @@ pub enum Receive {
 }
 /// Resolving never retains the caller's payload. Retry explicitly at retry_at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SendOutcome {
+pub enum SendOutcome<A = Ipv4> {
     Queued {
         bytes: usize,
     },
     Resolving {
-        next_hop: Ipv4,
+        next_hop: A,
         retry_at: u64,
         probes_sent: u8,
     },

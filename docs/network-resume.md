@@ -1,6 +1,40 @@
 # 网络任务断电接续记录
 
-更新时间：2026-12-02 03:35，北京时间。用户04:00停电、07:00来电；03:50前停止开启新的长测试并保存最终检查点。不建立定时任务，不假设自动开机执行；开机后用户在本会话发“继续”。能力唯一权威是[网络账本](network.md)。
+更新时间：2026-12-02 05:11，北京时间。当前任务继续执行；每半小时或关键阶段额外保存可恢复源码和上下文，不建立定时任务。最新完整恢复索引为target/network-dns-pipeline/checkpoint-latest.json，下一保存时刻仅以该JSON的next_save_due为准。能力唯一权威是[网络账本](network.md)。
+
+当前父基线为cc316cb4c8dd99b8960fdda188ad19f62baadbab；本轮静态Ethernet UDP6/有限ND/DAD正式full session88206已exit0，--verify-receipt也实际exit0。正式回执docs/network-ipv6-nd-acceptance-2026-12-02.json，SHA256 c8ce241f7c543676373dbcc89f06ff3a379890b7714a5d69e6d4a6165698a039。643共享、根库network269/network_runtime31/user_runtime169、严格no_std/全目标Clippy及70项指定业务断言摘门全部通过；三个Ethernet及五个回环独立向量通过。没有新QEMU/IPv6公网证据。
+
+05:18正在逐文件审查后的中文里程碑提交与双远端交付。提交精确HEAD/main及推送结果以target/network-dns-pipeline/checkpoint-latest.json和现场ls-remote核对为准，不凭本段当推送成功。之后继续connected UDP6的原Runtime/用户ABI接线，整体网络目标仍active。冻结README/network账本与源工具不再修改；下文运行中描述为历史。
+
+## 05:03最新执行状态
+
+session58568已退出1：70项摘门全部严格编译且命中指定业务断言，但shared643在旧Runtime分片测试栈溢出，无正式ND回执。已独立复现旧二进制；仅将src/network/engine.rs的interfaces/sockets和src/network/queue.rs的entries由from_fn改为[const { None }; N]。没有改测试或扩大栈/内存。session77922已exit0：原溢出测试1项及完整643项共享均通过；它是开发诊断，不替代正式full。当前正式完整ND门从头执行，session88206；恢复先查其进程/正式JSON。运行中不得修改冻结源码、README、network账本或工具；本接续记录除外。最新恢复包04:54，676文件，SHA256 0b96dc1acf2592f4921922ccde51e1489c1cf8f70bfefcc6727fa80987d4db47；下一次保存最迟05:24。新增queue.rs改动须逐文件审查并点名提交。
+
+## 04:51执行历史
+
+剩余13项摘门预检实际exit0（ND_REMAINING_CONTROLS_OK 13），严格全目标Clippy实际exit0。正式完整门重新从头执行，当前session58568；完整命令仍为IPv6 ND工具--full及docs/network-ipv6-nd-acceptance-2026-12-02.json。恢复后先核对是否产生正式JSON及进程；不得poll已退出的98518、10727、70596、71154。运行中不得修改README/network账本/源码/工具；本接续记录不在冻结集合。当前没有ND完整验收通过或提交声明。
+
+## 04:49执行历史
+
+04:46恢复包676文件已逐字节/fsync通过；ZIP SHA256 a3510b4776bfeaecb69a843e4db1c04c3742a3b3f6df5c4ea67b064c682871c7。下一次保存最迟05:16。session70596已退出1，无正式ND回执；第10项nd-checksum变异多余括号触发-D warnings，已仅移除工具变异外层括号。现在session98518检查剩余13项摘门，session10727预检严格全目标Clippy；它们成功也不替代正式full，须新启动完整门。
+
+## 04:43继续开发记录（当前执行，以新检查点为准）
+
+04:26、04:36均已生成包含未提交源码的完整恢复ZIP，逐字节回读及fsync通过。当前IPv6 Ethernet/有限ND/DAD的23项新增、原246项网络测试，共269项已实际通过；公开程序--ipv6-nd及Python独立三组Ethernet/五组回环向量也已通过。尚无正式ND回执；本轮没有新QEMU启动/IPv6公网验证。
+
+完整门：python -X utf8 -B -u tools/network/ipv6_nd_acceptance.py --full --receipt docs/network-ipv6-nd-acceptance-2026-12-02.json。session71154已退出1，不再poll；nd-hop-limit变异严格编译并命中拒绝断言，但自定义assert消息没有验收器要求的assertion字符串。04:45只移除该自定义消息，保留原is_err拒绝条件及验收器要求，需从头重新完整验收。此前session16420因旧格式入口需要模块排序而主动终止；上述两轮均无正式回执、不计通过。
+
+下一步：完整门须通过643项共享、根库269/31/169、严格Clippy和no_std、22项新摘门加24+14+10项旧对照；实际--verify-receipt回读成功后，逐文件复审、点名提交、合main、双推和ls-remote。新源码使旧EDNS回执冻结不匹配是预期，历史JSON绝不能改。执行期间下一次周期保存最迟05:05，北京时间；关键阶段还应额外保存。完成本局部里程碑后继续RA/TCP6/UDP6 Runtime/Ring3及覆盖矩阵其余项。
+
+## 下一增量接线备忘（设计，尚未实现）
+
+当前ND子集交付后优先接connected UDP6的原Runtime/Ring3能力，沿现有src/network_runtime/sockets/mod.rs、src/user_runtime/sockets/mod.rs及src/user_runtime/sdk/elara.h，不另建Runtime、socket池或宿主网络后门。
+
+- 拟用显式SocketAddress6/Udp6Open与独立UDP6授权，Description的peer改成有类型的V4/V6枚举，收发保留同一8槽、短缓冲、端口/前缀/读写限制、继承和关闭清退。
+- ABI设计候选：原64字节syscall49 open protocol=5，八个u64为[5,local_port,IPv6高64位大端整数,低64位大端整数,rights,cloexec,peer_port,0]；旧协议和保留字段继续严格校验。必须先读旧门及测试，再落实设计，不当成已交付ABI。
+- 受信Service显式驱动同一Network的DAD和既有时钟；Tentative映射可重试，Duplicate/溢出不能偷偷可用。单Network多接口须同一now批次poll，不能逐个ready时把全局时钟倒回0。
+- 新门必须覆盖地址族/授权不混合、错误服务身份、用户拷贝/pin、阻塞重启、dup/fork/exec/exit、原8槽耗尽及真实Ethernet ND后的UDP6双向收发。
+- 实际Ring3需走原VirtIO/DMA/IoOwner，并检查33:33多播是否真的到达两NIC；进程内字节比对不当QEMU或公网证明。任何外网仅指定百度/YouTube路径，绝不调整Windows网络。
 
 ## 工作区与硬约束
 

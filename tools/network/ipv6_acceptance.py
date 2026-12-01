@@ -114,7 +114,7 @@ def cases():
         ('extension-rejection', 'ipv6/wire.rs', 'if matches!(', 'if false && matches!(', header),
         ('loopback-source', 'engine/ipv6.rs', 'if ip.source != Ipv6::LOOPBACK {', 'if ip.source != Ipv6::LOOPBACK && false {', route),
         ('local-destination', 'engine/ipv6.rs', 'if ip.destination != Ipv6::LOOPBACK {', 'if ip.destination != Ipv6::LOOPBACK && false {', route),
-        ('local-route', 'engine/ipv6.rs', 'if destination.address != Ipv6::LOOPBACK {', 'if destination.address != Ipv6::LOOPBACK && false {', route),
+        ('local-route', 'engine/ipv6.rs', '&& destination.address != Ipv6::LOOPBACK', '&& (destination.address != Ipv6::LOOPBACK && false)', route),
         ('ipv4-only-header-write', 'fragment.rs', 'if is_ip && frame.bytes[header + 6] & 0x40 == 0 {',
          'if (is_ip || frame.bytes[header] >> 4 == 6) && frame.bytes[header + 6] & 0x40 == 0 {',
          PREFIX+'ipv6_hop_zero_is_local_and_tx_preserves_flow_label_without_ipv4_id_or_checksum_writes'),

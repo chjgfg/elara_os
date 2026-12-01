@@ -7,7 +7,7 @@ pub(crate) struct QueueFull;
 impl<T, const N: usize> Queue<T, N> {
     pub fn new() -> Self {
         Self {
-            entries: core::array::from_fn(|_| None),
+            entries: [const { None }; N],
             head: 0,
             len: 0,
         }

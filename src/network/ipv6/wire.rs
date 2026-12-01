@@ -8,6 +8,7 @@ pub(crate) struct Packet<'a> {
     pub source: Ipv6,
     pub destination: Ipv6,
     pub protocol: u8,
+    pub hop_limit: u8,
     pub data: &'a [u8],
 }
 pub(crate) fn packet(bytes: &[u8]) -> Result<Packet<'_>, PacketError> {
@@ -36,6 +37,7 @@ pub(crate) fn packet(bytes: &[u8]) -> Result<Packet<'_>, PacketError> {
         source: Ipv6(bytes[8..24].try_into().expect("IPv6 source")),
         destination: Ipv6(bytes[24..40].try_into().expect("IPv6 destination")),
         protocol: bytes[6],
+        hop_limit: bytes[7],
         // Hop Limit zero is valid for local delivery (RFC 8200 section 3).
         data: &bytes[40..length],
     })
@@ -52,10 +54,18 @@ fn sum(bytes: &[u8]) -> u32 {
     total
 }
 fn checksum(source: Ipv6, destination: Ipv6, bytes: &[u8]) -> u16 {
+    transport_checksum(source, destination, 17, bytes)
+}
+pub(crate) fn transport_checksum(
+    source: Ipv6,
+    destination: Ipv6,
+    protocol: u8,
+    bytes: &[u8],
+) -> u16 {
     let mut total = sum(&source.0)
         + sum(&destination.0)
         + sum(&(bytes.len() as u32).to_be_bytes())
-        + 17
+        + u32::from(protocol)
         + sum(bytes);
     while total > 65535 {
         total = (total & 65535) + (total >> 16);

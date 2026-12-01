@@ -13,10 +13,11 @@ impl Network {
         }
         Ok(at)
     }
-    /// IPv6 currently exposes only ::1 on the existing loopback interface.
-    /// No Ethernet address is implicitly configured and no host API is called.
+    /// Loopback uses ::1. Ethernet requires an explicitly configured address;
+    /// bind is allowed while tentative, but data waits for completed DAD.
     pub fn bind_udp6(&mut self, interface: InterfaceId, port: u16) -> Result<SocketId, Error> {
-        if self.interface(self.interface_index(interface)?).config.link != Link::Loopback {
+        let i = self.interface(self.interface_index(interface)?);
+        if i.config.link != Link::Loopback && i.ipv6.is_none() {
             return Err(Error::InvalidConfig);
         }
         self.bind_udp_family(interface, port, AddressFamily::Ipv6)
@@ -25,9 +26,17 @@ impl Network {
         let s = self.sockets[self.udp_family_index(socket, AddressFamily::Ipv6)?]
             .as_ref()
             .expect("validated socket");
-        self.interface_index(s.interface)?;
+        let at = self.interface_index(s.interface)?;
         Ok(Endpoint6 {
-            address: Ipv6::LOOPBACK,
+            address: if self.interface(at).config.link == Link::Loopback {
+                Ipv6::LOOPBACK
+            } else {
+                self.interface(at)
+                    .ipv6
+                    .ok_or(Error::InvalidConfig)?
+                    .config
+                    .address
+            },
             port: s.port,
         })
     }
@@ -37,7 +46,7 @@ impl Network {
         destination: Endpoint6,
         payload: &[u8],
         now: u64,
-    ) -> Result<SendOutcome, Error> {
+    ) -> Result<SendOutcome<Ipv6>, Error> {
         let s = self.sockets[self.udp_family_index(socket, AddressFamily::Ipv6)?]
             .as_ref()
             .expect("validated socket");
@@ -48,18 +57,23 @@ impl Network {
         if !self.interface(at).up {
             return Err(Error::LinkDown);
         }
-        if destination.address != Ipv6::LOOPBACK {
+        let source = self.ipv6_source(at)?;
+        if self.interface(at).config.link == Link::Loopback && destination.address != Ipv6::LOOPBACK
+        {
             return Err(Error::NoRoute);
         }
         let frame = wire6::udp_packet(
             Endpoint6 {
-                address: Ipv6::LOOPBACK,
+                address: source,
                 port: s.port,
             },
             destination,
             payload,
         )?;
         self.time(now)?;
+        if self.interface(at).config.link != Link::Loopback {
+            return self.send_ethernet6(at, destination.address, frame, now);
+        }
         let len = frame.len;
         let result = self.enqueue(at, frame);
         if result == Err(Error::Filtered) {
@@ -102,16 +116,43 @@ impl Network {
         at: usize,
         id: InterfaceId,
         bytes: &[u8],
+        source_mac: Option<Mac>,
+        now: u64,
     ) -> Result<Receive, Error> {
         let ip = wire6::packet(bytes)?;
-        if self.interface(at).config.link != Link::Loopback {
-            return Ok(Receive::Ignored(Ignore::UnsupportedProtocol));
-        }
-        if ip.source != Ipv6::LOOPBACK {
-            return Err(PacketError::Source.into());
-        }
-        if ip.destination != Ipv6::LOOPBACK {
-            return Ok(Receive::Ignored(Ignore::NotForUs));
+        match self.interface(at).config.link {
+            Link::Loopback => {
+                if ip.source != Ipv6::LOOPBACK {
+                    return Err(PacketError::Source.into());
+                }
+                if ip.destination != Ipv6::LOOPBACK {
+                    return Ok(Receive::Ignored(Ignore::NotForUs));
+                }
+            }
+            Link::Ethernet(mac) => {
+                let Some(a) = self.interface(at).ipv6 else {
+                    return Ok(Receive::Ignored(Ignore::UnsupportedProtocol));
+                };
+                let source_mac = source_mac.ok_or(PacketError::Source)?;
+                if !source_mac.unicast() {
+                    return Err(PacketError::Source.into());
+                }
+                if ip.data.len() + 40 > self.interface(at).config.mtu {
+                    return Err(PacketError::Oversize.into());
+                }
+                if ip.protocol == 58 {
+                    return self.receive_nd(at, &ip, source_mac, now);
+                }
+                if a.state != crate::network::AddressState6::Preferred {
+                    return Ok(Receive::Ignored(Ignore::TentativeAddress));
+                }
+                if !ip.source.unicast() || (ip.source == a.config.address && source_mac != mac) {
+                    return Err(PacketError::Source.into());
+                }
+                if ip.destination != a.config.address {
+                    return Ok(Receive::Ignored(Ignore::NotForUs));
+                }
+            }
         }
         if ip.protocol != 17 {
             return Ok(Receive::Ignored(Ignore::UnsupportedProtocol));

@@ -17,6 +17,8 @@ use core::{
 mod deferred;
 mod history;
 mod ipv6;
+mod ipv6_nd;
+use super::{ipv6::nd::Address6, Ipv6};
 static INSTANCES: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy)]
 enum NeighborState {
@@ -31,11 +33,47 @@ enum NeighborState {
     },
 }
 #[derive(Clone, Copy)]
+enum NeighborAddress {
+    Ipv4(Ipv4),
+    Ipv6(Ipv6),
+}
+impl From<Ipv4> for NeighborAddress {
+    fn from(v: Ipv4) -> Self {
+        Self::Ipv4(v)
+    }
+}
+impl From<Ipv6> for NeighborAddress {
+    fn from(v: Ipv6) -> Self {
+        Self::Ipv6(v)
+    }
+}
+impl PartialEq<Ipv4> for NeighborAddress {
+    fn eq(&self, rhs: &Ipv4) -> bool {
+        matches!(self, Self::Ipv4(v) if v == rhs)
+    }
+}
+impl PartialEq<Ipv6> for NeighborAddress {
+    fn eq(&self, rhs: &Ipv6) -> bool {
+        matches!(self, Self::Ipv6(v) if v == rhs)
+    }
+}
+impl PartialEq for NeighborAddress {
+    fn eq(&self, rhs: &Self) -> bool {
+        match rhs {
+            Self::Ipv4(v) => self == v,
+            Self::Ipv6(v) => self == v,
+        }
+    }
+}
+#[derive(Clone, Copy)]
 struct Neighbor {
-    address: Ipv4,
+    address: NeighborAddress,
+    published: bool,
+    queued: bool,
     state: NeighborState,
 }
 struct Interface {
+    ipv6: Option<Address6>,
     errors: Queue<IcmpNotification, QUEUE_DEPTH>,
     tcp_active: bool,
     tcp_epoch: u64,
@@ -89,9 +127,9 @@ impl Network {
             error_limiter: icmp::Limiter::new(),
             icmp_stats: IcmpStats::default(),
             instance,
-            interfaces: core::array::from_fn(|_| None),
+            interfaces: [const { None }; INTERFACES],
             interface_generations: [0; INTERFACES],
-            sockets: core::array::from_fn(|_| None),
+            sockets: [const { None }; SOCKETS],
             socket_generations: [0; SOCKETS],
             routes: [None; ROUTES],
             now: 0,
@@ -149,6 +187,7 @@ impl Network {
             .checked_add(1)
             .ok_or(Error::IdentityExhausted)?;
         self.interfaces[at] = Some(Interface {
+            ipv6: None,
             errors: Queue::new(),
             tcp_active: false,
             tcp_epoch: 0,
@@ -205,8 +244,19 @@ impl Network {
             }
             interface.tcp_receive.clear();
             interface.neighbors.fill(None);
+            if let Some(address) = &mut interface.ipv6 {
+                address.state = super::AddressState6::ProbeNeeded { not_before: 0 };
+            }
+            for socket in self
+                .sockets
+                .iter_mut()
+                .flatten()
+                .filter(|s| s.interface == id && s.family == AddressFamily::Ipv6)
+            {
+                socket.receive.clear();
+            }
         }
-        interface.up = up;
+        self.interface_mut(at).up = up;
         Ok(())
     }
     pub fn config(&self, id: InterfaceId) -> Result<InterfaceConfig, Error> {
@@ -350,6 +400,7 @@ impl Network {
             if decision.action == Action::Allow {
                 assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
             } else {
+                ipv6_nd::discarded(i, frame.as_bytes());
                 let (frames, bytes) = frame.cost(i.config.link, i.config.mtu);
                 i.filter_stats
                     .record_many(Direction::Egress, decision, bytes, frames);
@@ -988,6 +1039,7 @@ impl Network {
                     NeighborState::Pending {
                         attempts, expires, ..
                     },
+                ..
             }) if address == hop && now < expires => (attempts + 1, expires),
             _ => (
                 1,
@@ -1004,7 +1056,9 @@ impl Network {
             wire::arp_packet(1, mac, config.address, Mac([0; 6]), hop),
         )?;
         self.interface_mut(at).neighbors[slot] = Some(Neighbor {
-            address: hop,
+            address: hop.into(),
+            published: true,
+            queued: false,
             state: NeighborState::Pending {
                 attempts,
                 retry_at,
@@ -1017,7 +1071,13 @@ impl Network {
             probes_sent: attempts,
         })
     }
-    fn neighbor_slot(&self, at: usize, address: Ipv4, now: u64) -> Result<usize, Error> {
+    fn neighbor_slot(
+        &self,
+        at: usize,
+        address: impl Into<NeighborAddress>,
+        now: u64,
+    ) -> Result<usize, Error> {
+        let address = address.into();
         let entries = &self.interface(at).neighbors;
         entries
             .iter()
@@ -1095,6 +1155,7 @@ impl Network {
         let len = frame.len;
         budget.charge(false, len)?;
         let interface = self.interface_mut(at);
+        ipv6_nd::committed(interface, frame.as_bytes());
         interface.stats.tx_frames = interface.stats.tx_frames.saturating_add(1);
         interface.stats.tx_bytes = interface.stats.tx_bytes.saturating_add(len as u64);
         if next == 0 {
@@ -1212,7 +1273,9 @@ impl Network {
             },
             Link::Ethernet(mac) => {
                 let frame = wire::ethernet(bytes)?;
-                if [0x0800, 0x86dd].contains(&frame.protocol) && frame.destination != mac {
+                if (frame.protocol == 0x0800 && frame.destination != mac)
+                    || (frame.protocol == 0x86dd && !self.ipv6_ethernet_destination(at, &frame)?)
+                {
                     return Ok(Receive::Ignored(Ignore::NotForUs));
                 }
                 if frame.protocol == 0x0800 && frame.destination == mac {
@@ -1298,20 +1361,22 @@ impl Network {
         }
         match self.interface(at).config.link {
             Link::Loopback => match wire::network_payload(Link::Loopback, bytes)? {
-                wire::NetworkPayload::Ipv6(bytes) => self.receive_ipv6(at, id, bytes),
+                wire::NetworkPayload::Ipv6(bytes) => self.receive_ipv6(at, id, bytes, None, now),
                 _ => self.receive_ip(at, id, bytes, None),
             },
             Link::Ethernet(mac) => {
                 let frame = wire::ethernet(bytes)?;
-                if frame.destination != mac
+                if (frame.destination != mac
                     && !(frame.destination == Mac::BROADCAST && frame.protocol == 0x0806)
+                    && frame.protocol != 0x86dd)
+                    || (frame.protocol == 0x86dd && !self.ipv6_ethernet_destination(at, &frame)?)
                 {
                     return Ok(Receive::Ignored(Ignore::NotForUs));
                 }
                 match frame.protocol {
                     0x0806 => self.receive_arp(at, frame.source, frame.data, now),
                     0x0800 => self.receive_ip(at, id, frame.data, Some(frame.source)),
-                    0x86dd => self.receive_ipv6(at, id, frame.data),
+                    0x86dd => self.receive_ipv6(at, id, frame.data, Some(frame.source), now),
                     _ => Ok(Receive::Ignored(Ignore::UnsupportedProtocol)),
                 }
             }
@@ -1369,7 +1434,9 @@ impl Network {
             )?;
         }
         self.interface_mut(at).neighbors[slot] = Some(Neighbor {
-            address: arp.sender_ip,
+            address: arp.sender_ip.into(),
+            published: true,
+            queued: false,
             state: NeighborState::Reachable {
                 mac: source,
                 expires,
