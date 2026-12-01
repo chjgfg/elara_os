@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 [workspace]
 [features]
+service-manager = []
 exception-probes = []
 device-model = []
 device-virtio = ["device-model"]

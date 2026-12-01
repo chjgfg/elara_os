@@ -246,9 +246,37 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         inherited: &[u64],
         io: &mut impl DeviceIo,
     ) -> Result<Boot, Errno> {
+        self.spawn_path_limited(parent, path, args, env, inherited, io, None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn spawn_path_limited(
+        &mut self,
+        parent: Pid,
+        path: &str,
+        args: &[&[u8]],
+        env: &[&[u8]],
+        inherited: &[u64],
+        io: &mut impl DeviceIo,
+        limits: Option<crate::service_manager::Limits>,
+    ) -> Result<Boot, Errno> {
         self.flush_io(io)?;
         super::services::validate_path(path.as_bytes())?;
         let p = self.process(parent).map_err(as_errno)?;
+        let restricted = limits.is_some();
+        let limits = limits.unwrap_or(crate::service_manager::Limits {
+            pages: p.limit,
+            priority: p.priority,
+            io_bytes: p.bandwidth.bytes,
+        });
+        if restricted
+            && (limits.pages > p.limit
+                || limits.priority < p.priority
+                || limits.io_bytes > p.bandwidth.bytes
+                || limits.io_bytes > p.bandwidth.burst
+                || p.bandwidth.period != 1)
+        {
+            return Err(Errno::Permission);
+        }
         if matches!(p.state, ProcessState::Zombie { .. }) || inherited.len() > 8 {
             return Err(Errno::Invalid);
         }
@@ -289,9 +317,17 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 &loaded?,
                 Spawn {
                     parent: Some(parent),
-                    priority: p.priority,
-                    pages: p.limit,
-                    bandwidth: p.bandwidth,
+                    priority: limits.priority,
+                    pages: limits.pages,
+                    bandwidth: if limits.io_bytes == p.bandwidth.bytes {
+                        p.bandwidth
+                    } else {
+                        crate::task_runtime::policy::Bandwidth {
+                            bytes: limits.io_bytes,
+                            period: 1,
+                            burst: limits.io_bytes,
+                        }
+                    },
                     args,
                     env,
                     realtime: None,

@@ -12,11 +12,6 @@ mod acpi;
 #[path = "../../memory/baremetal/allocator.rs"]
 mod allocator;
 mod cpu;
-#[cfg(feature = "network-irq-probe")]
-#[path = "network.rs"]
-mod network_probe;
-#[cfg(feature = "network-socket-probe")]
-mod socket_probe;
 #[cfg(feature = "device-model")]
 #[path = "../../device/mod.rs"]
 pub mod device;
@@ -31,18 +26,28 @@ mod disk;
 mod machine;
 #[path = "../../memory/mod.rs"]
 pub mod memory;
+#[cfg(feature = "network-socket-probe")]
+#[path = "../../network/mod.rs"]
+pub mod network;
+#[cfg(feature = "network-irq-probe")]
+#[path = "network.rs"]
+mod network_probe;
+#[cfg(feature = "network-socket-probe")]
+#[path = "../../network_runtime/mod.rs"]
+pub mod network_runtime;
 #[allow(dead_code)]
 #[path = "../../memory/baremetal/paging.rs"]
 mod paging;
+#[cfg(feature = "service-manager")]
+#[path = "../../service_manager/kernel.rs"]
+mod service_kernel;
+#[path = "../../service_manager/mod.rs"]
+pub mod service_manager;
 #[allow(dead_code)]
 #[path = "../../memory/baremetal/smp.rs"]
 mod smp;
 #[cfg(feature = "network-socket-probe")]
-#[path = "../../network/mod.rs"]
-pub mod network;
-#[cfg(feature = "network-socket-probe")]
-#[path = "../../network_runtime/mod.rs"]
-pub mod network_runtime;
+mod socket_probe;
 #[path = "../mod.rs"]
 pub mod user_runtime;
 use core::{
@@ -317,6 +322,8 @@ impl DeviceIo for Io {
     }
 }
 struct Kernel {
+    #[cfg(feature = "service-manager")]
+    services: Option<alloc::boxed::Box<service_manager::Control>>,
     #[cfg(feature = "device-async")]
     async_probe: bool,
     runtime: Processes,
@@ -775,6 +782,8 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         concurrent: false,
         link_probe: 0,
         shell_probe: false,
+        #[cfg(feature = "service-manager")]
+        services: None,
         #[cfg(feature = "network-socket-probe")]
         socket_probe: false,
         sdk_probe: false,
@@ -914,13 +923,14 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
                 context.frame[3]
             ));
         }
-        let result = k.runtime.syscall(
-            Call {
-                number: context.frame[14],
-                args: [context.frame[8], context.frame[9], context.frame[12]],
-            },
-            &mut k.io,
-        );
+        let call = Call {
+            number: context.frame[14],
+            args: [context.frame[8], context.frame[9], context.frame[12]],
+        };
+        #[cfg(feature = "service-manager")]
+        let result = service_kernel::syscall(k, call);
+        #[cfg(not(feature = "service-manager"))]
+        let result = k.runtime.syscall(call, &mut k.io);
         context.frame[14] = result.abi() as u64;
         context.fs = k.runtime.tls(pid).unwrap();
         if result == SysResult::SignalReturn {
@@ -1030,9 +1040,13 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     k.io.network.service(&mut k.runtime);
     k.runtime.poll_io(&mut k.io).unwrap();
     k.runtime.flush_io(&mut k.io).unwrap();
+    #[cfg(feature = "service-manager")]
+    service_kernel::poll(k);
     if let Some(next) = k.runtime.dispatch_on(cpu).unwrap() {
         return resume(context_for(k, next));
     }
+    #[cfg(feature = "service-manager")]
+    service_kernel::poll(k);
     if cpu == 0 && k.runtime.stats().spaces == 0 {
         finish(k)
     } else {
@@ -1046,6 +1060,10 @@ fn resume(context: usize) -> usize {
 fn finish(k: &mut Kernel) -> usize {
     machine::out8(0x21, 255);
     k.runtime.flush_io(&mut k.io).unwrap();
+    #[cfg(feature = "service-manager")]
+    if k.services.is_some() {
+        service_kernel::finish(k);
+    }
     #[cfg(feature = "device-async")]
     if k.async_probe {
         for i in 0..2 {
@@ -1128,14 +1146,22 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.io.volume.bound_processes(), 0);
         assert_eq!(k.runtime.stats().physical.free, k.free);
         pass("interactive_user_shell_uart_cat_spawn_exec");
-        #[cfg(feature = "network-irq-probe")]
+        #[cfg(feature = "service-manager")]
         {
-            k.io.network.stop(&mut k.runtime);
-            k.free += 6;
-            assert_eq!(k.runtime.stats().physical.free, k.free);
+            k.shell_probe = false;
+            return service_kernel::launch(k);
         }
-        machine::print(format_args!("USER_ACCEPTANCE_OK ticks={} switches={} faults={} free={} cpu-irqs={:?} migrations={}\n",k.runtime.now(),k.switches,k.faults,k.free,k.cpu_irqs,k.ran_cpus.iter().filter(|m|**m==3).count()));
-        machine::exit(true)
+        #[cfg(not(feature = "service-manager"))]
+        {
+            #[cfg(feature = "network-irq-probe")]
+            {
+                k.io.network.stop(&mut k.runtime);
+                k.free += 6;
+                assert_eq!(k.runtime.stats().physical.free, k.free);
+            }
+            machine::print(format_args!("USER_ACCEPTANCE_OK ticks={} switches={} faults={} free={} cpu-irqs={:?} migrations={}\n",k.runtime.now(),k.switches,k.faults,k.free,k.cpu_irqs,k.ran_cpus.iter().filter(|m|**m==3).count()));
+            machine::exit(true)
+        }
     }
     if k.oom_probe != 0 {
         let mut victims = 0;
@@ -1596,8 +1622,14 @@ extern "C" fn process_idle_loop() -> ! {
             #[cfg(feature = "network-socket-probe")]
             k.io.network.service(&mut k.runtime);
             k.runtime.poll_io(&mut k.io).unwrap();
+            #[cfg(feature = "service-manager")]
+            service_kernel::poll(k);
             let next = k.runtime.dispatch_on(cpu).unwrap();
             k.runtime.flush_io(&mut k.io).unwrap();
+            #[cfg(feature = "service-manager")]
+            if next.is_none() {
+                service_kernel::poll(k);
+            }
             match next {
                 Some(next) => context_for(k, next),
                 None if cpu == 0 && k.runtime.stats().spaces == 0 => finish(k),

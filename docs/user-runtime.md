@@ -1,5 +1,7 @@
 # 用户程序运行与系统调用能力账本
 
+2026-12-01 服务监督扩展：真实 Ring3 init 经受保护适配层复用本 Runtime 的进程、文件、信号、IPC、计时及停止回收门；服务配置、依赖、实例代际、重启、后代清退、资源成本和本轮验收状态统一见[服务管理唯一账本](service-manager.md)。本页历史回执不自动背书该扩展；Windows、Linux、SSE、AVX 的实际覆盖及未覆盖场景以服务管理账本和同源正式回执为准。
+
 设备平台扩展（2026-11-30，32阶段同源验收通过）：新增[异步设备完成](../src/user_runtime/async_io.rs)，复用原Runtime/TaskKey/IoShaper/地址空间与能力门；真实IRQ后唤醒，取消/退出保留设备DMA归属，完成时重新授权和短期pin copyout。INTx/MSI-X/VT-d及AVX/SSE证据由[设备账本](device-model.md#当前平台扩展状态2026-11-30)及[本轮正式回执](device-platform-acceptance-2026-11-30.json)统一管理；本页历史九阶段不自动背书该新源码。
 
 网络共享I/O与DMA增量（2026-11-30）：[io_service.rs](../src/user_runtime/io_service.rs)以原Pid/主TaskKey标识可信接口worker，直接复用原IoShaper/Scheduler；dma_memory只借出同一MemoryManager的sealed受限门。独立BSP的真实VirtIO共6页pin、ARP/UDP、额度拒绝、退出/取消保留及reset后归还已接线。能力与费用唯一权威为[网络账本](network.md#原-runtime-内存池中的真实-nicdma)和[DMA正式回执](network-dma-acceptance-2026-11-30.json)；本轮515项含原接线12和DMA5，37次启动含原31次和新增2正例/4硬件摘门。[435/12/9的共享I/O历史回执](network-runtime-acceptance-2026-11-30.json)保持冻结。该DMA历史增量不涵盖用户socket ABI、每socket权限/归属、统一协议睡眠/唤醒、退出协议队列清退或网络SMP；统一用户IRQ基础另见下段，本页历史用户回执不自动背书扩展。

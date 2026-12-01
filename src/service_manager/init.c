@@ -1,0 +1,78 @@
+#include "abi.h"
+/* A real Ring3 manager command-file entry, also usable with a different argv path. */
+static el_u64 output;
+static char config[8192],commands[4096];
+static el_u64 decimal(const char *p){el_u64 n=0;for(;*p>='0'&&*p<='9';p++)n=n*10+(el_u64)(*p-'0');return n;}
+static void print(const char *p){if(el_write_all(output,p,el_strlen(p))<0)el_exit(120);}
+static void number(el_u64 n){char b[21];el_u64 i=20;b[i]=0;do{b[--i]=(char)('0'+n%10);n/=10;}while(n);print(b+i);}
+static void fail(const char *p){print("SERVICE_INIT_FAIL ");print(p);print("\n");el_exit(121);}
+static void epoch(void){
+    const char *path="/data/service.epoch";el_i64 fd;
+    do{fd=el_open(path,el_strlen(path),EL_READ|EL_WRITE|EL_CREATE);if(fd==-EL_AGAIN)el_sleep_until(el_ticks()+1);}while(fd==-EL_AGAIN);
+    if(fd<0)fail("epoch open");el_u64 value=0;el_i64 size=el_length((el_u64)fd);
+    if(size==8){if(el_read_wait((el_u64)fd,&value,8)!=8)fail("epoch read");}else if(size!=0)fail("epoch length");
+    if(value>=0x7ffffffeUL)fail("epoch exhausted");value++;
+    if(el_seek((el_u64)fd,0,0)||el_write_wait((el_u64)fd,&value,8)!=8)fail("epoch write");
+    el_i64 result;do{result=el_sync((el_u64)fd);if(result==-EL_AGAIN)el_sleep_until(el_ticks()+1);}while(result==-EL_AGAIN);
+    if(result||el_close((el_u64)fd)||sm_call(14,value,0)<0)fail("epoch commit");
+    print("SERVICE_BOOT_EPOCH ");number(value);print("\n");
+}
+static el_i64 load(const char *path,char *bytes,el_u64 cap){
+    el_i64 fd=el_open(path,el_strlen(path),EL_READ);if(fd<0)return fd;
+    el_i64 size=el_length((el_u64)fd);if(size<0||(el_u64)size>=cap){el_close((el_u64)fd);return -7;}
+    el_u64 at=0;while(at<(el_u64)size){el_u64 n=(el_u64)size-at;if(n>256)n=256;el_i64 r=el_read((el_u64)fd,bytes+at,n);if(r<=0){el_close((el_u64)fd);return -5;}at+=(el_u64)r;}
+    if(el_close((el_u64)fd)<0)return -5;bytes[at]=0;return (el_i64)at;
+}
+static void resource(el_u64 out[16]){if(sm_call(9,(el_u64)out,128)<0)fail("resources");}
+static void wait_phase(el_u64 index,el_u64 phase){el_u64 deadline=el_ticks()+1500;for(;;){sm_status s;if(sm_query(index,&s)<0)fail("query");if(s.phase==phase)return;if(el_ticks()>=deadline)fail("wait phase timeout");el_sleep_until(el_ticks()+1);}}
+int el_main(el_u64 argc,char **argv,char **env){
+    for(;*env;env++)if(el_memcmp(*env,"ELARA_STDOUT=",13)==0)output=decimal(*env+13);
+    if(!output)return 122;
+    epoch();
+    el_i64 n=load("/etc/services",config,sizeof(config));if(n<=0||sm_call(0,(el_u64)config,(el_u64)n)<0)fail("configure");
+    n=load(argc>1?argv[1]:"/etc/init.commands",commands,sizeof(commands));if(n<=0)fail("command file");
+    el_u64 baseline[16];resource(baseline);
+    print("SERVICE_INIT_RING3_RUNNING\n");
+    char *cursor=commands;
+    while(*cursor){
+        char *line=cursor;while(*cursor&&*cursor!='\n')cursor++;if(*cursor)*cursor++=0;
+        if(!*line||*line=='#')continue;
+        char *args[4]={0};el_u64 count=0;char *p=line;
+        while(*p){if(count==4)fail("arguments");args[count++]=p;while(*p&&*p!=' ')p++;if(*p)*p++=0;}
+        const char *verb=args[0];el_i64 index=0;
+        print("SERVICE_COMMAND ");print(verb);if(count>1){print(" ");print(args[1]);}print("\n");
+        if(count>1&&!el_equal(verb,"sleep")&&!el_equal(verb,"mark")&&!el_equal(verb,"reload")){index=sm_index(args[1]);if(index<0)fail("service name");}
+        if(el_equal(verb,"start")||el_equal(verb,"stop")||el_equal(verb,"restart")){
+            el_u64 op=el_equal(verb,"start")?1:(el_equal(verb,"stop")?2:3);if(count!=2)fail(verb);el_i64 result=sm_call(op,(el_u64)index,0);if(result<0){print("SERVICE_OPERATION_ERRNO ");number((el_u64)-result);print("\n");fail(verb);}
+        }else if(el_equal(verb,"start-all")||el_equal(verb,"stop-all")){
+            if(sm_call(el_equal(verb,"start-all")?6:5,0,0)<0)fail(verb);
+        }else if(el_equal(verb,"wait")){
+            if(count!=3)fail("wait arguments");wait_phase((el_u64)index,decimal(args[2]));
+        }else if(el_equal(verb,"status")){
+            sm_status s;if(count!=2||sm_query((el_u64)index,&s)<0)fail("status");print("SERVICE_STATUS ");print(args[1]);
+            print(" phase=");number(s.phase);print(" generation=");number(s.generation);print(" pid=");number(s.pid);print(" task=");number(s.task);
+            print(" restarts=");number(s.restarts);print(" deadline=");number(s.deadline);print(" exit=");number(s.exit);print(" failure=");number(s.failure);
+            print(" owner=");number(s.owner);print(" cause=");number(s.cause);print("\n");
+            print("SERVICE_TASK_ID runtime=");number(s.runtime);print(" slot=");number(s.task);print(" generation=");number(s.task_generation);print("\n");
+        }else if(el_equal(verb,"fault")){
+            sm_status s;if(count!=2||sm_query((el_u64)index,&s)<0||el_kill(s.pid,EL_SIGKILL)<0)fail("fault");
+        }else if(el_equal(verb,"sleep")){if(count!=2)fail("sleep");el_sleep_until(el_ticks()+decimal(args[1]));
+        }else if(el_equal(verb,"mark")){if(count!=2)fail("mark");print(args[1]);print("\n");
+        }else if(el_equal(verb,"resources")){
+            el_u64 current[16];resource(current);
+            for(el_u64 i=0;i<10;i++)if(current[i]!=baseline[i]){print("SERVICE_RESOURCE_MISMATCH index=");number(i);print(" before=");number(baseline[i]);print(" after=");number(current[i]);print("\n");fail("resource ownership differs");}
+            if(current[12]!=baseline[12])fail("I/O ownership differs");
+            print("SERVICE_RESOURCES_BALANCED\n");
+        }else if(el_equal(verb,"assert-restarted")){
+            sm_status s;if(count!=2||sm_query((el_u64)index,&s)<0||(s.generation&0xffffffffUL)!=3||s.restarts!=2)fail("restart identity");print("SERVICE_RESTART_IDENTITY_OK\n");
+        }else if(el_equal(verb,"assert-forced")){
+            sm_status s;if(count!=2||sm_query((el_u64)index,&s)<0||!s.forced||s.exit!=0x300000009UL)fail("force proof");print("SERVICE_FORCED_EXIT_OK\n");
+        }else if(el_equal(verb,"assert-storm")){
+            sm_status s;if(count!=2||sm_query((el_u64)index,&s)<0||s.failure!=3||s.restarts!=3)fail("storm bound");print("SERVICE_STORM_SUPPRESSED\n");
+        }else if(el_equal(verb,"assert-failed")){
+            sm_status s;if(count!=2||sm_query((el_u64)index,&s)<0||!s.failure)fail("failure reason");print("SERVICE_FAILURE_EXPLAINED\n");
+        }else if(el_equal(verb,"quit")){
+            el_u64 state[16];resource(state);if(!state[9])fail("quit while owned");print("SERVICE_INIT_COMPLETE\n");return 84;
+        }else fail("unknown command");
+    }fail("missing quit");return 123;
+}

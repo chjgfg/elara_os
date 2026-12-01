@@ -1,0 +1,163 @@
+# init／系统服务管理账本
+
+本文件是本模块能力、边界、成本、接入和验收的唯一账本。2026-12-01 开发基线是本地 main 已提交的 61a975a06b9e230768ccf18517926eaa9035fa84，开发分支 codex/service-manager，独立 worktree。旧用户运行、内存、设备及网络回执只背书各自源码，不能替代本轮证据。
+
+## 当前交付口径
+
+真正的 Ring3 /bin/init 读取配置和命令文件，经 Elara syscall 63 操作受保护监督器；service-a、service-b 是不同 ELF、真实 Pid、独立地址空间的 Ring3 服务。策略在内核受保护适配层，用户 init 是管理入口，Windows/Linux 宿主测试只验证策略及 Runtime 适配，三者不能混称。正式冻结验收及 Git 集成正在收口；结果未齐前不宣称全通过，更不表示整个操作系统完成。
+
+## 实现入口和接线
+
+- [模块入口](../src/service_manager/mod.rs)：集中导出配置、策略、状态和 ABI。
+- [配置](../src/service_manager/config.rs)、[依赖与生命周期](../src/service_manager/manager.rs)、[管理协议](../src/service_manager/protocol.rs)。
+- [受保护 Runtime 适配](../src/service_manager/access.rs)：原装载、文件授权、I/O 准入、信号、用户拷贝、收集及跨启动 PID 区间适配。
+- [统一内核接线](../src/service_manager/kernel.rs)：唯一 init 的真实 Pid/TaskKey，原 tick/trap 轮询，交给原验收生命周期入口。
+- [用户态 init](../src/service_manager/init.c)、[ABI](../src/service_manager/abi.h)、[真实服务](../src/service_manager/service.c)。
+- [策略测试](../tests/service_manager/policy.rs)、[Runtime 测试](../tests/service_manager/runtime.rs)、[验收入口](../tools/service_manager/acceptance.py)。
+
+现有文件只作薄接线：lib/harness 注册模块；user_runtime/mod 引入本模块适配器；process 加出生继承、wait/reap 门及 PID 钩子；program 加受限 spawn/fork 继承；baremetal/main 加 feature、唯一 Control 及 syscall/poll/finish 分发。TaskKey 增加只读 namespace/generation，IoShaper 增加只读注册数。未改网络实现、Shell 命令、默认调度器、物理池或设备取消协议。生产内存模块未修改。
+
+syscall、dispatch、poll 保持 inline(never)：大配置对象不能内联挤压原 64 KiB trap 栈。开发中实际定位过大帧破坏 AP 命令的故障；修复函数边界，没有扩大栈或降低门。
+
+## 可执行复现
+
+以下 PowerShell 命令在本 worktree 根运行。工具包已本机核验，仅只读复用 Zig、QEMU、Ubuntu 基础镜像；缓存、编译、磁盘、负例、回执均在自己的 target/service-manager。
+
+~~~powershell
+python -X utf8 -B -u tools/service_manager/acceptance.py policy
+python -X utf8 -B -u tools/service_manager/acceptance.py windows
+python -X utf8 -B -u tools/service_manager/acceptance.py build-kernel --platform-tools D:/develop/workspace/rust_workspace/elara_os/target/platform-tools
+python -X utf8 -B -u tools/service_manager/acceptance.py baremetal --platform-tools D:/develop/workspace/rust_workspace/elara_os/target/platform-tools
+python -X utf8 -B -u tools/service_manager/acceptance.py baremetal-sse --platform-tools D:/develop/workspace/rust_workspace/elara_os/target/platform-tools
+python -X utf8 -B -u tools/service_manager/acceptance.py linux --platform-tools D:/develop/workspace/rust_workspace/elara_os/target/platform-tools
+python -X utf8 -B -u tools/service_manager/acceptance.py negative
+python -X utf8 -B -u tools/service_manager/acceptance.py compatibility
+python -X utf8 -B -u tools/service_manager/acceptance.py report
+~~~
+
+每条命令检查 $LASTEXITCODE，失败不算通过。negative 保留每份源码及摘门副本，同摘要实验目录存在时拒绝覆盖。report 只接收所有阶段同源证据；源码变化必须重跑。build-kernel 先编译原 SDK、Rust fixture、Shell contract 和统一内核，再编译 init 与两服务，执行严格 Rust Clippy 和 C -Werror/-Wall/-Wextra。
+
+linux 是公开阶段名，一次完成 Linux 严格 Clippy、测试 ELF 交叉编译和 Linux VM 内测试，同时生成 linux-build.json、linux.json；没有单独的 service_manager linux-build 命令。
+
+Windows Clippy、库测试、默认构建及 CLI 对照从 target/service-manager/workspace/<源码摘要> 的逐文件校验副本执行，Cargo 输出在 workspace-cargo/<源码摘要>，原 CARGO_MANIFEST_DIR 测试夹具也留在该副本的 target 内。基线副本只由起始提交 git archive 导入。注册表缓存复制到私有 cargo-home，不争用其他会话的 Cargo 锁。早期本轮宿主测试曾产生外层 target/test-data，现已保留全部 4585 文件、7545646 字节并迁入 target/service-manager/legacy-test-data；逐文件哈希迁移核对见 target/service-manager/isolation-migration.json，不据旧证据证明新源码。
+
+baremetal 两次运行同一磁盘：首次 Empty/epoch 1，重启 Committed/epoch 2；检查配置归档字节不变、服务 PID 和实例代际均改变，原 19 个用户内核场景仍执行。SSE 与 AVX 使用不同磁盘，互不占用镜像。
+
+### 真正的管理入口
+
+init 的 argv[1] 可指定命令文件，默认 /etc/init.commands；配置来自 /etc/services。命令文件最多 4095 字节，逐行执行，至多四个空格分隔字段，不做 Shell 展开。
+
+~~~text
+start beta
+status beta
+restart beta
+stop beta
+start-all
+stop-all
+wait beta 7
+resources
+quit
+~~~
+
+wait NAME PHASE 通过真实查询与原 sleep 等待，命令端最多 1500 tick，超时失败，不冒充释放。resources 与 init 基线核对，需服务已收尽；quit 要求监督器 idle。sleep/mark/fault/assert-* 用于复现验收；fault 沿原信号授权门。换命令文件和服务 ELF 即可接入，无需测试私有函数；未增加 Shell 子命令或网络命令。
+
+## 有界配置
+
+UTF-8，一行一个服务，19 个竖线分隔字段。支持空行及 # 整行注释；无引号、插值、转义、续行。列表逗号分隔，- 为空列表。第一行表头仅说明，不能写进实际配置。
+
+~~~text
+name|path|task/daemon|completed/notify|never/failure/always|start|stop|backoff|max_backoff|burst|window|pages|priority|io_bytes|cwd|after_csv|requires_csv|argv_csv|env_csv
+prepare|/bin/service-a|task|completed|never|100|15|2|8|3|500|64|10|81920|/home|-|-|service,task|SERVICE_ENV=explicit
+alpha|/bin/service-a|daemon|notify|never|100|15|2|8|3|500|64|10|81920|/home|-|prepare|service,tree|SERVICE_ENV=explicit
+beta|/bin/service-b|daemon|notify|never|100|15|2|8|3|500|64|10|81920|/home|-|alpha|service,normal|SERVICE_ENV=explicit
+~~~
+
+时间为原 Runtime 单调 tick，必须正数，不解释为 UTC/毫秒。priority 0～31，越小越优先；pages 16～128；io_bytes 1～81920，沿原 period=1 IoShaper 注册及装载收费。不得超过 init 的页、优先级、I/O bytes/burst 权限，不能增加实时预算。
+
+| 项目 | 容量／失败语义 |
+| --- | --- |
+| 服务／配置 | 8 服务，ABI 8192 字节；init 为留 NUL 最多 8191；超限拒绝且零服务启动副作用 |
+| 名称／路径 | 名称 32 字节，ASCII 字母数字及 _-；绝对可验证 path/cwd 各 128 字节 |
+| argv／env | 各 4 项，每项 64 字节；环境显式 KEY=VALUE，重复 KEY 拒绝，不继承宿主环境 |
+| 依赖 | after/requires 合计 32 边；重复、缺失、自环、联合依赖环拒绝 |
+| 事件／timer | 原 32 桶、64 槽 TimerWheel，到期批次 64；每服务最多一个、实际最多 8；无额外无界事件队列 |
+| 崩溃窗口 | 每服务固定 16 个时间戳，burst 1～16；人工 start 不清零历史 |
+| 进程资源 | 原 16 任务槽、8 CPU 上限；本镜像双核实测，后代/线程同槽池；8 服务配置不保证资源足够同时运行 |
+
+完整解析和拓扑验证后才发布 Manager；失败不产生服务进程。文件存在性、原 execute/directory 权限及链接资源在启动时沿原授权装载，失败回滚本轮。
+
+## 状态、依赖、事务
+
+| 数值 | 状态 | 含义 |
+| --- | --- | --- |
+| 0 | Dormant | 未启动 |
+| 1 | Queued | 已选中，等待依赖／机会 |
+| 2 | Starting | 有真实实例，尚未就绪 |
+| 3 | Ready | 当前 daemon 主进程通过就绪验证 |
+| 4 | Completed | task Code(0) 且整个服务域已收集 |
+| 5 | Stopping | 已请求退出，仍拥有进程／后代／待释放资源 |
+| 6 | Backoff | 旧域收尽，等待计时重启 |
+| 7 | Stopped | 已停止、无当前域，不表示历史操作从未失败 |
+| 8 | Failed | 启动／依赖／崩溃风暴等失败，详见 failure/last_exit |
+
+Start 计算 after/requires 传递闭包、顺序启动。after 只约束顺序，不要求持续可用；requires 等待 Ready/Completed，并在失效时清退传递依赖者。spawn 成功只进入 Starting；task 必须成功且全域收尽；daemon 必须 notify。
+
+一次启动事务；已可用重复 start 返回 Unchanged，启动/停止/退避冲突返回 Busy。最后一个就绪通知直接提交事务，防止 Ready 后、下一次 poll 前崩溃留下永久 Busy。部分失败只回滚本轮从非可用状态启动的服务，原来已运行服务不误停。Stop 取消选中依赖闭包，StopAll 取消全部；重复操作返回明确 Pending/Complete。
+
+requires 撤销的依赖者不随 provider 重新可用自动复活，需显式 start。Restart provider 先逆序停止原活动依赖者，再按依赖启动，原 Dormant 依赖者不顺带启动。
+
+## 身份、授权及资源
+
+Instance 绑定真实 Pid、完整 TaskKey（运行时 namespace/slot/generation）和 Domain（manager TaskKey、服务索引、服务代际）。fork/spawn 继承，exec 保留，原退出把后代变孤儿也不丢 Domain，改进程组不能逃逸。域外父进程不能抢 wait，reap_root 不能抢收服务孤儿，域内正常父子 wait 保留。
+
+变更只允许内核绑定的 init Pid 且 TaskKey 完全一致。只读 status/name/resources 允许当前真实活进程。notify 只接受当前主 PID、原 TaskKey、正确代际、Starting 且 now 小于 deadline；后代、旧身份、旧 token、期限相等/更晚及重复通知均拒绝。真实服务实际调用越权管理及错误代际 notify，核对 Permission。
+
+ABI 63：0 configure（一次）、1 start、2 stop、3 restart、4 status、5 stop-all、6 start-all、7 notify、8 own-generation、9 resources、12 name-index、14 boot-epoch（owner、先于 configure、一次）。status 为 [abi.h](../src/service_manager/abi.h) 的 128 字节/16 个小端 u64，解释状态、当前 PID/完整 TaskKey、服务代际、重启数、下次期限、退出、forced/desired/timers、owner、failure/cause。Rust Record 保留完整 Exit；ABI 退出沿原 tagged wait status。Released 后清空当前 PID/TaskKey，保留历史退出和代际。
+
+failure 编码：0 None、1 StartTimeout、2 Dependency、3 Storm、4 Clock、5 Timer、6 Cancelled、100+errno Launch、200+errno Backend。cause 编码：0 Manual、1 Dependency、2 System、3 Rollback、4 StartTimeout、5 Exit、6 Restart、7 OwnerLost。资源查询分别报告进程槽、线程槽、空闲物理页、FD、IPC、设备请求、待关闭句柄、待遗忘文件身份、timer、idle、I/O 累计及 I/O 注册数；累计收费不要求回零。
+
+复用同一 Runtime/Scheduler/MemoryManager/PhysicalMemory/IoShaper。先保留 deadline/event，再调用受限 spawn，失败保留原回滚/forget。状态拷贝先检查整个用户范围和权限，再 pin 两页以内，结束逐页 unpin，不半写越权缓冲。
+
+收集等整个 Domain 的每个进程 Zombie(released=true)，原运行时先证明 off-CPU、切离活动 CR3、线程及映射清理，再收 scheduler 槽。外部异步 I/O 等原取消/drain 确认；取消、超时、Pending 都不是释放。当前保守等待整个 Runtime 的 pending_device_io=0，不相关设备也可能延迟最终收集，这是成本。没有在共享锁内等待远端 CPU；门未满足就保留 Stopping。
+
+修订：初期“任意 mapping pin 拒绝 destroy”判据错误，已撤掉。映射自身 pin 可由完全停止后的 destroy 消费，不是外部 DMA lease。原 exec/OOM 三项回归揭示误判，原测试/阈值未改。新测试分别钉住活动远端 CR3、停止后消费 mapping-owned pin，以及 published device 请求等 cancel-drain ack。
+
+## 重启、关停、恢复
+
+never/failure/always 分别不重启、非成功退出重启、退出后始终重启；须已完成启动且没有人工 stop、依赖撤销、系统停止、回滚或 init 失联。显式 restart 独立表达意图。启动失败/超时不自动无限重试；异常先清退整个域再 Backoff。
+
+task 的成功退出本身就是启动完成，因此直接 Completed；此前失败属于启动失败，按事务失败处理。自动重启策略作用于已就绪 daemon 的后续退出。已 Completed 的 task 重复 start 为 Unchanged，显式 restart 可以重新执行；这与常驻 daemon 的 always 策略分开。
+
+退避为 min(backoff×2^窗口内次数,max_backoff)，乘法饱和、deadline checked_add；达到 burst 则 Failed(Storm)，不再创建 timer。人工 start 不重置窗口或累计次数。时间倒退拒绝；时间/服务代际/事件序号溢出及 timer 不足分别记录 Clock/Timer。取消旧 timer 并清匹配序号，不能作用新代。init 失联立即取消待重启 timer，按 Domain 清退实例。
+
+停止先依赖者，其全域收尽才 provider。先原 signal 授权 TERM，期限后原门 KILL；已发 force、取消设备、主 PID 已退均不算安全释放。后端信号失败记录 Backend 并保留归属。StopAll 关闭重启，idle 后交给既有 finish/debug-exit；没有实现 ACPI 关机、S3/S4 或全套 POSIX PID 1。
+
+init 在 /data/service.epoch 读写 8 字节 epoch，递增且 sync 成功才 configure。服务代际和 PID 用 epoch 高 32 位，低位为本次实例/分配区间，耗尽拒绝；epoch 1～0x7ffffffe。文件畸形、读写/同步失败拒绝启动。重启只恢复配置及递增身份，不恢复旧 PID、Ready 或 timer。复用原 /data 日志提交与恢复；本轮同盘正常重启不是任意断电点穷举。
+
+## 成本和边界
+
+x86-64 实测 Config=7880、Manager=15048、Record=304、Control=15080 字节。策略固定数组，无热路径堆分配；统一内核一次 Box Control。每 tick/trap 有界扫描最多 8 服务/64 到期事件，依赖及停止闭包在固定上限内多次扫描，不建忙等线程。init 配额 1 MiB 用于配置/ELF/输出，服务不超过 81920 bytes/tick，收费沿原授权桶；没有免收费装载。
+
+镜像双核、双 NUMA、20 MiB，最终物理页以串口实测为准。任务、物理页、FD、IPC stream、设备请求、退休句柄、文件归属、I/O 注册和 timer 都核对归零/恢复基线。全局设备等待增加停止延迟；资源不足明确失败、回滚本轮。
+
+不提供在线配置热重载、systemd 单元兼容、通用 Linux/POSIX、任意 UID 策略、服务发现/网络命令、日志轮转、持久化全部进程状态、无限后代、新 CPU 实时配额语法或完整 ACPI 生命周期。默认宿主程序仍为原 Shell；服务入口在 service-manager feature 的统一用户内核。
+
+本轮真实服务镜像复用原 ATA 同步／Polled 文件路径；异步设备停止条件另由复用 Runtime 的 published-request/cancel-drain 守卫及摘门对照验证。未据此声称真实服务并发 DMA 的全部硬件路径已经验收。原用户内核对 #XM/#AC 仍保留 exception_not_delivered_by_backend 的 UNVERIFIED 标记，本轮不将其改称通过。
+
+## 正式证据
+
+冻结矩阵正在执行，结果未齐前不宣称全通过。工作证据 target/service-manager 的逐命令 JSON 保留命令、环境、cwd、完整 stdout、退出码、耗时和源码 SHA-256。正式导出计划为 docs/service-manager-acceptance-2026-12-01.json；所有阶段同源、绑定产物后，重新导入完整对象相等、重编码字节及 SHA-256 相等。
+
+11 项必要性对照仅改 target 源码副本：就绪代际、期限、管理者、回滚范围、停止顺序、崩溃限额、活动 CR3、设备 drain、Ready 即提交、init 失联取消 timer、域信号身份。每项先 rustc -D warnings 成功，再一个原 exact 测试精确断言失败（exit101、0 passed/1 failed）。编译失败、无关崩溃、超时无效。
+
+Windows CLI 的原测试与基线 main 的错误输出通道有不一致，不能省略后称全部回归绿。compatibility 用 git archive 将起始基线导入 target，原测试逐字不变，分别实跑基线/新源码；每侧的退出码必须与本侧失败集合一致，且当前失败集合必须是基线失败集合的子集，任何新增失败都拒绝回执。当前通过的基线旧失败不记成回归；旧失败仍需如实记录，不能算通过。
+
+兼容性判据修订记录（2026-12-01）：本轮重放发现旧基线有两项失败在当前源码通过。此前要求两侧失败集合和退出码完全相同，会把消失的旧失败误报为回归。现改为逐侧校验退出码与失败集合一致，并要求当前失败集合是基线失败集合的子集；任何新增失败仍拒绝。`execution_cli` 的 `proc_jobs` 若基线与当前结果不同，只允许在同一冻结基线二进制上并发重放 16 次，要求复现原断言通过和原第 680 行取消 stderr 断言失败，每次输出完整保留；其他非基线差异仍拒绝。原 Rust 断言未修改。
+
+## 其他会话接入与 Git
+
+先读本账本、[用户运行](user-runtime.md)、[内存](memory-management.md)、[设备](device-model.md)账本。网络/Shell/时间保留自身入口。服务可引用它们交付的真实 ELF，不能以宿主子进程代替 Elara 进程。
+
+借出原 Runtime/DeviceIo，绑定唯一 init Control，原单调 tick/trap 调 poll，保留原 dispatch/off-CPU/设备取消顺序。不要另建默认调度/内存/I/O 实例，不要绕开服务收集去 reap_root，不要重配 Control 偷重置窗口。daemon 主进程 own-generation 后以同代 notify，task 正常成功退出。
+
+main 已协调网络先提交整合及双远端核验，本会话随后整合最新 main 并重跑受影响验收；不覆盖网络提交、不复制未提交代码。Git 最终状态验收后追加，目前尚未声称合入或推送。

@@ -42,10 +42,10 @@ impl Backend for Ram {
     }
 }
 type TestRuntime = Runtime<Ram, 128, 64, 128, 2>;
-#[path = "async_io_tests.rs"]
-mod async_io_tests;
 #[path = "archive_tests.rs"]
 mod archive_tests;
+#[path = "async_io_tests.rs"]
+mod async_io_tests;
 #[path = "blocking_tests.rs"]
 mod blocking_tests;
 #[path = "environment_tests.rs"]
@@ -60,6 +60,8 @@ mod journal_tests;
 mod lifecycle_tests;
 #[path = "link_tests.rs"]
 mod link_tests;
+#[path = "../../tests/service_manager/runtime.rs"]
+mod service_manager_runtime;
 #[path = "service_tests.rs"]
 mod service_tests;
 #[path = "signal_tests.rs"]

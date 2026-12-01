@@ -4,6 +4,8 @@
 
 时间V1交付快照（2026-12-01，9293583）：时间与日期管理 V1 已完成约定的独立模块范围验收：20项时间专项、16个命令进程场景、3组QEMU及6组摘门对照通过，默认构建和最终严格全目标Clippy成功；当时的全库及旧集成两项既存失败保留在历史回执中，后续修复见上方。能力、复现入口、正式回执及后续Shell/Ring3接入边界统一见[时间管理账本](docs/timekeeping.md)。
 
+2026-12-01，init／系统服务管理在独立分支 codex/service-manager 接入统一用户内核：真实 Ring3 init、两个独立服务、配置依赖、代际就绪、全域回收、自动重启与崩溃抑制、逆依赖关停及持久启动身份。Windows、Linux、SSE、AVX 及摘门对照均按源码摘要绑定；宿主策略测试不代替用户态服务实跑，不外推为 systemd/POSIX 或完整 ACPI 关机。当前实现、可执行命令、容量成本及正式验收/Git收口状态只以[服务管理账本](docs/service-manager.md)为准。
+
 2026-12-01，Shell四项改进及追加收口已集成main的ed98d2c基线，源码范围为558文件。实现、容量边界及当前验收状态统一见[Shell改进账本](docs/shell-improvements.md)，本次同源证据见[12月1日回执](docs/shell-improvements-acceptance-2026-12-01.json)。与网络模块的并行开发使用独立worktree，共享main更新及Gitee/GitHub推送按双方协调的窗口串行进行；网络尚未提交的TCP用户态接线不纳入本次Shell回执。
 
 历史快照2026-11-30：Shell四项改进及追加收口已写入独立分支并完成当前受影响范围验收：Windows 283次测试执行全部通过、严格全目标Clippy零告警，宿主18项与Ring3初启/重启各18项共同用例及摘门反例均通过，430文件同源核对和正式JSON往返验证完成。实现包括双输出流式管道、会话退出释放、嵌套终端归还、Ring3基础编辑与stderr、授权后台spool及宿主补全。范围和容量以[Shell改进账本](docs/shell-improvements.md)及[revision2历史回执](docs/shell-improvements-acceptance-2026-11-30-revision2.json)为准；[首轮回执](docs/shell-improvements-acceptance-2026-11-30.json)只证明历史源码。该快照验收时尚未提交、合并或推送；当前集成状态以12月1日账本和Git记录为准。
@@ -77,6 +79,8 @@
 - **范围说明**：本文描述通用操作系统的模块概览，不表示 ElaraOS 必须一次性实现所有模块。文末开发顺序是建议，不是已经确认或完成的里程碑。
 
 详细文档：
+
+- [init／系统服务管理](docs/service-manager.md)：真实用户 init 与受保护监督适配层、有界配置/依赖/生命周期、授权/后代/资源归属、单调退避及正式验收账本。
 
 - [网络子系统实现与验收](docs/network.md)：安全 Rust、无堆分配的协议核心，回环/虚拟链路、静态路由、有界队列、ARP重试、可信后端发送交接、接口级包过滤、自有UDP/TCP上的有界DNS/TTL缓存与自动TCP回退、TCP可靠流/重传/窗口背压/FIN半关闭及缓冲复用；完整范围和逐项缺口统一见账本覆盖矩阵，整体继续开发。
 

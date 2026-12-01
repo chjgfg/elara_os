@@ -11,14 +11,15 @@ pub mod network;
 pub mod network_runtime;
 pub mod permissions;
 pub mod script;
+pub mod service_manager;
 mod sha256;
 pub mod shell;
 pub mod task_runtime;
 pub mod tasks;
 mod terminal;
+#[cfg(test)]
+mod test_support;
 pub mod timekeeping;
 pub mod user_runtime;
 pub mod users;
 pub mod virtual_path;
-#[cfg(test)]
-mod test_support;

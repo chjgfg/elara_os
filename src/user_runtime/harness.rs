@@ -6,5 +6,7 @@ pub mod task_runtime {
 }
 #[path = "../memory/mod.rs"]
 pub mod memory;
+#[path = "../service_manager/mod.rs"]
+pub mod service_manager;
 #[path = "mod.rs"]
 pub mod user_runtime;

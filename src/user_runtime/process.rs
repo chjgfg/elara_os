@@ -10,7 +10,7 @@ use core::{
     array, matches,
     sync::atomic::{AtomicU64, Ordering},
 };
-static IDS: AtomicU64 = AtomicU64::new(1);
+pub(super) static IDS: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pid(u64);
 impl Pid {
@@ -158,6 +158,7 @@ pub(super) struct Process {
     pub bandwidth: Bandwidth,
     pub group: u64,
     pub session: u64,
+    pub service_domain: Option<crate::service_manager::Domain>,
 }
 /// One authority owns the actual scheduler and memory manager; no default side runtime.
 pub struct Runtime<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize> {
@@ -295,7 +296,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             None => None,
         };
         let pid = Pid(IDS
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .fetch_update(
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+                super::service_access::next_pid,
+            )
             .map_err(|_| Error::Exhausted)?);
         if pid.raw() > i64::MAX as u64 {
             return Err(Error::Exhausted);
@@ -380,6 +385,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             managed: false,
             group,
             session,
+            service_domain: config
+                .parent
+                .and_then(|id| self.process(id).ok())
+                .and_then(|p| p.service_domain),
         });
         self.loaders[task.slot()] = loader;
         self.dsos[task.slot()] = None;
@@ -479,7 +488,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             return Err(Errno::TooManyFiles);
         }
         let pid = Pid(IDS
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .fetch_update(
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+                super::service_access::next_pid,
+            )
             .map_err(|_| Errno::Again)?);
         if pid.raw() > i64::MAX as u64 {
             return Err(Errno::Again);
@@ -588,6 +601,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             return Err(Error::State);
         }
         let child = self.process(child)?;
+        if child.service_domain.is_some() && child.service_domain != caller.service_domain {
+            return Err(Error::Parent);
+        }
         if child.parent != Some(parent) {
             return Err(Error::Parent);
         }
@@ -620,7 +636,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     /// Root/orphan status collection is privileged; child status belongs to its parent.
     pub fn reap_root(&mut self, pid: Pid) -> Result<Exit, Error> {
         let p = self.process(pid)?;
-        if p.parent.is_some() {
+        if p.parent.is_some() || p.service_domain.is_some() {
             return Err(Error::Parent);
         }
         if let ProcessState::Zombie {

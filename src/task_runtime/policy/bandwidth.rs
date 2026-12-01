@@ -96,6 +96,9 @@ pub struct IoShaper {
     clock: u64,
 }
 impl IoShaper {
+    pub fn registered_tasks(&self) -> usize {
+        self.clients.iter().flatten().count()
+    }
     pub fn new(global: Bandwidth) -> Result<Self, IoError> {
         Ok(Self {
             namespace: super::namespace(),

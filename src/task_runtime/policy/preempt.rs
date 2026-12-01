@@ -8,6 +8,12 @@ pub struct TaskKey {
     generation: u32,
 }
 impl TaskKey {
+    pub const fn namespace(self) -> u64 {
+        self.namespace
+    }
+    pub const fn generation(self) -> u32 {
+        self.generation
+    }
     pub const fn slot(self) -> usize {
         self.slot as usize
     }

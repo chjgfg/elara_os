@@ -21,10 +21,15 @@ mod lifecycle;
 mod linker;
 mod process;
 mod program;
+#[path = "../service_manager/access.rs"]
+mod service_access;
 mod services;
+pub use service_access::{
+    service_copy_in, service_copy_out, validate_service_path, ServiceAdapter,
+};
 mod signals;
-mod syscall;
 pub mod sockets;
+mod syscall;
 pub use signals::SignalDelivery;
 pub use sockets::{SocketAddress, SocketServices, TcpOpen, UdpOpen};
 mod threads;
