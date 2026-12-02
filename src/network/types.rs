@@ -54,6 +54,20 @@ pub struct InterfaceConfig {
     pub(crate) mtu: usize,
 }
 impl InterfaceConfig {
+    /// Ethernet with IPv4 disabled. Only the dedicated DHCP bootstrap path may
+    /// use 0.0.0.0; ordinary IPv4 routing and ingress remain closed. IPv6 may be
+    /// configured independently on the same interface identity.
+    pub fn ethernet_unconfigured(mac: Mac, mtu: usize) -> Result<Self, Error> {
+        if !mac.unicast() || !(576..=MTU).contains(&mtu) {
+            return Err(Error::InvalidConfig);
+        }
+        Ok(Self {
+            link: Link::Ethernet(mac),
+            address: Ipv4([0; 4]),
+            prefix: 0,
+            mtu,
+        })
+    }
     pub fn loopback() -> Self {
         Self {
             link: Link::Loopback,
@@ -140,6 +154,7 @@ pub struct InterfaceStats {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PacketError {
+    Dhcp,
     Ipv6,
     ExtensionHeader,
     Tcp,
@@ -211,6 +226,7 @@ pub enum Ignore {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Receive {
+    Dhcp(super::dhcp::Event),
     DuplicateAddress,
     IcmpError,
     ErrorReply {

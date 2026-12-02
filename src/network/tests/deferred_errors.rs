@@ -229,6 +229,9 @@ fn policy_down_and_remove_revoke_only_original_interface_and_never_revive() {
         let old = deferred(&mut n, i, &incoming(1, 2, 2), 0);
         let peer = deferred(&mut n, j, &incoming(4, 3, 3), 0);
         match reason {
+            ErrorRevocation::Ipv4Reconfigured => {
+                unreachable!("DHCP reconfiguration is exercised by its dedicated tests")
+            }
             ErrorRevocation::PolicyChanged => {
                 n.set_filter(i, Policy::new(Action::Allow, Action::Allow))
                     .unwrap();

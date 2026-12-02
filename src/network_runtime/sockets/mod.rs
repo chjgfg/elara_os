@@ -1,6 +1,7 @@
 //! Connected UDP descriptions and explicit per-process network domains.
 //! The original Network is moved in, never replaced or exposed to user numbers.
 use super::{Ingest, OpenError, Session, Transmit};
+mod dhcp;
 mod fair;
 mod listeners;
 mod policy_set;

@@ -15,6 +15,7 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 mod deferred;
+mod dhcp;
 mod egress;
 mod history;
 mod ipv6;
@@ -76,6 +77,7 @@ struct Neighbor {
     state: NeighborState,
 }
 struct Interface {
+    dhcp: Option<super::dhcp::Client>,
     ipv6: Option<Address6>,
     errors: Queue<IcmpNotification, QUEUE_DEPTH>,
     tcp_active: bool,
@@ -166,6 +168,7 @@ impl Network {
             return Err(Error::ClockReversed);
         }
         self.now = now;
+        self.expire_dhcp(now);
         Ok(())
     }
     fn interface(&self, at: usize) -> &Interface {
@@ -176,7 +179,7 @@ impl Network {
     }
     pub fn add_interface(&mut self, config: InterfaceConfig) -> Result<InterfaceId, Error> {
         if self.interfaces.iter().flatten().any(|i| {
-            i.config.address == config.address
+            (config.address.unicast() && i.config.address == config.address)
                 || (i.config.link == config.link && config.link != Link::Loopback)
         }) {
             return Err(Error::AddressInUse);
@@ -190,6 +193,7 @@ impl Network {
             .checked_add(1)
             .ok_or(Error::IdentityExhausted)?;
         self.interfaces[at] = Some(Interface {
+            dhcp: None,
             ipv6: None,
             errors: Queue::new(),
             tcp_active: false,
@@ -240,6 +244,7 @@ impl Network {
         }
         let interface = self.interface_mut(at);
         if !up {
+            dhcp::link_down(interface);
             while let Some(packet) = interface.transmit.pop() {
                 let (frames, _) = packet.cost(interface.config.link, interface.config.mtu);
                 interface.stats.tx_discarded =
@@ -404,6 +409,7 @@ impl Network {
                 assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
             } else {
                 ipv6_nd::discarded(i, frame.as_bytes());
+                dhcp::discarded(i, frame.as_bytes());
                 let (frames, bytes) = frame.cost(i.config.link, i.config.mtu);
                 i.filter_stats
                     .record_many(Direction::Egress, decision, bytes, frames);
@@ -441,16 +447,25 @@ impl Network {
     }
     pub fn remove_route(&mut self, route: Route) -> Result<(), Error> {
         self.interface_index(route.interface)?;
-        let slot = self
+        let (position, slot) = self
             .routes
             .iter_mut()
-            .find(|r| **r == Some(route))
+            .enumerate()
+            .find(|(_, r)| **r == Some(route))
             .ok_or(Error::NoRoute)?;
         *slot = None;
+        if let Some(client) = &mut self.interface_mut(route.interface.slot).dhcp {
+            if client.route == Some(position) {
+                client.route = None;
+            }
+        }
         Ok(())
     }
     fn next_hop(&self, at: usize, destination: Ipv4) -> Result<Ipv4, Error> {
         let config = self.interface(at).config;
+        if !config.address.unicast() {
+            return Err(Error::NoRoute);
+        }
         if !config.host(destination) || (config.link != Link::Loopback && destination.0[0] == 127) {
             return Err(Error::InvalidEndpoint);
         }
@@ -677,9 +692,15 @@ impl Network {
         port: u16,
         family: AddressFamily,
     ) -> Result<SocketId, Error> {
-        self.interface_index(interface)?;
+        let interface_at = self.interface_index(interface)?;
         if port == 0 {
             return Err(Error::InvalidEndpoint);
+        }
+        if family == AddressFamily::Ipv4
+            && port == super::dhcp::CLIENT_PORT
+            && self.interface(interface_at).dhcp.is_some()
+        {
+            return Err(Error::AddressInUse);
         }
         if self
             .sockets
@@ -1135,6 +1156,7 @@ impl Network {
         budget.charge(false, len)?;
         let interface = self.interface_mut(at);
         ipv6_nd::committed(interface, frame.as_bytes());
+        dhcp::committed(interface, frame.as_bytes());
         interface.stats.tx_frames = interface.stats.tx_frames.saturating_add(1);
         interface.stats.tx_bytes = interface.stats.tx_bytes.saturating_add(len as u64);
         if next == 0 {
@@ -1252,7 +1274,11 @@ impl Network {
             },
             Link::Ethernet(mac) => {
                 let frame = wire::ethernet(bytes)?;
-                if (frame.protocol == 0x0800 && frame.destination != mac)
+                let dhcp_broadcast = self.interface(at).dhcp.is_some()
+                    && frame.destination == Mac::BROADCAST
+                    && frame.protocol == 0x0800
+                    && super::dhcp::wire::reply_ports(frame.data);
+                if (frame.protocol == 0x0800 && frame.destination != mac && !dhcp_broadcast)
                     || (frame.protocol == 0x86dd && !self.ipv6_ethernet_destination(at, &frame)?)
                 {
                     return Ok(Receive::Ignored(Ignore::NotForUs));
@@ -1345,12 +1371,20 @@ impl Network {
             },
             Link::Ethernet(mac) => {
                 let frame = wire::ethernet(bytes)?;
+                let dhcp_reply = self.interface(at).dhcp.is_some()
+                    && frame.protocol == 0x0800
+                    && super::dhcp::wire::reply_ports(frame.data)
+                    && (frame.destination == mac || frame.destination == Mac::BROADCAST);
                 if (frame.destination != mac
                     && !(frame.destination == Mac::BROADCAST && frame.protocol == 0x0806)
+                    && !dhcp_reply
                     && frame.protocol != 0x86dd)
                     || (frame.protocol == 0x86dd && !self.ipv6_ethernet_destination(at, &frame)?)
                 {
                     return Ok(Receive::Ignored(Ignore::NotForUs));
+                }
+                if dhcp_reply {
+                    return self.receive_dhcp(at, id, frame.data, now);
                 }
                 match frame.protocol {
                     0x0806 => self.receive_arp(at, frame.source, frame.data, now),
@@ -1378,10 +1412,16 @@ impl Network {
         now: u64,
     ) -> Result<Receive, Error> {
         let arp = wire::arp(bytes)?;
+        if self.dhcp_arp_conflict(at, source, &arp, now)? {
+            return Ok(Receive::Dhcp(super::dhcp::Event::AddressConflict));
+        }
         let config = self.interface(at).config;
         let Link::Ethernet(mac) = config.link else {
             return Err(PacketError::Arp.into());
         };
+        if !config.address.unicast() {
+            return Ok(Receive::Ignored(Ignore::NotForUs));
+        }
         if arp.sender_mac != source
             || !source.unicast()
             || !config.host(arp.sender_ip)
@@ -1449,6 +1489,9 @@ impl Network {
         let config = self.interface(at).config;
         if ip.data.len() + 20 > config.mtu {
             return Err(PacketError::Oversize.into());
+        }
+        if !config.address.unicast() {
+            return Ok(false);
         }
         if !config.host(ip.source)
             || (source_mac.is_some() && ip.source.0[0] == 127)

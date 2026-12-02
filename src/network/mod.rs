@@ -1,6 +1,7 @@
 //! Bounded, allocation-free IPv4 endpoints, static IPv6 UDP/ND/DAD and filtering.
 //! No driver, task or host socket
 //! is created here. The caller supplies monotonic time, I/O credit and frames.
+pub mod dhcp;
 pub mod dns;
 pub mod egress;
 mod engine;

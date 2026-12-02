@@ -1,5 +1,20 @@
 # 网络子系统能力与验收账本
 
+## 有界DHCPv4与原子IPv4租约配置（2026-12-02）
+
+在c7a03ee固定NSS基线上集成DHCP可信核心及交叉审查发现的阻塞候选修复，入口见[模块契约](../src/network/dhcp/README.md)。同一个Network/Service支持DISCOVER/OFFER/REQUEST/ACK/NAK、显式事务身份、有限重试、T1续租/T2广播重绑定和绝对到期。未配置Ethernet接口只开放独立UDP68控制路径，普通IPv4路由/接收不因0.0.0.0启动而放开。入站沿原Session过滤和预算，出站沿原四槽队列、后端接管与Runtime/IoShaper；不创建第二Runtime或读取宿主网络。
+
+新地址只有原后端接受ARP候选探测、下一次新鲜poll锚定并完成等待，且路由容量、手工路由及活动TCP检查通过后，才原子安装地址/前缀/DHCP自有默认路由。ApplyBlocked中的新候选仍监控真实ARP冲突；冲突转DECLINE，不能释放容量后误绑定。linkcycle作废新配置探测证明，必须重新提交并等待。同配置续租明确保留原TCP/UDP；smoltcp缓存尚未支持地址热切换，活动TCP会阻止新地址/前缀应用。NAK/到期/停止仅撤对应IPv4 UDP句柄、队列、邻居、重组和ICMP历史及自有路由，保留同接口IPv6身份/DAD/socket/帧；已交后端的副本仍须遵守原DMA完成契约。
+
+本增量正式门为[集成runner](../tools/network/dhcp_integration.py)：811项原共享身份＝历史782＋28项核心＋1项原Service管理测试（network346/runtime83，其余组保持）；原no_std/严格Clippy/根库同名回归，以及10个严格编译成功后命中指定业务断言的生产门反例。候选探测、绑定后真实UDP往返和双族撤销证据来自真实核心的私有内存帧测试。另重跑静态UDP4/UDP6各初启与重启共4次完整原用户内核、原IRQ/DMA回收及独立wire，属于兼容回归，不能称为Ring3完成DHCP、真实网卡DHCP或自动联网。此前NSS的4启动及782共享等历史回执保持原字节，不重复累计。
+
+~~~powershell
+python -X utf8 -B -u tools/network/dhcp_integration.py --full
+python -X utf8 -B -u tools/network/dhcp_integration.py
+~~~
+
+仅当[本轮正式JSON](network-dhcp-acceptance-2026-12-02.json)实际存在、milestone_passed且独立verify通过才认领交付。全部输入同源冻结；4启动均为QEMU私有hub，新增公网连接0、不改Windows网络配置。当前只保存至多两个DNS候选，不自动发布resolv.conf/NSS；用户态配置服务、租约持久化、系统熵、DHCP认证及完整多轮RFC5227地址防御尚待实现，DHCP类别仍为部分实现，完整七项继续in_progress。
+
 ## 用户态固定NSS与原VFS配置权限（2026-12-02）
 
 本增量集成[固定NSS模块](../src/user_runtime/sdk/net/nss/mod.c)和原交叉审查确认的双尾点修复：先验证原始主机名标签结构，再移除一个根尾点，单尾点/大小写正常，双尾点及空标签显式拒绝。显式load只通过原el_open/el_read/el_close读取来宾/etc/nsswitch.conf、/etc/hosts、/etc/resolv.conf；不读取Windows文件、环境或宿主解析器。支持有界files/dns顺序、16条规范名、单IPv4 DNS；VFS每次read至多256字节，scratch为512..4096，权限/格式/容量错误保留不可用配置，禁止带残缺配置继续解析。API、限制与新增42项边界见[模块README](../src/user_runtime/sdk/net/nss/README.md)。
@@ -839,7 +854,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；RX仍worker，优先级及SMP待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
-| DHCP 客户端 | 请求/租期/续租/回退、服务器来源与原配置原子更新 | 未实现 |
+| DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、后端提交后候选ARP检查与双族选择撤销已接；系统服务/Ring3管理/真实NIC DHCP、租约持久化与系统DNS发布待接，准确证据及限制见顶部 | 部分实现 |
 | 网络配置服务 | 受权查询/修改分离、地址冲突、接口变化与回滚 | 未实现 |
 | DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心新增显式可选4槽持久/流水线TCP，验收门和准确边界见顶部；原核心显式EDNS0及typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退与独立权限已验收；固定NSS用户库及原VFS读取权限已接，交互命令接线/自动更新、用户态持久/流水线TCP及EDNS、DNSSEC、系统熵/完整配置权限待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |

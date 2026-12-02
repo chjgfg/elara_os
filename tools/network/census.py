@@ -311,8 +311,40 @@ FAIR_TESTS = frozenset(
         'unavailable_first_packet_never_selects_later_packet_of_same_key',
         'empty_observation_discards_every_flow_and_turn',
     ])
-TOTAL = 782
-GROUPS = {'memory':53, 'device':81, 'network':318, 'network_runtime':82,
+DHCP_TESTS = frozenset('network::dhcp::tests::'+name for name in [
+    'dhcp_exchange_applies_address_route_and_real_udp',
+    'dhcp_bootstrap_does_not_enable_general_broadcast_or_zero_source',
+    'dhcp_offer_and_ack_require_actual_backend_commit',
+    'dhcp_probe_wait_starts_only_after_backend_acceptance_and_next_clock',
+    'dhcp_invalid_identity_server_and_options_do_not_change_state',
+    'dhcp_ingress_and_egress_filter_and_budget_are_authoritative',
+    'dhcp_filter_purge_retries_probe_instead_of_assuming_it_was_sent',
+    'dhcp_arp_conflict_declines_and_never_applies_candidate',
+    'dhcp_route_capacity_blocks_atomic_application_until_capacity_returns',
+    'dhcp_active_tcp_blocks_address_change_without_destroying_transport',
+    'dhcp_t1_renews_same_address_without_revoking_udp_capability',
+    'dhcp_t2_purges_unsent_unicast_and_broadcasts_rebinding_request',
+    'dhcp_nak_revokes_address_route_old_handles_and_pending_frames',
+    'dhcp_expiry_via_regular_time_gate_preserves_ipv6_identity_queue_and_socket',
+    'dhcp_stop_preserves_manual_route_and_disables_owned_address',
+    'dhcp_bounded_attempts_and_checked_identity_do_not_spin_or_wrap',
+    'dhcp_two_unconfigured_interfaces_still_reject_duplicate_mac',
+    'dhcp_withdrawal_revokes_deferred_icmp_with_accurate_reason',
+    'dhcp_removing_owned_route_does_not_steal_later_identical_manual_route',
+    'dhcp_same_address_renewal_is_allowed_with_active_transport',
+    'dhcp_ack_rejects_wrong_selected_server_and_malformed_lease_without_mutation',
+    'dhcp_rebinding_accepts_new_valid_server_and_exposes_its_lease',
+    'dhcp_checked_lease_deadline_overflow_leaves_address_disabled',
+    'dhcp_applyblocked_conflict_must_not_bind_duplicate_address',
+    'dhcp_transport_blocked_candidate_conflict_survives_transport_release',
+    'dhcp_blocked_conflict_preserves_original_ingress_filter_and_budget',
+    'dhcp_blocked_probe_proof_is_invalidated_by_link_down',
+    'dhcp_same_configuration_blocked_renewal_does_not_monitor_new_address_conflicts',
+]) | frozenset([
+    'network_runtime::sockets::dhcp::tests::dhcp_management_uses_original_network_and_time_gate',
+])
+TOTAL = 811
+GROUPS = {'memory':53, 'device':81, 'network':346, 'network_runtime':83,
           'runtime_policy':42, 'user_runtime':202, 'timekeeping':4}
 
 def expected():
@@ -376,6 +408,9 @@ def expected():
     if len(result) != 767 or result & FAIR_TESTS or len(FAIR_TESTS) != 15:
         raise AssertionError('all original 767 identities plus fifteen byte-fair Service guards')
     result |= FAIR_TESTS
+    if len(result) != 782 or result & DHCP_TESTS or len(DHCP_TESTS) != 29:
+        raise AssertionError('all original 782 identities plus 28 DHCP core and one original-Service management guard')
+    result |= DHCP_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

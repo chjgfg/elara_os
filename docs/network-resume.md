@@ -1,5 +1,15 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-02：NSS已双推，DHCP同源集成正式门及独立复核通过
+
+c7a03ee0bed649d8732c846e001352e6c8e35a30已合main，分别推Gitee/GitHub且实际ls-remote核对一致。正式NSS回执SHA256为82f770daa0ba337d82579e3f951c367142b345d543066908e068c11f58949ab7，独立USER_NSS_INTEGRATION_RECEIPT_OK通过；42 native、8 NSS必要性及1旧诊断实现反例、4次完整启动均已完成，不重复计数。日志统一单次完整write，旧失败回执保留。
+
+root已no-commit集成DHCP7240d145/f5943e88及中央811身份台账，完整session83702已exit0，禁止重复poll或重跑正式全门。811共享、346核心、83根网络Runtime、208根用户Runtime、no_std/格式/严格Clippy、10项摘门及4次完整静态兼容启动均实际通过。正式docs/network-dhcp-acceptance-2026-12-02.json已生成，独立命令输出DHCP_INTEGRATION_RECEIPT_OK shared=811 core=346 dhcp=28 controls=10 recorded_boots=4 fresh_boots=0 dhcp_ring3=0。输入源码/工具/README/network账本冻结，37份历史JSON原字节保持；dhcp_integration.py最终SHA256 e02de86bdaa59d1f05d886a7c32f9ee46661b7d3c40a9dcb1ab570ac71ac7fa9。四启动仅UDP4/UDP6静态兼容，不是DHCP Ring3；DHCP系统DNS发布/租约持久化仍未完成。下一步点名暂存、逐字节审查、单中文提交、main保护快进及双推/ls-remote，完成前不认领远端交付。
+
+待root集成：DNS持久流水线968a060b及独立Ring3夹具5b160e59（78 native/8摘门/fixture26，真实启动0）；只读query与/bin/ip e0d62e8371c5178dc6ab0af3529f70e8ce56905f（821共享、native1199、6摘门、ip.elf9920B，真实Ring3未跑）；RA8cf40dd3、RS24775cb、SLAAC候选f69fdc89。IPv6 agent在独立树收口自动地址UDP：370核心已过，严格67反例尚未全部通过，不称交付。
+
+root加3 agent已占满4路并发。DHCP op8独立控制权限与/bin/netcfg继续；用户态显式EDNS解析器7aa6316e已完成103 native/10摘门及旧API回归并暂停扩展，尚未接收发/真实启动；IPv6自动地址UDP后续TCP继续。DNS agent转为只读交叉审查/集成协助，不增加agent、不碰root冻结输入，root独占QEMU。主目录其他会话11个Shell文件保持原样。完整七项及用户态NET目标active，全程不改Windows网络配置。
+
 ## 2026-12-02：Shell NET已双推，用户态DNS TCP回退集成验收完成待交付
 
 77e2ff8d37109f65b4a0b652bad9458c02bd6404已合main、分别push Gitee/GitHub，并实际ls-remote两端main与本地相等；target/network-shell/delivery.json已往返回读，主目录其他会话11文件原SHA保持。原Shell正式8启动及独立verify不重复。
