@@ -2,12 +2,14 @@
 //! This is transport ownership; user capabilities and admission belong above it.
 mod listeners;
 mod ipv6;
+mod wire;
 use super::{
     Accept, Endpoint, Failure, Id, InterfaceId, Network, PollReport, Read, Remove, Retirement,
     Service, SocketStorage, State, MAX_BUFFER_BYTES,
 };
 use listeners::Listener;
 pub use listeners::{Accepted, Accepted6, ListenerId, ListenerStats};
+pub use wire::WireBinding;
 
 pub struct Buffers<'a> {
     rx: &'a mut [u8],

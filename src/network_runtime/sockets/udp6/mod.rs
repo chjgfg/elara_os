@@ -74,6 +74,7 @@ impl Service<'_> {
             .map_err(errno)?;
         self.descriptions[at] = Some(Description {
             id,
+            creator: super::wire::Creator::Process(caller),
             socket,
             peer: Peer::V6(Endpoint6 {
                 address: Ipv6(request.peer.ipv6),

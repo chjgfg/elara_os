@@ -258,8 +258,23 @@ SOCKET_OWNER_TESTS = frozenset('user_runtime::tests::service_tests::socket_tests
     'selected_owner_uses_original_task_credit_and_failure_reservation',
     'inherited_selection_charges_heir_bucket_without_worker_or_retired_creator_fallback',
 ])
-TOTAL = 739
-GROUPS = {'memory':53, 'device':81, 'network':300, 'network_runtime':57,
+WIRE_CHARGE_TESTS = frozenset('network_runtime::tests::socket_tests::wire_tests::'+name for name in [
+    'udp4_actual_abi_wait_preserves_queue_and_charges_socket_not_worker',
+    'udp6_same_local_port_keeps_family_and_actual_socket_identity',
+    'rejection_and_backpressure_charge_full_frame_without_dequeue',
+    'same_peer_datagrams_from_distinct_local_ports_keep_separate_objects',
+    'forked_holder_inherits_actual_wire_after_last_creator_reference_closes',
+    'foreign_runtime_is_denied_before_wire_or_budget_changes',
+    'missing_wire_credit_prevents_admission_and_callback',
+    'unreferenced_description_is_explicit_separately_accounted_control',
+    'tcp4_pending_listener_and_actual_accepting_child_are_charged',
+    'tcp6_pending_listener_and_actual_accepting_child_are_charged',
+]) | frozenset('network::tcp::channels::tests::wire_tests::'+name for name in [
+    'wire_binding_requires_full_tuple_epoch_and_exact_interface',
+    'shared_port_pending_binding_becomes_exact_accepted_channel',
+])
+TOTAL = 751
+GROUPS = {'memory':53, 'device':81, 'network':302, 'network_runtime':67,
           'runtime_policy':42, 'user_runtime':202, 'timekeeping':4}
 
 def expected():
@@ -314,6 +329,9 @@ def expected():
     if len(result) != 729 or result & SOCKET_OWNER_TESTS or len(SOCKET_OWNER_TESTS) != 10:
         raise AssertionError('all original 729 identities plus ten current socket ownership guards')
     result |= SOCKET_OWNER_TESTS
+    if len(result) != 739 or result & WIRE_CHARGE_TESTS or len(WIRE_CHARGE_TESTS) != 12:
+        raise AssertionError('all original 739 identities plus twelve actual wire charging guards')
+    result |= WIRE_CHARGE_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

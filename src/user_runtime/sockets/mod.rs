@@ -87,6 +87,26 @@ pub trait SocketServices {
     ) -> Result<TcpAccepted6, Errno> {
         Err(Errno::NotImplemented)
     }
+    /// Preserve the real accepting process without changing the user ABI.
+    /// Providers that do not account wire ownership retain their original API.
+    fn accept_for(
+        &mut self,
+        _caller: Pid,
+        listener: u64,
+        read: bool,
+        write: bool,
+    ) -> Result<TcpAccepted, Errno> {
+        self.accept(listener, read, write)
+    }
+    fn accept6_for(
+        &mut self,
+        _caller: Pid,
+        listener: u64,
+        read: bool,
+        write: bool,
+    ) -> Result<TcpAccepted6, Errno> {
+        self.accept6(listener, read, write)
+    }
     fn close_write(&mut self, _object: u64) -> Result<(), Errno> {
         Err(Errno::NotImplemented)
     }

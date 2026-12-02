@@ -5,7 +5,8 @@ use crate::network::tcp::channels::ListenerId;
 #[derive(Clone, Copy)]
 pub(super) struct Description {
     pub id: u64,
-    listener: ListenerId,
+    pub(super) creator: super::wire::Creator,
+    pub(super) listener: ListenerId,
     interface: InterfaceId,
     pub references: usize,
     read: bool,
@@ -66,6 +67,7 @@ impl Service<'_> {
         .map_err(tcp_errno)?;
         self.listeners[at] = Some(Description {
             id,
+            creator: super::wire::Creator::Process(caller),
             listener,
             interface: policy.interface,
             references: 1,
@@ -157,6 +159,7 @@ impl Service<'_> {
         }
         self.tcp_descriptions[at] = Some(TcpDescription {
             id,
+            creator: super::wire::Creator::UnattributedAccept,
             channel,
             interface: description.interface,
             references: 1,

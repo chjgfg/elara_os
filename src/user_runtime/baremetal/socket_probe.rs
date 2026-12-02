@@ -9,7 +9,10 @@ use crate::network::tcp::{
 use crate::network_runtime::sockets::Policy;
 use crate::{
     network::{Budget, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, TransmitStatus},
-    network_runtime::{sockets::Service, Ingest, Transmit},
+    network_runtime::{
+        sockets::{OwnedTransmit, Service, WireCharge, WireError},
+        Ingest, Transmit,
+    },
     user_runtime::{IoOwner, Pid},
 };
 use alloc::boxed::Box;
@@ -156,7 +159,7 @@ impl SocketProbe {
                 let tx = &mut self.tx;
                 match self
                     .service
-                    .transmit(runtime, owner, self.ids[i], &mut budget, |b| {
+                    .transmit_owned(runtime, owner, self.ids[i], &mut budget, |b| {
                         match stack.transmit(i, b) {
                             Ok(super::device_hardware::net::Transmit::Accepted) => {
                                 *tx += b.len() as u64;
@@ -173,11 +176,30 @@ impl SocketProbe {
                             Err(e) => TransmitStatus::Rejected(e),
                         }
                     }) {
-                    Ok(Transmit::Accepted { .. }) => {}
-                    Ok(Transmit::Wait { .. } | Transmit::Backpressured { .. })
-                    | Err(crate::network_runtime::OpenError::Network(
-                        crate::network::Error::WouldBlock,
-                    )) => break,
+                    Ok(OwnedTransmit {
+                        attribution,
+                        outcome: Transmit::Accepted { charged, .. },
+                        ..
+                    }) => {
+                        let class = match attribution {
+                            WireCharge::Creator { .. } => "creator",
+                            WireCharge::Inherited { .. } => "inherited",
+                            WireCharge::Control { .. } => "control",
+                        };
+                        machine::print(format_args!(
+                            "SOCKET_WIRE_CHARGE index={} class={} task={} charged={} detail={:?}\n",
+                            i,
+                            class,
+                            attribution.owner().task().slot(),
+                            charged,
+                            attribution
+                        ));
+                    }
+                    Ok(OwnedTransmit {
+                        outcome: Transmit::Wait { .. } | Transmit::Backpressured { .. },
+                        ..
+                    })
+                    | Err(WireError::Network(crate::network::Error::WouldBlock)) => break,
                     other => panic!("RING3_SOCKET_TX {other:?}"),
                 }
             }
@@ -213,6 +235,14 @@ impl SocketProbe {
             "RING3_SOCKET_REFERENCES"
         );
         assert!(self.tx > 240 && self.rx > 240, "RING3_SOCKET_REAL_WIRE");
+        let wire = self.service.wire_stats();
+        assert!(wire.socket_completed > 0, "RING3_SOCKET_OWNER_WIRE");
+        assert_eq!(
+            wire.socket_completed + wire.control_completed,
+            self.tx,
+            "RING3_SOCKET_OWNER_TOTAL"
+        );
+        machine::print(format_args!("RING3_SOCKET_WIRE_ACCOUNT socket_charged={} socket_completed={} control_charged={} control_completed={}\n", wire.socket_charged, wire.socket_completed, wire.control_charged, wire.control_completed));
         machine::print(format_args!(
             "RING3_SOCKET_LIFECYCLE actors=0 sockets=0 references=0 tx={} rx={}\n",
             self.tx, self.rx

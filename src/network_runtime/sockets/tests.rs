@@ -1,4 +1,6 @@
 use super::*;
+#[path = "wire/tests.rs"]
+mod wire_tests;
 #[path = "listeners/ipv6_tests.rs"]
 mod listener6_tests;
 #[path = "listeners/tests.rs"]

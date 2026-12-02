@@ -87,16 +87,20 @@ pub(super) fn accept<B: Backend, const F: usize, const V: usize, const M: usize,
         };
         let mut peer = [0; 20];
         let accepted = match format {
-            PeerFormat::V4 => sockets.accept(object, read, write).map(|accepted| {
-                peer[..4].copy_from_slice(&accepted.peer.ipv4);
-                peer[4..6].copy_from_slice(&accepted.peer.port.to_le_bytes());
-                accepted.object
-            }),
-            PeerFormat::V6 => sockets.accept6(object, read, write).map(|accepted| {
-                peer[..16].copy_from_slice(&accepted.peer.ipv6);
-                peer[16..18].copy_from_slice(&accepted.peer.port.to_le_bytes());
-                accepted.object
-            }),
+            PeerFormat::V4 => sockets
+                .accept_for(pid, object, read, write)
+                .map(|accepted| {
+                    peer[..4].copy_from_slice(&accepted.peer.ipv4);
+                    peer[4..6].copy_from_slice(&accepted.peer.port.to_le_bytes());
+                    accepted.object
+                }),
+            PeerFormat::V6 => sockets
+                .accept6_for(pid, object, read, write)
+                .map(|accepted| {
+                    peer[..16].copy_from_slice(&accepted.peer.ipv6);
+                    peer[16..18].copy_from_slice(&accepted.peer.port.to_le_bytes());
+                    accepted.object
+                }),
         };
         r.io.complete(permit, 0)
             .expect("original accept metadata budget");

@@ -1,5 +1,27 @@
 # 网络任务断电接续记录
 
+## 2026-12-02T12:04:47.010335+08:00 实际wire计费完整门及独立回读通过
+
+session78078已实际exit0，不再轮询或重复启动。正式docs/network-wire-charge-acceptance-2026-12-02.json已生成，独立--verify-receipt输出WIRE_CHARGE_RECEIPT_OK shared=751 controls=10+21 boots=12 fair_queuing=false。751共享、根库Network302/Runtime67/User208、独立no_std和严格Clippy全部通过；31项新旧必要性对照严格编译后命中指定业务断言，六协议十二次完整exit33及48次逐启动日志篡改拒绝通过。28份旧JSON和648份原保护源码原字节保持，当前冻结667文件；回执SHA256为4d564dcbcd74890100721449febae2b2de86533f1b873ae1e72202f66c0cb51e。
+
+本轮准确范围是原Service/Runtime/Session/VirtIO的socket出站FIFO真实计费，包含准确accept进程、pending listener、继承引用与显式Control分账；RX仍worker，公平排队及多队列/SMP未完成，完整七项和用户态NET仍在进行。下一步逐文件复审后的单中文提交、main安全快进、分别双推和ls-remote；恢复时先核对git log/main/双远端与target活动计划，已交付则不重复提交。后续公平服务设计已写target/network-wire-attribution/task_plan.md。
+
+断电恢复周期已取消，不运行checkpoint.py、不生成双盘ZIP、不建任务。旧恢复包和其哈希仍是历史；普通开发记录继续，Windows网络配置未修改，不动D盘其他会话文件。
+
+## 2026-12-02T11:48:17.861889+08:00 正式完整门运行中
+
+唯一活动session78078，命令tools/network/wire_charge_acceptance.py --full，正式目标docs/network-wire-charge-acceptance-2026-12-02.json。源码、工具、README及docs/network.md保持冻结；只更新普通活动记录。目标751共享、Network302/Runtime67/User208、no_std/Clippy、十项新门加二十一项旧门、六协议新盘/重启共十二次完整exit33。正式回执及独立verify之前不得认领交付。此前开发session49313已exit0，不再轮询；58378/15531/84771也已全部结束。
+
+现场再次确认RUNNING_CHECKPOINT_PY=0，周期恢复stopped_by_user且next_save_due=null。两目录最后ZIP修改时间仍10:28:03/10:28:05，无新恢复包，不建定时任务。Windows网络配置不改。
+
+## 2026-12-02T11:46:49.951099+08:00 实际wire接线完整门准备
+
+58378已exit0：751共享、根库Runtime67/User208、独立no_std、严格全目标Clippy通过。84771已exit0：真实listener6新盘/重启两次完整exit33，逐帧计费及四项篡改通过。15531因检查器错误要求custom-message panic含英文assertion而exit1，不计通过；已按准确业务消息、测试FAILED及exit101收紧。49313余四项已全部严格编译后命中指定断言，exit0，开发回执controls-development-3.json已生成。所有这些session均已结束，禁止再poll。
+
+两个新tests.rs已显式导入core::matches并通过指定格式检查。README及唯一能力账本已更新，下一步冻结源码工具与账本跑完整751/31门/12启动，独立verify，逐文件复审、单中文提交/main安全快进、双推及ls-remote。当前尚无正式回执，每socket只接出站FIFO，RX仍worker、公平队列/SMP仍待做。
+
+用户已取消周期断电恢复：不运行checkpoint.py、不生成ZIP、不建定时任务，旧恢复包及历史哈希保留。普通开发记录继续，不改Windows网络，不动其他会话工作区。
+
 ## 2026-12-02 11:15：Runtime归属选择完整门及独立复验通过
 
 session99637已实际exit0，不再轮询。正式回执docs/network-socket-owner-acceptance-2026-12-02.json已生成，现场独立执行--verify-receipt输出SOCKET_OWNER_RECEIPT_OK shared=739 new_controls=11 old_controls=10 boots=12 per_socket_wire_charging=false。逐文件复审确认原入口仅增加声明与导出；十一项新摘门和十项原Egress摘门均严格编译后命中指定业务assertion，原六种协议各新盘/重启共十二次完整exit33，二十七份历史JSON及原受保护源码保持原字节。此次只交付同provider、准确网络引用的创建者/存活继承者选择，实际每socket wire收费、公平队列和SMP仍未完成。

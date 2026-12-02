@@ -5,6 +5,7 @@ mod listeners;
 mod policy_set;
 mod tcp6;
 mod udp6;
+mod wire;
 use crate::{
     memory::Backend,
     network::{
@@ -26,6 +27,7 @@ use core::{
 };
 use listeners::Description as ListenerDescription;
 pub use policy_set::PolicySet;
+pub use wire::{OwnedTransmit, WireCharge, WireControl, WireError, WireStats};
 static OBJECTS: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Protocol {
@@ -134,6 +136,7 @@ struct Domain {
 #[derive(Clone, Copy)]
 struct Description {
     id: u64,
+    creator: wire::Creator,
     socket: SocketId,
     peer: Peer,
     references: usize,
@@ -143,6 +146,7 @@ struct Description {
 #[derive(Clone, Copy)]
 struct TcpDescription {
     id: u64,
+    creator: wire::Creator,
     channel: Channel,
     interface: InterfaceId,
     references: usize,
@@ -180,6 +184,7 @@ pub struct Service<'a> {
     listeners: [Option<ListenerDescription>; SOCKETS],
     now_ms: u64,
     filtered: u64,
+    wire_stats: WireStats,
 }
 impl<'a> Service<'a> {
     pub fn new(network: Network) -> Result<Self, Errno> {
@@ -193,6 +198,7 @@ impl<'a> Service<'a> {
             listeners: [None; SOCKETS],
             now_ms: 0,
             filtered: 0,
+            wire_stats: WireStats::default(),
         })
     }
     pub fn with_tcp_pools<const N: usize>(
@@ -576,6 +582,7 @@ impl SocketServices for Service<'_> {
             .map_err(errno)?;
         self.descriptions[at] = Some(Description {
             id,
+            creator: wire::Creator::Process(caller),
             socket,
             peer: Peer::V4(Endpoint {
                 address: Ipv4(request.peer.ipv4),
@@ -622,6 +629,7 @@ impl SocketServices for Service<'_> {
         .map_err(tcp_errno)?;
         self.tcp_descriptions[at] = Some(TcpDescription {
             id,
+            creator: wire::Creator::Process(caller),
             channel,
             interface: policy.interface,
             references: 1,
@@ -658,6 +666,36 @@ impl SocketServices for Service<'_> {
                 port: peer.port,
             },
         })
+    }
+    fn accept_for(
+        &mut self,
+        caller: Pid,
+        listener: u64,
+        read: bool,
+        write: bool,
+    ) -> Result<TcpAccepted, Errno> {
+        let accepted = self.accept(listener, read, write)?;
+        let at = self.tcp_index(accepted.object)?;
+        self.tcp_descriptions[at]
+            .as_mut()
+            .expect("accepted stream")
+            .creator = wire::Creator::Process(caller);
+        Ok(accepted)
+    }
+    fn accept6_for(
+        &mut self,
+        caller: Pid,
+        listener: u64,
+        read: bool,
+        write: bool,
+    ) -> Result<TcpAccepted6, Errno> {
+        let accepted = self.accept6(listener, read, write)?;
+        let at = self.tcp_index(accepted.object)?;
+        self.tcp_descriptions[at]
+            .as_mut()
+            .expect("accepted stream")
+            .creator = wire::Creator::Process(caller);
+        Ok(accepted)
     }
     fn retain(&mut self, object: u64) -> Result<(), Errno> {
         if let Some(description) = self.listeners.iter_mut().flatten().find(|d| d.id == object) {

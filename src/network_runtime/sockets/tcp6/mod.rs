@@ -117,6 +117,7 @@ impl Service<'_> {
         .map_err(tcp_errno)?;
         self.tcp_descriptions[at] = Some(TcpDescription {
             id,
+            creator: super::wire::Creator::Process(caller),
             channel,
             interface: policy.interface,
             references: 1,

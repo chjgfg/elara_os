@@ -1,4 +1,6 @@
 use super::*;
+#[path = "wire/tests.rs"]
+mod wire_tests;
 use crate::network::{Budget, Error, InterfaceConfig, Ipv4, Mac};
 
 struct Node<'a> {
