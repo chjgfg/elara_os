@@ -1,5 +1,23 @@
 # 网络任务断电接续记录
 
+## 2026-12-02 11:15：Runtime归属选择完整门及独立复验通过
+
+session99637已实际exit0，不再轮询。正式回执docs/network-socket-owner-acceptance-2026-12-02.json已生成，现场独立执行--verify-receipt输出SOCKET_OWNER_RECEIPT_OK shared=739 new_controls=11 old_controls=10 boots=12 per_socket_wire_charging=false。逐文件复审确认原入口仅增加声明与导出；十一项新摘门和十项原Egress摘门均严格编译后命中指定业务assertion，原六种协议各新盘/重启共十二次完整exit33，二十七份历史JSON及原受保护源码保持原字节。此次只交付同provider、准确网络引用的创建者/存活继承者选择，实际每socket wire收费、公平队列和SMP仍未完成。
+
+下一步为本里程碑点名暂存、中文提交、main安全快进、分别双推并实际ls-remote核对，完成后回到codex/network-stack继续真实Service/Runtime/VirtIO接线。后续必须明确实际accept调用者、pending listener子流及最后引用关闭后FIN/ACK的费用路径；不把listener创建者冒充accept者，不允许Unreferenced隐式借worker。
+
+用户再次确认无停电；周期断电恢复包保持stopped_by_user，next_save_due=null，清空已退出的active_session。旧包和旧source_entries/head属于最后一次恢复快照，不伪称新包或重写历史。正常开发与本接续记录继续，不再运行checkpoint.py、不建定时任务、不改Windows网络配置。
+
+## 2026-12-02 11:02：Runtime归属选择完整验收中
+
+Egress来源核心6a04297d77f65dcc8266e4679f6c382da065322d已合main，分别推送Gitee/GitHub并实际ls-remote核对一致。当前仍在原network-stack worktree、codex/network-stack分支，新增src/user_runtime/sockets/ownership的特权选择核心及十项测试；先实跑九项根库通过，再补继承者原桶收费并严格编译独立harness后十项全过。十一项开发摘门全部严格编译后命中指定assertion，session75901已exit0，开发回执target/network-socket-owner/controls-development-1.json。
+
+唯一活动完整门session99637，命令为tools/network/socket_owner_acceptance.py --full，目标docs/network-socket-owner-acceptance-2026-12-02.json；源码、工具、README/network账本冻结。目标739共享、根库Network300/Runtime57/User208、no_std/严格Clippy、十一项新门及十项原Egress门和12次原六协议Ring3新盘/重启。正式回执不存在且独立verify未过前不得认领。若通过则逐文件复审、中文提交、main快进、分别双推及ls-remote；git switch/merge/add继续使用core.autocrlf=false防止已验源码换行变化。
+
+API按同ServiceKey、准确网络kind/object、owned及有效权限和原io_owner门选择Creator/Inherited/Unreferenced；创建者不再持有后选Pid最小的存活持有者，覆盖task槽位重用、dup/fork/exec/CLOEXEC、Executing/Zombie和退出。它尚未接到实际Service/VirtIO wire；每socket wire收费、公平队列和SMP仍待做。测试编写前已读原生命周期/句柄门，没有修改原预算或阈值。新Python反斜杠曾有显示歧义，未改写源码，已用AST提取正则并打印码点且实测识别测试身份通过。一次rg误猜adapter.rs不存在，后续不引用该路径。
+
+周期断电ZIP已停止，旧包保留；只更新普通开发记录，不再运行checkpoint.py。Windows网络配置未改，不动D盘其他Shell会话改动，不派子代理、不建定时任务。
+
 ## 2026-12-02：Egress来源核心完整验收与独立复验通过
 
 完整门session92864实际exit0，正式回执docs/network-egress-acceptance-2026-12-02.json已生成并独立执行--verify-receipt，输出EGRESS_RECEIPT_OK shared=729 new_controls=10 old_controls=15 boots=12 per_socket_charging=false。六种原协议各新盘/重启完整exit33，原Runtime57/User198/Network300、no_std及严格Clippy通过；26份历史JSON与原受保护源码保持原字节。三份Python AST通过，src/tools中无__pycache__，318处本地文档引用全部存在；第一次引用扫描正则误转义导致计数0，判据未采信，改为字面扫描并断言数量超过300后才认定通过。

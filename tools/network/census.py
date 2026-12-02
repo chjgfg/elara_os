@@ -246,9 +246,21 @@ EGRESS_TESTS = frozenset('network::engine::egress::tests::'+name for name in [
     'dad_peek_never_marks_probe_submitted_or_starts_its_wait',
     'full_recorded_history_prevents_origin_callback_without_consuming_queued_packet',
 ])
-TOTAL = 729
+SOCKET_OWNER_TESTS = frozenset('user_runtime::tests::service_tests::socket_tests::ownership_tests::'+name for name in [
+    'socket_owner_requires_bound_exact_provider_even_for_matching_object',
+    'file_and_local_ipc_object_collisions_never_assign_network_owner',
+    'datagram_stream_and_listener_require_exact_network_kind_and_object',
+    'only_owned_authorized_network_references_can_supply_a_task',
+    'dup_and_fork_keep_creator_until_its_last_reference_then_select_heir',
+    'inherited_owner_uses_smallest_pid_after_earlier_task_slot_is_reused',
+    'exit_reassignment_never_reuses_retired_task_or_foreign_runtime_owner',
+    'exec_cloexec_and_nonlive_states_revalidate_current_network_references',
+    'selected_owner_uses_original_task_credit_and_failure_reservation',
+    'inherited_selection_charges_heir_bucket_without_worker_or_retired_creator_fallback',
+])
+TOTAL = 739
 GROUPS = {'memory':53, 'device':81, 'network':300, 'network_runtime':57,
-          'runtime_policy':42, 'user_runtime':192, 'timekeeping':4}
+          'runtime_policy':42, 'user_runtime':202, 'timekeeping':4}
 
 def expected():
     frozen = json.loads((ROOT/BASE_RECEIPT).read_text(encoding='utf-8'))
@@ -299,6 +311,9 @@ def expected():
     if len(result) != 719 or result & EGRESS_TESTS or len(EGRESS_TESTS) != 10:
         raise AssertionError('all original 719 identities plus ten read-only egress provenance guards')
     result |= EGRESS_TESTS
+    if len(result) != 729 or result & SOCKET_OWNER_TESTS or len(SOCKET_OWNER_TESTS) != 10:
+        raise AssertionError('all original 729 identities plus ten current socket ownership guards')
+    result |= SOCKET_OWNER_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

@@ -4,8 +4,10 @@ use crate::memory::{Access, Backend, PAGE_SIZE};
 use crate::task_runtime::policy::IoAdmission;
 use core::matches;
 mod listeners;
+mod ownership;
 mod tcp6;
 mod udp6;
+pub use ownership::{SocketIoKind, SocketIoOwner, SocketOwnerError};
 pub use tcp6::Tcp6Open;
 pub use udp6::{SocketAddress6, Udp6Open};
 

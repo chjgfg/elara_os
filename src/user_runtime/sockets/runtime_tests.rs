@@ -2,6 +2,8 @@
 mod isolation_tests;
 #[path = "listeners/tests.rs"]
 mod listener6_tests;
+#[path = "ownership/tests.rs"]
+mod ownership_tests;
 #[path = "tcp6/tests.rs"]
 mod tcp6_tests;
 #[path = "udp6/tests.rs"]

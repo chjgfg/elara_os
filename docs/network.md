@@ -6,6 +6,21 @@
 
 本文件是该模块能力和边界的唯一账本。核心入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，核心验收为 [acceptance.py](../tools/network/acceptance.py)。前轮Socket里程碑入口为[Ring3 UDP4回执](network-socket-acceptance-2026-11-30.json)，复现[socket_acceptance.py](../tools/network/socket_acceptance.py)，该轮回执冻结535项共享测试、原521项身份全部保留加14项新守卫、12项新策略/2项新硬件摘门及58次启动，20a1edd已合main并分别核对两远端。监听历史574项共享测试及77次门见监听节，IPv6历史增量588项/77次门见IPv6节，本轮外网594项/10次门见顶部，TCP通道543项/59次为历史冻结门，该UDP4历史JSON不反填新数量。[统一用户内核IRQ历史回执](network-unified-irq-acceptance-2026-11-30.json)对应已合main并核对两远端的884274a，复现[unified_irq_acceptance.py](../tools/network/unified_irq_acceptance.py)，冻结521项共享源码、根库同名6项路由与17项adapter、7项路由策略和3项新硬件摘门、48次QEMU启动；原Runtime NIC/DMA里程碑c73bcd4已合main并核对两远端，其[历史回执](network-dma-acceptance-2026-11-30.json)，记录515项共享源码（内存53、设备75、网络184、调度策略42、用户运行时144、原接口接线12及新增DMA5）、根库同名17项、原9项加本轮7项策略对照、本轮4项硬件对照及37次QEMU启动。[Runtime共享I/O历史回执](network-runtime-acceptance-2026-11-30.json)对应已合main并核对两远端的903af46，其435/12/9及31次旧硬件启动冻结值不变；当前复现完整数量以顶部IPv6增量和census逐名集合为准，不能把新数量反填旧JSON。[已发包关联历史回执](network-history-acceptance-2026-11-30.json)对应已合main并核对两远端的fbf9b97，其冻结验收为75项设备、184项/105对照核心及原轮询/IRQ NIC、分片、ICMP、待发与旧块设备回归，总计31次启动；其中四次原错误来宾增加发送候选及到期不关联断言，不另加重复启动。[ICMP待发历史回执](network-deferred-acceptance-2026-11-30.json)对应已合main并核对两远端的2aa6a84（168项/88对照、31次启动）；[ICMP错误历史回执](network-icmp-acceptance-2026-11-30.json)对应ae91e75（150项/77对照、29次启动）；[IPv4分片历史回执](network-fragment-acceptance-2026-11-30.json)对应4eb52ae（133项/65对照）；[共享IRQ历史回执](network-irq-acceptance-2026-11-30.json)对应4a5423f（112项/49对照）；[轮询NIC历史回执](network-nic-acceptance-2026-11-30.json)对应f97f3ce，[DNS/TCP回执](network-dns-tcp-acceptance-2026-11-30.json)对应5112615，[TCP历史回执](network-acceptance-2026-11-30.json)对应1350794，此前七份历史JSON及已发包关联JSON均原样保留。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
 
+## Runtime网络引用归属与继承选择（2026-12-02）
+
+在已交付的6a04297之上，新增[有类型的归属选择](../src/user_runtime/sockets/ownership/mod.rs)及[十项守卫](../src/user_runtime/sockets/ownership/tests.rs)。`Runtime::socket_io_owner`只接受特权调用者提供的真实ServiceKey、服务描述身份、Datagram/Stream/Listener及原创建Pid；校验同provider、准确网络句柄种类、object、owned及至少一项有效读写权限，并复用原`io_owner`的存活检查。创建者仍持引用时优先；否则选择Pid最小的存活持有者，独立于复用后的task槽位。返回Creator/Inherited/Unreferenced，外来或未绑定provider显式拒绝；没有可信worker的隐式回退。
+
+选择只读，不复制Runtime、MemoryManager或IoShaper，不消费预算或保留服务引用。dup/fork关闭最后创建者引用后可由合法继承者接管；exec保留普通引用、清除CLOEXEC；Executing/Zombie、退出清退及TaskKey代际沿原门。通过原`service_io`收费的专项验证覆盖任务预算等待、失败全额保留及继承者自身桶，**尚未把这个API接到实际Service/VirtIO wire，不能据此认领每socket真实发包收费、公平队列或SMP**。listener尚未accept的子流及无用户引用的FIN/ACK仍需单独定义费用路径。
+
+正式入口[socket_owner_acceptance.py](../tools/network/socket_owner_acceptance.py)，新正式回执文件名network-socket-owner-acceptance-2026-12-02.json；只在其实际存在、status=milestone_passed且独立verify通过后认领此选择核心。完整门要求原729项加十项逐名守卫共739项、根库Network300/Runtime57/User208、no_std/严格Clippy；十一项新摘门和十项原Egress摘门均须严格编译后命中指定业务assertion。UDP4/TCP4/listener4/UDP6/TCP6/listener6各新盘与重启共12次，必须保留原完整Ring3/Shell/块设备/OOM与持久留存验收及独立wire核对；27份旧JSON和原队列/生命周期/预算/ABI/SDK/硬件源码保持原字节。两个原模块仅增加声明与导出。
+
+~~~powershell
+python -X utf8 -B -u tools/network/socket_owner_acceptance.py --full --qemu D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/qemu-20260811/qemu-system-x86_64.exe --zig D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe --receipt docs/network-socket-owner-acceptance-2026-12-02.json
+python -X utf8 -B -u tools/network/socket_owner_acceptance.py --verify-receipt docs/network-socket-owner-acceptance-2026-12-02.json
+~~~
+
+正式回执不覆盖；复现使用target/network-socket-owner/下新文件名。只用私有QEMU hubport，新增公网连接0，不改Windows网络；用户已取消半小时断电备份，旧恢复包保留，不创建周期任务。后续将Egress来源、真实服务描述、此Runtime选择及原VirtIO逐帧费用接通，再做公平服务和多队列/SMP。
+
 ## 原队列出站来源与分片归属核心（2026-12-02）
 
 在已交付的d2d5f77之上，新增[显式来源类型](../src/network/egress/mod.rs)和[原队列只读入口](../src/network/engine/egress/mod.rs)。`peek_egress`从原完整Outbound报文识别IPv4/IPv6 UDP的SocketId实例/代际及完整本地/对端tuple，TCP保留接口实例/代际、当前transport epoch及双族tuple；它们只是可信内核观察，尚不是用户权限或后端发送成功证明。ARP、ICMP4/6、未绑定UDP、未激活TCP及其他控制报文显式分类，不按端口猜用户，也不隐式记给worker。`wire_bytes`为下一真实帧含链路头、padding和当前分片的费用。
