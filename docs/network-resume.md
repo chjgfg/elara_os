@@ -1,5 +1,29 @@
 # 网络任务断电接续记录
 
+## 2026-12-02：Egress来源核心完整验收与独立复验通过
+
+完整门session92864实际exit0，正式回执docs/network-egress-acceptance-2026-12-02.json已生成并独立执行--verify-receipt，输出EGRESS_RECEIPT_OK shared=729 new_controls=10 old_controls=15 boots=12 per_socket_charging=false。六种原协议各新盘/重启完整exit33，原Runtime57/User198/Network300、no_std及严格Clippy通过；26份历史JSON与原受保护源码保持原字节。三份Python AST通过，src/tools中无__pycache__，318处本地文档引用全部存在；第一次引用扫描正则误转义导致计数0，判据未采信，改为字面扫描并断言数量超过300后才认定通过。
+
+此次只完成原完整出站报文来源、TCP transport epoch、双族tuple和真实分片费用观察；没有实现按socket收费、公平排队或SMP。下一步仍是同provider/网络类型/活引用的Runtime owner与继承接管，再接原Service/VirtIO费用与公平服务。用户已取消周期断电备份；不再生成双盘ZIP、不建自动任务，旧备份保留。Windows网络配置未改，本轮仅私有hubport，无新增公网连接。
+
+## 2026-12-02T10:37:44+08:00：用户取消断电备份，网络工作继续
+
+用户明确没有停电了，停止每半小时的手动双盘恢复包。没有创建定时任务；不再调用checkpoint.py生成周期ZIP，已有包不删除。最新检查点next_save_due已清空并标记stopped_by_user。网络完整验收session92864继续，源码与能力账本仍冻结；不得误停测试或把取消备份理解为取消网络开发。
+
+## 2026-12-02T10:32:01+08:00：Egress完整门运行
+
+42207已实际exit0，余四项开发反例先严格编译并命中指定assertion；此前前六项在8865已达到同一要求。当前唯一完整门session92864，正式目标docs/network-egress-acceptance-2026-12-02.json；尚未生成回执，不能报告交付。README/network唯一账本与全部源码工具冻结，只允许本记录及target计划变更；729共享、根库、no_std/Clippy、十新十五旧对照和12次六协议Ring3回归待完整执行后独立verify。原历史26份JSON不改，不动Windows网络或D盘Shell改动。
+
+下一步完整通过则逐文件复审、点名中文提交/main安全快进/双推ls-remote；再做原Runtime按同provider/网络类型/活引用确定owner及继承接管。10:27双盘ZIP1307文件往返通过，下一到期10:57，以checkpoint-latest.json为准。已退出的旧session禁止重poll。
+
+## 2026-12-02 10:27 接续：原队列Egress来源开发中
+
+已核对10:11检查点，IPv6共享backlog真实Ring3由d2d5f77交付，main/双远端当时一致。网络worktree存在；D盘仍是Shell会话分支与其改动，不碰。当前未提交src/network/egress及engine/egress是本任务接续增量。十项专项曾实跑全过；随后加强TCP epoch/未绑定控制帧与历史回调守卫，待完整同源重跑。首轮分片夹具误用send_udp，已读原禁止分片门，仅改为已有send_udp_fragmented，不改生产容量/预算。
+
+新tools/network/egress_acceptance.py开发反例：53214实际exit1，IPv6端口变异未消费peer而被-D warnings拒绝，不算通过；仅修变异消费后8865正在重跑全部十门。恢复先读该活动session，不重复旧退出session24184/18696/53214。新完整门尚未跑，无正式Egress回执；不能认领按socket收费、公平排队或SMP。旧26份JSON保持。下一步十门成功后更新README/唯一账本，冻结完整729共享、根库Network300/Runtime57/User198、no_std/严格Clippy、十新门/十五旧TCP6门及原六种协议12次Ring3新盘重启；独立verify、逐文件复审、单中文提交、main快进、分别双推与ls-remote。随后继续真实Runtime owner/继承接管和Service/VirtIO公平收费。
+
+Windows网络不改，外网测试仅原QEMU路径和百度/YouTube；这次开发新公网连接0。每半小时手动双盘可恢复ZIP，不建定时任务、不派子代理；最新精确时间、phase、source_entries及两份ZIP以target/network-dns-pipeline/checkpoint-latest.json为准，活动计划target/network-wire-attribution/task_plan.md。
+
 ## 2026-12-02 10:09：真实IPv6共享监听完整门及独立回读已通过
 
 session95757已实际exit0，禁止再轮询。新正式回执docs/network-listener6-ring3-acceptance-2026-12-02.json已现场独立verify：LISTENER6_RING3_RECEIPT_OK shared=719 boots=20 listener6_boots=8 regressions=10 hardware_controls=2 oracle_controls=12。18次完整exit33含原Shell/块设备/OOM/重启留存，两次实际Ring3反例严格构建后指定exit35；四组合新场景每次均独立核对两条流512/384字节、DAD/ND、4个FIN反向ACK和12项篡改。25份历史JSON和647份保护源码原字节通过，源码无pycache，315处本地文档引用与两份Python AST、diff空白已复验。

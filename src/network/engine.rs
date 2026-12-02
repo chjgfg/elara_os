@@ -15,6 +15,7 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 mod deferred;
+mod egress;
 mod history;
 mod ipv6;
 mod ipv6_nd;

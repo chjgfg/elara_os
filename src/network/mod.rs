@@ -2,6 +2,7 @@
 //! No driver, task or host socket
 //! is created here. The caller supplies monotonic time, I/O credit and frames.
 pub mod dns;
+pub mod egress;
 mod engine;
 mod filter;
 mod fragment;

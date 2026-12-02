@@ -234,8 +234,20 @@ LISTENER6_RUNTIME_TESTS = frozenset([
         'listener6_dup_fork_exit_keep_accepted_stream_independent_and_reclaim_exact_references',
     ]),
 ])
-TOTAL = 719
-GROUPS = {'memory':53, 'device':81, 'network':290, 'network_runtime':57,
+EGRESS_TESTS = frozenset('network::engine::egress::tests::'+name for name in [
+    'dual_family_udp_same_port_has_exact_socket_generation_and_full_tuple',
+    'repeated_peek_preserves_budget_clock_history_and_original_fifo',
+    'rejected_and_backpressured_handoffs_keep_origin_bytes_and_history',
+    'exhausted_packet_or_wire_credit_prevents_metadata_handoff_and_charge',
+    'port_reuse_interface_recreation_and_foreign_instances_do_not_alias',
+    'fragmented_udp_uses_original_tuple_even_when_last_piece_has_no_ports',
+    'tcp_origin_includes_family_complete_tuple_and_fresh_transport_epoch',
+    'control_and_unbound_transport_have_explicit_cost_paths_without_socket_guessing',
+    'dad_peek_never_marks_probe_submitted_or_starts_its_wait',
+    'full_recorded_history_prevents_origin_callback_without_consuming_queued_packet',
+])
+TOTAL = 729
+GROUPS = {'memory':53, 'device':81, 'network':300, 'network_runtime':57,
           'runtime_policy':42, 'user_runtime':192, 'timekeeping':4}
 
 def expected():
@@ -284,6 +296,9 @@ def expected():
     if len(result) != 702 or result & LISTENER6_RUNTIME_TESTS or len(LISTENER6_RUNTIME_TESTS) != 17:
         raise AssertionError('all original 702 identities plus seventeen IPv6 listener Runtime and ABI tests')
     result |= LISTENER6_RUNTIME_TESTS
+    if len(result) != 719 or result & EGRESS_TESTS or len(EGRESS_TESTS) != 10:
+        raise AssertionError('all original 719 identities plus ten read-only egress provenance guards')
+    result |= EGRESS_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result
