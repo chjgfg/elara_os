@@ -1,5 +1,19 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-02：父子争用完整验收与独立复核通过，准备交付
+
+54774已exit0，禁止再poll或重复完整门。正式docs/network-fair-process-acceptance-2026-12-02.json已生成，6091752字节，SHA256 2fd46819e325e6ee646c598846fe58210eba8a775d7f76c9bfdf264eb7d43afc；独立verify实际输出FAIR_PROCESS_RECEIPT_OK shared=782 boots=26 inherited=real_child fifo=rejected retained=rejected。684输入/32历史JSON/676原保护源码保持；根库Network318/Runtime82/User208及no_std、格式、严格Clippy通过，26次均完整exit33。四次父子公平正例均[244,12]数据包、最大字节前缀差2646小于固定2756；实际FIFO两次差148680准确拒绝，父保留引用两次准确保持Creator并触发Inherited归属断言。
+
+用户现已明确授权三个子agent并行，分别负责RA路由/前缀生命周期、DHCP受限bootstrap与原子IPv4配置、用户态DNS真实TCP回退；独立worktree隔离开发，中央能力账本由根agent统一集成。用户优先可体验的启动→网卡/地址/路由→ping→DNS→HTTP命令行链路，根agent在本交付后优先推进Shell NET并负责集成，RX归属设计保留后续；NAT/桥接/VPN/无线不抢占该链路。尚未领用新worktree前三个agent只读，不碰本冻结输入。整体七项与完整用户态NET仍active，Windows网络配置不改。
+
+以下为本轮验收前状态，交付提交和双远端以Git实证为准。
+
+8c7017e640eb34f81f85df5080cd81e05e13747a已合main，分别push Gitee/GitHub，实际git ls-remote两端main均与本地一致。原15890及开发12309均已终态，禁止再poll。主工作区另一个会话的11文件原SHA256保持，源码不混入网络提交。
+
+父子夹具拆为src/user_runtime/apps/network/fair_process.c和fair_process.h，原network.c与16KiB门不动。开发两次完整exit33、[244,12]数据分配、最大前缀差2646/固定2756、父TaskKey[1,1,15]及子[1,0,27]归属均已实际核对；12309最后JSON往返因TaskKey元组变列表失败，未称整轮通过。修正为JSON原生列表后，现场重解原落盘两启动完全一致；正式门重新实跑。
+
+当前唯一活动session54774执行fair_process_acceptance.py --full，正式目标docs/network-fair-process-acceptance-2026-12-02.json。684输入、32历史JSON和676保护源码冻结；目标782共享、根库/no_std/格式/Clippy、26次完整启动，包含实际FIFO及保留创建者引用两个镜像反例，正式回执加独立verify前不认领完成。源码、工具、README和唯一能力账本不再修改，当前只写本记录和target既有活动计划。下一生产增量为双族UDP完整RX来源/原任务桶收费，再补TCP listener/stream和分片重组成本，设计在活动计划中。RX及多队列/SMP等完整七项、用户态NET继续active，Windows网络配置不动。
+
 ## 2026-12-02：真实NIC完整验收通过，准备提交
 
 15890已exit0，禁止再poll或重复完整门。正式docs/network-fair-nic-acceptance-2026-12-02.json已生成，3349683字节，SHA256 c5754842c4664b968ecd8d4a2a14a1b2d20d78d5549d71381806d445e55bdbbb。独立verify实际输出FAIR_NIC_RECEIPT_OK shared=782 boots=18 fairness=real_wire fifo=rejected。782共享、根库Network318/Runtime82/User208、no_std、格式及严格Clippy通过；681输入冻结、31历史JSON与670原保护源码保持。

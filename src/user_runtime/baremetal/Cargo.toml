@@ -16,6 +16,9 @@ network-socket-probe = ["network-irq-probe", "dep:smoltcp"]
 network-fair-probe = ["network-socket-probe"]
 # Negative acceptance image only: the identical Ring3 fixture uses old FIFO.
 network-fifo-control = ["network-fair-probe"]
+network-process-fair-probe = ["network-fair-probe"]
+# Negative image: retain the creator reference instead of transferring wire ownership.
+network-process-retain-control = ["network-process-fair-probe"]
 network-tcp-probe = ["network-socket-probe"]
 network-listener-probe = ["network-tcp-probe"]
 network-udp6-probe = ["network-socket-probe"]

@@ -1136,6 +1136,8 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.io.volume.bound_processes(), 0);
         pass(if cfg!(feature = "network-external-probe") {
             "ring3_external_dns_tcp_http_original_runtime"
+        } else if cfg!(feature = "network-process-fair-probe") {
+            "ring3_byte_fair_parent_child_continuous_backlog"
         } else if cfg!(feature = "network-fair-probe") {
             "ring3_byte_fair_two_socket_continuous_backlog"
         } else if cfg!(feature = "network-listener6-probe") {
@@ -1560,6 +1562,13 @@ fn launch_network(k: &mut Kernel) -> usize {
         let ready_text = format!("{}", endpoint.unwrap_or(0));
         let args: &[&[u8]] = if cfg!(feature = "network-external-probe") {
             &[b"network", b"external", role]
+        } else if cfg!(feature = "network-process-fair-probe") {
+            let retain: &[u8] = if cfg!(feature = "network-process-retain-control") {
+                b"1"
+            } else {
+                b"0"
+            };
+            &[b"network", b"fair-process", role, retain]
         } else if cfg!(feature = "network-fair-probe") {
             &[b"network", b"fair", role]
         } else if cfg!(feature = "network-listener-probe") {

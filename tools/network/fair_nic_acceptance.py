@@ -68,7 +68,7 @@ def payload(flow, sequence):
     return bytes(data)
 
 
-def wire(out, *, check_fairness=True):
+def wire(out, *, check_fairness=True, ownership=None):
     accounting = prior.wire.wire_account(out)
     charge = re.findall(r'^RING3_SOCKET_WIRE_ACCOUNT socket_charged=([0-9]+) socket_completed=([0-9]+) control_charged=([0-9]+) control_completed=([0-9]+)$',out,re.M)
     n.require(len(charge) == 1 and charge[0][0] == charge[0][1] and charge[0][2] == charge[0][3],
@@ -140,6 +140,10 @@ def wire(out, *, check_fairness=True):
         n.require(out.count(token) == 1, 'both real Ring3 payload and ACK loops complete')
     n.require(out.count('SOCKET_FAIR_HISTORY acknowledged=256 forgotten=512 capacity=32 lifetime_ms=30000') == 1,
               'original history capacity lifetime and explicit ACK-bound receipt retirement')
+    if ownership is not None:
+        return dict(packets=packets,measured_prefixes=MEASURED,per_flow_packets=seen,per_flow_wire_bytes=totals,
+                    measured_wire_bytes=measured,max_prefix_difference=maximum,bound=BOUND,ack_packets=sum(acked),
+                    accounting=accounting,**ownership(out))
     pairs = re.findall(r'^SOCKET_NIC_TX index=0 hex=([0-9a-f]+)\n'
                        r'SOCKET_WIRE_CHARGE index=0 class=creator task=([0-9]+) charged=([0-9]+) detail=Creator \{ object: ([0-9]+), kind: Datagram,',out,re.M)
     objects = [set(),set()]; tasks = set()
