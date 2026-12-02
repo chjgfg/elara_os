@@ -1,5 +1,22 @@
 # 网络子系统能力与验收账本
 
+## 用户态固定NSS与原VFS配置权限（2026-12-02）
+
+本增量集成[固定NSS模块](../src/user_runtime/sdk/net/nss/mod.c)和原交叉审查确认的双尾点修复：先验证原始主机名标签结构，再移除一个根尾点，单尾点/大小写正常，双尾点及空标签显式拒绝。显式load只通过原el_open/el_read/el_close读取来宾/etc/nsswitch.conf、/etc/hosts、/etc/resolv.conf；不读取Windows文件、环境或宿主解析器。支持有界files/dns顺序、16条规范名、单IPv4 DNS；VFS每次read至多256字节，scratch为512..4096，权限/格式/容量错误保留不可用配置，禁止带残缺配置继续解析。API、限制与新增42项边界见[模块README](../src/user_runtime/sdk/net/nss/README.md)。
+
+真实Ring3允许镜像依次验证三份原VFS配置、hosts单尾点大小写、数值IPv4零wire，以及从resolv.conf取得真实私有DNS服务后UDP TC→TCP流回退。resolv.conf为不可读的独立镜像必须得到原VFS -13、配置ready=false，NSS操作结束前零NIC帧；随后有单独明确标记的直接DNS API回归，不能把后续帧称为被拒绝NSS发出的请求。两镜像各初启/重启共4次完整原用户内核exit33，原16KiB程序容量门及Runtime/DMA回收保持。
+
+[正式runner与独立验证器](../tools/network/user_nss_integration.py)运行42项native和8项逐个严格编译后指定业务失败的反例（含双尾点、残缺配置、权限、容量、原VFS read上限及旧DNS的身份/容量/权限）。本轮C/SDK增量不改Rust生产源码，因此此前2f6b1ed的782共享是明确标记的历史证据，不宣称再次重跑；当前真实内核仍重新严格构建/Clippy，完整原用户场景和4启动wire重新验证。原35份网络JSON保持原字节；所有实际执行输入前后冻结，正式[同轮回执](network-user-nss-acceptance-2026-12-02.json)实际存在、milestone_passed且独立verify通过才认领交付。
+
+~~~powershell
+python -X utf8 -B -u tools/network/user_nss_integration.py --full
+python -X utf8 -B -u tools/network/user_nss_integration.py
+~~~
+
+本增量是显式装载的固定NSS用户库，尚未替换交互getent/curl中的直接DNS路径；DHCP到resolv.conf发布、自动reload、完整系统配置权限、IPv6 NSS及Linux NSS兼容仍待补。限定私有QEMU hub，新增公网连接0；不修改Windows网络配置，整个七项与完整用户态NET继续in_progress。
+
+集成首启曾正常exit33但独立wire解码失败：旧DNS探针的trace/decimal将一条诊断拆成多次stdout调用，NIC末帧日志插入数字与换行之间，严格行首解码器因而漏帧。该轮不计通过，原失败记录保留；探针全部常量、数字、NSS结果及DNS结果统一经过256字节有界整行缓冲，只用一次原el_write_wait提交，超长、短写或残缺记录使程序失败，不重试尾部。[记录回归](../tools/network/user_dns_records.py)新增9项原生边界；直接取2f6b1ed的未修改旧实现，严格编译成功后必须命中单次完整记录断言失败。它是syscall边界模型，独立于修复后重新执行的4次真实启动；wire正则、包长、checksum及费用门均未放宽。原公网与交互命令的流式stdout未在本次修改，不能把本探针的记录约定外推成通用终端原子性。
+
 ## 用户态DNS显式TC到TCP回退（2026-12-02）
 
 在77e2ff8已交付Shell NET基线上，集成[resolver](../src/user_runtime/sdk/net/resolver/mod.c)与[显式配置API](../src/user_runtime/sdk/net/net.h)：原UDP-only入口保持，调用者选择TCP_ON_TC时，只有完整事务、A/IN问题及TC身份核验通过才关闭UDP并连接独立授权的TCP53。两种传输共用绝对deadline；scratch为512..65535字节，TCP两字节长度前缀、分段读写、EOF/容量/错误与关闭结果均有显式返回，close仍是AbortUnconfirmed，不宣称对端FIN确认。nonce由调用者传入，不冒充系统熵。
@@ -824,7 +841,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 请求/租期/续租/回退、服务器来源与原配置原子更新 | 未实现 |
 | 网络配置服务 | 受权查询/修改分离、地址冲突、接口变化与回滚 | 未实现 |
-| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心新增显式可选4槽持久/流水线TCP，验收门和准确边界见顶部；原核心显式EDNS0及typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退与独立权限已验收；用户态持久/流水线TCP及EDNS、DNSSEC、系统熵/配置权限、NSS待接 | 部分实现 |
+| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心新增显式可选4槽持久/流水线TCP，验收门和准确边界见顶部；原核心显式EDNS0及typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退与独立权限已验收；固定NSS用户库及原VFS读取权限已接，交互命令接线/自动更新、用户态持久/流水线TCP及EDNS、DNSSEC、系统熵/完整配置权限待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |

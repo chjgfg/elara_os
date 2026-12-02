@@ -1,9 +1,26 @@
 #include "../../sdk/net/net.h"
 static el_u64 output;
 static unsigned char scratch[1024],expected[512];
-static void trace(const char *s){el_write_all(output,s,el_strlen(s));}
+#ifdef EL_NET_NSS_PROBE
+static el_net_nss_config nss_config;
+#endif
+/* A syscall may schedule the NIC between writes. Keep each bounded diagnostic
+ * record in one original stdout write, including its terminating newline. */
+static char record[256];
+static unsigned record_size;
+static int output_failed;
+static void trace(const char *s){
+    while(*s&&!output_failed){
+        if(record_size==sizeof(record)){output_failed=1;return;}
+        record[record_size++]=*s;
+        if(*s=='\n'){
+            if(el_write_wait(output,record,record_size)!=(el_i64)record_size)output_failed=1;
+            record_size=0;
+        }s++;
+    }
+}
 static el_u64 number(const char *s){el_u64 n=0;while(*s>='0'&&*s<='9')n=n*10+(el_u64)(*s++-'0');return *s?0:n;}
-static void decimal(el_u64 n){char d[24],text[24];unsigned length=0,at=0;do{d[length++]=(char)('0'+n%10);n/=10;}while(n);while(length)text[at++]=d[--length];el_write_all(output,text,at);}
+static void decimal(el_u64 n){char d[24],text[24];unsigned length=0,at=0;do{d[length++]=(char)('0'+n%10);n/=10;}while(n);while(length)text[at++]=d[--length];text[at]=0;trace(text);}
 static int gate(el_u64 fd,int sending,unsigned char expected_byte){
     unsigned char b=expected_byte;return sending?el_write_wait(fd,&b,1)==1:el_read_wait(fd,&b,1)==1&&b==expected_byte;
 }
@@ -46,7 +63,33 @@ static int client(el_u64 ready,int deny){
     if(!gate(ready,1,'L')||!gate(ready,0,'R'))return 210;
     el_net_dns_config config={0x0a000002,53000,54000,el_ticks()+2000,0x1234,EL_NET_DNS_TCP_ON_TC};
     el_net_dns_report report;el_u64 ip=0;
+#ifdef EL_NET_NSS_PROBE
+    el_net_nss_report nss_report;el_net_dns_config transport=config;transport.server=0;
+    el_net_result loaded=el_net_nss_load(&transport,&nss_config,scratch,sizeof(scratch),&nss_report);
+    trace("RING3_NSS_CONFIG_RESULT code=");decimal(loaded);trace(" file=");decimal(nss_report.config_file);trace("\n");
+#ifdef EL_NET_NSS_DENIED
+    if(loaded!=EL_NET_PERMISSION||nss_report.system_error!=-13||nss_report.config_file!=EL_NET_NSS_RESOLV_FILE||nss_config.ready)return 214;
+    if(el_net_nss_resolve("local.elara",&nss_config,scratch,sizeof(scratch),&ip,&nss_report)!=EL_NET_INVALID)return 215;
+    trace("RING3_NSS_CONFIG_DENIED_OK file=resolv.conf errno=-13 no_dns=1\n");
+    /* Explicit independent API test after the denied NSS operation. This
+     * retains the original full wire/lifetime probe; NSS did not resolve. */
+    trace("RING3_NSS_INDEPENDENT_DIRECT_PROBE_BEGIN\n");
     el_net_result result=el_net_resolve_config("www.baidu.com",&config,scratch,sizeof(scratch),&ip,&report);
+#else
+    if(loaded!=EL_NET_OK||nss_report.files_opened!=3||nss_config.names!=2)return 216;
+    if(el_net_nss_resolve("LOCAL.ELARA.",&nss_config,scratch,sizeof(scratch),&ip,&nss_report)!=EL_NET_OK
+       ||ip!=0xcb007109||nss_report.source!=EL_NET_NSS_FILES||nss_report.dns.udp_attempts)return 217;
+    trace("RING3_NSS_FILES_OK host=LOCAL.ELARA. ipv4=203.0.113.9 no_dns=1\n");
+    if(el_net_nss_resolve("203.0.113.10",&nss_config,scratch,sizeof(scratch),&ip,&nss_report)!=EL_NET_OK
+       ||ip!=0xcb00710a||nss_report.source!=EL_NET_NSS_LITERAL)return 218;
+    trace("RING3_NSS_LITERAL_OK ipv4=203.0.113.10 no_dns=1\n");
+    trace("RING3_NSS_DNS_BEGIN source=resolv.conf\n");
+    el_net_result result=el_net_nss_resolve("www.baidu.com",&nss_config,scratch,sizeof(scratch),&ip,&nss_report);
+    if(nss_report.source!=EL_NET_NSS_DNS)return 219;report=nss_report.dns;
+#endif
+#else
+    el_net_result result=el_net_resolve_config("www.baidu.com",&config,scratch,sizeof(scratch),&ip,&report);
+#endif
     trace("RING3_USER_DNS_RESULT code=");decimal(result);trace(" transport=");decimal(report.transport);
     trace(" fallback=");decimal(report.fallback_attempted);trace(" udp=");decimal(report.udp_attempts);
     trace(" tcp_read=");decimal(report.tcp_read_bytes);trace(" tcp_write=");decimal(report.tcp_write_bytes);trace("\n");
@@ -65,5 +108,6 @@ int el_main(el_u64 argc,char **argv,char **env){
     for(;*env;env++)if(el_memcmp(*env,"ELARA_STDOUT=",13)==0)output=number(*env+13);
     if(!output)return 241;
     int deny=el_equal(argv[4],"1");
-    return argv[2][0]=='0'?client(number(argv[3]),deny):server(number(argv[3]),deny);
+    int status=argv[2][0]=='0'?client(number(argv[3]),deny):server(number(argv[3]),deny);
+    return output_failed||record_size?242:status;
 }

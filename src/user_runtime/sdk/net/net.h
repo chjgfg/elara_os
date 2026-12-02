@@ -19,6 +19,31 @@ typedef struct {
     el_i64 system_error;
     el_u64 tcp_reads, tcp_writes, tcp_read_bytes, tcp_write_bytes;
 } el_net_dns_report;
+typedef enum { EL_NET_NSS_NONE, EL_NET_NSS_LITERAL, EL_NET_NSS_FILES, EL_NET_NSS_DNS } el_net_nss_source;
+typedef enum { EL_NET_NSS_NO_FILE, EL_NET_NSS_SWITCH_FILE, EL_NET_NSS_HOSTS_FILE, EL_NET_NSS_RESOLV_FILE } el_net_nss_file;
+enum { EL_NET_NSS_NAMES=16, EL_NET_NSS_NAME_BYTES=254 };
+typedef struct { char name[EL_NET_NSS_NAME_BYTES];el_u64 ipv4; } el_net_nss_host;
+typedef struct {
+    el_net_dns_config dns;
+    el_net_nss_host hosts[EL_NET_NSS_NAMES];
+    el_net_nss_source order[2];
+    unsigned sources,names,ready;
+} el_net_nss_config;
+typedef struct {
+    el_net_nss_source source;
+    el_net_nss_file config_file;
+    el_i64 system_error;
+    unsigned files_opened;
+    el_net_dns_report dns;
+} el_net_nss_report;
+/* Reads only fixed Elara /etc/{nsswitch.conf,hosts,resolv.conf} via original
+ * VFS authority. No environment, host files or privileged fallback. Input
+ * transport.server must be 0; resolv.conf supplies the explicit DNS peer.
+ * Scratch=512..4096; failed loads are unusable, permissions fail closed. */
+el_net_result el_net_nss_load(const el_net_dns_config *,el_net_nss_config *,
+    unsigned char *,el_u64,el_net_nss_report *);
+el_net_result el_net_nss_resolve(const char *,const el_net_nss_config *,
+    unsigned char *,el_u64,el_u64 *,el_net_nss_report *);
 typedef struct {
     unsigned status;
     el_u64 header_bytes, content_bytes;

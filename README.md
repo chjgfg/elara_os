@@ -1,5 +1,7 @@
 # ElaraOS · 星澜
 
+2026-12-02，新增显式装载的固定NSS用户库，沿原VFS读取来宾/etc三份配置并严格执行读取权限；双尾点原标签先校验，残缺配置不可使用。42边界/8必要性对照及允许/拒绝配置的4次完整Ring3正式门、真实执行证据与交互命令尚未接入的边界见[网络唯一账本](docs/network.md#用户态固定nss与原vfs配置权限2026-12-02)。仅正式JSON及独立verify通过才认领交付。
+
 2026-12-02，用户态DNS新增显式UDP TC→独立授权TCP53回退，20项native/原8192边界、782共享、3项必要性对照与私有hub的4次完整Ring3启动通过；执行源码、完整wire、权限拒绝和历史回执保持见[网络唯一账本](docs/network.md#用户态dns显式tc到tcp回退2026-12-02)。持久/流水线TCP、NSS、EDNS/DNSSEC及完整七项继续推进。
 
 2026-12-02，新增真实Ring3 Shell `/bin/getent hosts NAME` 与 `/bin/curl [-i] http://NAME/PATH`，沿原fork/exec继承显式网络授权，经原syscall49与VirtIO完成DNS/HTTP。SDK标准编译器内存ABI复用原el_mem*，原16KiB程序容量门保持。正式782共享、8次完整启动、无授权真镜像与独立wire复核的入口和准确限制见[网络唯一账本](docs/network.md#ring3-shell-getent与有限curl2026-12-02)；仅正式JSON及独立verify通过才认领本轮交付。ip/ping/ss、TLS及整个七项继续建设。
