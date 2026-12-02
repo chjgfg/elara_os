@@ -66,6 +66,7 @@ void *el_memset(void *out,int value,el_u64 n) {
 int el_memcmp(const void *a,const void *b,el_u64 n) {
     const unsigned char *x=a,*y=b;for(el_u64 i=0;i<n;i++)if(x[i]!=y[i])return x[i]<y[i]?-1:1;return 0;
 }
+#include "compiler_memory/mod.h"
 /* Metadata stays out of freed mappings. Each allocation is a kernel VMA and
  * charges the existing process/physical budget. No hidden static heap pool. */
 static struct {void *pointer;el_u64 bytes;} allocations[64];

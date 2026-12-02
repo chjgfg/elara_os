@@ -98,6 +98,20 @@ impl Probe {
         Some(&mut *self.service)
     }
     pub fn socket_start(&mut self, runtime: &mut Processes, pids: [Pid; 2]) {
+        self.authorize(runtime, pids[0]);
+    }
+    #[cfg(feature = "network-shell-probe")]
+    pub fn shell_start(&mut self, runtime: &mut Processes, pid: Pid) {
+        if cfg!(feature = "network-shell-denied-control") {
+            machine::print(format_args!("SHELL_NETWORK_GRANT denied\n"));
+            return;
+        }
+        self.authorize(runtime, pid);
+        machine::print(format_args!(
+            "SHELL_NETWORK_GRANT explicit_udp53_tcp80 inherited=true\n"
+        ));
+    }
+    fn authorize(&mut self, runtime: &mut Processes, pid: Pid) {
         assert!(self.owner.is_none());
         let udp = Policy::udp(
             self.interface,
@@ -118,9 +132,9 @@ impl Probe {
         )
         .unwrap();
         self.service
-            .authorize_policies(runtime, pids[0], PolicySet::pair(udp, tcp).unwrap())
+            .authorize_policies(runtime, pid, PolicySet::pair(udp, tcp).unwrap())
             .unwrap();
-        self.owner = Some(runtime.io_owner(pids[0]).unwrap());
+        self.owner = Some(runtime.io_owner(pid).unwrap());
         self.started = runtime.now();
     }
     pub fn poll(&mut self, _: &Processes) {}
@@ -131,10 +145,14 @@ impl Probe {
         if runtime.validate_io_owner(owner).is_err() {
             return;
         }
-        assert!(
-            runtime.now() - self.started < 9000,
-            "EXTERNAL_NETWORK_DEADLINE"
-        );
+        // Interactive shell lifetime is unbounded; each user NET operation
+        // retains its own absolute deadline and the original task budgets.
+        if !cfg!(feature = "network-shell-probe") {
+            assert!(
+                runtime.now() - self.started < 9000,
+                "EXTERNAL_NETWORK_DEADLINE"
+            );
+        }
         self.service
             .advance(runtime.now().checked_mul(10).unwrap())
             .unwrap();

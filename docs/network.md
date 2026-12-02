@@ -1,5 +1,24 @@
 # 网络子系统能力与验收账本
 
+## Ring3 Shell getent与有限curl（2026-12-02）
+
+在已合main并双端核对的adb4eff父子公平基线上，新增真实[命令程序](../src/user_runtime/apps/net_cli/mod.c)与[有界参数解析](../src/user_runtime/apps/net_cli/arguments.c)，一个multicall ELF提供`/bin/getent hosts NAME`和`/bin/curl [-i] http://NAME/PATH`。命令经过原Shell fork/exec，复用syscall49和原用户NET SDK；静态IPv4、DNS UDP53、HTTP TCP80能力由`network-shell-probe`显式授予Shell，再经原继承门传给真实子进程。默认自动外网probe路径保留，`network-shell-denied-control`真镜像必须使两条真实命令失败且零NIC帧。
+
+`getent`输出实际DNS答复地址；`curl`使用自己的DNS答复建立TCP，发HTTP/1.0 GET，默认输出body，`-i`输出完整响应。限制为QEMU `10.0.2.15/24`、网关`10.0.2.2`、DNS `10.0.2.3:53`、本地UDP53000/TCP54000、原单TCP池、8192字节响应、共用tick+8000截止。交互Shell生命周期不再套自动probe的9000tick总截止，每次网络操作仍有绝对截止及原预算。HTTPS、userinfo、显式端口、fragment和危险路径显式失败且不发网络请求。使用说明见[命令README](../src/user_runtime/apps/net_cli/README.md)。
+
+新增[SDK编译器内存ABI](../src/user_runtime/sdk/compiler_memory/mod.h)，四个hidden weak aliases与原el_memcpy/memmove/memset/memcmp共享同一实现，未复制算法；weak绑定兼容原Shell contract中委托给同一el_mem*的strong包装，原contract/abi.c不改。C聚合清零恢复后实际CLI为13408字节，移除该include的真实旧行为对照为131672字节并出现compiler_rt导出；16KiB生产上限不变。[独立Ring3程序](../src/user_runtime/apps/compiler_memory/mod.c)分别以SDK默认alias及原contract strong包装两种真实ELF执行9类内存与聚合清零检查，不能以静态符号检查代替来宾执行。
+
+正式入口[shell_acceptance.py](../tools/network/shell_acceptance.py)，目标回执文件名为network-shell-acceptance-2026-12-02.json；仅实际存在、status=milestone_passed且独立verify通过才认领。完整门要求782项原共享身份、根库Network318/Runtime82/User208、no_std/格式/严格全目标Clippy、新CLI19项native及原5组8192边界、新ABI摘门真实编译对照；百度/YouTube分别INTx与块设备MSI-X共存共4次Shell启动、无授权镜像1次、原自动外网1次、原UDP4新盘/重启2次，共8次完整exit33。33份历史JSON原字节保持；原六协议26次启动是上轮已交付历史，不宣称本轮重跑。
+
+[独立wire解码](../tools/network/shell_wire.py)按实际Ethernet/IPv4/UDP/TCP bytes核对checksum、每条命令窗口内的独立DNS事务和stdout因果、TCP握手/字节重组、完整HTTP输出、费用及零残留引用，并拒绝删wire、换getent地址、删HTTP stdout、伪造失败退出码、把wire移出命令窗口五类日志反例。内存probe另有缺成功输出和自身非零退出码两门，不能借用后续命令的成功状态。域名只用用户指定的`www.baidu.com`和`www.youtube.com`；200至399 HTTP状态是成功或重定向响应证据，**不代表TLS/HTTPS、跟随重定向或视频可用**。经现有宿主连通环境得到的DNS答复如为198.18网段，只记录实际答复，不外推绕过宿主代理。
+
+本轮未实现ip/ping/ss、NSS、动态配置、并发HTTP、TLS或公网IPv6；DHCP、RA和DNS/NSS独立agent开发须逐项集成验收后才更新矩阵。RX归属、多队列/SMP和剩余七项整体仍in_progress。网络测试只在QEMU进程内user backend，不修改Windows网卡、IP、DNS、路由、代理、防火墙、服务、驱动或注册表。
+
+~~~text
+python -X utf8 -B -u tools/network/shell_acceptance.py --full
+python -X utf8 -B -u tools/network/shell_acceptance.py --verify-receipt docs/network-shell-acceptance-2026-12-02.json
+~~~
+
 ## Ring3父子进程持续争用与继承者wire费用（2026-12-02）
 
 在8c7017e真实NIC同进程争用基线上，新增独立[用户程序入口](../src/user_runtime/apps/network/fair_process.c)及[父子控制循环](../src/user_runtime/apps/network/fair_process.h)。原network.c、C SDK、syscall49、Runtime、Network、Service DRR、四槽原队列、发送历史、VirtIO/DMA及IRQ代码均保持上一正式回执原字节。开发首版将夹具追加到原ELF后被16KiB容量门拒绝，因此拆为独立入口；容量门未提高。两用户程序均严格-Werror构建，实际执行映像不超过原16KiB上限。
@@ -790,7 +809,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |
 | HTTP 等应用协议 | 原Ring3 TCP4有界HTTP/1.0 GET、Content-Length/EOF及指定站点出网已接，正式门见顶部；chunked/TLS及完整应用待补 | 部分实现 |
-| Shell / 网络诊断 | ip addr/link/route、ping、ss、getent、curl 及受权抓包，不能转调宿主工具 | 未接入 |
+| Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl已接入；ip addr/link/route、ping、ss与受权抓包待补 | 部分实现，正式交付以顶部Shell回执为准 |
 
 ## 后续连续接入顺序
 

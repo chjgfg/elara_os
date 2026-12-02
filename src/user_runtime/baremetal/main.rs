@@ -1166,6 +1166,11 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.io.volume.open_descriptions(), 0);
         assert_eq!(k.io.volume.bound_processes(), 0);
         assert_eq!(k.runtime.stats().physical.free, k.free);
+        #[cfg(feature = "network-shell-probe")]
+        if !cfg!(feature = "network-shell-denied-control") {
+            k.io.network.socket_done();
+            pass("ring3_shell_getent_curl_inherited_network");
+        }
         pass("interactive_user_shell_uart_cat_spawn_exec");
         #[cfg(feature = "network-irq-probe")]
         {
@@ -1196,6 +1201,10 @@ fn finish(k: &mut Kernel) -> usize {
         k.oom_probe = 0;
         #[cfg(feature = "network-socket-probe")]
         {
+            if cfg!(feature = "network-shell-probe") {
+                k.shell_probe = true;
+                return launch_file(k, "/bin/shell", &[b"shell"]);
+            }
             return launch_network(k);
         }
         #[cfg(not(feature = "network-socket-probe"))]
@@ -1632,6 +1641,8 @@ fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
         k.runtime
             .bind_terminal(child.pid, 3)
             .expect("shell terminal");
+        #[cfg(feature = "network-shell-probe")]
+        k.io.network.shell_start(&mut k.runtime, child.pid);
     }
     k.runtime.exit(parent.pid, Exit::Code(0)).unwrap();
     k.runtime.flush_io(&mut k.io).unwrap();

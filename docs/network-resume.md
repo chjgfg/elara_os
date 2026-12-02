@@ -1,5 +1,23 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-02：Shell NET正式8启动与独立复核通过，准备交付
+
+15340已exit0，禁止重复poll/完整验收。正式docs/network-shell-acceptance-2026-12-02.json为milestone_passed，962219字节，SHA256 d449920813295b38ce29ddcc857e871eab32fc39ba17ec20fa18c598e648a660；独立命令已实际输出NETWORK_SHELL_RECEIPT_OK shared=782 boots=8 grant=required tls=false。693输入、678原保护源码、33历史JSON保持；782共享/根库318+82+208/no_std/格式/严格Clippy、新CLI19/旧5组8192及真实ABI摘门通过。
+
+四次正例分别为INTx/块设备MSI-X共存下百度HTTP200与YouTube HTTP301，均真实Shell DNS→TCP→HTTP、完整wire/自己的命令窗口/零引用及DMA回收。无授权真镜像两命令失败且零NIC帧；两种内存ABI链接方式各自9类Ring3检查通过。原自动外网及原UDP4新盘/重启回归也完整exit33，共8次；不外推HTTPS/视频或整个七项完成。当前准备点名18文件、暂存原字节比对、单中文提交、main保护快进与分别双推/ls-remote，具体交付提交待Git实证。
+
+跨agent交叉审查已确认NSS双尾点P2与DHCP ApplyBlocked期间候选冲突P1，分别交作者修复；原9e3433ee/ce418c5d/7240d145不amend，新fix另提交，原回执保留；root尚未集成这些源码。RA agent继续RS有界请求，12新测试与原RA合计338已过，17新反例加14旧反例/无增量目录环境告警Clippy继续。整体目标仍active，Windows网络配置不改。
+
+## 2026-12-02：四路并行，Shell NET正式门15340进行中
+
+已交付基线adb4eff8699deca1d9e27fd8c123d09c66a99402此前已合main、分别推Gitee/GitHub并ls-remote核对；父子公平782项/26启动不重复交付。root继续在network-stack，新增真实Ring3 getent/curl，开发30358已完整exit33，百度DNS/HTTP200、19帧、TX707/RX3651、零引用与原DMA回收通过。
+
+统一修复SDK标准编译器内存ABI：四个hidden weak aliases复用原el_mem*并兼容原Shell contract strong包装。当前CLI13408B、默认probe7904B、contract覆盖probe7936B；移除ABI的实际构建131672B被原16KiB门拒绝。原强alias开发46589在Shell链接重复符号处exit1，未启动来宾；4587为修复命令窗口wire漏门主动停止，两个session禁止再poll。现wire按GETENT/CURL独立窗口与各自DNS因果校验，五类日志反例；两个内存probe均有自身唯一退出码和成功输出，四项模型反例已过。
+
+当前唯一root活动完整门为15340：python -X utf8 -B -u tools/network/shell_acceptance.py --full。目标782共享、根库318/82/208、no_std/格式/严格Clippy、CLI19与旧5组8192、真实ABI摘门、8次完整启动。源码/README/唯一账本及工具冻结；正式docs/network-shell-acceptance-2026-12-02.json实际存在、milestone_passed且独立verify之前不认领交付。
+
+三个agent共占满4路并发：RA首提交8cf40dd3完成326测试/14反例/严格Clippy，已转RS请求有界核心；DHCP首提交7240d145完成24专项/341网络/7反例/严格Clippy，现交叉只读审DNS/NSS；DNS首提交9e3433ee和NSS独立ce418c5d，20/36 native、NSS7反例及各4次Ring3均通过，现交叉只读审DHCP。上述提交均尚未由root合main或推送，中央矩阵不能提前认领。root正式Shell门后逐项审查集成与同源复验。整体七项与用户态NET仍active，全程不改Windows网络配置。
+
 ## 2026-12-02：父子争用完整验收与独立复核通过，准备交付
 
 54774已exit0，禁止再poll或重复完整门。正式docs/network-fair-process-acceptance-2026-12-02.json已生成，6091752字节，SHA256 2fd46819e325e6ee646c598846fe58210eba8a775d7f76c9bfdf264eb7d43afc；独立verify实际输出FAIR_PROCESS_RECEIPT_OK shared=782 boots=26 inherited=real_child fifo=rejected retained=rejected。684输入/32历史JSON/676原保护源码保持；根库Network318/Runtime82/User208及no_std、格式、严格Clippy通过，26次均完整exit33。四次父子公平正例均[244,12]数据包、最大字节前缀差2646小于固定2756；实际FIFO两次差148680准确拒绝，父保留引用两次准确保持Creator并触发Inherited归属断言。
