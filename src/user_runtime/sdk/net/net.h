@@ -55,11 +55,40 @@ el_net_result el_net_dns_answer(const char *, unsigned, const unsigned char *, e
 el_net_result el_net_dns_answer_tcp(const char *, unsigned, const unsigned char *, el_u64, el_u64 *);
 /* OK only for a TC response matching the complete question and transaction. */
 el_net_result el_net_dns_truncated(const char *, unsigned, const unsigned char *, el_u64);
+/* Explicit EDNS(0), separate from the byte-identical legacy 512-byte API.
+ * DO requests DNSSEC records only; neither DO nor a response AD bit verifies
+ * signatures. Unknown option values are opaque and bounded, never trusted. */
+enum { EL_NET_DNS_EDNS_MAX_UDP=1232, EL_NET_DNS_EDNS_OPTIONS=16 };
+typedef struct { unsigned udp_payload, dnssec_ok; } el_net_dns_edns;
+typedef struct { unsigned opt_present, udp_payload, rcode, version, flags; } el_net_dns_edns_reply;
+el_net_result el_net_dns_query_edns(const char *,unsigned,const el_net_dns_edns *,
+    unsigned char *,el_u64,el_u64 *);
+el_net_result el_net_dns_answer_edns(const char *,unsigned,const el_net_dns_edns *,
+    const unsigned char *,el_u64,el_u64 *,el_net_dns_edns_reply *);
+el_net_result el_net_dns_answer_tcp_edns(const char *,unsigned,const el_net_dns_edns *,
+    const unsigned char *,el_u64,el_u64 *,el_net_dns_edns_reply *);
+el_net_result el_net_dns_truncated_edns(const char *,unsigned,const el_net_dns_edns *,
+    const unsigned char *,el_u64);
 /* Explicit nonce is caller input, not a claim of system entropy. Borrowed
  * scratch=512..65535; both transports share one absolute deadline. TCP53
  * requires its own service grant. close is abort, not acknowledged FIN. */
 el_net_result el_net_resolve_config(const char *, const el_net_dns_config *,
     unsigned char *, el_u64, el_u64 *, el_net_dns_report *);
+/* Explicit EDNS transport, preserving the legacy six-field configuration.
+ * Scratch must hold the advertised 512..1232-byte UDP payload. No automatic
+ * downgrade to plain DNS; DO/AD are not DNSSEC validation. */
+typedef struct { el_net_dns_config transport; el_net_dns_edns edns; } el_net_dns_edns_config;
+typedef struct { el_net_dns_report transport; el_net_dns_edns_reply edns; } el_net_dns_edns_report;
+el_net_result el_net_resolve_edns_config(const char *,const el_net_dns_edns_config *,
+    unsigned char *,el_u64,el_u64 *,el_net_dns_edns_report *);
+/* Explicit NSS EDNS: source configuration still comes from the original fixed
+ * VFS files. No legacy-EDNS downgrade or extra socket authority is implied. */
+typedef struct { el_net_nss_config sources;el_net_dns_edns edns; } el_net_nss_edns_config;
+typedef struct { el_net_nss_report transport;el_net_dns_edns_reply edns; } el_net_nss_edns_report;
+el_net_result el_net_nss_edns_load(const el_net_dns_edns_config *,
+    el_net_nss_edns_config *,unsigned char *,el_u64,el_net_nss_edns_report *);
+el_net_result el_net_nss_edns_resolve(const char *,const el_net_nss_edns_config *,
+    unsigned char *,el_u64,el_u64 *,el_net_nss_edns_report *);
 /* Explicit caller-owned TCP53 connection; serialize calls, initialize with {0}.
  * Four pending/unconsumed answers, strictly increasing IDs per connection.
  * run borrows scratch only for the call; no worker, reconnect or grant fallback. */
@@ -91,6 +120,30 @@ el_net_result el_net_dns_pipeline_take(el_net_dns_pipeline *,unsigned,el_net_dns
 /* Close is abort, not acknowledged FIN. CLOSE_PENDING retains fd for close retry. */
 el_net_result el_net_dns_pipeline_close(el_net_dns_pipeline *);
 el_net_result el_net_dns_pipeline_cancel(el_net_dns_pipeline *);
+/* Explicit EDNS TCP pipeline. Legacy structures and entry points are unchanged.
+ * Configuration is copied on open; replies belong to their original slots.
+ * TCP scratch stays 512..65535 regardless of the advertised UDP size. */
+typedef struct {
+    el_net_dns_pipeline transport;
+    el_net_dns_edns edns;
+    el_net_dns_edns_reply replies[EL_NET_DNS_PIPE_SLOTS];
+} el_net_dns_edns_pipeline;
+
+typedef struct {
+    el_net_dns_pipe_answer transport;
+    el_net_dns_edns_reply edns;
+} el_net_dns_edns_pipe_answer;
+
+el_net_result el_net_dns_edns_pipeline_open(el_net_dns_edns_pipeline *,el_u64,
+    el_u64,el_u64,const el_net_dns_edns *);
+el_net_result el_net_dns_edns_pipeline_submit(el_net_dns_edns_pipeline *,
+    const char *,unsigned);
+el_net_result el_net_dns_edns_pipeline_run(el_net_dns_edns_pipeline *,
+    unsigned char *,el_u64,el_u64);
+el_net_result el_net_dns_edns_pipeline_take(el_net_dns_edns_pipeline *,
+    unsigned,el_net_dns_edns_pipe_answer *);
+el_net_result el_net_dns_edns_pipeline_close(el_net_dns_edns_pipeline *);
+el_net_result el_net_dns_edns_pipeline_cancel(el_net_dns_edns_pipeline *);
 el_net_result el_net_http_request(const char *, const char *, unsigned char *, el_u64, el_u64 *);
 el_net_result el_net_http_head(const unsigned char *, el_u64, el_net_http_info *);
 el_net_result el_net_resolve(const char *, el_u64, el_u64, el_u64, el_u64 *);

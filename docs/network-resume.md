@@ -1,5 +1,25 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-02：EDNS四层原生与原NSS四启动已通过，正在交付
+
+session35201已终态exit0，USER_EDNS_INTEGRATION_OK layers=4 legacy_nss_boots=4 edns_boots=0。随后独立进程执行user_edns_integration.py --verify-receipt docs/network-user-edns-acceptance-2026-12-02.json，exit0；正式JSON的SHA256为9a546d5383a633cb95ebe6fa2ceaae4f994f061b7923a7633ccf01866cd01ee2。752份source、40份历史JSON和3份模块契约逐项保持。四次兼容启动均原双核完整内核exit33；不得把它们计为EDNS wire、DNSSEC或公网。没有delivery记录前不认领双推。
+
+只读独立审查未发现生产阻断；发现统一verify未重放收集期DATA_CREATED/DATA_RETAINED、DEVICE_ASYNC和CONTEXT_MODE三组门。本次原guests在真实启动时已执行这些门；交付前另对原始四份观察独立重放，补审结果保存在本批target/static-audit.json，不修改已冻结源码或历史JSON。下一集成runner应将这些原门纳入正式只读verify。该缺口不能改判成本次实际启动失败。
+
+本轮恢复三个因上游连接错误中断的子agent：TCP生命周期在network-ra修stop/restart后旧Pool误复活；NSS命令在network-user-dns验证显式UDP-only裁剪，实际CLI16312字节及63+16场景/11控制已过，仍待完整命令Ring3；独立审查转network-dhcp检查applied DNS与常驻服务接线。root负责EDNS交付与后续集成。四路并行上限为root加3子agent；完整七项与用户态NET目标仍active，不修改Windows网络配置。
+
+## 2026-12-02：统一EDNS完整批次已启动
+
+root已直接完成tools/network/user_edns_integration.py，AST与既有原始capture的六项缺键拒绝重放通过。session35201实际执行 --full --output-dir target/network-user-edns-full-r1，已开始parser正例与必要性反例。最终同源批次期间不改src/tests/tools/README/docs/network.md及三个模块README；本接续记录与target计划不在source冻结内。source、历史JSON和契约见target/network-user-edns-full-r1/inputs.json。四层EDNS仍按native证据，后续4boots仅原NSS兼容。子agent因上游502/503中断，其落盘代码保留，当前root自主收口，完整七项和用户态NET目标active。
+
+## 2026-12-02：用户态EDNS合并开发与真实程序体积修复
+
+root在network-stack精确导入7aa6316/e5f95fe/94d042f/c70d20e四项parser/resolver/pipeline/NSS开发提交，尚未形成新正式提交。原NSS真实程序曾为18320字节，原16KiB门正确拒绝；运行时共用worker引用EDNS导致未使用实现保留。改为公开入口选择内部callback，且仅对failed/closed/equal加noinline、函数体不变；真实原NSS现为16320字节，W^X/无INTERP/NEEDED/undefined及三个ELF负对照通过。60场景NSS EDNS、57场景resolver、42场景旧NSS正例与33项编译成功后指定断言失败对照已运行；独立对比原index也未发现ABI/权限/deadline/报告行为变化，仍须四次完整QEMU证明新relocation路径。
+
+三个EDNS严格链接probe实际为9744/14080/10016字节，原pipeline实际程序15040字节，均在原容量门内；它们尚未启动，不能当EDNS wire或公网验收。当前root没有已启动的新QEMU整机批次，正在准备统一正式runner与冻结账本；执行状态入口为target/network-user-edns-integration/task_plan.md。旧正式JSON均不改。
+
+三子agent加root共四路，当前并发上限已满。dhcp_config交付typed无损attach提交572f33f后，转为编写root统一验收入口；DNS agent的真实NSS命令链功能测试已过，但CLI仍超16KiB，正验证显式UDP-only可裁剪入口，未认领交付；IPv6 agent在4eddd67同步基线上开发Pool安全挂起/重绑，禁止旧帧贴新epoch。各自独立树的新生产开发不写入root冻结。Windows网络配置不动，完整七项与用户态NET仍active。
+
 ## 2026-12-02：Ring3查询与DHCP配置四启动及独立回放通过
 
 15497已终态exit0，完整新批次实际通过841项共享身份、query/dhcp/output/deadline四原生阶段，以及允许/拒绝两独立镜像各初启重启，共4次完整exit33；旧43679的三次观察不计入本批。正式docs/network-config-acceptance-2026-12-02.json已存在且status=milestone_passed，SHA256为1b99dba851647f87b516f3ecd7119598cf3cba8794087f838dd5591bf4865503。67009独立执行config_ring3_acceptance.py --verify-receipt已exit0，recorded_boots=4/fresh_boots=0。允许镜像ip与netcfg实际ELF为9920/9136字节；未配置接口通过QEMU user backend获取、停止、再次获取，拒绝镜像精确Permission=13且零NIC帧。

@@ -42,7 +42,8 @@ close 是显式 abort；它不证明 FIN 被对端确认。close/cancel/失败�
 覆盖能力；调用 close 重试成功后才进入 CLOSED、CANCELLED 或 FAILED。
 terminal_result 保留原操作结果，system_error 保留底层失败，close_error 单独记账。
 故障和取消后的结果仍可 take；只有全部取走且不再 CLOSE_PENDING 才允许 reopen。
-实现没有隐式重连、无限队列、缓存、EDNS、DNSSEC、AAAA、可信系统熵或 NSS 接入。
+原接口没有隐式重连、无限队列或缓存；它不隐式启用下述显式 EDNS 扩展，
+也没有 DNSSEC 验证、AAAA、可信系统熵或 NSS 接入。
 
 ## 可运行命令与证据
 
@@ -80,3 +81,60 @@ verify-receipt 复核原始源码与证据，不重新运行，不能冒充 fres
 在仓库根加 --full 执行完整门，不加参数只复核正式 JSON；准确同源范围与4启动
 条件见 docs/network.md 的“用户态DNS持久连接与四槽流水线”。只有正式JSON及
 独立verify通过才认领该层交付，不能借用其他模块回执。
+
+## 2026-12-02：显式 EDNS 持久流水线开发增量
+
+新增 el_net_dns_edns_pipeline 与对应 open/submit/run/take/close/cancel 六个入口。
+类型内嵌原 transport、独立 edns 配置和四槽 reply 元数据；原 pipeline、slot、
+answer 的布局与原函数签名保持不变。仍须以 {0} 初始化、串行调用，不复制或改写
+活动连接内部字段，不将 scratch、配置或答案与连接结构重叠。
+
+open 先验证 udp_payload=512..1232 与 dnssec_ok=0/1，再通过原 TCP53 连接入口；
+无效配置不得打开描述符。配置在打开时复制，调用者后续修改原配置不影响连接。
+每个查询在原两字节 TCP 长度帧内追加唯一 OPT，使用原 EDNS parser 校验完整
+问题、OPT 位置/唯一性/线格式根名称、扩展 RCODE、version 和有界选项。
+
+这里仍是 TCP-only 连接：广告 UDP 大小不限制 TCP 应答长度，run 的 scratch
+保持 512..65535，单次 syscall 仍不超过 1472 字节。不存在 UDP 重试或无 OPT
+重新查询；服务器未返回 OPT 时可兼容接受，但发出的查询始终携带显式 OPT。
+BADVERS、非零 version、畸形 OPT 或未知/重复 transaction 均终止连接，
+不自动降级或重新连接。DO 仅请求记录，AD 位和任何 reply.flags 都不证明签名。
+
+回复按原 ACTIVE slot 和 transaction ID 归属；乱序到达也必须返回各自的
+udp_payload、rcode、version、flags。take 同时交付 transport 与 edns；其返回值
+仍只表示是否取到答案，实际查询结果在 answer.transport.result。元数据不作为
+解析成功证明；例如 BADVERS 的失败答案可携带实际 rcode=16。其他未完成槽被
+终止时保留原失败结果且无伪造元数据，已经 READY 的成功答案及元数据均保留。
+取走或重新使用槽位不会把前一查询的 OPT 元数据泄漏给后一查询。
+
+所有新入口复用原绝对 deadline、四槽容量、严格递增 ID、逐帧读取、迟到旧 ID
+拒绝、取消和 CLOSE_PENDING 能力保留门。没有独立 syscall、Service 授权、
+Runtime、预算或后台线程；原权限拒绝仍返回 EL_NET_PERMISSION。
+
+独立执行入口：
+
+~~~powershell
+python -X utf8 -B -u tools/network/user_dns_edns_pipeline_acceptance.py
+python -X utf8 -B -u tools/network/user_dns_edns_pipeline_acceptance.py --verify-receipt target/network-user-dns-edns-pipeline/native.json
+~~~
+
+开发树若仍使用旧 runtime，可用 --runtime-source 指定已有原 SDK runtime.c；
+连同其 elara.h、compiler_memory/mod.h 冻结 SHA，不复制兼容 adapter。产物只写
+target 内全新目录，JSON 独占写入、fsync 后回读，重验还核对实际 native EXE
+与严格 ELF 的哈希。默认会拒绝覆盖既有证据目录。
+
+本批 native 为 94 场景、11246 断言，另有 12 项编译成功后命中指定断言的
+生产门反例。回归包含原 pipeline 78/8 反例、parser 103/10 反例及 8192 恶意
+输入、原 one-shot 20、原 NET 五组/8192 恶意输入、EDNS resolver 57/15787 断言。
+严格 freestanding ELF 真实链接全部六个新入口与原 runtime，保留 16 KiB、
+W^X、无 PT_INTERP/DT_NEEDED/undefined 门；该 ELF 未启动。
+
+证据状态仅为 native_development_passed，fresh_boots=0，公共 DNS 连接数为 0。
+域名 www.baidu.com / www.youtube.com 均为封闭 syscall 模型夹具；没有改动
+Windows 网络配置。本批不声明 EDNS pipeline Ring3/wire、公网 DNS、DNSSEC、
+AAAA 或 NSS EDNS 集成已经完成，也不借用旧回执计入新启动数。
+
+2026-12-02统一集成另实际链接原普通pipeline程序，保持原16KiB门；
+该构建检查不增加任何EDNS或原pipeline启动数。EDNS的NSS one-shot显式
+native入口见../nss/README.md，不等于NSS接入持久连接。当前统一同源入口
+与证据边界以docs/network.md顶部“用户态显式EDNS与原NSS兼容集成”为准。

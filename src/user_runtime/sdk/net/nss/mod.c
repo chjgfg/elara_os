@@ -128,8 +128,28 @@ el_net_result el_net_nss_load(const el_net_dns_config *transport,el_net_nss_conf
     }
     c->ready=1;r->config_file=EL_NET_NSS_NO_FILE;return EL_NET_OK;
 }
-el_net_result el_net_nss_resolve(const char *host,const el_net_nss_config *c,
-    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
+typedef struct nss_dns nss_dns;
+struct nss_dns {
+    el_net_dns_edns edns;
+    el_net_result (*resolve)(const char *,const el_net_dns_config *,unsigned char *,el_u64,
+        el_u64 *,el_net_nss_report *,const nss_dns *,el_net_dns_edns_reply *);
+};
+static el_net_result nss_legacy_resolve_for(const char *host,const el_net_dns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
+    const nss_dns *dns,el_net_dns_edns_reply *reply){
+    (void)dns;(void)reply;return el_net_resolve_config(host,c,p,cap,ip,&r->dns);
+}
+static el_net_result nss_edns_resolve_for(const char *host,const el_net_dns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
+    const nss_dns *dns,el_net_dns_edns_reply *reply){
+    const el_net_dns_edns_config config={*c,dns->edns};
+    el_net_dns_edns_report report;
+    el_net_result result=el_net_resolve_edns_config(host,&config,p,cap,ip,&report);
+    r->dns=report.transport;*reply=report.edns;return result;
+}
+static el_net_result resolve_for(const char *host,const el_net_nss_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
+    const nss_dns *dns,el_net_dns_edns_reply *reply){
     if(!r)return EL_NET_INVALID;*r=(el_net_nss_report){0};
     if(!host||!c||!c->ready||!p||!ip||cap<512||cap>65535||!c->sources||c->sources>2||c->names>EL_NET_NSS_NAMES)return EL_NET_INVALID;
     el_u64 length=0;while(host[length])if(++length>=EL_NET_NSS_NAME_BYTES)return EL_NET_INVALID;
@@ -143,8 +163,35 @@ el_net_result el_net_nss_resolve(const char *host,const el_net_nss_config *c,
         if(c->order[i]==EL_NET_NSS_FILES){
             for(unsigned j=0;j<c->names;j++)if(el_equal(key,c->hosts[j].name)){*ip=c->hosts[j].ipv4;return EL_NET_OK;}
         }else if(c->order[i]==EL_NET_NSS_DNS){
-            result=el_net_resolve_config(key,&c->dns,p,cap,ip,&r->dns);r->system_error=r->dns.system_error;
+            result=dns->resolve(key,&c->dns,p,cap,ip,r,dns,reply);
+            r->system_error=r->dns.system_error;
             if(result!=EL_NET_NO_ADDRESS)return result;
         }else return EL_NET_INVALID;
     }return EL_NET_NO_ADDRESS;
+}
+el_net_result el_net_nss_resolve(const char *host,const el_net_nss_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
+    const nss_dns dns={{0,0},nss_legacy_resolve_for};el_net_dns_edns_reply ignored={0};
+    return resolve_for(host,c,p,cap,ip,r,&dns,&ignored);
+}
+static int nss_edns_valid(const el_net_dns_edns *edns){
+    return edns->udp_payload>=512&&edns->udp_payload<=EL_NET_DNS_EDNS_MAX_UDP
+        &&edns->dnssec_ok<=1;
+}
+el_net_result el_net_nss_edns_load(const el_net_dns_edns_config *transport,
+    el_net_nss_edns_config *c,unsigned char *p,el_u64 cap,el_net_nss_edns_report *r){
+    if(!r)return EL_NET_INVALID;*r=(el_net_nss_edns_report){0};
+    if(!c)return EL_NET_INVALID;el_memset(c,0,sizeof(*c));
+    if(!transport||!nss_edns_valid(&transport->edns))return EL_NET_INVALID;
+    const el_net_dns_edns selected=transport->edns;
+    el_net_result result=el_net_nss_load(&transport->transport,&c->sources,p,cap,&r->transport);
+    if(result==EL_NET_OK)c->edns=selected;
+    return result;
+}
+el_net_result el_net_nss_edns_resolve(const char *host,const el_net_nss_edns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_edns_report *r){
+    if(!r)return EL_NET_INVALID;*r=(el_net_nss_edns_report){0};
+    if(!c||!nss_edns_valid(&c->edns))return EL_NET_INVALID;
+    const nss_dns dns={c->edns,nss_edns_resolve_for};
+    return resolve_for(host,&c->sources,p,cap,ip,&r->transport,&dns,&r->edns);
 }
