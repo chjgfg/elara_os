@@ -1,5 +1,13 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-02：Shell NET已双推，用户态DNS TCP回退集成验收完成待交付
+
+77e2ff8d37109f65b4a0b652bad9458c02bd6404已合main、分别push Gitee/GitHub，并实际ls-remote两端main与本地相等；target/network-shell/delivery.json已往返回读，主目录其他会话11文件原SHA保持。原Shell正式8启动及独立verify不重复。
+
+root已no-commit接入9e3433ee用户态DNS TCP回退；9754完整exit0，20 native/原5组8192及私有hub允许/拒绝两镜像各新盘/重启共4次完整exit33。76509完整exit0，782共享、根库Runtime/User、no_std/格式/严格Clippy通过。3项新必要性对照均编译0、指定业务断言1。正式docs/network-user-dns-acceptance-2026-12-02.json已收集成功，保存原699执行输入与后补文档/验证器快照，生产/测试/原执行工具逐字节相同，未重放命令。下一步独立verify、点名17文件、单中文提交/main保护快进/分别双推并ls-remote；尚未完成前不认领交付。
+
+agent提交待集成：NSS ce418c5d及双尾点fix18d415d5；DHCP7240d145及冲突fix f5943e88（346网络/10反例）；RA8cf40dd3及RS24775cb（338网络/31反例）。三个agent继续独立DNS持久流水线、只读配置查询/ip、SLAAC候选DAD及后续真实数据面，不增加并发agent。root仍独占QEMU，完整七项目标active，Windows网络配置不改。
+
 ## 2026-12-02：Shell NET正式8启动与独立复核通过，准备交付
 
 15340已exit0，禁止重复poll/完整验收。正式docs/network-shell-acceptance-2026-12-02.json为milestone_passed，962219字节，SHA256 d449920813295b38ce29ddcc857e871eab32fc39ba17ec20fa18c598e648a660；独立命令已实际输出NETWORK_SHELL_RECEIPT_OK shared=782 boots=8 grant=required tls=false。693输入、678原保护源码、33历史JSON保持；782共享/根库318+82+208/no_std/格式/严格Clippy、新CLI19/旧5组8192及真实ABI摘门通过。

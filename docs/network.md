@@ -1,5 +1,25 @@
 # 网络子系统能力与验收账本
 
+## 用户态DNS显式TC到TCP回退（2026-12-02）
+
+在77e2ff8已交付Shell NET基线上，集成[resolver](../src/user_runtime/sdk/net/resolver/mod.c)与[显式配置API](../src/user_runtime/sdk/net/net.h)：原UDP-only入口保持，调用者选择TCP_ON_TC时，只有完整事务、A/IN问题及TC身份核验通过才关闭UDP并连接独立授权的TCP53。两种传输共用绝对deadline；scratch为512..65535字节，TCP两字节长度前缀、分段读写、EOF/容量/错误与关闭结果均有显式返回，close仍是AbortUnconfirmed，不宣称对端FIN确认。nonce由调用者传入，不冒充系统熵。
+
+真实[Ring3程序](../src/user_runtime/apps/net_dns/mod.c)在私有双VirtIO hub发送www.baidu.com问题，服务端先返回合法UDP TC，再经原TCP流分段返回大于512字节的完整DNS响应；203.0.113.7明确是私有夹具结果，不是公网解析。无TCP53权限镜像虽获HTTP80权限，仍由原Service拒绝且实际零TCP帧。两镜像各新盘/重启，共4次完整原用户内核exit33，原Shell、双核、块设备IRQ、DMA及零actor/socket/reference回收同时通过。
+
+本轮集成实跑782项原共享身份、根库Runtime/User回归、no_std/格式/严格Clippy，新增20项native边界及原5组8192畸形输入。三项必要性对照分别移除显式回退选择、完整问题身份门和UDP提前关闭，每项先严格编译成功，再命中指定业务断言。4次启动逐一独立核对真实Ethernet/IP/UDP/TCP checksum、握手、TC先于TCP、长度前缀、完整问题、DNS记录与实际字节计费，并复验删wire/改结果/删生命周期等日志反例。原34份网络JSON保持原字节。
+
+正式[集成回执](network-user-dns-acceptance-2026-12-02.json)由[独立收集与验证器](../tools/network/user_dns_integration.py)保存同轮共享和4启动的原始输出、实际执行source以及后补文档/验证器source；所有生产源码、测试及原执行工具必须逐文件同哈希。收集与verify不重放编译或启动，不将本轮4次加到旧Shell的8次作为新运行。可复现顺序如下；collect拒绝覆盖已有正式JSON，重跑时须显式传入新的--receipt路径。
+
+~~~powershell
+python -X utf8 -B -u tools/network/user_dns_acceptance.py --mode intx
+python -X utf8 -B -u tools/network/user_dns_integration.py --run-shared
+python -X utf8 -B -u tools/network/user_dns_integration.py --run-controls
+python -X utf8 -B -u tools/network/user_dns_integration.py --collect
+python -X utf8 -B -u tools/network/user_dns_integration.py
+~~~
+
+本里程碑仅用户库显式单查询TCP回退；用户态持久/流水线TCP、EDNS/DNSSEC、NSS和系统配置权限尚待后续独立集成，原Rust核心已有能力不能冒充用户库完成。本轮不新增公网连接，不改变Windows网络配置，完整七项与用户态NET继续in_progress。
+
 ## Ring3 Shell getent与有限curl（2026-12-02）
 
 在已合main并双端核对的adb4eff父子公平基线上，新增真实[命令程序](../src/user_runtime/apps/net_cli/mod.c)与[有界参数解析](../src/user_runtime/apps/net_cli/arguments.c)，一个multicall ELF提供`/bin/getent hosts NAME`和`/bin/curl [-i] http://NAME/PATH`。命令经过原Shell fork/exec，复用syscall49和原用户NET SDK；静态IPv4、DNS UDP53、HTTP TCP80能力由`network-shell-probe`显式授予Shell，再经原继承门传给真实子进程。默认自动外网probe路径保留，`network-shell-denied-control`真镜像必须使两条真实命令失败且零NIC帧。
@@ -804,7 +824,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 请求/租期/续租/回退、服务器来源与原配置原子更新 | 未实现 |
 | 网络配置服务 | 受权查询/修改分离、地址冲突、接口变化与回滚 | 未实现 |
-| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心新增显式可选4槽持久/流水线TCP，验收门和准确边界见顶部；原核心显式EDNS0及typed legacy策略见顶部；Ring3用户库TCP/EDNS、外部DNS实测、DNSSEC、系统熵/配置权限、NSS待接 | 部分实现 |
+| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心新增显式可选4槽持久/流水线TCP，验收门和准确边界见顶部；原核心显式EDNS0及typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退与独立权限已验收；用户态持久/流水线TCP及EDNS、DNSSEC、系统熵/配置权限、NSS待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |

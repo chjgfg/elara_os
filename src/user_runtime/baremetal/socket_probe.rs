@@ -5,7 +5,11 @@ use crate::network::tcp::{
     channels::{Buffers, Pool},
     SocketStorage,
 };
-#[cfg(not(any(feature = "network-udp6-probe", feature = "network-tcp6-probe")))]
+#[cfg(not(any(
+    feature = "network-udp6-probe",
+    feature = "network-tcp6-probe",
+    feature = "network-user-dns-probe"
+)))]
 use crate::network_runtime::sockets::Policy;
 use crate::{
     network::{Budget, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, TransmitStatus},
@@ -19,6 +23,8 @@ use crate::{
 };
 use alloc::boxed::Box;
 use core::format_args;
+#[cfg(feature = "network-user-dns-probe")]
+mod dns;
 #[cfg(feature = "network-fair-probe")]
 mod fair;
 #[cfg(feature = "network-tcp6-probe")]
@@ -103,6 +109,7 @@ impl SocketProbe {
             fair: fair::Probe::new(),
         }
     }
+    #[cfg(not(feature = "network-user-dns-probe"))]
     pub fn start(&mut self, runtime: &mut Processes, pids: [Pid; 2]) {
         assert!(self.owners.is_none());
         for (i, pid) in pids.into_iter().enumerate() {

@@ -1,5 +1,7 @@
 # ElaraOS · 星澜
 
+2026-12-02，用户态DNS新增显式UDP TC→独立授权TCP53回退，20项native/原8192边界、782共享、3项必要性对照与私有hub的4次完整Ring3启动通过；执行源码、完整wire、权限拒绝和历史回执保持见[网络唯一账本](docs/network.md#用户态dns显式tc到tcp回退2026-12-02)。持久/流水线TCP、NSS、EDNS/DNSSEC及完整七项继续推进。
+
 2026-12-02，新增真实Ring3 Shell `/bin/getent hosts NAME` 与 `/bin/curl [-i] http://NAME/PATH`，沿原fork/exec继承显式网络授权，经原syscall49与VirtIO完成DNS/HTTP。SDK标准编译器内存ABI复用原el_mem*，原16KiB程序容量门保持。正式782共享、8次完整启动、无授权真镜像与独立wire复核的入口和准确限制见[网络唯一账本](docs/network.md#ring3-shell-getent与有限curl2026-12-02)；仅正式JSON及独立verify通过才认领本轮交付。ip/ping/ss、TLS及整个七项继续建设。
 
 2026-12-02，新增独立Ring3父子进程双socket持续争用夹具，沿原网络ABI、Service DRR及真实NIC核对创建者/继承者完整TaskKey；控制IPC不搬网络载荷，并以保留创建者引用、实际FIFO两种镜像验证归属与公平判据。782共享、26次完整启动的正式条件、回执及RX/优先级/多队列/SMP边界见[网络唯一账本](docs/network.md#ring3父子进程持续争用与继承者wire费用2026-12-02)。本增量须正式JSON及独立verify通过才认领；整体七项和完整用户态NET继续建设。

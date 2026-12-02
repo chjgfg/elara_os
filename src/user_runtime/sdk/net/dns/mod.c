@@ -55,10 +55,19 @@ el_net_result el_net_dns_query(const char *host,unsigned id,unsigned char *p,el_
     unsigned at=12+wanted.size;p[at]=0;p[at+1]=1;p[at+2]=0;p[at+3]=1;
     *used=at+4;return EL_NET_OK;
 }
-el_net_result el_net_dns_answer(const char *host,unsigned id,const unsigned char *p,el_u64 n,el_u64 *address){
+el_net_result el_net_dns_truncated(const char *host,unsigned id,const unsigned char *p,el_u64 n){
+    name wanted,owner;el_u64 at=12;
+    if(!p||id>65535||!hostname(host,&wanted))return EL_NET_INVALID;
+    if(n<12||n>512)return EL_NET_TRUNCATED;
+    if(word(p)!=id||!(p[2]&0x80)||(p[2]&0x78)||word(p+4)!=1)return EL_NET_MISMATCH;
+    if(!decode(p,n,&at,&owner)||at+4>n)return EL_NET_INVALID;
+    if(!equal(&owner,&wanted)||word(p+at)!=1||word(p+at+2)!=1)return EL_NET_MISMATCH;
+    return p[2]&2?EL_NET_OK:EL_NET_MISMATCH;
+}
+static el_net_result answer_max(const char *host,unsigned id,const unsigned char *p,el_u64 n,el_u64 *address,el_u64 maximum){
     name wanted,owner,target;
     if(!p||!address||id>65535||!hostname(host,&wanted))return EL_NET_INVALID;
-    if(n<12||n>512)return EL_NET_TRUNCATED;
+    if(n<12||n>maximum)return EL_NET_TRUNCATED;
     if(word(p)!=id||!(p[2]&0x80)||(p[2]&0x78)||word(p+4)!=1)return EL_NET_MISMATCH;
     if(p[2]&2)return EL_NET_TRUNCATED;
     unsigned rcode=p[3]&15;
@@ -107,4 +116,10 @@ el_net_result el_net_dns_answer(const char *host,unsigned id,const unsigned char
         el_memcpy(&wanted,&target,sizeof(wanted));
     }
     return EL_NET_INVALID;
+}
+el_net_result el_net_dns_answer(const char *host,unsigned id,const unsigned char *p,el_u64 n,el_u64 *address){
+    return answer_max(host,id,p,n,address,512);
+}
+el_net_result el_net_dns_answer_tcp(const char *host,unsigned id,const unsigned char *p,el_u64 n,el_u64 *address){
+    return answer_max(host,id,p,n,address,65535);
 }
