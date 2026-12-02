@@ -1,10 +1,12 @@
 # 网络子系统能力与验收账本
 
-## Applied DHCP DNS只读用户接口（2026-12-03，集成验收中）
+## Applied DHCP DNS只读用户接口（2026-12-03，原生集成验收通过）
 
 在b84111c已双推的netd基础上集成独立开发提交933cd0ca的[dns_query入口](../src/network_runtime/sockets/dns_query/README.md)、原syscall49 op9及[固定128字节SDK](../src/user_runtime/sdk/net/dns_config/dns_config.h)。查询沿原PID的query grant、完整InterfaceId、provider身份、输出写权限/pin及Runtime/IoShaper，仅投影可信Service的applied DHCP DNS；原slot/index和四项身份逐项复核，Ready/Unavailable/Blocked/Stale/ForeignService显式分开，非Ready清空身份及配置，不采用候选或替换配置。票据不授UDP/TCP或DHCP控制权。
 
-本批入口为[dns_query_acceptance.py](../tools/network/dns_query_acceptance.py)，将重新执行18项专项、879项共享、no_std、严格全目标Clippy、13项Rust与3项SDK必要性对照。root保留现有publication测试元组修复，补充生产ELF的--no-undefined与原W^X/INTERP/NEEDED/容量审计及反例，扩展工具源码身份冻结；原开发回执不冒充当前集成结果。SDK真实程序仅链接、没有新增Ring3执行，DNS自动接NSS/传输授权、独立服务监督及读后到发送间TOCTOU仍未闭合。
+本批入口为[dns_query_acceptance.py](../tools/network/dns_query_acceptance.py)，正式回执为[target回执](../target/network-dns-query-root-r1/dns-query-acceptance.json)，SHA256 `1019e516e15e5d4b37333f03c5090e84f9249ca095cbba0cee15bd2c782e0bd7`，独立回放通过。773项完整执行源码、421项共享/原生输入、42份历史回执保持；18项DNS查询专项、879项共享、356项SDK检查、21次建模调用及严格all-targets Clippy/no_std均通过；13项Rust和3项SDK摘门均先编译成功，再命中指定业务断言。真实SDK程序严格链接为4776字节，4个load segment、无undefined/NEEDED/W+X；仅链接、未执行。
+
+该 op9 增量已由 `6d9afc33cc72e5cde1ee9ad220ad6429b0b13d69` 合入main并推送Gitee/GitHub，两端main均由git ls-remote核对到同一提交。它仍只证明原生Runtime/Service查询和SDK建模，不含Ring3/NIC/NSS或新增公网连接。后续[applied DNS UDP/A适配器](../src/user_runtime/sdk/net/dns_config/resolver/README.md)在 `4d65486ccf525de924014986cb50e7b80d90fefe` 开发树完成56场景/904检查和16项摘门；root当前同源复验结果见`target/dhcp-dns-resolver-root-r2`。该适配器的可信 query grant 与UDP Policy完整InterfaceId绑定仍未闭合，binding状态明确为UNPROVEN；还没有NSS/Ring3执行证明。打开后的票据逐次复核仍有检查与真实发包之间的TOCTOU，不宣称原子配置+发送。
 
 ## 用户态netd与租约DNS发布基础（2026-12-02，2026-12-03验收交付）
 

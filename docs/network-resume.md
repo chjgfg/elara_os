@@ -1,5 +1,17 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-03：DHCP DNS解析适配原生回放通过，下一步绑定真实UDP授权
+
+DNS op9已在`6d9afc33cc72e5cde1ee9ad220ad6429b0b13d69`合入main并双推，双端main相同SHA已核实。随后从`4d65486ccf525de924014986cb50e7b80d90fefe`精准导入lease-aware C DNS adapter。首次root运行因模型拼接runtime.c时把真实`compiler_memory/mod.h`带入native TU、且没有include path而编译失败；已按runtime原`el_mem*`实现边界修正runner，从`compiler_memory/mod.h`前截取，不建替身。
+
+完整同源session14215 exit0；独立session verify也exit0。正式[target回执](../target/dhcp-dns-resolver-root-r3/dhcp-dns-lookup.json) SHA256 `70e54a031f12a559dbcd5efc6de3812a3658ef2bc95ac56c2c8770b53607e093`，427源码、20真实EXE/ELF产物、16必要性对照全部回放。adapter 56场景/904检查，原DNS SDK 356/21，显式server/DNS/HTTP回归8192敌对输入，所有16摘门严格编译后命中指定断言。严格无undefined freestanding ELF 10976字节，仅_start导出、未执行。
+
+本回执`scope=native_development_passed`、`fresh_boots=0`，仅原生模型及链接证据；adapter绑定字段仍UNPROVEN，未证实DNS query grant与实际UDP Policy完整InterfaceId一致，也没有NSS/Ring3/NIC或网络连接证据。root已委派DNS agent继续核查原Service open/send/close/队列/Policy门，并按op10/11与原UDP描述符实现applied DNS原子绑定、锁存失效及未handoff队列清退；不得据旧Exact SDK适配器推断TOCTOU闭合。源码及docs/network.md已改成与此边界一致，当前计划重新核对源码与文档后点名提交并双推。
+
+TCP/IPv6 agent已提交`d050ba29488306b8cacf681a8ab58c3e91b435ec`（parent`890dd1a...`）。完整RA→RS→SLAAC候选/DAD→IPv6 UDP→TCP→retirement→TCP lifecycle→typed attachment链由`8cf40dd3`、`24775cb8`、`f69fdc89`、`45f71e70`、`0fc2d714`、`40be5dbe`、`890dd1a7`、`d050ba29`按序构成；不能只摘最后提交。该分支与更新后main有内容/add-add冲突，待逐项集成和同源复验。该agent接续IPv4 UDP每socket/TaskKey归属，先处理分类/授权/预算原门；TCP/IPv6/SMP RX未纳入此子任务。
+
+Shell CLI新规范化必要性门曾确认修复LOCAL.ELARA.合法尾点接线、保留原输出、raw254与DNS/HTTP真实调用；百度/YouTube四启动r1曾通过，但r2发现YouTube回复后的同tuple迟到FIN窗口被原shell_wire等式判据拒绝。r2记录不用于正式交付；agent增加逐产物哈希回放，并只放行tuple及seq/ack均能证明属于实际HTTP连接的迟到关闭帧，再从新冻结重跑四启动。完整七项和用户态NET总目标继续active，不修改Windows网络配置。
+
 ## 2026-12-03：DNS op9主线正式验收及独立回放通过，正在交付
 
 session99290已终态exit0，DNS_QUERY_ACCEPTANCE_OK controls=13 native_controls=3；独立session74989执行dns_query_acceptance.py --verify-receipt target/network-dns-query-root-r1/dns-query-acceptance.json也exit0，输出DNS_QUERY_RECEIPT_OK shared=879 tests=18 controls=16 ring3=0。正式[本地回执](../target/network-dns-query-root-r1/dns-query-acceptance.json) SHA256为1019e516e15e5d4b37333f03c5090e84f9249ca095cbba0cee15bd2c782e0bd7；773完整输入、421原生/共享闭包、42历史回执保持，356 SDK检查/21调用、18专项/879共享、no_std与严格all-targets Clippy均通过。13 Rust反例均编译0后指定业务测试101，3 SDK反例均编译0后指定断言1；8项损坏回执均被拒绝。严格链接ELF4776字节、4段、无undefined/NEEDED或W+X，未执行。237本地引用有效、源码pycache0、主树11个Shell文件原SHA保持。
