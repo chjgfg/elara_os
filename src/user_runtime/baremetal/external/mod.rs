@@ -46,42 +46,51 @@ impl Probe {
         assert_eq!(runtime.stats().physical.free, original.free - DMA_PAGES);
         assert_eq!(runtime.stats().physical.pinned, original.pinned + DMA_PAGES);
         let mut network = Network::new().unwrap();
-        let interface = network
-            .add_interface(
-                InterfaceConfig::ethernet(
-                    Mac(stack.mac(0).unwrap()),
-                    Ipv4([10, 0, 2, 15]),
-                    24,
-                    1500,
-                )
-                .unwrap(),
+        let config = if cfg!(feature = "network-config-probe") {
+            InterfaceConfig::ethernet_unconfigured(Mac(stack.mac(0).unwrap()), 1500).unwrap()
+        } else {
+            InterfaceConfig::ethernet(Mac(stack.mac(0).unwrap()), Ipv4([10, 0, 2, 15]), 24, 1500)
+                .unwrap()
+        };
+        let interface = network.add_interface(config).unwrap();
+        if !cfg!(feature = "network-config-probe") {
+            network
+                .add_route(Route {
+                    interface,
+                    network: Ipv4([0; 4]),
+                    prefix: 0,
+                    gateway: Some(Ipv4([10, 0, 2, 2])),
+                    metric: 100,
+                })
+                .unwrap();
+        }
+        let service = if cfg!(feature = "network-config-probe") {
+            // DHCP changes the IPv4 epoch. No live TCP transport may retain
+            // the old configuration; this command milestone grants only
+            // query/control, never a hidden ordinary UDP or TCP permission.
+            Box::new(Service::new(network).unwrap())
+        } else {
+            let storage = Box::leak(Box::new([SocketStorage::EMPTY; 1]));
+            let rx = Box::leak(Box::new([0; 4096]));
+            let tx = Box::leak(Box::new([0; 4096]));
+            let buffers = Box::leak(Box::new([Some(Buffers::new(rx, tx).unwrap())]));
+            let pool = Pool::open(
+                &mut network,
+                interface,
+                storage,
+                buffers,
+                0,
+                0x454c4152415f4558,
+                10000,
             )
             .unwrap();
-        network
-            .add_route(Route {
-                interface,
-                network: Ipv4([0; 4]),
-                prefix: 0,
-                gateway: Some(Ipv4([10, 0, 2, 2])),
-                metric: 100,
-            })
-            .unwrap();
-        let storage = Box::leak(Box::new([SocketStorage::EMPTY; 1]));
-        let rx = Box::leak(Box::new([0; 4096]));
-        let tx = Box::leak(Box::new([0; 4096]));
-        let buffers = Box::leak(Box::new([Some(Buffers::new(rx, tx).unwrap())]));
-        let pool = Pool::open(
-            &mut network,
-            interface,
-            storage,
-            buffers,
-            0,
-            0x454c4152415f4558,
-            10000,
-        )
-        .unwrap();
-        let service = Box::new(Service::with_tcp_pools(network, [(interface, pool)]).unwrap());
-        machine::print(format_args!("EXTERNAL_GUEST_CONFIG ipv4=10.0.2.15/24 gateway=10.0.2.2 dns=10.0.2.3 nics=1 dma_pages={}\n",DMA_PAGES));
+            Box::new(Service::with_tcp_pools(network, [(interface, pool)]).unwrap())
+        };
+        if cfg!(feature = "network-config-probe") {
+            machine::print(format_args!("EXTERNAL_GUEST_CONFIG ipv4=unconfigured gateway=none dns=unchanged nics=1 dma_pages={}\n",DMA_PAGES));
+        } else {
+            machine::print(format_args!("EXTERNAL_GUEST_CONFIG ipv4=10.0.2.15/24 gateway=10.0.2.2 dns=10.0.2.3 nics=1 dma_pages={}\n",DMA_PAGES));
+        }
         Self {
             stack,
             previous_routes,
@@ -104,12 +113,36 @@ impl Probe {
     pub fn shell_start(&mut self, runtime: &mut Processes, pid: Pid) {
         if cfg!(feature = "network-shell-denied-control") {
             machine::print(format_args!("SHELL_NETWORK_GRANT denied\n"));
+            #[cfg(feature = "network-config-probe")]
+            machine::print(format_args!("SHELL_CONFIG_GRANT denied\n"));
             return;
         }
-        self.authorize(runtime, pid);
-        machine::print(format_args!(
-            "SHELL_NETWORK_GRANT explicit_udp53_tcp80 inherited=true\n"
-        ));
+        #[cfg(feature = "network-config-probe")]
+        {
+            self.service
+                .authorize_query(runtime, pid, [self.interface])
+                .unwrap();
+            self.service
+                .authorize_dhcp(
+                    runtime,
+                    pid,
+                    self.interface,
+                    crate::network::dhcp::Config::bounded(0x454c_0001),
+                )
+                .unwrap();
+            self.owner = Some(runtime.io_owner(pid).unwrap());
+            self.started = runtime.now();
+            machine::print(format_args!(
+                "SHELL_CONFIG_GRANT query_dhcp_only inherited=true\n"
+            ));
+        }
+        #[cfg(not(feature = "network-config-probe"))]
+        {
+            self.authorize(runtime, pid);
+            machine::print(format_args!(
+                "SHELL_NETWORK_GRANT explicit_udp53_tcp80 inherited=true\n"
+            ));
+        }
     }
     fn authorize(&mut self, runtime: &mut Processes, pid: Pid) {
         assert!(self.owner.is_none());

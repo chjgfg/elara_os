@@ -2,9 +2,11 @@
 //! The original Network is moved in, never replaced or exposed to user numbers.
 use super::{Ingest, OpenError, Session, Transmit};
 mod dhcp;
+mod dhcp_control;
 mod fair;
 mod listeners;
 mod policy_set;
+mod query;
 mod tcp6;
 mod udp6;
 mod wire;
@@ -136,7 +138,9 @@ impl Policy {
 #[derive(Clone, Copy)]
 struct Domain {
     pid: Pid,
-    policies: PolicySet,
+    policies: Option<PolicySet>,
+    query: Option<query::Grant>,
+    dhcp: Option<InterfaceId>,
 }
 #[derive(Clone, Copy)]
 struct Description {
@@ -183,6 +187,7 @@ pub struct Service<'a> {
     key: ServiceKey,
     network: Network,
     domains: [Option<Domain>; 16],
+    dhcp_controls: [Option<dhcp_control::Controller>; crate::network::INTERFACES],
     descriptions: [Option<Description>; SOCKETS],
     tcp_pools: [Option<(InterfaceId, Pool<'a>)>; crate::network::INTERFACES],
     tcp_descriptions: [Option<TcpDescription>; SOCKETS],
@@ -198,6 +203,7 @@ impl<'a> Service<'a> {
             key: ServiceKey::new()?,
             network,
             domains: [None; 16],
+            dhcp_controls: [None; crate::network::INTERFACES],
             descriptions: [None; SOCKETS],
             tcp_pools: [const { None }; crate::network::INTERFACES],
             tcp_descriptions: [None; SOCKETS],
@@ -255,7 +261,8 @@ impl<'a> Service<'a> {
         self.authorize_policies(runtime, pid, PolicySet::single(policy))
     }
     /// Atomically assign explicit, bounded UDP/TCP grants to one live process.
-    /// Existing domains cannot be enlarged or replaced through this operation.
+    /// Existing socket grants cannot be enlarged or replaced. A domain with
+    /// only a read-only query grant may receive its first explicit socket grant.
     pub fn authorize_policies<
         B: Backend,
         const F: usize,
@@ -272,16 +279,29 @@ impl<'a> Service<'a> {
         for policy in policies.iter() {
             self.network.config(policy.interface).map_err(errno)?;
         }
-        if self.domains.iter().flatten().any(|d| d.pid == pid) {
+        if self
+            .domains
+            .iter()
+            .flatten()
+            .any(|d| d.pid == pid && d.policies.is_some())
+        {
             return Err(Errno::Busy);
         }
         let at = self
             .domains
             .iter()
-            .position(Option::is_none)
+            .position(|d| d.is_some_and(|d| d.pid == pid))
+            .or_else(|| self.domains.iter().position(Option::is_none))
             .ok_or(Errno::Again)?;
         runtime.bind_socket_service(pid, &self.key)?;
-        self.domains[at] = Some(Domain { pid, policies });
+        let query = self.domains[at].and_then(|d| d.query);
+        let dhcp = self.domains[at].and_then(|d| d.dhcp);
+        self.domains[at] = Some(Domain {
+            pid,
+            policies: Some(policies),
+            query,
+            dhcp,
+        });
         Ok(())
     }
     fn policy(&self, caller: Pid, protocol: Protocol) -> Result<Policy, Errno> {
@@ -291,6 +311,7 @@ impl<'a> Service<'a> {
             .find(|domain| domain.pid == caller)
             .ok_or(Errno::Permission)?
             .policies
+            .ok_or(Errno::Permission)?
             .get(protocol)
     }
     pub fn advance(&mut self, now_ms: u64) -> Result<(), Error> {
@@ -569,6 +590,21 @@ impl<'a> Service<'a> {
 impl SocketServices for Service<'_> {
     fn key(&self) -> &ServiceKey {
         &self.key
+    }
+    fn query_network(
+        &mut self,
+        caller: Pid,
+        output: &mut [u8; crate::user_runtime::sockets::QUERY_BYTES],
+    ) -> Result<(), Errno> {
+        self.query_snapshot(caller, output)
+    }
+    fn control_dhcp(
+        &mut self,
+        caller: Pid,
+        action: crate::user_runtime::sockets::DhcpAction,
+        output: &mut [u8; crate::user_runtime::sockets::DHCP_CONTROL_BYTES],
+    ) -> Result<(), Errno> {
+        self.dhcp_control(caller, action, output)
     }
     fn open_udp(&mut self, caller: Pid, request: UdpOpen) -> Result<u64, Errno> {
         let policy = self.policy(caller, Protocol::Udp)?;
@@ -871,6 +907,8 @@ impl SocketServices for Service<'_> {
             self.domains[at] = Some(Domain {
                 pid: child,
                 policies: parent.policies,
+                query: parent.query,
+                dhcp: parent.dhcp,
             });
         }
         Ok(())

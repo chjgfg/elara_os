@@ -1,5 +1,7 @@
 # ElaraOS · 星澜
 
+2026-12-02，新增独立受权的用户态 `/bin/ip` 查询和 `/bin/netcfg dhcp` 管理，复用原 Network/Service、Runtime、用户页 pin 与 I/O 桶；未配置来宾网卡的真实 Shell/DHCP 获取、停止、再次获取及无授权镜像，由[网络唯一账本](docs/network.md#ring3-shell-ip与受权dhcp配置2026-12-02)中的同源入口独立验收。只有正式 JSON 为 milestone_passed 且独立 verify 通过才认领整机交付；租约常驻续期、NSS 自动发布及完整自动联网继续建设。
+
 2026-12-02，用户态DNS新增调用者持有的四槽持久TCP流水线，同连接跨批复用、乱序响应归槽、绝对deadline、显式取消和关闭失败保留能力；78项native、8个必要性反例与允许/拒绝各初启重启的4次完整Ring3正式门见[网络唯一账本](docs/network.md#用户态dns持久连接与四槽流水线2026-12-02)。只有正式JSON及独立verify通过才认领该层交付；私有夹具不代表公网解析、EDNS、DNSSEC或NSS自动接线完成。
 
 2026-12-02，DHCPv4可信核心新增有界请求、租约续租/重绑定与原子IPv4配置，候选ARP提交证明、阻塞时冲突及双族选择撤销沿原Network/Service资源门；811共享/10生产门反例及4次静态UDP4/UDP6兼容启动的正式入口、边界和回执条件见[网络唯一账本](docs/network.md#有界dhcpv4与原子ipv4租约配置2026-12-02)。尚不代表Ring3配置服务或自动联网，整个网络继续建设。

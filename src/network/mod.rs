@@ -14,7 +14,7 @@ mod queue;
 pub mod tcp;
 mod types;
 mod wire;
-pub use engine::Network;
+pub use engine::{InterfaceSnapshot, Network};
 pub use filter::{
     Action, Direction, FilterStats, Matcher, Policy, PortRange, Prefix, Rule, FILTER_RULES,
 };

@@ -1173,7 +1173,11 @@ fn finish(k: &mut Kernel) -> usize {
         #[cfg(feature = "network-shell-probe")]
         if !cfg!(feature = "network-shell-denied-control") {
             k.io.network.socket_done();
-            pass("ring3_shell_getent_curl_inherited_network");
+            pass(if cfg!(feature = "network-config-probe") {
+                "ring3_shell_ip_dhcp_control_inherited_network"
+            } else {
+                "ring3_shell_getent_curl_inherited_network"
+            });
         }
         pass("interactive_user_shell_uart_cat_spawn_exec");
         #[cfg(feature = "network-irq-probe")]

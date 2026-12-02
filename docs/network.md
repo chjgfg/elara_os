@@ -1,5 +1,20 @@
 # 网络子系统能力与验收账本
 
+## Ring3 Shell ip与受权DHCP配置（2026-12-02）
+
+在01abc6d用户态DNS持久流水线基线上接入独立[查询命令](../src/user_runtime/apps/net_config/README.md)和[DHCP客户端](../src/user_runtime/apps/net_dhcp/README.md)。syscall49 op7只读快照为1024字节，op8控制回执为256字节；两种显式grant与普通UDP/TCP权分离，均绑定原Runtime、PID、完整InterfaceId和ServiceKey。先校验并pin可写用户输出，再由原任务/全局IoShaper准入；已准入失败保留成本，错误路径释放已pin页。fork/spawn沿原门继承，退出删除进程grant而不停止共享接口租约，XID跨stop/start不复用。
+
+`ip link`、`ip -4 addr`、`ip -4 route`显示真实原Network状态；`netcfg dhcp status|start|stop|poll|acquire [timeout_ticks]`只操作被授予的接口。每条输出在256字节内构造后只写一次，短写/零写/Again/中断失败不续尾。acquire只获取一次租约，不是常驻续租daemon；DNS仅输出candidate，不自动修改来宾NSS或resolv.conf。
+
+正式入口为[配置整机runner](../tools/network/config_ring3_acceptance.py)：冻结完整源码/工具/账本及历史回执，核对841项共享身份（旧811加30项查询/控制）、原生SDK/命令和必要性反例；在原双核Ring3完整用户内核、Shell、块IRQ/持久卷及DMA回收路径中打包并执行真实ip/netcfg。允许和拒绝两种独立编译镜像各初启/重启。允许镜像从无IPv4/路由启动，经QEMU内建DHCP完成两次真实DORA与候选ARP等待，中间stop必须撤销地址和自有路由；独立逐帧oracle将ACK地址/租期/路由与命令输出对齐。拒绝镜像所有配置命令均须Permission且零NIC报文。原始启动结果每次立即持久化，重放核对完整六键全集和精确构建身份。
+
+```text
+python -X utf8 -B -u tools/network/config_ring3_acceptance.py --full
+python -X utf8 -B -u tools/network/config_ring3_acceptance.py --verify-receipt docs/network-config-acceptance-2026-12-02.json
+```
+
+只有[正式JSON](network-config-acceptance-2026-12-02.json)实际存在、status为milestone_passed且独立verify通过才认领本批Ring3/NIC DHCP交付。该配置镜像只授查询和DHCP控制，不预建会阻止地址epoch变更的TCP池，不把管理ABI冒充普通socket wire授权或DHCP后HTTP可用。长期续租服务、租约持久化、系统DNS发布、租约变更后的TCP池重建、手工地址设置、ping/ss、RA自动配置及完整网络仍待后续里程碑；原静态getent/curl公网回执仅证明其历史源码。全部新帧为QEMU user backend内的DHCP/ARP，新增公网连接0，不改Windows网络配置。
+
 ## 用户态DNS持久连接与四槽流水线（2026-12-02）
 
 在e3b885e有界DHCP核心基线上集成[用户态流水线库](../src/user_runtime/sdk/net/pipeline/README.md)及[独立启动夹具](../src/user_runtime/apps/net_dns_pipeline/README.md)。调用者显式持有连接与4个固定槽，沿原syscall49 TCP53授权、原Runtime/Service及1472字节单次传输门，不建线程或第二Runtime；同一连接先发送本批全部问题，再按完整问题身份及ID处理乱序响应，取完结果后可继续下一批。ID在每连接内严格递增；deadline不因AGAIN/部分传输重置；取消只在串行调用之间生效，close为AbortUnconfirmed，失败则保留fd和CLOSE_PENDING供显式重试，不把本地关闭外推为FIN确认。
@@ -869,8 +884,8 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；RX仍worker，优先级及SMP待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
-| DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、后端提交后候选ARP检查与双族选择撤销已接；系统服务/Ring3管理/真实NIC DHCP、租约持久化与系统DNS发布待接，准确证据及限制见顶部 | 部分实现 |
-| 网络配置服务 | 受权查询/修改分离、地址冲突、接口变化与回滚 | 未实现 |
+| DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8和netcfg的真实Ring3/NIC证据以顶部正式配置回执为准；常驻续租、租约持久化及系统DNS发布仍待接 | 部分实现 |
+| 网络配置服务 | 已有独立受权op7只读查询/ip及op8 DHCP管理/netcfg；真实Shell同源执行以顶部正式配置回执为准。常驻服务、接口事件、NSS发布、手工配置及统一回滚未完成 | 部分实现 |
 | DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部，不外推NSS或交互命令已接；交互NSS接线/自动更新、用户EDNS收发、DNSSEC、系统熵/完整配置权限待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |

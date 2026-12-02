@@ -343,9 +343,41 @@ DHCP_TESTS = frozenset('network::dhcp::tests::'+name for name in [
 ]) | frozenset([
     'network_runtime::sockets::dhcp::tests::dhcp_management_uses_original_network_and_time_gate',
 ])
-TOTAL = 811
-GROUPS = {'memory':53, 'device':81, 'network':346, 'network_runtime':83,
-          'runtime_policy':42, 'user_runtime':202, 'timekeeping':4}
+CONFIG_CONTROL_TESTS = frozenset([
+    'network::engine::query::tests::query_route_view_never_includes_other_interfaces_or_mutates_route_selection',
+    'network::engine::query::tests::query_snapshots_validate_instance_generation_and_read_current_configuration',
+    'network_runtime::sockets::dhcp_control::tests::dhcp_control_domain_capacity_fails_before_any_existing_grant_changes',
+    'network_runtime::sockets::dhcp_control::tests::dhcp_control_each_operation_rechecks_full_interface_generation',
+    'network_runtime::sockets::dhcp_control::tests::dhcp_control_shared_interface_requires_identical_trusted_config',
+    'network_runtime::sockets::dhcp_control::tests::dhcp_control_ungranted_actor_cannot_borrow_another_control_record',
+    'user_runtime::tests::service_tests::socket_tests::dhcp_control_tests::dhcp_control_abi_drives_real_dora_and_requires_backend_and_full_probe_wait',
+    'user_runtime::tests::service_tests::socket_tests::dhcp_control_tests::dhcp_control_authorization_rejects_foreign_stale_and_unsafe_config_atomically',
+    'user_runtime::tests::service_tests::socket_tests::dhcp_control_tests::dhcp_control_failed_admitted_calls_keep_cost_and_exact_provider_identity',
+    'user_runtime::tests::service_tests::socket_tests::dhcp_control_tests::dhcp_control_grant_is_independent_of_query_and_socket_rights',
+    'user_runtime::tests::service_tests::socket_tests::dhcp_control_tests::dhcp_control_identity_exhaustion_never_wraps_or_reuses_xid',
+    'user_runtime::tests::service_tests::socket_tests::dhcp_control_tests::dhcp_control_inherited_grants_share_identity_and_exit_does_not_stop_lease',
+    'user_runtime::tests::service_tests::socket_tests::dhcp_control_tests::dhcp_control_only_grant_confers_neither_query_nor_socket_authority',
+    'user_runtime::tests::service_tests::socket_tests::dhcp_control_tests::dhcp_control_original_budget_denial_and_wait_never_mutate',
+    'user_runtime::tests::service_tests::socket_tests::dhcp_control_tests::dhcp_control_start_never_overwrites_a_static_address',
+    'user_runtime::tests::service_tests::socket_tests::dhcp_control_tests::dhcp_control_validates_and_pins_output_before_any_configuration_effect',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_abi_copies_actual_state_across_pages_and_charges_original_bucket',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_abi_invalid_request_or_user_buffer_does_not_charge_or_disclose',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_authorization_is_atomic_for_foreign_stale_duplicate_and_empty_interfaces',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_budget_denial_never_pins_discloses_or_bypasses_original_bucket',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_exhausted_budget_waits_without_output_or_persistent_pins',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_explicit_grant_filters_real_interface_and_routes_without_socket_authority',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_inherit_forget_and_exit_preserve_exact_provider_lifecycle',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_inner_service_key_is_revalidated_after_runtime_entry_without_charge',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_missing_independent_grant_keeps_admitted_cost_and_never_copies_snapshot',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_readonly_destination_is_rejected_before_provider_or_budget',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_second_pin_failure_releases_first_and_preserves_foreign_pin_without_charge',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_socket_grant_is_independent_and_existing_grants_cannot_be_replaced',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_task_and_global_budget_denials_never_enter_provider_or_charge',
+    'user_runtime::tests::service_tests::socket_tests::query_tests::query_wrong_or_absent_service_never_calls_provider_or_consumes_budget',
+])
+TOTAL = 841
+GROUPS = {'memory':53, 'device':81, 'network':348, 'network_runtime':87,
+          'runtime_policy':42, 'user_runtime':226, 'timekeeping':4}
 
 def expected():
     frozen = json.loads((ROOT/BASE_RECEIPT).read_text(encoding='utf-8'))
@@ -411,6 +443,9 @@ def expected():
     if len(result) != 782 or result & DHCP_TESTS or len(DHCP_TESTS) != 29:
         raise AssertionError('all original 782 identities plus 28 DHCP core and one original-Service management guard')
     result |= DHCP_TESTS
+    if len(result) != 811 or result & CONFIG_CONTROL_TESTS or len(CONFIG_CONTROL_TESTS) != 30:
+        raise AssertionError('all original 811 identities plus thirty named query and DHCP control gates')
+    result |= CONFIG_CONTROL_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

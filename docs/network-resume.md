@@ -1,10 +1,38 @@
 # 网络任务开发与历史接续记录
 
-## 2026-12-02：DNS持久流水线正式门及独立复核通过，准备交付
+## 2026-12-02：Ring3查询与DHCP配置四启动及独立回放通过
+
+15497已终态exit0，完整新批次实际通过841项共享身份、query/dhcp/output/deadline四原生阶段，以及允许/拒绝两独立镜像各初启重启，共4次完整exit33；旧43679的三次观察不计入本批。正式docs/network-config-acceptance-2026-12-02.json已存在且status=milestone_passed，SHA256为1b99dba851647f87b516f3ecd7119598cf3cba8794087f838dd5591bf4865503。67009独立执行config_ring3_acceptance.py --verify-receipt已exit0，recorded_boots=4/fresh_boots=0。允许镜像ip与netcfg实际ELF为9920/9136字节；未配置接口通过QEMU user backend获取、停止、再次获取，拒绝镜像精确Permission=13且零NIC帧。
+
+source冻结743项/SHA256 c7ca621e6c19bb2bd60f65d018223d8eb5a1331363710a8ef11167ffca8be0ea。39份历史JSON、2份模块契约及主工作区其他会话11文件原SHA保持；源码无pycache，376本地引用有效，Python AST及diff空白审计通过。16 Rust文件静态检查和根Clippy沿用已实跑记录，其Rust输入与本批逐字相同，仅两个观察工具发生已复验的改动。中文提交/main快进/双端推送的确证写target/network-config-ring3-errno13/delivery.json，无该交付记录不得假定已推送。
+
+并发仍为root集成/整机，加三个独立子agent：DHCP applied DNS发布、DNS/NSS命令接线、IPv6精确地址退休。DNS显式EDNS/NSS开发提交c70d20ec已交但尚未集成；agent所有native_development_passed与fresh_boots=0保留其证据层级。本批不包含常驻续租服务、系统DNS发布或DHCP后HTTP；公网新连接0，不修改Windows网络配置，完整七项与用户态NET仍active。
+
+## 2026-12-02：配置整机首轮结束，修正oracle后同源重跑
+
+43679已终态exit1，不再poll。实际已完成允许初启/重启和拒绝初启，三次均完整exit33；独立原始日志复核允许各10帧、拒绝零帧。失败根因是config_ring3_wire将公开Permission errno误写为内部序号8，而src/user_runtime/syscall.rs明确Permission=13；生产拒绝正确。仅修oracle为13、增加两项错误内部序号拒绝，self-test为24允许/8拒绝/22foreground及重传24/零UDP校验和24，均synthetic_only。旧原始结果与failure-observed.json保留，不拼入新正式四启动。
+
+新批次完整入口为config_ring3_acceptance.py --full --output-dir target/network-config-ring3-errno13；增加每native阶段和完整guest组立即保存，避免后续验证失败丢失已完成证据。源码/工具/README/唯一账本重新冻结，正式JSON不存在前不认领交付。当前root负责本集成与QEMU，DHCP agent做applied租约DNS发布、DNS agent做EDNS流水线、IPv6 agent做地址失效退休；各独立树。Windows网络配置不动。
+
+## 2026-12-02：配置正式门43679运行中，源码冻结743项
+
+唯一活动整机批次session43679执行python -X utf8 -B -u tools/network/config_ring3_acceptance.py --full，输出目录target/network-config-ring3；743项source SHA256为7eb609d5846de8323b8bac8a8cc15b8a5c58abed279aa8d4bdff38eda487e251，39份历史JSON/2份模块契约冻结。查询841共享/14专项/2Network查询、565 native/8Rust反例/2C反例及no_std已实际完成，DHCP997 native/14专项及841共享已过，后续DHCP Rust反例/输出/deadline专项与4完整启动尚未全部完成，不认领Ring3 DHCP通过。源冻结期间不要改src/tests/tools/README/docs/network.md或模块README；本接续文件明确不在冻结内。
+
+并行静态质量session75755已exit0：16个改动Rust文件rustfmt检查、根cargo clippy --offline --locked --all-targets -- -D warnings均成功，target/network-config-ring3/static-quality.json保存同源输入和原输出，drift0。main仍01abc6d，其他会话11个Shell文件原SHA实核全部相同。DHCP agent开发独立net_service用户态主体，DNS agent开发EDNS持久流水线，IPv6 agent先复现并修Service地址失效poll/close对账；三路均独立树，不碰root冻结，不QEMU、不改Windows网络配置。
+
+## 2026-12-02：ip/netcfg真实Shell配置接线开发，尚未认领整机通过
+
+root已按e0d62e83、023c84d6、13865e56、7fb2acbe精准no-commit接入查询/DHCP控制/单记录输出/查询授权与Cargo精确依赖门；11770df9仅新增独立配置抓帧oracle。新配置feature在未配置Ethernet上只授query/dhcp，不开阻止IPv4 epoch变更的TCP池，不隐含普通UDP/TCP权限。原静态getent/curl分支保持，由历史回执背书，本批不重计其公网成功。root配置分支cargo clippy --features network-config-probe -- -D warnings已exit0；不是启动证据。
+
+新tools/network/config_ring3_acceptance.py包含同源native阶段、允许/拒绝镜像各初启/重启、立即保存原始capture以及完整六键全集/缺键反例。中央census更新841＝原811＋30项明确query/control身份。独立oracle自测已实际通过24允许/6拒绝变异及重传/零UDP checksum变体，均synthetic_only/fresh_boots=0，不能冒充真实DHCP。当前正式配置JSON尚不存在，未运行其4次完整启动，不认领Ring3 DHCP完成。
+
+交叉审查已复现netcfg acquire控制调用跨绝对deadline却返回Bound会误成功；root已集成2ebc9b9的新鲜收后时钟门及旧app/三摘门对照。7b3124af修复oracle精确Shell foreground控制行，root实际100项合成反例通过；新runner精确核对capture原始命令仅允许串口改写，并逐项回放查询/DHCP/输出/deadline原生反例。即将冻结运行本批独立四启动；正式JSON仍不存在，不认领真实DHCP已过。DNS parser7aa6316e与resolver e5f95fe继续待独立集成；RA链终态0fc2d714通过382测试/80反例，尚未root集成，不冒充Ring3或公网。root加3子agent保持4路，只有root启动QEMU，Windows网络配置不改。
+
+## 2026-12-02：DNS持久流水线正式双推，后续配置整机集成进行中
 
 40482已完整exit0，44133独立只读verify已exit0，禁止再poll或重跑本批完整门。正式docs/network-user-dns-pipeline-acceptance-2026-12-02.json为milestone_passed，351152字节、SHA256 1ebd1ac97fc8ed2fea9779be8622cfb67d5fba29855a4569d735c8312fabf5ba。78库native/8摘门、旧one-shot20/原NET5组8192、fixture26/拆写反例1、生产server4场景502检查/旧close反例1及两权限镜像各初启重启4次完整exit33均已实际通过。正式ELF13360字节，零undefined/needed、4段及原16KiB/W^X门保持；不拿agent含EDNS的13392字节开发ELF充数。
 
-720输入、38历史JSON、4契约保持原冻结；此前811共享仅继承，不重复执行/计数。每次完整capture已即时落盘，独立原始观察审计额外确认4份副本原始6键全集、身份/结果/非空完整UART与主回执一致，target/network-user-dns-pipeline-integration-confirmed-close/raw-observation-audit.json已往返验证。观察副本验证器目前逐键比较未限制键全集，删除副本键的secondary审计缺口不影响主回执对原始完整run/wire/场景的验证；交付前已独立补审实际副本，下一集成runner须收紧此门，不宣称旧工具已具备该防损坏检查。准备点名19文件暂存、逐字节核对、单中文提交/main保护快进及双推/ls-remote；交付提交待Git实证。
+720输入、38历史JSON、4契约保持原冻结；此前811共享仅继承，不重复执行/计数。每次完整capture已即时落盘，独立原始观察审计额外确认4份副本原始6键全集、身份/结果/非空完整UART与主回执一致，target/network-user-dns-pipeline-integration-confirmed-close/raw-observation-audit.json已往返验证。观察副本验证器目前逐键比较未限制键全集，删除副本键的secondary审计缺口不影响主回执对原始完整run/wire/场景的验证；交付前已独立补审实际副本，下一集成runner须收紧此门，不宣称旧工具已具备该防损坏检查。已点名19文件暂存并逐字节核对，以01abc6d20aaee9f73a9bbf25abf58c2ecb6df32b单中文提交、main保护快进并分别推Gitee/GitHub；实际git ls-remote已确认两端main相同。target/network-user-dns-pipeline-integration-confirmed-close/delivery.json已写后往返核对，主工作区其他会话11个Shell文件原SHA保持。
 
 DHCP配置agent补query授权/pin边界及Cargo JSON精确依赖，IPv6agent收口三地址自主TCP、Pool/listener及生命周期；DNSagent转下一显式EDNS resolver单独增量，不修改本树冻结输入、不合并NSS/pipeline API。完整七项及用户态NET目标active；root独占QEMU，Windows网络配置不改。
 

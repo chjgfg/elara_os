@@ -3,8 +3,10 @@ use super::{Call, DeviceIo, Errno, Pid, Runtime, ServiceKey, SysResult};
 use crate::memory::{Access, Backend, PAGE_SIZE};
 use crate::task_runtime::policy::IoAdmission;
 use core::matches;
+mod dhcp_control;
 mod listeners;
 mod ownership;
+mod query;
 mod tcp6;
 mod udp6;
 pub use ownership::{SocketIoKind, SocketIoOwner, SocketOwnerError};
@@ -12,6 +14,15 @@ pub use tcp6::Tcp6Open;
 pub use udp6::{SocketAddress6, Udp6Open};
 
 pub const DATAGRAM_BYTES: usize = 1472;
+pub const QUERY_BYTES: usize = 1024;
+pub const DHCP_CONTROL_BYTES: usize = 256;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DhcpAction {
+    Status,
+    Start,
+    Stop,
+    Poll,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SocketAddress {
     pub ipv4: [u8; 4],
@@ -60,6 +71,25 @@ pub enum TcpQuiescence {
 /// Failed receive MUST preserve the authorized datagram, including short buffers.
 pub trait SocketServices {
     fn key(&self) -> &ServiceKey;
+    /// Independent privileged DHCP grant. Read-only query/socket authority
+    /// never implies control; providers without this facility fail closed.
+    fn control_dhcp(
+        &mut self,
+        _caller: Pid,
+        _action: DhcpAction,
+        _output: &mut [u8; DHCP_CONTROL_BYTES],
+    ) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
+    /// Optional read-only configuration provider. It confers no socket or
+    /// configuration authority; the provider requires its own explicit grant.
+    fn query_network(
+        &mut self,
+        _caller: Pid,
+        _output: &mut [u8; QUERY_BYTES],
+    ) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
     fn open_udp(&mut self, caller: Pid, request: UdpOpen) -> Result<u64, Errno>;
     fn open_udp6(&mut self, _caller: Pid, _request: Udp6Open) -> Result<u64, Errno> {
         Err(Errno::NotImplemented)
@@ -162,6 +192,15 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
 /// port, zero u16. A wrong-family accept cannot consume a pending connection.
 /// quiescence(5): [stream,0,0,0,0,0,0,0], write authority and one metadata unit.
 /// Returns 0=Pending, 1=FinAcknowledged, 2=ClosedUnconfirmed; never DMA/peer proof.
+/// query(7): [version=1,output_ptr,output_len=1024,0,0,0,0,0]. Requires a
+/// separate explicit read-only grant; returns a coherent 1024-byte snapshot.
+/// Layout and native user decoder: sdk/net/config/config.h. No configuration
+/// mutations or socket rights are implied. Failed admitted calls retain cost.
+/// DHCP control(8): [version=1,action=status0/start1/stop2/poll3,output_ptr,
+/// output_len=256,0,0,0,0]. Requires a separate DHCP grant for one exact
+/// interface and trusted configuration. Output is pinned before any effect.
+/// Time comes only from the original provider's monotonic Service clock.
+/// Layout and native decoder: sdk/net/dhcp/dhcp.h.
 pub(super) fn execute<
     B: Backend,
     const F: usize,
@@ -192,7 +231,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     block: bool,
 ) -> SysResult {
     let mut header = [0; 64];
-    if call.args[0] > 6 || call.args[2] != 64 {
+    if call.args[0] > 8 || call.args[2] != 64 {
         return SysResult::Error(Errno::Invalid);
     }
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
@@ -210,6 +249,8 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
         4 => listeners::accept(r, pid, &header, io, listeners::PeerFormat::V4),
         5 => shutdown_write(r, pid, &header, io, true),
         6 => listeners::accept(r, pid, &header, io, listeners::PeerFormat::V6),
+        7 => query::execute(r, pid, &header, io),
+        8 => dhcp_control::execute(r, pid, &header, io),
         _ => unreachable!("operation range checked"),
     };
     if block

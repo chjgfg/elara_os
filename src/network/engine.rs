@@ -21,6 +21,8 @@ mod history;
 mod ipv6;
 mod ipv6_nd;
 mod ipv6_tcp;
+mod query;
+pub use query::InterfaceSnapshot;
 mod selection;
 use super::{ipv6::nd::Address6, Ipv6};
 static INSTANCES: AtomicU64 = AtomicU64::new(1);

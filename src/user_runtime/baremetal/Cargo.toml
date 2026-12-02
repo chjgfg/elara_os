@@ -33,6 +33,8 @@ network-external-probe = ["network-socket-probe"]
 network-shell-probe = ["network-external-probe"]
 # Negative image: shell commands run without an explicit network grant.
 network-shell-denied-control = ["network-shell-probe"]
+network-config-probe = ["network-shell-probe"]
+network-config-denied-control = ["network-config-probe", "network-shell-denied-control"]
 network-socket-msix-probe = ["network-msix-probe", "network-socket-probe"]
 network-msix-probe = ["device-msix", "network-irq-probe"]
 [dependencies]

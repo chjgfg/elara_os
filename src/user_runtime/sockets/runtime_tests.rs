@@ -1,9 +1,13 @@
+#[path = "dhcp_control/tests.rs"]
+mod dhcp_control_tests;
 #[path = "isolation/tests.rs"]
 mod isolation_tests;
 #[path = "listeners/tests.rs"]
 mod listener6_tests;
 #[path = "ownership/tests.rs"]
 mod ownership_tests;
+#[path = "query/tests.rs"]
+mod query_tests;
 #[path = "tcp6/tests.rs"]
 mod tcp6_tests;
 #[path = "udp6/tests.rs"]
