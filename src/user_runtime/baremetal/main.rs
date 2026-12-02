@@ -86,6 +86,8 @@ fn open_disk() -> BootDisk {
 type Processes = Runtime<Swapping<paging::Paging, BootDisk, 16>, 32768, 128, 2048, 8>;
 const APP: &[u8] = include_bytes!(env!("ELARA_USER_ELF"));
 const EXCEPTION_PROBES: bool = cfg!(feature = "exception-probes");
+// The unchanged pressure ELF maps and touches 256 + 250 physical pages.
+const PRESSURE_WORKING_PAGES: usize = 256 + 250;
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 struct Context {
@@ -1016,6 +1018,15 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     if k.oom_probe == 1 && k.io.pressure_mask & 0x3 == 0x3 {
         k.oom_probe = 2;
         pressure_spawn(k, 2, 3, 1);
+        let free = k.runtime.stats().physical.free;
+        assert!(
+            free < PRESSURE_WORKING_PAGES,
+            "third pressure working set must require OOM"
+        );
+        machine::print(format_args!(
+            "RING3_OOM_CAPACITY phase=high free={} working={}\n",
+            free, PRESSURE_WORKING_PAGES
+        ));
     }
     if k.oom_probe == 2 && k.io.pressure_mask & 0x4 == 0x4 {
         assert!(
@@ -1125,6 +1136,8 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.io.volume.bound_processes(), 0);
         pass(if cfg!(feature = "network-external-probe") {
             "ring3_external_dns_tcp_http_original_runtime"
+        } else if cfg!(feature = "network-listener6-probe") {
+            "ring3_tcp6_backlog_accept_and_independent_stream_lifetimes"
         } else if cfg!(feature = "network-listener-probe") {
             "ring3_tcp_backlog_accept_and_independent_stream_lifetimes"
         } else if cfg!(feature = "network-tcp6-probe") {
@@ -1221,11 +1234,16 @@ fn finish(k: &mut Kernel) -> usize {
         pass("multithread_exec_offcpu_commit_tid_budget_cloexec");
         k.exec_probe = false;
         k.oom_probe = 1;
-        assert!(
-            k.free > 2 * 512 + 64 && k.free < 3 * 506,
-            "pressure VM memory must permit lows but require OOM for highs"
-        );
         pressure_spawn(k, 0, 2, 200);
+        let free = k.runtime.stats().physical.free;
+        assert!(
+            free >= 2 * PRESSURE_WORKING_PAGES,
+            "both low pressure working sets must fit"
+        );
+        machine::print(format_args!(
+            "RING3_OOM_CAPACITY phase=lows free={} working={} tasks=2\n",
+            free, PRESSURE_WORKING_PAGES
+        ));
         let next = k.runtime.dispatch_on(0).unwrap().unwrap();
         return resume(context_for(k, next));
     }

@@ -6,6 +6,26 @@
 
 本文件是该模块能力和边界的唯一账本。核心入口为 [mod.rs](../src/network/mod.rs)，运行程序为 [harness.rs](../src/network/harness.rs)，核心验收为 [acceptance.py](../tools/network/acceptance.py)。前轮Socket里程碑入口为[Ring3 UDP4回执](network-socket-acceptance-2026-11-30.json)，复现[socket_acceptance.py](../tools/network/socket_acceptance.py)，该轮回执冻结535项共享测试、原521项身份全部保留加14项新守卫、12项新策略/2项新硬件摘门及58次启动，20a1edd已合main并分别核对两远端。监听历史574项共享测试及77次门见监听节，IPv6历史增量588项/77次门见IPv6节，本轮外网594项/10次门见顶部，TCP通道543项/59次为历史冻结门，该UDP4历史JSON不反填新数量。[统一用户内核IRQ历史回执](network-unified-irq-acceptance-2026-11-30.json)对应已合main并核对两远端的884274a，复现[unified_irq_acceptance.py](../tools/network/unified_irq_acceptance.py)，冻结521项共享源码、根库同名6项路由与17项adapter、7项路由策略和3项新硬件摘门、48次QEMU启动；原Runtime NIC/DMA里程碑c73bcd4已合main并核对两远端，其[历史回执](network-dma-acceptance-2026-11-30.json)，记录515项共享源码（内存53、设备75、网络184、调度策略42、用户运行时144、原接口接线12及新增DMA5）、根库同名17项、原9项加本轮7项策略对照、本轮4项硬件对照及37次QEMU启动。[Runtime共享I/O历史回执](network-runtime-acceptance-2026-11-30.json)对应已合main并核对两远端的903af46，其435/12/9及31次旧硬件启动冻结值不变；当前复现完整数量以顶部IPv6增量和census逐名集合为准，不能把新数量反填旧JSON。[已发包关联历史回执](network-history-acceptance-2026-11-30.json)对应已合main并核对两远端的fbf9b97，其冻结验收为75项设备、184项/105对照核心及原轮询/IRQ NIC、分片、ICMP、待发与旧块设备回归，总计31次启动；其中四次原错误来宾增加发送候选及到期不关联断言，不另加重复启动。[ICMP待发历史回执](network-deferred-acceptance-2026-11-30.json)对应已合main并核对两远端的2aa6a84（168项/88对照、31次启动）；[ICMP错误历史回执](network-icmp-acceptance-2026-11-30.json)对应ae91e75（150项/77对照、29次启动）；[IPv4分片历史回执](network-fragment-acceptance-2026-11-30.json)对应4eb52ae（133项/65对照）；[共享IRQ历史回执](network-irq-acceptance-2026-11-30.json)对应4a5423f（112项/49对照）；[轮询NIC历史回执](network-nic-acceptance-2026-11-30.json)对应f97f3ce，[DNS/TCP回执](network-dns-tcp-acceptance-2026-11-30.json)对应5112615，[TCP历史回执](network-acceptance-2026-11-30.json)对应1350794，此前七份历史JSON及已发包关联JSON均原样保留。[README](../README.md)只维护摘要和入口，不维护第二份能力清单。
 
+## IPv6共享backlog真实Ring3（2026-12-02）
+
+在已合main并分别核对两远端的e0418f5之上，新增[真实C程序](../src/user_runtime/apps/network_listener6/mod.c)及network-listener6-probe feature；复用原4槽Pool、128字节调用者缓冲、TCP6独立授权、原Runtime/syscall49/C SDK、两VirtIO、DAD/ND和原就绪IPC。IPC只传启动状态；两条TCP连接共传512字节含NUL请求和384字节二进制回复。最后listener引用关闭后才允许发送载荷，错误地址族accept不能消费，dup/关闭及退出回收沿原门；原TCP6单流fork/exec另作回归。
+
+正式入口为[listener6_ring3_acceptance.py](../tools/network/listener6_ring3_acceptance.py)，独立[字节与OOM证据校验](../tools/network/listener6_ring3_wire.py)。新正式文件名network-listener6-ring3-acceptance-2026-12-02.json；仅该文件实际存在、status=milestone_passed且独立--verify-receipt通过才认领里程碑。target候选两次exit33和开发反例不替代以下完整门；25份历史JSON原字节保持，不反填719/20到旧回执。
+
+- 719项原同源测试逐名保持，根库Network290/Runtime57/User198、独立no_std、严格全目标Clippy及指定格式检查通过；原核心、Service、用户ABI/SDK及全部旧测试按前轮SHA256逐文件保持。
+- INTx/MSI-X块设备共存和max/XSAVE、core2duo/FXSAVE四组合各新盘/重启，共8次真实IPv6共享backlog启动；NIC仍是共享INTx，不外推网络MSI-X或SMP分工。UDP4/TCP4/listener4/UDP6/TCP6各重跑新盘/重启，共10次旧协议完整回归，含原块设备、Shell、OOM与持久重启。
+- 两项实际Ring3反例必须先严格构建/Clippy，再分别触发server Code211/213及RING3_SOCKET_PROGRAM、exit35；SDK错误监听族与实际accept6分发缺失都不能以编译失败或超时算通过。完整共20次启动，18个exit33、2个指定exit35。
+- 每次独立解Ethernet/IPv6/ND/TCP，核对地址/端口/checksum、两组完整握手、DAD实际handoff后等待1000ms、精确512/384字节及4个FIN的真实相反方向ACK、最后listener关闭后传输、零actor/socket/reference及精确wire费用。12项篡改独立拒绝checksum、有效checksum下的载荷/端口、过早DAD、缺监听就绪/关闭、缺第二流FIN/反向ACK、缺OOM容量/low不足/high仍可容纳/缺实际OOM。
+
+OOM前置判据修订：旧初始free>1088把特定内核链接大小当作压力证明，代码多一页即拒绝。原[program.S](../src/user_runtime/apps/program.S)两段256+250页mmap、逐字填充与checksum、原20MiB/优先级/停止重试和完整回收断言均保留；改在两个low任务已spawn后证明free>=1012，在两low实际checksum完成后第三task已spawn时证明free<506，并打印独立证据。候选实测low_free=1082、high_free=67、victims=1/survivors=2/retries=1、completed=0x7且回收1088页；此为候选数字，正式实际数逐次由回执保留。不是调RAM、缩小负载、加等待或删实际OOM门。此前构造器/cold/分配优化候选均撤销，未进入正式源码。
+
+~~~powershell
+python -X utf8 -B -u tools/network/listener6_ring3_acceptance.py --stage full --qemu D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/qemu-20260811/qemu-system-x86_64.exe --zig D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe --receipt docs/network-listener6-ring3-acceptance-2026-12-02.json
+python -X utf8 -B -u tools/network/listener6_ring3_acceptance.py --verify-receipt docs/network-listener6-ring3-acceptance-2026-12-02.json
+~~~
+
+正式回执不覆盖，当前源码重跑须为--receipt选择target/network-listener6-ring3/下尚不存在的JSON。仅QEMU私有hubport，公网连接0，不改Windows网络。IPv6公网、RA/SLAAC/完整NUD、每socket wire任务归属/公平队列、多队列/SMP、其余覆盖矩阵及完整用户态NET仍in_progress。
+
 ## IPv6 listener 原 Runtime、用户 ABI 与 SDK（2026-12-02）
 
 在已交付的2e5f35c核心之上，原[Service监听器](../src/network_runtime/sockets/listeners/mod.rs)接入open_listener6/accept6；沿用原TcpListen、监听与流描述、四槽Pool、端口历史及引用回收。必须具备独立TCP6授权，TCP4/UDP6授权不借用；本地端口和方向在占用缓冲前核对，accept在发布流前核对完整IPv6 peer前缀/端口，拒绝时释放该流原缓冲。错误地址族返回Invalid且不消费连接，最后listener关闭不关闭已accept流。

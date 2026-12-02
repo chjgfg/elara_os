@@ -1,5 +1,22 @@
 # 网络任务断电接续记录
 
+## 2026-12-02 10:09：真实IPv6共享监听完整门及独立回读已通过
+
+session95757已实际exit0，禁止再轮询。新正式回执docs/network-listener6-ring3-acceptance-2026-12-02.json已现场独立verify：LISTENER6_RING3_RECEIPT_OK shared=719 boots=20 listener6_boots=8 regressions=10 hardware_controls=2 oracle_controls=12。18次完整exit33含原Shell/块设备/OOM/重启留存，两次实际Ring3反例严格构建后指定exit35；四组合新场景每次均独立核对两条流512/384字节、DAD/ND、4个FIN反向ACK和12项篡改。25份历史JSON和647份保护源码原字节通过，源码无pycache，315处本地文档引用与两份Python AST、diff空白已复验。
+
+当前准备逐文件复审后的单独中文提交、main安全快进、分别双推及实际ls-remote；尚未提交前HEAD仍e0418f5。README/network账本及全部验收输入保持冻结字节，不能修改旧JSON。完成后继续每socket wire任务归属/公平服务；原外网历史已重新独立解码，百度HTTP200、YouTube301，未产生新外网连接，不把它说成HTTPS/TLS完成。整体七项和完整用户态NET仍在进行。
+
+## 2026-12-02 10:02 接续：真实IPv6共享监听完整验收仍在运行
+
+现场已接回活动 session95757 / Python PID31708，命令为 listener6_ring3_acceptance.py --stage full；不要重复启动。四组合8次新盘/重启已到达完整exit33，当前继续严格构建两项指定故障反例，再跑UDP4/TCP4/listener4/UDP6/TCP6共10次旧协议启动；尚未生成本轮正式JSON，不能认领完成。README、network能力账本及全部源码/工具保持冻结；只更新本恢复记录和target计划。最新HEAD/main仍e0418f5，Shell工作区的改动属于其他会话，不碰。
+
+下一步：读95757最终结果，若成功，独立verify正式回执、逐文件复审、中文提交、安全快进main、分别推Gitee/GitHub并实际ls-remote核对；完成后继续每socket wire任务归属/公平服务。原外网证据为百度HTTP200及YouTube跳转，HTTPS/TLS仍未交付。每半小时手动保存双盘可恢复ZIP，不建定时任务、不派子代理、不改Windows网络。
+
+## 2026-12-02T09:47:15+08:00 Runtime已交付，继续真实IPv6 backlog Ring3
+
+提交e0418f530b5335da657cc8bbb85a49e8f1961fbc已合main，分别推送Gitee/GitHub，实际git ls-remote均与本地逐字一致。禁止重复旧提交/旧完整命令。target/network-listener6-ring3/candidate-development.json已存在，两次完整exit33；新独立oracle现场复验两连接512请求/384响应、DAD/ND及4个FIN反向ACK、原OOM真实工作集证据通过，12项日志篡改被拒绝。这仅是target候选开发证据。下一步最小迁入4项候选文件，正式同源多组合/旧场景/硬件对照后独立verify与单独交付。
+
+
 ## 2026-12-02T09:44:06+08:00 IPv6 listener Runtime完整门已通过，正在交付
 
 上一轮完整命令已实际exit0；正式docs/network-listener6-runtime-acceptance-2026-12-02.json已独立verify：LISTENER6_RUNTIME_RECEIPT_OK shared=719 new_controls=18+2 old_controls=34 sdk_cases=50 listener6_ring3=false。正式SHA256 b1fb35ec1d3dffda1b45e0783751f81875b017cd7a14af023b0abb71225dca15。719项共享逐名保留原702加17；根库Network290/Runtime57/User198、no_std/严格Clippy/指定格式、18新Rust+2C+26旧Runtime+8旧核心门通过。没有新增QEMU启动，不外推IPv6 backlog Ring3或公网。现场无活动网络验收进程，旧71883已结束，禁止重试轮询。
