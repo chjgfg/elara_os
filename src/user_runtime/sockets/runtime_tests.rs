@@ -1,5 +1,7 @@
 #[path = "isolation/tests.rs"]
 mod isolation_tests;
+#[path = "listeners/tests.rs"]
+mod listener6_tests;
 #[path = "tcp6/tests.rs"]
 mod tcp6_tests;
 #[path = "udp6/tests.rs"]
@@ -26,7 +28,9 @@ struct Sockets {
     quiescence_state: TcpQuiescence,
     tcp_streams: Vec<u64>,
     listeners: Vec<(u64, TcpListen)>,
+    listeners6: Vec<(u64, TcpListen)>,
     accept_peers: VecDeque<SocketAddress>,
+    accept_peers6: VecDeque<SocketAddress6>,
     accepts: usize,
 }
 struct Both {
@@ -56,7 +60,9 @@ impl Both {
                 quiescence_state: TcpQuiescence::Pending,
                 tcp_streams: Vec::new(),
                 listeners: Vec::new(),
+                listeners6: Vec::new(),
                 accept_peers: VecDeque::new(),
+                accept_peers6: VecDeque::new(),
                 accepts: 0,
             },
         }
@@ -126,8 +132,22 @@ impl SocketServices for Sockets {
         self.tcp_streams.push(id);
         Ok(id)
     }
+    fn open_listener6(&mut self, pid: Pid, request: TcpListen) -> Result<u64, Errno> {
+        if !self.actors.contains(&pid) {
+            return Err(Errno::Permission);
+        }
+        let id = (60_000..)
+            .find(|id| !self.objects.contains_key(id))
+            .unwrap();
+        self.objects.insert(id, 1);
+        self.listeners6.push((id, request));
+        Ok(id)
+    }
     fn accept(&mut self, listener: u64, _: bool, _: bool) -> Result<TcpAccepted, Errno> {
         assert!(self.objects.contains_key(&listener));
+        if self.listeners6.iter().any(|(id, _)| *id == listener) {
+            return Err(Errno::Invalid);
+        }
         assert!(self.listeners.iter().any(|(id, _)| *id == listener));
         self.accepts += 1;
         let peer = self.accept_peers.pop_front().ok_or(Errno::Again)?;
@@ -137,6 +157,20 @@ impl SocketServices for Sockets {
         self.objects.insert(id, 1);
         self.tcp_streams.push(id);
         Ok(TcpAccepted { object: id, peer })
+    }
+    fn accept6(&mut self, listener: u64, _: bool, _: bool) -> Result<TcpAccepted6, Errno> {
+        assert!(self.objects.contains_key(&listener));
+        if !self.listeners6.iter().any(|(id, _)| *id == listener) {
+            return Err(Errno::Invalid);
+        }
+        self.accepts += 1;
+        let peer = self.accept_peers6.pop_front().ok_or(Errno::Again)?;
+        let id = (70_000..)
+            .find(|id| !self.objects.contains_key(id))
+            .unwrap();
+        self.objects.insert(id, 1);
+        self.tcp_streams.push(id);
+        Ok(TcpAccepted6 { object: id, peer })
     }
     fn close_write(&mut self, id: u64) -> Result<(), Errno> {
         if !self.objects.contains_key(&id) {

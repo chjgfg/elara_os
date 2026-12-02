@@ -128,6 +128,16 @@ static inline el_i64 el_tcp_listen_backlog(el_u64 port,el_u64 backlog,el_u64 rig
 static inline el_i64 el_tcp_accept(el_u64 listener,el_socket_address *peer,el_u64 rights,int cloexec,int blocking) {
     el_u64 r[8]={listener,(el_u64)peer,rights,(el_u64)cloexec,(el_u64)blocking,0,0,0};return el_call(49,4,(el_u64)r,sizeof(r));
 }
+/* IPv6 uses the same four-buffer pool and independent TCP6 grant. A wrong
+ * address-family accept fails before dequeue. peer may be null, or 20 bytes. */
+typedef struct { unsigned char ipv6[16]; unsigned short port,reserved; } el_socket_address6;
+_Static_assert(sizeof(el_socket_address6)==20,"IPv6 socket peer ABI");
+static inline el_i64 el_tcp6_listen_backlog(el_u64 port,el_u64 backlog,el_u64 rights,int cloexec) {
+    el_u64 r[8]={8,port,0,0,rights,(el_u64)cloexec,backlog,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_tcp6_accept(el_u64 listener,el_socket_address6 *peer,el_u64 rights,int cloexec,int blocking) {
+    el_u64 r[8]={listener,(el_u64)peer,rights,(el_u64)cloexec,(el_u64)blocking,0,0,0};return el_call(49,6,(el_u64)r,sizeof(r));
+}
 static inline el_i64 el_tcp_send(el_u64 h,const void *p,el_u64 n,int blocking) {
     el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,1,(el_u64)r,sizeof(r));
 }

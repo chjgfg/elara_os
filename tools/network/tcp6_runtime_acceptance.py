@@ -45,7 +45,7 @@ def cases():
         ('peer-port-word', decoder, '', 'port: word(header, 6) as u16,', 'port: word(header, 1) as u16,', address),
         ('active-passive-mode', 'src/user_runtime/sockets/tcp6/mod.rs', '', 'word(header, 0) == 6', 'word(header, 0) == 7', address),
         ('reserved-word7', abi, '', '|| word(&header, 7) != 0', '|| (word(&header, 7) != 0 && false)', malformed),
-        ('legacy-reserved-word6', abi, '', 'matches!(word(&header, 0), 4..=6)', 'matches!(word(&header, 0), 1..=6)', malformed),
+        ('legacy-reserved-word6', abi, '', 'matches!(word(&header, 0), 4..=6 | 8)', 'matches!(word(&header, 0), 1..=6 | 8)', malformed),
         ('active-peer-range', abi, '', '6 if (1..=65535).contains(&word(header, 6)) => None,', '6 => None,', malformed),
         ('passive-zero-address', abi, '', '7 if word(header, 2) == 0 && word(header, 3) == 0 => None,', '7 => None,', malformed),
         ('stream-handle-kind', abi, '', 'if matches!(protocol, 1 | 5) {', 'if matches!(protocol, 1 | 5 | 6) {', address),

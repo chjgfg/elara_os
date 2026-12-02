@@ -16,8 +16,8 @@ use crate::{
         SocketId, TransmitStatus, QUEUE_DEPTH, SOCKETS, UDP_BYTES,
     },
     user_runtime::{
-        Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, Tcp6Open, TcpAccepted, TcpListen,
-        TcpOpen, TcpQuiescence, Udp6Open, UdpOpen,
+        Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, Tcp6Open, TcpAccepted,
+        TcpAccepted6, TcpListen, TcpOpen, TcpQuiescence, Udp6Open, UdpOpen,
     },
 };
 use core::{
@@ -640,8 +640,24 @@ impl SocketServices for Service<'_> {
     fn open_listener(&mut self, caller: Pid, request: TcpListen) -> Result<u64, Errno> {
         self.listen_tcp(caller, request)
     }
+    fn open_listener6(&mut self, caller: Pid, request: TcpListen) -> Result<u64, Errno> {
+        self.listen_tcp_for(caller, request, Protocol::Tcp6)
+    }
     fn accept(&mut self, listener: u64, read: bool, write: bool) -> Result<TcpAccepted, Errno> {
         self.accept_listener(listener, read, write)
+    }
+    fn accept6(&mut self, listener: u64, read: bool, write: bool) -> Result<TcpAccepted6, Errno> {
+        let (object, peer) = self.accept_listener_for(listener, read, write, Protocol::Tcp6)?;
+        let Peer::V6(peer) = peer else {
+            unreachable!("IPv6 listener returns an IPv6 peer")
+        };
+        Ok(TcpAccepted6 {
+            object,
+            peer: crate::user_runtime::SocketAddress6 {
+                ipv6: peer.address.0,
+                port: peer.port,
+            },
+        })
     }
     fn retain(&mut self, object: u64) -> Result<(), Errno> {
         if let Some(description) = self.listeners.iter_mut().flatten().find(|d| d.id == object) {

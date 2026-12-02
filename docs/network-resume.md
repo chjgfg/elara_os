@@ -1,5 +1,27 @@
 # 网络任务断电接续记录
 
+## 2026-12-02T09:44:06+08:00 IPv6 listener Runtime完整门已通过，正在交付
+
+上一轮完整命令已实际exit0；正式docs/network-listener6-runtime-acceptance-2026-12-02.json已独立verify：LISTENER6_RUNTIME_RECEIPT_OK shared=719 new_controls=18+2 old_controls=34 sdk_cases=50 listener6_ring3=false。正式SHA256 b1fb35ec1d3dffda1b45e0783751f81875b017cd7a14af023b0abb71225dca15。719项共享逐名保留原702加17；根库Network290/Runtime57/User198、no_std/严格Clippy/指定格式、18新Rust+2C+26旧Runtime+8旧核心门通过。没有新增QEMU启动，不外推IPv6 backlog Ring3或公网。现场无活动网络验收进程，旧71883已结束，禁止重试轮询。
+
+逐文件复审后准备点名中文提交、main安全快进、分别双推和实际ls-remote；HEAD目前仍2e5f35c。冻结README/network账本/源码/工具及历史JSON原字节；本记录和target计划允许更新。下一里程碑真实IPv6共享监听/backlog Ring3，随后继续单一能力账本覆盖矩阵。Windows网络不改，不派子代理、不建定时任务；继续手动半小时恢复包。
+
+## 2026-12-02 09:26 接续：修正反例后重跑完整门
+
+上一轮73902已结束，现场无活动网络测试进程；不能再poll。其accept6-operation变异因V6枚举未构造导致-D warnings编译失败，整轮不能认领通过。现仅修反例构造，保留V6构造但仍故意把op6分发成V4；session34780已exit0，实际严格编译成功后指定accept6断言exit101。生产源码及断言/编译标准未放宽。即将冻结README/network账本/全部源码工具，重新完整719共享与54门；尚无本轮正式回执。下一步独立verify、逐文件复审、中文提交/安全合main/双推ls-remote，再接真实IPv6 backlog Ring3。所有半小时保存仍手动完成，不改Windows网络、不派代理、不建定时任务。
+
+## 2026-12-02T09:12:09.376056+08:00：IPv6 listener Runtime 正式完整门运行中
+
+17项新守卫已严格编译全部通过；50组实际C SDK编码模型及2项指定编码反例已通过；3项开发Rust摘门已严格编译命中指定assertion。完整门唯一活动session73902，尚无正式回执。README/network账本和全部源码工具已冻结，正在重跑719共享、根库Network290/Runtime57/User198、no_std/严格Clippy及18新Rust+2C+26旧Runtime+8旧核心，共54项门。不能将开发通过当作完整门；不能轮询已结束20555/89302/3371等旧session。
+
+修订：首轮Clippy只因嵌套if失败，已等价折叠后由正式full重新验收；全仓fmt --check的旧格式差异未修改无关文件。下一步full完成后独立verify、逐文件审查、点名中文提交、main快进、分别双推与ls-remote，再接真实IPv6 backlog Ring3。冻结期间只更新本接续记录及target检查点，不改历史JSON或源码。
+
+## 2026-12-02 交付后继续：IPv6 listener 原 Runtime / ABI / SDK
+
+现场独立复验上轮正式回执 LISTENER6_CORE_RECEIPT_OK shared=702/new_controls=8/old_controls=15/boots=10；HEAD/main 及 Gitee/GitHub 实际 ls-remote 均为 2e5f35c8dd4a61a1daba7b08af38b083535683b4。上节“准备交付”已经完成，不再重复提交或轮询历史 session8959。
+
+当前正在接 syscall49 protocol8/op6、独立 TcpAccepted6 和 20 字节 peer；复用原监听/流描述、四槽 Pool、TCP6 policy 和用户内存 pin/预算/阻塞门。尚未形成新正式回执，不算里程碑完成。开发计划及错误记录在 target/network-listener6-runtime/task_plan.md；手动保存入口 target/network-listener6-runtime/checkpoint.py，最新精确时间和可恢复 ZIP 以 target/network-dns-pipeline/checkpoint-latest.json 为准。D 盘 Shell 工作区的其他会话改动不碰，不改 Windows 网络、不建定时任务或派子代理。
+
 ## 2026-12-02T08:50:22.683221+08:00：IPv6共享监听核心完整门通过，准备交付
 
 session8959已exit0，禁止再poll。独立verify实际LISTENER6_CORE_RECEIPT_OK shared=702 new_controls=8 old_controls=15 boots=10 listener6_ring3=false。正式回执docs/network-listener6-core-acceptance-2026-12-02.json，原SHA256 d398999d2c1dca91978e4ed8d353e192143006463715f0aefafd3a65b2a5d2ab。702共享、根库Network290/Runtime49/User189、no_std/严格全目标Clippy/格式、8新+15旧编译后指定断言、独立TCP6线包及篡改、UDP4/TCP4/listener4/UDP6/TCP6各新盘和重启共10次完整exit33，638份受保护源码及23份历史JSON原字节保持。306处本地文件目标已回读（现正式JSON已存在），Python AST及diff空白通过；无pycache。

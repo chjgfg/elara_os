@@ -43,6 +43,11 @@ pub struct TcpAccepted {
     pub peer: SocketAddress,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TcpAccepted6 {
+    pub object: u64,
+    pub peer: SocketAddress6,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TcpQuiescence {
     Pending,
     FinAcknowledged,
@@ -66,7 +71,18 @@ pub trait SocketServices {
     fn open_listener(&mut self, _caller: Pid, _request: TcpListen) -> Result<u64, Errno> {
         Err(Errno::NotImplemented)
     }
+    fn open_listener6(&mut self, _caller: Pid, _request: TcpListen) -> Result<u64, Errno> {
+        Err(Errno::NotImplemented)
+    }
     fn accept(&mut self, _listener: u64, _read: bool, _write: bool) -> Result<TcpAccepted, Errno> {
+        Err(Errno::NotImplemented)
+    }
+    fn accept6(
+        &mut self,
+        _listener: u64,
+        _read: bool,
+        _write: bool,
+    ) -> Result<TcpAccepted6, Errno> {
         Err(Errno::NotImplemented)
     }
     fn close_write(&mut self, _object: u64) -> Result<(), Errno> {
@@ -114,11 +130,14 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
 /// rights,cloexec,peer_port,0]; same connected datagram handles and lifecycle.
 /// TCP6-connect=6 has the same address words as UDP6; TCP6-passive=7 uses
 /// [7,local_port,0,0,rights,cloexec,0,0]. Passive is one stream, not a backlog.
+/// TCP6-backlog=8 uses [8,local_port,0,0,rights,cloexec,backlog,0].
 /// send(1)/receive(2): [handle, ptr, len, blocking,0,0,0,0].
 /// shutdown-write(3): [handle,0,0,0,0,0,0,0]. Datagram handles keep message
 /// boundaries; TCP handles provide bounded byte-stream operations.
 /// accept(4): [listener, optional_peer_ptr, rights, cloexec, blocking,0,0,0].
 /// The optional 8-byte peer is IPv4 octets, little-endian u16 port, zero u16.
+/// accept6(6) uses the same request, with a 20-byte peer: IPv6 octets, LE u16
+/// port, zero u16. A wrong-family accept cannot consume a pending connection.
 /// quiescence(5): [stream,0,0,0,0,0,0,0], write authority and one metadata unit.
 /// Returns 0=Pending, 1=FinAcknowledged, 2=ClosedUnconfirmed; never DMA/peer proof.
 pub(super) fn execute<
@@ -151,13 +170,13 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     block: bool,
 ) -> SysResult {
     let mut header = [0; 64];
-    if call.args[0] > 5 || call.args[2] != 64 {
+    if call.args[0] > 6 || call.args[2] != 64 {
         return SysResult::Error(Errno::Invalid);
     }
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
         return SysResult::Error(error);
     }
-    if (word(&header, 6) != 0 && !(call.args[0] == 0 && matches!(word(&header, 0), 4..=6)))
+    if (word(&header, 6) != 0 && !(call.args[0] == 0 && matches!(word(&header, 0), 4..=6 | 8)))
         || word(&header, 7) != 0
     {
         return SysResult::Error(Errno::Invalid);
@@ -166,14 +185,15 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
         0 => open(r, pid, &header, io),
         1 | 2 => transfer(r, pid, call.args[0] == 2, &header, io),
         3 => shutdown_write(r, pid, &header, io, false),
-        4 => listeners::accept(r, pid, &header, io),
+        4 => listeners::accept(r, pid, &header, io, listeners::PeerFormat::V4),
         5 => shutdown_write(r, pid, &header, io, true),
+        6 => listeners::accept(r, pid, &header, io, listeners::PeerFormat::V6),
         _ => unreachable!("operation range checked"),
     };
     if block
         && match call.args[0] {
             1 | 2 => word(&header, 3) == 1,
-            4 => word(&header, 4) == 1,
+            4 | 6 => word(&header, 4) == 1,
             _ => false,
         }
         && matches!(result, SysResult::Error(Errno::Again))
@@ -192,11 +212,11 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
 ) -> SysResult {
     let result = (|| {
         let protocol = word(header, 0);
-        if !(1..=7).contains(&protocol)
+        if !(1..=8).contains(&protocol)
             || !(1..=65535).contains(&word(header, 1))
             || !(1..=3).contains(&word(header, 4))
             || word(header, 5) > 1
-            || (protocol == 4 && !(1..=4).contains(&word(header, 6)))
+            || (matches!(protocol, 4 | 8) && !(1..=4).contains(&word(header, 6)))
         {
             return Err(Errno::Invalid);
         }
@@ -209,7 +229,7 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
                     port: word(header, 3) as u16,
                 })
             }
-            3 | 4 if word(header, 2) == 0 && word(header, 3) == 0 => None,
+            3 | 4 | 8 if word(header, 2) == 0 && word(header, 3) == 0 => None,
             5 if (1..=65535).contains(&word(header, 6)) => None,
             6 if (1..=65535).contains(&word(header, 6)) => None,
             7 if word(header, 2) == 0 && word(header, 3) == 0 => None,
@@ -253,6 +273,15 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
                     write: word(header, 4) & 2 != 0,
                 },
             ),
+            8 => sockets.open_listener6(
+                pid,
+                TcpListen {
+                    local_port: word(header, 1) as u16,
+                    backlog: word(header, 6) as usize,
+                    read: word(header, 4) & 1 != 0,
+                    write: word(header, 4) & 2 != 0,
+                },
+            ),
             _ => unreachable!("protocol range checked"),
         };
         r.io.complete(permit, 0).expect("socket metadata");
@@ -280,7 +309,7 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
             .expect("new handle")
             .kind = if matches!(protocol, 1 | 5) {
             super::ipc::Kind::Network
-        } else if protocol == 4 {
+        } else if matches!(protocol, 4 | 8) {
             super::ipc::Kind::NetworkListener
         } else {
             super::ipc::Kind::NetworkStream

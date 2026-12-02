@@ -14,13 +14,31 @@ pub(super) struct Description {
 }
 impl Service<'_> {
     pub(super) fn listen_tcp(&mut self, caller: Pid, request: TcpListen) -> Result<u64, Errno> {
-        let policy = self.policy(caller, Protocol::Tcp)?;
-        if !policy.allows_tcp(TcpOpen {
-            local_port: request.local_port,
-            peer: None,
-            read: request.read,
-            write: request.write,
-        }) {
+        self.listen_tcp_for(caller, request, Protocol::Tcp)
+    }
+    pub(super) fn listen_tcp_for(
+        &mut self,
+        caller: Pid,
+        request: TcpListen,
+        protocol: Protocol,
+    ) -> Result<u64, Errno> {
+        let policy = self.policy(caller, protocol)?;
+        let allowed = match protocol {
+            Protocol::Tcp => policy.allows_tcp(TcpOpen {
+                local_port: request.local_port,
+                peer: None,
+                read: request.read,
+                write: request.write,
+            }),
+            Protocol::Tcp6 => policy.allows_tcp6(Tcp6Open {
+                local_port: request.local_port,
+                peer: None,
+                read: request.read,
+                write: request.write,
+            }),
+            Protocol::Udp | Protocol::Udp6 => false,
+        };
+        if !allowed {
             return Err(Errno::Permission);
         }
         let at = self
@@ -36,9 +54,16 @@ impl Service<'_> {
             .as_mut()
             .ok_or(Errno::NotImplemented)?
             .1;
-        let listener = pool
-            .bind_listener(&mut self.network, request.local_port, request.backlog)
-            .map_err(tcp_errno)?;
+        let listener = match protocol {
+            Protocol::Tcp => {
+                pool.bind_listener(&mut self.network, request.local_port, request.backlog)
+            }
+            Protocol::Tcp6 => {
+                pool.bind_listener6(&mut self.network, request.local_port, request.backlog)
+            }
+            Protocol::Udp | Protocol::Udp6 => unreachable!("TCP policy checked"),
+        }
+        .map_err(tcp_errno)?;
         self.listeners[at] = Some(Description {
             id,
             listener,
@@ -56,12 +81,34 @@ impl Service<'_> {
         read: bool,
         write: bool,
     ) -> Result<TcpAccepted, Errno> {
+        let (object, peer) = self.accept_listener_for(object, read, write, Protocol::Tcp)?;
+        let Peer::V4(peer) = peer else {
+            unreachable!("IPv4 listener returns an IPv4 peer")
+        };
+        Ok(TcpAccepted {
+            object,
+            peer: crate::user_runtime::SocketAddress {
+                ipv4: peer.address.0,
+                port: peer.port,
+            },
+        })
+    }
+    pub(super) fn accept_listener_for(
+        &mut self,
+        object: u64,
+        read: bool,
+        write: bool,
+        protocol: Protocol,
+    ) -> Result<(u64, Peer), Errno> {
         let description = *self
             .listeners
             .iter()
             .flatten()
             .find(|d| d.id == object)
             .ok_or(Errno::BadHandle)?;
+        if description.policy.protocol != protocol {
+            return Err(Errno::Invalid);
+        }
         if !(read || write) || (read && !description.read) || (write && !description.write) {
             return Err(Errno::Permission);
         }
@@ -80,21 +127,37 @@ impl Service<'_> {
             .as_mut()
             .ok_or(Errno::NotImplemented)?
             .1;
-        let accepted = pool
-            .accept(&self.network, description.listener)
-            .map_err(tcp_errno)?;
-        if !description.policy.allows_endpoint(accepted.peer) {
-            pool.release(
-                &mut self.network,
-                accepted.channel,
-                TcpRemove::AbortUnconfirmed,
-            )
-            .map_err(tcp_errno)?;
+        let (channel, peer, allowed) = match protocol {
+            Protocol::Tcp => {
+                let accepted = pool
+                    .accept(&self.network, description.listener)
+                    .map_err(tcp_errno)?;
+                (
+                    accepted.channel,
+                    Peer::V4(accepted.peer),
+                    description.policy.allows_endpoint(accepted.peer),
+                )
+            }
+            Protocol::Tcp6 => {
+                let accepted = pool
+                    .accept6(&self.network, description.listener)
+                    .map_err(tcp_errno)?;
+                (
+                    accepted.channel,
+                    Peer::V6(accepted.peer),
+                    description.policy.allows_endpoint6(accepted.peer),
+                )
+            }
+            Protocol::Udp | Protocol::Udp6 => unreachable!("listener family checked"),
+        };
+        if !allowed {
+            pool.release(&mut self.network, channel, TcpRemove::AbortUnconfirmed)
+                .map_err(tcp_errno)?;
             return Err(Errno::Permission);
         }
         self.tcp_descriptions[at] = Some(TcpDescription {
             id,
-            channel: accepted.channel,
+            channel,
             interface: description.interface,
             references: 1,
             read,
@@ -102,13 +165,7 @@ impl Service<'_> {
             policy: description.policy,
             access: TcpAccess::Allowed,
         });
-        Ok(TcpAccepted {
-            object: id,
-            peer: crate::user_runtime::SocketAddress {
-                ipv4: accepted.peer.address.0,
-                port: accepted.peer.port,
-            },
-        })
+        Ok((id, peer))
     }
     pub(super) fn retire_listener(&mut self, at: usize) -> Result<Retirement, Errno> {
         let description = self.listeners[at].as_mut().ok_or(Errno::BadHandle)?;

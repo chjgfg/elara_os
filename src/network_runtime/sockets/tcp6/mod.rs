@@ -15,7 +15,7 @@ impl Policy {
         policy.protocol = Protocol::Tcp6;
         Ok(policy)
     }
-    fn allows_tcp6(self, request: Tcp6Open) -> bool {
+    pub(super) fn allows_tcp6(self, request: Tcp6Open) -> bool {
         self.protocol == Protocol::Tcp6
             && (self.local[0]..=self.local[1]).contains(&request.local_port)
             && (request.read || request.write)
@@ -28,7 +28,7 @@ impl Policy {
                 })
             })
     }
-    fn allows_endpoint6(self, peer: Endpoint6) -> bool {
+    pub(super) fn allows_endpoint6(self, peer: Endpoint6) -> bool {
         let address = peer.address;
         self.protocol == Protocol::Tcp6
             && (self.remote[0]..=self.remote[1]).contains(&peer.port)

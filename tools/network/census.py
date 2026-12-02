@@ -211,9 +211,32 @@ LISTENER6_CORE_TESTS = frozenset(
         'tcp6_listener_reset_prunes_only_aborted_peer_and_rearms_original_buffers',
         'tcp6_listener_wrong_family_keeps_pending_and_ready_connections_untouched',
     ])
-TOTAL = 702
-GROUPS = {'memory':53, 'device':81, 'network':290, 'network_runtime':49,
-          'runtime_policy':42, 'user_runtime':183, 'timekeeping':4}
+LISTENER6_RUNTIME_TESTS = frozenset([
+    *('network_runtime::tests::socket_tests::listener6_tests::'+name for name in [
+        'listener6_requires_own_protocol_grant_without_borrowing_tcp4_or_udp6',
+        'listener6_local_port_and_read_write_grants_fail_before_reserving_buffers',
+        'listener6_wrong_family_never_dequeues_and_streams_outlive_final_listener_reference',
+        'listener6_peer_rejection_releases_only_denied_flow_and_keeps_accepted_rights',
+        'listener6_accept_cannot_expand_listener_rights_before_removing_ready_peer',
+        'listener6_and_ipv4_listeners_share_pool_and_reject_cross_family_accepts',
+        'listener6_denied_peer_returns_original_buffer_before_new_full_backlog',
+    ]),
+    'network_runtime::tests::socket_tests::tcp6_tests::listener6_syscall49_actual_service_accepts_two_streams_and_exit_reclaims_original_pool',
+    *('user_runtime::tests::service_tests::socket_tests::listener6_tests::'+name for name in [
+        'listener6_legacy_provider_returns_explicit_not_implemented_without_ipv4_fallback',
+        'listener6_open_and_accept_copy_exact_twenty_bytes_across_pages_and_keep_stream_kind',
+        'listener6_malformed_backlog_and_accept_frames_fail_before_backend_or_charge',
+        'listener6_twenty_byte_write_preflight_rejects_readonly_second_page_without_dequeue',
+        'listener6_wrong_family_and_handle_kind_preserve_ready_peer_and_listener_authority',
+        'listener6_handle_capacity_and_provider_identity_fail_before_pending_peer_is_removed',
+        'listener6_blocking_accept_reuses_task_budget_and_releases_pins_before_wake',
+        'listener6_interrupted_accept_restarts_once_and_revalidates_original_provider',
+        'listener6_dup_fork_exit_keep_accepted_stream_independent_and_reclaim_exact_references',
+    ]),
+])
+TOTAL = 719
+GROUPS = {'memory':53, 'device':81, 'network':290, 'network_runtime':57,
+          'runtime_policy':42, 'user_runtime':192, 'timekeeping':4}
 
 def expected():
     frozen = json.loads((ROOT/BASE_RECEIPT).read_text(encoding='utf-8'))
@@ -258,6 +281,9 @@ def expected():
     if len(result) != 696 or result & LISTENER6_CORE_TESTS or len(LISTENER6_CORE_TESTS) != 6:
         raise AssertionError('all original 696 identities plus six IPv6 shared listener backlog tests')
     result |= LISTENER6_CORE_TESTS
+    if len(result) != 702 or result & LISTENER6_RUNTIME_TESTS or len(LISTENER6_RUNTIME_TESTS) != 17:
+        raise AssertionError('all original 702 identities plus seventeen IPv6 listener Runtime and ABI tests')
+    result |= LISTENER6_RUNTIME_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

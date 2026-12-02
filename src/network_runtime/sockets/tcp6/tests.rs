@@ -233,6 +233,111 @@ fn tcp6_syscall49_actual_service_partial_stream_eof_dup_and_exit_reclaims_all() 
     });
 }
 
+#[test]
+fn listener6_syscall49_actual_service_accepts_two_streams_and_exit_reclaims_original_pool() {
+    use crate::user_runtime::STACK_BASE;
+    super::listener_tests::with_service(|s, r, i, p, _| {
+        s.authorize(r, p, grant(i, [80, 53001], [80, 53001]))
+            .unwrap();
+        assert_eq!(r.dispatch().unwrap().unwrap().pid, p);
+        let owner = r.io_owner(p).unwrap();
+        let fixture = r.grant(p, u64::MAX, true, false).unwrap();
+        let mut io = Actual {
+            service: s,
+            fixture: Vec::new(),
+        };
+        let listener = abi(r, &mut io, fixture, 0, [8, 80, 0, 0, 3, 0, 2, 0]).abi();
+        assert!(listener > 0);
+        let listener = listener as u64;
+        let clients: [u64; 2] = core::array::from_fn(|at| {
+            let result = abi(
+                r,
+                &mut io,
+                fixture,
+                0,
+                [6, 53000 + at as u64, 0, 1, 3, 0, 80, 0],
+            );
+            assert!(result.abi() > 0);
+            result.abi() as u64
+        });
+        assert_eq!(
+            abi(r, &mut io, fixture, 4, [listener, 0, 3, 0, 0, 0, 0, 0]),
+            SysResult::Error(Errno::Invalid)
+        );
+        for now in (0..100).step_by(10) {
+            relay(io.service, r, owner, i, now, false);
+        }
+        let streams: [u64; 2] = core::array::from_fn(|at| {
+            let ptr = STACK_BASE + 256;
+            let result = abi(r, &mut io, fixture, 6, [listener, ptr, 3, 0, 0, 0, 0, 0]);
+            assert!(result.abi() > 0);
+            let mut bytes = [0; 20];
+            r.read_user(p, ptr, &mut bytes).unwrap();
+            assert_eq!(&bytes[..16], &Ipv6::LOOPBACK.0);
+            assert_eq!(
+                u16::from_le_bytes([bytes[16], bytes[17]]),
+                53000 + at as u16
+            );
+            assert_eq!(&bytes[18..], &[0, 0]);
+            result.abi() as u64
+        });
+        assert_eq!(io.service.stats().references, 5);
+        assert_eq!(
+            r.syscall(
+                Call {
+                    number: 8,
+                    args: [listener, 0, 0]
+                },
+                &mut io
+            ),
+            SysResult::Return(0)
+        );
+        for (at, client) in clients.into_iter().enumerate() {
+            put(
+                r,
+                &mut io,
+                fixture,
+                STACK_BASE + 256,
+                &[at as u8, 0, 0xff, 0x5a],
+            );
+            assert_eq!(
+                abi(
+                    r,
+                    &mut io,
+                    fixture,
+                    1,
+                    [client, STACK_BASE + 256, 4, 0, 0, 0, 0, 0]
+                ),
+                SysResult::Return(4)
+            );
+        }
+        for now in (100..200).step_by(10) {
+            relay(io.service, r, owner, i, now, false);
+        }
+        for (at, stream) in streams.into_iter().enumerate() {
+            assert_eq!(
+                abi(
+                    r,
+                    &mut io,
+                    fixture,
+                    2,
+                    [stream, STACK_BASE + 256, 4, 0, 0, 0, 0, 0]
+                ),
+                SysResult::Return(4)
+            );
+            let mut bytes = [0; 4];
+            r.read_user(p, STACK_BASE + 256, &mut bytes).unwrap();
+            assert_eq!(bytes, [at as u8, 0, 0xff, 0x5a]);
+        }
+        assert_eq!(r.stats().physical.pinned, 0);
+        r.exit(p, Exit::Code(0)).unwrap();
+        r.dispatch().unwrap();
+        r.flush_io(&mut io).unwrap();
+        let stats = io.service.stats();
+        assert_eq!((stats.actors, stats.sockets, stats.references), (0, 0, 0));
+    });
+}
+
 fn request(local_port: u16, peer: Option<u16>) -> Tcp6Open {
     Tcp6Open {
         local_port,
@@ -247,7 +352,7 @@ fn request(local_port: u16, peer: Option<u16>) -> Tcp6Open {
 fn grant(interface: InterfaceId, local: [u16; 2], peer: [u16; 2]) -> Policy {
     Policy::tcp6(interface, local, Ipv6::LOOPBACK, 128, peer, [true; 2]).unwrap()
 }
-fn relay(
+pub(super) fn relay(
     s: &mut Service<'_>,
     r: &mut TestRuntime,
     owner: IoOwner,

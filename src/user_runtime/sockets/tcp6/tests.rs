@@ -115,7 +115,7 @@ fn tcp6_malformed_connect_passive_and_reserved_words_fail_before_backend_or_char
     let before = r.io_totals();
     for (at, bad) in [
         (0, 0),
-        (0, 8),
+        (0, 9),
         (1, 0),
         (1, 65536),
         (4, 0),
@@ -156,7 +156,7 @@ fn tcp6_malformed_connect_passive_and_reserved_words_fail_before_backend_or_char
         (0, 0, 64, Errno::Fault),
         (0, STACK_BASE, 63, Errno::Invalid),
         (0, u64::MAX - 31, 64, Errno::Fault),
-        (6, STACK_BASE, 64, Errno::Invalid),
+        (7, STACK_BASE, 64, Errno::Invalid),
     ] {
         assert_eq!(
             invoke(&mut r, &mut io, 49, [op, ptr, len]),
