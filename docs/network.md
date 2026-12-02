@@ -1,5 +1,20 @@
 # 网络子系统能力与验收账本
 
+## 用户态DNS持久连接与四槽流水线（2026-12-02）
+
+在e3b885e有界DHCP核心基线上集成[用户态流水线库](../src/user_runtime/sdk/net/pipeline/README.md)及[独立启动夹具](../src/user_runtime/apps/net_dns_pipeline/README.md)。调用者显式持有连接与4个固定槽，沿原syscall49 TCP53授权、原Runtime/Service及1472字节单次传输门，不建线程或第二Runtime；同一连接先发送本批全部问题，再按完整问题身份及ID处理乱序响应，取完结果后可继续下一批。ID在每连接内严格递增；deadline不因AGAIN/部分传输重置；取消只在串行调用之间生效，close为AbortUnconfirmed，失败则保留fd和CLOSE_PENDING供显式重试，不把本地关闭外推为FIN确认。
+
+正式入口为[集成runner](../tools/network/user_dns_pipeline_integration.py)：本批重跑78项用户库native、8项生产门必要性对照、26项夹具/诊断检查与1项拆写诊断反例，并保留旧one-shot20项、原NET5组/8192异常输入。允许与TCP53拒绝镜像各执行初启/重启，四次均须完整原用户内核场景、持久卷、Shell、IRQ、DMA回收及逐帧独立wire复核；允许场景要求同TCP两批三查询、首批两问题先于任何响应、逆序响应、拆前缀及跨DNS帧TCP载荷、取消查询不出线，拒绝场景必须真实-13且零TCP，并单独验证显式UDP对照。合成解码器自测和日志篡改均单独分级，不能充作真实启动或生产实现的反例。
+
+首轮真实拒绝启动发现UDP回复入队后过早close会被原Service撤销，客户端到期；保留原失败观察及构建产物，不认领该轮完整门通过。修复为等待原继承管道确认回复已收到后再关闭，不加sleep、不扩大deadline、不改内核撤销门。另执行4场景/502项真实生产server建模检查及恢复旧关闭顺序的1项必要性反例；正式四启动必须在修复后同源重跑。每次capture结果立即带source/kernel/app身份写后回读，异常仅保存已收UART并明确完整性/退出码未知，不能拼接旧源码启动或以片段代替完整日志。
+
+~~~powershell
+python -X utf8 -B -u tools/network/user_dns_pipeline_integration.py --full
+python -X utf8 -B -u tools/network/user_dns_pipeline_integration.py
+~~~
+
+仅当[正式JSON](network-user-dns-pipeline-acceptance-2026-12-02.json)存在、milestone_passed且独立verify通过才认领本批交付。源码/工具/文档同源冻结并保护38份既有网络回执；此前DHCP的811共享及4次静态兼容启动是历史证据，本批不重复运行或累计为新共享测试。本批夹具使用www.baidu.com/www.youtube.com问题名和明确的203.0.113.7/.8/.9私有答案，全部流量位于QEMU私有hub，新增公网连接0，不改Windows网络配置。该API尚未接入NSS/getent/curl，不含用户EDNS收发、DNSSEC本地验签、可信熵、AAAA、缓存或自动配置服务，完整七项及用户态NET继续建设。
+
 ## 有界DHCPv4与原子IPv4租约配置（2026-12-02）
 
 在c7a03ee固定NSS基线上集成DHCP可信核心及交叉审查发现的阻塞候选修复，入口见[模块契约](../src/network/dhcp/README.md)。同一个Network/Service支持DISCOVER/OFFER/REQUEST/ACK/NAK、显式事务身份、有限重试、T1续租/T2广播重绑定和绝对到期。未配置Ethernet接口只开放独立UDP68控制路径，普通IPv4路由/接收不因0.0.0.0启动而放开。入站沿原Session过滤和预算，出站沿原四槽队列、后端接管与Runtime/IoShaper；不创建第二Runtime或读取宿主网络。
@@ -856,7 +871,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、后端提交后候选ARP检查与双族选择撤销已接；系统服务/Ring3管理/真实NIC DHCP、租约持久化与系统DNS发布待接，准确证据及限制见顶部 | 部分实现 |
 | 网络配置服务 | 受权查询/修改分离、地址冲突、接口变化与回滚 | 未实现 |
-| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心新增显式可选4槽持久/流水线TCP，验收门和准确边界见顶部；原核心显式EDNS0及typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退与独立权限已验收；固定NSS用户库及原VFS读取权限已接，交互命令接线/自动更新、用户态持久/流水线TCP及EDNS、DNSSEC、系统熵/完整配置权限待接 | 部分实现 |
+| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部，不外推NSS或交互命令已接；交互NSS接线/自动更新、用户EDNS收发、DNSSEC、系统熵/完整配置权限待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |

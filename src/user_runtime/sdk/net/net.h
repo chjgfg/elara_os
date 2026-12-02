@@ -5,7 +5,7 @@
 enum { EL_NET_TRANSFER_BYTES=1472 };
 typedef enum { EL_NET_OK, EL_NET_MORE, EL_NET_INVALID, EL_NET_MISMATCH,
     EL_NET_NO_ADDRESS, EL_NET_UNSUPPORTED, EL_NET_TOO_BIG, EL_NET_TIMEOUT,
-    EL_NET_IO, EL_NET_TRUNCATED, EL_NET_PERMISSION } el_net_result;
+    EL_NET_IO, EL_NET_TRUNCATED, EL_NET_PERMISSION, EL_NET_BUSY, EL_NET_CANCELLED } el_net_result;
 typedef enum { EL_NET_DNS_UDP_ONLY, EL_NET_DNS_TCP_ON_TC } el_net_dns_fallback;
 typedef enum { EL_NET_DNS_NONE, EL_NET_DNS_UDP, EL_NET_DNS_TCP } el_net_dns_transport;
 typedef struct {
@@ -60,6 +60,37 @@ el_net_result el_net_dns_truncated(const char *, unsigned, const unsigned char *
  * requires its own service grant. close is abort, not acknowledged FIN. */
 el_net_result el_net_resolve_config(const char *, const el_net_dns_config *,
     unsigned char *, el_u64, el_u64 *, el_net_dns_report *);
+/* Explicit caller-owned TCP53 connection; serialize calls, initialize with {0}.
+ * Four pending/unconsumed answers, strictly increasing IDs per connection.
+ * run borrows scratch only for the call; no worker, reconnect or grant fallback. */
+enum { EL_NET_DNS_PIPE_SLOTS=4, EL_NET_DNS_PIPE_NAME_BYTES=254 };
+typedef enum { EL_NET_DNS_PIPE_EMPTY, EL_NET_DNS_PIPE_OPEN, EL_NET_DNS_PIPE_CLOSED,
+    EL_NET_DNS_PIPE_FAILED, EL_NET_DNS_PIPE_CANCELLED, EL_NET_DNS_PIPE_CLOSE_PENDING } el_net_dns_pipe_state;
+typedef enum { EL_NET_DNS_SLOT_FREE, EL_NET_DNS_SLOT_QUEUED, EL_NET_DNS_SLOT_ACTIVE,
+    EL_NET_DNS_SLOT_READY } el_net_dns_slot_state;
+typedef struct {
+    char host[EL_NET_DNS_PIPE_NAME_BYTES];
+    unsigned id;
+    el_net_dns_slot_state state;
+    el_net_result result;
+    el_u64 ipv4;
+} el_net_dns_pipe_slot;
+typedef struct { unsigned id; el_net_result result; el_u64 ipv4; } el_net_dns_pipe_answer;
+typedef struct {
+    el_net_dns_pipe_state state, after_close;
+    el_i64 fd, system_error, close_error;
+    el_net_result terminal_result;
+    unsigned ids_used, last_id;
+    el_u64 reads, writes, read_bytes, write_bytes, responses;
+    el_net_dns_pipe_slot slots[EL_NET_DNS_PIPE_SLOTS];
+} el_net_dns_pipeline;
+el_net_result el_net_dns_pipeline_open(el_net_dns_pipeline *,el_u64,el_u64,el_u64);
+el_net_result el_net_dns_pipeline_submit(el_net_dns_pipeline *,const char *,unsigned);
+el_net_result el_net_dns_pipeline_run(el_net_dns_pipeline *,unsigned char *,el_u64,el_u64);
+el_net_result el_net_dns_pipeline_take(el_net_dns_pipeline *,unsigned,el_net_dns_pipe_answer *);
+/* Close is abort, not acknowledged FIN. CLOSE_PENDING retains fd for close retry. */
+el_net_result el_net_dns_pipeline_close(el_net_dns_pipeline *);
+el_net_result el_net_dns_pipeline_cancel(el_net_dns_pipeline *);
 el_net_result el_net_http_request(const char *, const char *, unsigned char *, el_u64, el_u64 *);
 el_net_result el_net_http_head(const unsigned char *, el_u64, el_net_http_info *);
 el_net_result el_net_resolve(const char *, el_u64, el_u64, el_u64, el_u64 *);

@@ -23,6 +23,8 @@ network-tcp-probe = ["network-socket-probe"]
 network-user-dns-probe = ["network-tcp-probe"]
 # Same real UDP TC exchange, but only HTTP80 is granted for TCP.
 network-user-dns-deny-control = ["network-user-dns-probe"]
+network-user-dns-pipeline-probe = ["network-user-dns-probe"]
+network-user-dns-pipeline-deny-control = ["network-user-dns-pipeline-probe", "network-user-dns-deny-control"]
 network-listener-probe = ["network-tcp-probe"]
 network-udp6-probe = ["network-socket-probe"]
 network-tcp6-probe = ["network-tcp-probe"]

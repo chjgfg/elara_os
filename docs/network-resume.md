@@ -1,5 +1,33 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-02：DNS持久流水线正式门及独立复核通过，准备交付
+
+40482已完整exit0，44133独立只读verify已exit0，禁止再poll或重跑本批完整门。正式docs/network-user-dns-pipeline-acceptance-2026-12-02.json为milestone_passed，351152字节、SHA256 1ebd1ac97fc8ed2fea9779be8622cfb67d5fba29855a4569d735c8312fabf5ba。78库native/8摘门、旧one-shot20/原NET5组8192、fixture26/拆写反例1、生产server4场景502检查/旧close反例1及两权限镜像各初启重启4次完整exit33均已实际通过。正式ELF13360字节，零undefined/needed、4段及原16KiB/W^X门保持；不拿agent含EDNS的13392字节开发ELF充数。
+
+720输入、38历史JSON、4契约保持原冻结；此前811共享仅继承，不重复执行/计数。每次完整capture已即时落盘，独立原始观察审计额外确认4份副本原始6键全集、身份/结果/非空完整UART与主回执一致，target/network-user-dns-pipeline-integration-confirmed-close/raw-observation-audit.json已往返验证。观察副本验证器目前逐键比较未限制键全集，删除副本键的secondary审计缺口不影响主回执对原始完整run/wire/场景的验证；交付前已独立补审实际副本，下一集成runner须收紧此门，不宣称旧工具已具备该防损坏检查。准备点名19文件暂存、逐字节核对、单中文提交/main保护快进及双推/ls-remote；交付提交待Git实证。
+
+DHCP配置agent补query授权/pin边界及Cargo JSON精确依赖，IPv6agent收口三地址自主TCP、Pool/listener及生命周期；DNSagent转下一显式EDNS resolver单独增量，不修改本树冻结输入、不合并NSS/pipeline API。完整七项及用户态NET目标active；root独占QEMU，Windows网络配置不改。
+
+## 2026-12-02：UDP确认关闭修复已精准集成，准备同源四启动
+
+root已no-commit精准集成95a19c2296d19a98413488a116675b574e5ac854的app/tests/runner三文件，集成前逐字节核对旧parent与本树，集成后逐字节核对提交内容；未引入EDNS。正式wrapper新增生产server四场景/502检查及恢复旧关闭顺序的必要性门，保留原fixture26/日志反例；新增逐次capture即时保存和独立回放校验。AST与3项纯观察器建模检查通过，不计启动。源码720/历史JSON38/模块契约4预检通过；冻结source SHA256为378f7e65a597c9d7583ba82341c6fb6b279d1ab3c07b3c528a338b66215643e7，wrapper SHA256为f0b9b1694dd3fa9a2542e9db8773fad83b30f2529d729f51f6625bedb5000c8c。
+
+下一唯一完整命令为python -X utf8 -B -u tools/network/user_dns_pipeline_integration.py --full --output-dir target/network-user-dns-pipeline-integration-confirmed-close。旧失败target保留，正式JSON尚不存在；修复后四次完整同源启动及独立verify前不得认领交付。此段记录明确不在冻结内；其他源码/工具/README/唯一账本冻结。root独占QEMU，三个agent独立树并行；Windows网络配置不改。
+
+## 2026-12-02：DHCP已双推，DNS正式拒绝启动发现UDP生命周期缺陷
+
+76018已终态exit1，禁止再poll或把它写为进行中；正式DNS流水线JSON未生成。允许权限镜像初启和重启均完整exit33，拒绝镜像第一启动在UDP对照回复入队后立即close，原Service清理撤销尚未出线的回复，客户端到期触发RING3_SOCKET_DEADLINE/exit35。不是Windows外网故障。失败观察与来源已保存target/network-user-dns-pipeline-integration/failure-observed.json（SHA256 75cc9089ee12ce77f12bc33fd889dc3ca9cac5c25d75df92902d3dd9b288b63e）；该次完整UART未落盘，只有工具输出摘录，不冒充完整raw日志。旧target及所有历史回执保留。
+
+DNS agent正在独立树修正真实生产server：保留UDP能力至客户端接收并经原继承管道发D后再close，增加实际生产路径native生命周期测试与恢复旧顺序的必要性反例；不加sleep、不扩大deadline、不改原Service撤销语义。root为正式wrapper补每次启动即时写后回读日志，修复后新output-dir重新执行同源四次启动，不拼接旧源码的两次正例。DHCP agent继续精确Cargo依赖与query授权/pin门，IPv6 agent继续自动地址TCP；root加3 agent并发上限4，只有root启动QEMU，全程不改Windows网络配置。
+
+以下为76018启动前记录，已被本段终态更正。
+
+e3b885e8556934442a1ee665275fa5b5847d4640已单中文提交、main安全快进、分别push Gitee/GitHub，实际git ls-remote两端main均相同；target/network-dhcp-integration/delivery.json已写后往返回读，主目录其他会话11个Shell文件原SHA保持。正式DHCP回执SHA256为01a06ce48b636e2ceea2e5322d748b0761c873d1bed20906b8adf0d5355c4bb4，811共享/346核心/10必要性反例/4静态UDP兼容完整启动和独立verify已完成，不重复运行或计数。DHCP Ring3、NSS自动发布及长期配置服务不在本批结论内。
+
+root已no-commit集成DNS持久流水线968a060b、夹具5b160e59及正式wrapper ec52f818，保留原SDK compiler-memory ABI。生产状态机/夹具/两处baremetal接线及全部runner已实读；wrapper补齐原开发复核缺少的完整场景/构建与内核身份/entry layout等门，720输入、38历史JSON及4份模块README现已冻结。唯一活动session76018运行python -X utf8 -B -u tools/network/user_dns_pipeline_integration.py --full，native78/8摘门、one-shot20/原NET5组8192、fixture26/拆写反例1已过，严格应用ELF已构建，正在允许镜像kernel build；四次真实QEMU尚未全部执行，正式JSON未生成，不认领本批交付。不得改冻结输入；本接续文件明确不在冻结内。此前811仅作为DHCP历史证据，不冒充本批重跑；EDNS 7aa6316e暂不混入本批。
+
+DHCP agent正在收口op8独立授权及/bin/netcfg，14专项/835共享与C侧1040检查已报通过，最终必要性反例和提交尚未收齐；acquire只到Bound退出，不是常驻续租daemon。IPv6 agent在UDP自动地址冻结验收：原final-lifetime测试曾被新time退休行为掩盖，已恢复直接时钟故障注入的原隔离意图，原断言/脚本/生产门不改；旧exit1保留，完整终态前不认领通过。只读query/ip e0d62e83及RA/RS/candidate三个提交仍待root集成；TCP自动地址源码尚未开始。root加3 agent共4路已满，root独占QEMU，Windows网络配置不改，完整总目标active。
+
 ## 2026-12-02：NSS已双推，DHCP同源集成正式门及独立复核通过
 
 c7a03ee0bed649d8732c846e001352e6c8e35a30已合main，分别推Gitee/GitHub且实际ls-remote核对一致。正式NSS回执SHA256为82f770daa0ba337d82579e3f951c367142b345d543066908e068c11f58949ab7，独立USER_NSS_INTEGRATION_RECEIPT_OK通过；42 native、8 NSS必要性及1旧诊断实现反例、4次完整启动均已完成，不重复计数。日志统一单次完整write，旧失败回执保留。
