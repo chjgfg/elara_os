@@ -1,6 +1,31 @@
 # 网络任务断电接续记录
 
-## 当前状态：2026-12-02T07:40，北京时间
+## 最新正式验收：TCP6 Ring3完整门已通过（08:17）
+
+session9951实际exit0，禁止再poll。正式回执docs/network-tcp6-ring3-acceptance-2026-12-02.json已独立verify：TCP6_RING3_RECEIPT_OK shared=696 boots=18 tcp6_boots=8 regressions=8 hardware_controls=2 isolation_controls=1。SHA256 d7cb467c784f691b0367800369f3f28719fa21bb0348d5ecf486b537ba25d770。四组TCP6新盘/重启共8次、原UDP4/TCP4/listener4/UDP6各2次共8次均完整exit33（含Shell/块设备/重启留存）；两项实际Ring3指定失败exit35，另IPC类型门摘除严格编译后指定Return(1)/Invalid断言exit101。每次TCP6的7项独立oracle篡改均被拒绝，22份历史JSON及631份受保护源码保持。
+
+当前准备中文提交、main快进、分别双推和实际ls-remote。未推前HEAD仍是1e9d8ba，交付后精确HEAD/远端以checkpoint-latest.json为准。README/network账本/源码工具保持回执冻结字节，不改历史JSON；本记录允许更新。新公网连接0，不改Windows网络。总体七项与完整用户态NET仍active；下一个增量为IPv6共享backlog及Runtime/ABI，再沿覆盖矩阵推进。下方08:00等“当前”描述已成为历史。
+
+
+## 下一增量复审笔记（08:07，仅设计，尚未改生产源码）
+
+已实读src/network/tcp/channels/listeners/mod.rs、tcp/ipv6/mod.rs、tcp/flow/mod.rs及Runtime/用户ABI listener入口。IPv4 backlog底层虽然tuple和完成序号已经双族，监听队列仍固定Accepted.peer:Endpoint、fill_listener仍只调IPv4 listen_shared_reserved；Runtime listener授权和accept peer输出也固定IPv4。IPv6共享监听应复用同一4槽/端口历史/ListenerId代际/FIFO，给listener加显式family，内部ready队列只持Channel（peer在出队前按family验证）；保留原bind_listener/accept的IPv4签名，新增IPv6入口，错族调用在pop前拒绝。再向原Service/syscall49补独立Tcp6授权与20字节peer，不能另建池、默认Runtime或按整数猜族。下一里程碑测试需覆盖共享端口多peer、完成FIFO、错族不出队、backlog半开计数/满、原buffer回收、listener关闭后accepted存活、拒绝peer与继承/退出，不将本设计当完成证据。
+
+## 当前状态：TCP6 Ring3与IPC类型隔离增量，2026-12-02早晨
+
+08:00接续核对：HEAD仍为1e9d8baf695d7dc614b4c01e5070e6af90758adf，网络worktree全部16处增量存在，没有本轮正式JSON或活动验收进程。29600开发双启动实际exit0，两次完整exit33，独立线包及7项篡改控制通过。26622正式完整门已主动停止，exit1；此前696共享、根库49/189及no_std通过，但不得算完整验收。40288及以下所有旧session已退出，不再poll。
+
+本次补C探针开流成功'C'回执：服务端发送listen-ready后等待客户端成功或IPC EOF，客户端开流失败能令服务端明确退出，不再阻塞到watchdog；IPC仍仅载启动状态，网络载荷只走syscall49。controls session10965已exit0：SDK地址顺序实际Code207/231，open分发实际Code203，均先严格构建/Clippy再命中RING3_SOCKET_PROGRAM、exit35；IPC隔离摘门严格编译后实际Return(1)/Invalid指定断言、exit101。开发回执target/network-tcp6-ring3/development-controls-handshake.json只算对照，不算完整验收。已核对所有Python语法、1099条Markdown本地文件引用、diff空白及src/tools无pycache。现在冻结README/network账本/源码工具，重新执行696/18完整门；实际新session以checkpoint-latest.json为准。
+
+TCP6 Runtime里程碑已提交1e9d8baf695d7dc614b4c01e5070e6af90758adf，合main并分别推Gitee/GitHub，实际ls-remote两者与本地一致。07:39:49完整恢复ZIP703文件已fsync及逐字节往返通过，SHA256 39179dac87072594a72df8e2dd7f8f10e58cf75dac55c50e97771ef6a7819a4f；更晚检查点以target/network-dns-pipeline/checkpoint-latest.json为准。以下07:40提交前描述均为历史。
+
+本轮新增network-tcp6-probe、socket_probe/tcp6/mod.rs及apps/network_tcp6.c，复用原IPv6 DAD配置/worker、Runtime、两VirtIO和readiness IPC。独立tcp6_ring3_acceptance.py/tcp6_ring3_wire.py核对真实Ethernet/IPv6/ND/TCP、完整地址和checksum、256字节含NUL请求、128字节首次部分写、13/3字节短读、EOF后15字节响应、双方FIN真实反向ACK、dup/fork/exec/cloexec与清零。仅QEMU hubport，不改Windows网络。当前开发probe session40288运行，恢复先查其结果；完整正式18次门尚未执行，没有本轮正式回执或提交。
+
+首轮22288真实启动触发Code210：原generic read/write漏掉NetworkStream类型，可能走IPC对象命名空间。先新增精确对象号碰撞回归，在未修原实现上严格编译后实际读出Return(1)，而非预期Error(Invalid)；99619实际exit0确认指定红断言，不能再次poll。仅在syscall.rs原Network/NetworkListener早拒门加入NetworkStream；27435严格编译后TCP4/TCP6、0/1/22/23及长度1/0全部通过，双向IPC原字节及预算/pin保持。新增1项共享身份，总696项；待正式完整重跑。20737仅新测试借用临时值编译失败，不计摘门；已对Copy句柄copied修正。
+
+74821实际经过DAD/ND/握手、双向数据及FIN，但新探针错假定半关闭后发送应EPIPE，原tcp_ready明确返回EIO，故Code218/226退出，无通过回执。已读原状态门，仅纠正探针精确期望为EIO(5)，不改生产关闭语义或放宽可接受错误集合；40288重跑。所有旧session均已退出，仅40288可能活动。下一步probe与7项独立oracle篡改、两项实际Ring3摘门及1项host对象号隔离摘门；随后冻结源码执行696共享/18启动完整门，verify后中文提交/合main/分别双推/ls-remote；再继续IPv6共享backlog及全覆盖矩阵。
+
+## 07:40 TCP6 Runtime交付前历史
 
 静态TCP6核心已完成中文提交144cdfda4581a5445148454e299a57839afb7eaf，合main，分别推Gitee/GitHub并实际ls-remote核对；以下07:01提交前描述为历史。本轮TCP6原Runtime/syscall49/C SDK完整门session56076已exit0，回执也已独立verify成功；695项共享、根库284/49/188、no_std/严格全目标Clippy/格式、SDK及26项指定断言摘门全部通过。正式回执docs/network-tcp6-runtime-acceptance-2026-12-02.json，SHA256 a91867a2669b0e1d0b906358f8cfec3bb48c5bbfe861898d976944db164b5430。当前准备逐文件复审后的中文提交、合main、分别双推及实际ls-remote；未交付前实际HEAD仍为144cdfd。网络worktree现场存在，D盘Shell工作区不碰。没有TCP6 Ring3或IPv6公网证据。
 

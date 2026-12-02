@@ -1,9 +1,11 @@
 //! Static-address IPv6 probe on the same private hub, Runtime and two NICs.
 use crate::network::{AddressState6, InterfaceId, Ipv6, Ipv6Config, Network};
-use crate::network_runtime::sockets::{Policy, Service};
+#[cfg(all(feature = "network-udp6-probe", not(feature = "network-tcp6-probe")))]
+use crate::network_runtime::sockets::Policy;
+use crate::network_runtime::sockets::Service;
 use core::{format_args, matches};
 
-fn address(last: u8) -> Ipv6 {
+pub(super) fn address(last: u8) -> Ipv6 {
     Ipv6([0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, last])
 }
 pub(super) fn configure(network: &mut Network, ids: [InterfaceId; 2]) {
@@ -19,6 +21,7 @@ pub(super) fn configure(network: &mut Network, ids: [InterfaceId; 2]) {
             .unwrap();
     }
 }
+#[cfg(all(feature = "network-udp6-probe", not(feature = "network-tcp6-probe")))]
 pub(super) fn policy(id: InterfaceId, index: usize) -> Policy {
     Policy::udp6(
         id,
@@ -30,7 +33,13 @@ pub(super) fn policy(id: InterfaceId, index: usize) -> Policy {
     )
     .unwrap()
 }
-pub(super) fn poll(service: &mut Service<'_>, id: InterfaceId, index: usize, now_ms: u64) {
+pub(super) fn poll(
+    service: &mut Service<'_>,
+    id: InterfaceId,
+    index: usize,
+    now_ms: u64,
+    tag: &str,
+) {
     let previous = service.ipv6_address(id).unwrap().state;
     let progress = service.poll_ipv6_dad(id).unwrap();
     assert!(
@@ -38,21 +47,23 @@ pub(super) fn poll(service: &mut Service<'_>, id: InterfaceId, index: usize, now
             progress.state,
             AddressState6::Duplicate | AddressState6::ClockExhausted
         ),
-        "RING3_UDP6_DAD_FAILED"
+        "RING3_{}_DAD_FAILED",
+        tag
     );
     if previous != progress.state {
         super::machine::print(format_args!(
-            "RING3_UDP6_DAD index={} state={:?} now_ms={}\n",
-            index, progress.state, now_ms
+            "RING3_{}_DAD index={} state={:?} now_ms={}\n",
+            tag, index, progress.state, now_ms
         ));
     }
 }
-pub(super) fn done(service: &Service<'_>, ids: [InterfaceId; 2]) {
+pub(super) fn done(service: &Service<'_>, ids: [InterfaceId; 2], tag: &str) {
     for id in ids {
         assert_eq!(
             service.ipv6_address(id).unwrap().state,
             AddressState6::Preferred,
-            "RING3_UDP6_DAD_COMPLETE"
+            "RING3_{}_DAD_COMPLETE",
+            tag
         );
     }
 }

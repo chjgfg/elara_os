@@ -5,7 +5,7 @@ use crate::network::tcp::{
     channels::{Buffers, Pool},
     SocketStorage,
 };
-#[cfg(not(feature = "network-udp6-probe"))]
+#[cfg(not(any(feature = "network-udp6-probe", feature = "network-tcp6-probe")))]
 use crate::network_runtime::sockets::Policy;
 use crate::{
     network::{Budget, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, TransmitStatus},
@@ -14,7 +14,9 @@ use crate::{
 };
 use alloc::boxed::Box;
 use core::format_args;
-#[cfg(feature = "network-udp6-probe")]
+#[cfg(feature = "network-tcp6-probe")]
+mod tcp6;
+#[cfg(any(feature = "network-udp6-probe", feature = "network-tcp6-probe"))]
 mod udp6;
 
 pub(super) struct SocketProbe {
@@ -32,7 +34,10 @@ impl SocketProbe {
         } else {
             1
         };
-        const BYTES: usize = if cfg!(feature = "network-listener-probe") {
+        const BYTES: usize = if cfg!(any(
+            feature = "network-listener-probe",
+            feature = "network-tcp6-probe"
+        )) {
             128
         } else {
             4096
@@ -72,7 +77,7 @@ impl SocketProbe {
             )
             .unwrap()
         });
-        #[cfg(feature = "network-udp6-probe")]
+        #[cfg(any(feature = "network-udp6-probe", feature = "network-tcp6-probe"))]
         udp6::configure(&mut n, ids);
         let first = Self::tcp_pool(&mut n, ids[0], 0x454c_4152_415f_0001);
         let second = Self::tcp_pool(&mut n, ids[1], 0x454c_4152_415f_0002);
@@ -90,9 +95,11 @@ impl SocketProbe {
     pub fn start(&mut self, runtime: &mut Processes, pids: [Pid; 2]) {
         assert!(self.owners.is_none());
         for (i, pid) in pids.into_iter().enumerate() {
-            #[cfg(feature = "network-udp6-probe")]
+            #[cfg(feature = "network-tcp6-probe")]
+            let grant = tcp6::policy(self.ids[i], i);
+            #[cfg(all(feature = "network-udp6-probe", not(feature = "network-tcp6-probe")))]
             let grant = udp6::policy(self.ids[i], i);
-            #[cfg(not(feature = "network-udp6-probe"))]
+            #[cfg(not(any(feature = "network-udp6-probe", feature = "network-tcp6-probe")))]
             let grant = {
                 let tcp = cfg!(feature = "network-tcp-probe");
                 let policy = if tcp { Policy::tcp } else { Policy::udp };
@@ -130,9 +137,15 @@ impl SocketProbe {
             .advance(runtime.now().checked_mul(10).unwrap())
             .unwrap();
         self.service.poll_tcp(4).unwrap();
-        #[cfg(feature = "network-udp6-probe")]
+        #[cfg(any(feature = "network-udp6-probe", feature = "network-tcp6-probe"))]
         for (index, id) in self.ids.into_iter().enumerate() {
-            udp6::poll(&mut self.service, id, index, runtime.now() * 10);
+            udp6::poll(
+                &mut self.service,
+                id,
+                index,
+                runtime.now() * 10,
+                Self::tag6(),
+            );
         }
         for (i, owner) in owners.into_iter().enumerate() {
             if runtime.validate_io_owner(owner).is_err() {
@@ -191,8 +204,8 @@ impl SocketProbe {
         }
     }
     pub fn done(&mut self) {
-        #[cfg(feature = "network-udp6-probe")]
-        udp6::done(&self.service, self.ids);
+        #[cfg(any(feature = "network-udp6-probe", feature = "network-tcp6-probe"))]
+        udp6::done(&self.service, self.ids, Self::tag6());
         let stats = self.service.stats();
         assert_eq!(
             (stats.actors, stats.sockets, stats.references),
@@ -205,5 +218,13 @@ impl SocketProbe {
             self.tx, self.rx
         ));
         self.owners = None;
+    }
+    #[cfg(any(feature = "network-udp6-probe", feature = "network-tcp6-probe"))]
+    fn tag6() -> &'static str {
+        if cfg!(feature = "network-tcp6-probe") {
+            "TCP6"
+        } else {
+            "UDP6"
+        }
     }
 }

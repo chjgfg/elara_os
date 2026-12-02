@@ -322,7 +322,9 @@ pub(super) fn transfer<
     };
     if matches!(
         h.kind,
-        super::ipc::Kind::Network | super::ipc::Kind::NetworkListener
+        super::ipc::Kind::Network
+            | super::ipc::Kind::NetworkStream
+            | super::ipc::Kind::NetworkListener
     ) {
         return SysResult::Error(Errno::Invalid);
     }

@@ -199,9 +199,12 @@ TCP6_RUNTIME_TESTS = frozenset([
         'tcp6_wrong_provider_cannot_transfer_or_partially_release_file_and_socket',
     ]),
 ])
-TOTAL = 695
+SOCKET_ISOLATION_TESTS = frozenset([
+    'user_runtime::tests::service_tests::socket_tests::isolation_tests::network_stream_never_aliases_local_ipc_or_charges_generic_read_write',
+])
+TOTAL = 696
 GROUPS = {'memory':53, 'device':81, 'network':284, 'network_runtime':49,
-          'runtime_policy':42, 'user_runtime':182, 'timekeeping':4}
+          'runtime_policy':42, 'user_runtime':183, 'timekeeping':4}
 
 def expected():
     frozen = json.loads((ROOT/BASE_RECEIPT).read_text(encoding='utf-8'))
@@ -240,6 +243,9 @@ def expected():
     if len(result) != 675 or result & TCP6_RUNTIME_TESTS or len(TCP6_RUNTIME_TESTS) != 20:
         raise AssertionError('all original 675 identities plus twenty explicit TCP6 Runtime/syscall49 tests')
     result |= TCP6_RUNTIME_TESTS
+    if len(result) != 695 or result & SOCKET_ISOLATION_TESTS or len(SOCKET_ISOLATION_TESTS) != 1:
+        raise AssertionError('all original 695 identities plus one TCP4/TCP6 IPC namespace isolation guard')
+    result |= SOCKET_ISOLATION_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

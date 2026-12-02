@@ -1,0 +1,105 @@
+#include "../sdk/elara.h"
+/* Real Ring3 TCP6. IPC carries readiness only; all payload uses syscall 49. */
+static el_u64 output;
+static void trace(const char *s){el_write_all(output,s,el_strlen(s));}
+static el_u64 number(const char *s){el_u64 n=0;while(*s>='0'&&*s<='9')n=n*10+(el_u64)(*s++-'0');return *s?0:n;}
+static void decimal(char out[24],el_u64 n){char digits[24];unsigned len=0;do{digits[len++]=(char)('0'+n%10);n/=10;}while(n);unsigned i=0;while(len)out[i++]=digits[--len];out[i]=0;}
+static el_i64 connected(el_u64 port,unsigned last,el_u64 peer){
+    const unsigned char address[16]={0x20,1,0x0d,0xb8,0,0,0,0,0,0,0,0,0,0,0,(unsigned char)last};
+    return el_tcp6_connect(port,address,peer,3,0);
+}
+static int gate(el_u64 ready,int send,unsigned char expected){
+    unsigned char byte=expected;
+    if(send)return el_write_wait(ready,&byte,1)==1;
+    return el_read_wait(ready,&byte,1)==1&&byte==expected;
+}
+static int send_all(el_u64 fd,const unsigned char *bytes,unsigned size){
+    unsigned done=0;while(done<size){el_i64 n=el_tcp_send(fd,bytes+done,size-done,1);if(n<=0||(el_u64)n>size-done)return 0;done+=(unsigned)n;}return 1;
+}
+static int receive_all(el_u64 fd,unsigned char *bytes,unsigned size,unsigned chunk){
+    unsigned done=0;while(done<size){unsigned cap=size-done;if(cap>chunk)cap=chunk;el_i64 n=el_tcp_receive(fd,bytes+done,cap,1);if(n<=0||(el_u64)n>cap)return 0;done+=(unsigned)n;}return 1;
+}
+static int quiesce(el_u64 fd){
+    for(;;){
+        el_i64 state=el_tcp_quiescence(fd);
+        /* ClosedUnconfirmed is local retirement only. The wire oracle must
+         * independently prove both FINs were ACKed in the opposite direction. */
+        if(state==EL_TCP_FIN_ACKNOWLEDGED||state==EL_TCP_CLOSED_UNCONFIRMED)return 1;
+        if(state!=-EL_AGAIN&&state!=EL_TCP_PENDING)return 0;
+        if(el_sleep_until(el_ticks()+1))return 0;
+    }
+}
+int el_main(el_u64 argc,char **argv,char **envp){
+    for(el_u64 i=0;envp[i];i++){
+        const char *s=envp[i],*key="ELARA_STDOUT=";while(*key&&*s==*key){s++;key++;}
+        if(!*key){while(*s)output=output*10+(el_u64)(*s++-'0');}
+    }
+    int after=argc==4&&el_equal(argv[1],"after");
+    if(!after&&(argc!=4||!el_equal(argv[1],"tcp")||argv[2][1]||(argv[2][0]!='0'&&argv[2][0]!='1')||!number(argv[3])))return 200;
+    unsigned side=after?0:(unsigned)(argv[2][0]-'0');
+    el_u64 local=23000+side,peer=23001-side;
+    unsigned ip=2-side;
+    el_i64 fd,copy;
+    if(after){
+        copy=(el_i64)number(argv[2]);fd=(el_i64)number(argv[3]);
+        if(!copy||!fd||el_tcp_send((el_u64)fd,"x",1,0)!=-9)return 221;
+        trace("RING3_TCP6_EXEC_CLOEXEC_OK\n");
+    }else{
+        const unsigned char address[16]={0x20,1,0x0d,0xb8,0,0,0,0,0,0,0,0,0,0,0,(unsigned char)ip};
+        if(el_tcp_connect(local,0x0a000002-side,peer,3,0)!=-13)return 201;
+        if(el_udp6_open(local,address,peer,3,0)!=-13)return 202;
+        if(connected(local,ip^0x10,peer)!=-13)return 203;
+        if(connected(local+2,ip,peer)!=-13)return 204;
+        if(connected(local,ip,peer+2)!=-13)return 205;
+        trace(side?"RING3_TCP6_POLICY_OK side=1\n":"RING3_TCP6_POLICY_OK side=0\n");
+        el_u64 ready=number(argv[3]);
+        if(!gate(ready,!side,'L')||(!side&&!gate(ready,0,'R')))return 230;
+        do{
+            fd=side?el_tcp6_listen(local,3,0):connected(local,ip,peer);
+            if(fd==-EL_AGAIN&&el_sleep_until(el_ticks()+1))return 206;
+        }while(fd==-EL_AGAIN);
+        if(fd<0)return 207;
+        if(side){trace("RING3_TCP6_LISTEN_READY\n");if(!gate(ready,1,'R')||!gate(ready,0,'C'))return 231;}
+        else if(!gate(ready,1,'C'))return 233;
+        if(el_close(ready))return 232;
+        copy=el_dup((el_u64)fd,0);if(copy<0||el_close((el_u64)fd))return 208;
+        if(el_tcp_send((el_u64)fd,"x",1,0)!=-9)return 209;
+        if(el_write((el_u64)copy,"x",1)!=-EL_INVALID)return 210;
+    }
+    if(!side&&!after){
+        el_i64 closed=el_dup((el_u64)copy,1);if(closed<0)return 222;
+        el_i64 child=el_fork();if(child<0)return 223;
+        if(!child){
+            char keep[24],drop[24];decimal(keep,(el_u64)copy);decimal(drop,(el_u64)closed);
+            el_string args[4]={{"network",7},{"after",5},{keep,el_strlen(keep)},{drop,el_strlen(drop)}};
+            el_string env[1]={{envp[0],el_strlen(envp[0])}};
+            el_launch req={{"/bin/network",12},args,4,env,1,0,0};
+            el_i64 result;do{result=el_exec(&req);if(result==-EL_AGAIN&&el_sleep_until(el_ticks()+1))return 224;}while(result==-EL_AGAIN);
+            return 225;
+        }
+        if(el_close((el_u64)copy)||el_close((el_u64)closed)||el_wait((el_u64)child)!=81)return 226;
+        trace("RING3_TCP6_FORK_EXEC_OK\n");return 80;
+    }
+    unsigned char request[256],out[256];for(unsigned i=0;i<256;i++)request[i]=(unsigned char)(i^0x5a);
+    const unsigned char reply[]="reply after EOF";
+    if(!side){
+        el_i64 first=el_tcp_send((el_u64)copy,request,sizeof(request),1);
+        if(first!=128)return 211;
+        trace("RING3_TCP6_PARTIAL_WRITE first=128 total=256\n");
+        if(!send_all((el_u64)copy,request+(unsigned)first,256-(unsigned)first)||el_tcp_shutdown_write((el_u64)copy))return 212;
+        if(!receive_all((el_u64)copy,out,sizeof(reply)-1,3)||el_memcmp(out,reply,sizeof(reply)-1))return 213;
+        if(el_tcp_receive((el_u64)copy,out,1,1)!=0)return 214;
+        trace("RING3_TCP6_CLIENT_OK request=256 reply=15 eof=true chunks=3\n");
+    }else{
+        if(!receive_all((el_u64)copy,out,sizeof(out),13)||el_memcmp(out,request,sizeof(out)))return 215;
+        if(el_tcp_receive((el_u64)copy,out,1,1)!=0)return 216;
+        trace("RING3_TCP6_SERVER_EOF request=256 chunks=13\n");
+        if(!send_all((el_u64)copy,reply,sizeof(reply)-1)||el_tcp_shutdown_write((el_u64)copy))return 217;
+        trace("RING3_TCP6_SERVER_OK reply=15 after_eof=true\n");
+    }
+    /* Original tcp_ready rejects a locally closed write half with EIO (5),
+     * rather than POSIX EPIPE. Preserve that existing explicit ABI result. */
+    if(el_tcp_send((el_u64)copy,"x",1,0)!=-5)return 218;
+    if(!quiesce((el_u64)copy)||el_close((el_u64)copy))return 219;
+    return after?81:80;
+}

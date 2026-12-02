@@ -1127,6 +1127,8 @@ fn finish(k: &mut Kernel) -> usize {
             "ring3_external_dns_tcp_http_original_runtime"
         } else if cfg!(feature = "network-listener-probe") {
             "ring3_tcp_backlog_accept_and_independent_stream_lifetimes"
+        } else if cfg!(feature = "network-tcp6-probe") {
+            "ring3_tcp6_ethernet_dad_nd_stream_fork_exec_reclaim"
         } else if cfg!(feature = "network-tcp-probe") {
             "ring3_tcp_capability_usercopy_blocking_and_half_close"
         } else if cfg!(feature = "network-udp6-probe") {

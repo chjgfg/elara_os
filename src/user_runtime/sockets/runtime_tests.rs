@@ -1,3 +1,5 @@
+#[path = "isolation/tests.rs"]
+mod isolation_tests;
 #[path = "tcp6/tests.rs"]
 mod tcp6_tests;
 #[path = "udp6/tests.rs"]
@@ -18,6 +20,7 @@ struct Sockets {
     tcp_opened: Vec<(Pid, TcpOpen)>,
     udp6_opened: Vec<(Pid, Udp6Open)>,
     tcp6_opened: Vec<(Pid, Tcp6Open)>,
+    fixed_tcp_object: Option<u64>,
     half_closed: Vec<u64>,
     quiescence_queries: Vec<u64>,
     quiescence_state: TcpQuiescence,
@@ -47,6 +50,7 @@ impl Both {
                 tcp_opened: Vec::new(),
                 udp6_opened: Vec::new(),
                 tcp6_opened: Vec::new(),
+                fixed_tcp_object: None,
                 half_closed: Vec::new(),
                 quiescence_queries: Vec::new(),
                 quiescence_state: TcpQuiescence::Pending,
@@ -85,9 +89,11 @@ impl SocketServices for Sockets {
         if !self.actors.contains(&pid) {
             return Err(Errno::Permission);
         }
-        let id = (10_000..)
-            .find(|id| !self.objects.contains_key(id))
-            .unwrap();
+        let id = self.fixed_tcp_object.unwrap_or_else(|| {
+            (10_000..)
+                .find(|id| !self.objects.contains_key(id))
+                .unwrap()
+        });
         self.objects.insert(id, 1);
         if request.peer.is_some() {
             self.tcp_streams.push(id);
@@ -110,9 +116,11 @@ impl SocketServices for Sockets {
         if !self.actors.contains(&pid) {
             return Err(Errno::Permission);
         }
-        let id = (50_000..)
-            .find(|id| !self.objects.contains_key(id))
-            .unwrap();
+        let id = self.fixed_tcp_object.unwrap_or_else(|| {
+            (50_000..)
+                .find(|id| !self.objects.contains_key(id))
+                .unwrap()
+        });
         self.objects.insert(id, 1);
         self.tcp6_opened.push((pid, request));
         self.tcp_streams.push(id);
