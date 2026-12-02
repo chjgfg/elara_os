@@ -1,5 +1,22 @@
 # 网络子系统能力与验收账本
 
+## Service字节公平发送核心（2026-12-02）
+
+在813eacc准确选帧之上，新增[原Service公平入口](../src/network_runtime/sockets/fair/mod.rs)、[有界DRR](../src/network_runtime/sockets/fair/scheduler/mod.rs)和[原Session准确候选收费](../src/network_runtime/selection/mod.rs)。复用原四槽队列、Network最终同流/分片重验、原Runtime/IoShaper和共同wire归属统计，不增报文池。按准确socket object/kind/当前IoOwner分组，控制报文独立保守FIFO；quantum为1514字节，按真实下一wire帧费用扣额度，同一turn可连续发送多个小包。
+
+Wait/Denied和原Network预检失败不调用后端、不出队、不计wire费用，可在最多四个候选中选择另一个独立流；全部受阻时保留逐项Wait until、Denied或Network原因。同原生流后包不能绕过前包；一次调用最多一次实际后端尝试，Rejected/Backpressured保留队列但全额扣原任务桶与DRR。创建者转继承者、空队列、旧FIFO夹入后完全换包会清退旧额度；原报文仍在队列时保持连续性。当前流清空必须推进游标结束本轮服务，避免单包流立即refill反复抢占。已经发生的付费尝试不因后续状态清理错误而被隐藏，返回显式FairStateUpdate。
+
+新守卫使用真实syscall49打开的双族socket及原Runtime引用，持续各保留两包竞争，800次逐前缀验证累计wire字节差不超过两个quantum、同socket序号和任务费用；另验单包流立即refill与持续大包backlog的400次服务无饥饿、队头限流、独立流通过、同流保序、全部Wait/Budget、拒绝/背压一次收费、foreign Runtime、继承关闭及控制owner拒绝。六项调度生命周期守卫直接观察原队列候选，覆盖换拥有者、空闲、旧FIFO排空再填、重复等待无额度积累及同组队头不可跳。
+
+正式入口[fair_service_acceptance.py](../tools/network/fair_service_acceptance.py)，目标回执network-fair-service-acceptance-2026-12-02.json；只在实际存在、status=milestone_passed且独立verify通过后认领该核心里程碑。完整门要求原767项加15项共782项共享、根库Network318/Runtime82/User208、no_std/格式/严格Clippy；八项新必要性对照及三项本次提取wire helper的原归属对照，全部在内存中摘门、严格编译后命中指定业务失败；30份历史JSON和663份原保护源码保持。原UDP4/TCP4/listener4/UDP6/TCP6/listener6各新盘与重启，共12次完整exit33只证明旧FIFO路径及资源布局兼容，附原逐帧计费和日志篡改拒绝。
+
+~~~powershell
+python -X utf8 -B -u tools/network/fair_service_acceptance.py --full --qemu D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/qemu-20260811/qemu-system-x86_64.exe --zig D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe --receipt docs/network-fair-service-acceptance-2026-12-02.json
+python -X utf8 -B -u tools/network/fair_service_acceptance.py --verify-receipt docs/network-fair-service-acceptance-2026-12-02.json
+~~~
+
+边界：Service入口已实现字节公平，**SocketProbe真实NIC仍调用FIFO transmit_owned**；未用原单流启动冒充公平争用。下一阶段接真实NIC并增加Ring3同接口多流持续争用。RX仍worker，多队列/SMP、网络剩余七项和完整用户态NET继续in_progress。只使用私有QEMU hubport，新公网连接0，不修改Windows网络配置。
+
 ## 状态、入口与唯一权威
 
 2026-11-30，从 main 的 aef747a5083e6d7d937dc525048d463f167adb8c 创建独立 worktree，在 codex/network-stack 开发。当前已实现范围为**有界 Ethernet/ARP/IPv4/ICMP/UDP/TCP 协议核心、共享资源上的IPv6回环及显式静态Ethernet UDP/TCP、有限NS/NA与DAD及地址族过滤、DNS客户端、Ring3最小用户态DNS/HTTP出网基础，以及独立x86-64/QEMU内核中的现代VirtIO网卡、显式轮询/共享PIC INTx完成门、共享物理页DMA和复位回收**。用户已授权继续补齐完整网络子系统；整体仍为 in_progress，完整范围和当前缺项统一列在下方覆盖矩阵，不把局部验收冒充整个模块完成。
@@ -716,7 +733,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 |---|---|---|
 | 物理、虚拟、回环接口 | 回环、进程内Ethernet及独立QEMU现代VirtIO网卡注册/轮询收发/受控移除已验收；设备平台另有E1000原始Ethernet/VT-d，尚待与本协议栈及统一Runtime贯通；其余网卡待接 | 部分实现 |
 | 包缓冲与生命周期 | 固定帧/FIFO及实例代际、共享物理页DMA及停止后回收已有；UDP4/TCP4用户能力和listener/accepted独立生命周期已实现；IPv6回环/静态Ethernet UDP复用原载荷队列且按族清退，有限DAD及链路重验见顶部；共享流分片完全隔离待接 | 部分实现 |
-| 收发队列、批处理与 CPU 分工 | 有界FIFO/背压、准确候选/非队头记录发送及同流/分片保序核心见顶部（尚未接公平策略）；每轮最多4次及独立BSP共享INTx完成门已有；统一双核用户内核另验原始Ethernet/块设备多来源IRQ；connected UDP4协议睡眠唤醒已接，多CPU网络分工和多队列待接 | 部分实现 |
+| 收发队列、批处理与 CPU 分工 | 原四槽队列已增加Service有界字节公平入口、准确非队头提交及同流/分片保序，真实NIC仍FIFO且Ring3持续争用待验；每轮最多4次及独立BSP共享INTx完成门已有；统一双核用户内核另验原始Ethernet/块设备多来源IRQ；多CPU网络分工和多队列待接 | 部分实现 |
 | Ethernet 与其他链路封装 | Ethernet II 已有；VLAN 等封装仍未实现 | 部分实现 |
 | ARP / IPv6 邻居发现 | ARP重试/到期及共享8槽的有限IPv6 NS/NA、单地址DAD已有；完整NUD/MLD、RA/SLAAC仍待实现 | 部分实现 |
 | IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6固定头/完整伪首部、::1及显式静态Ethernet UDP/TCP核心、单地址DAD已接；通用多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
@@ -724,10 +741,10 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
 | TCP | 可靠流/Reno/FIN及借用缓冲已有；TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
-| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6及TCP6的共享服务/ABI、真实Ring3完整门条件见顶部；公共read/write的NetworkStream与IPC对象号隔离已补，完整696/18门条件见顶部；原完整队列的双族来源/分片成本、Runtime归属选择及真实出站FIFO计费见顶部；RX仍worker、公平服务待接 | 部分实现 |
+| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6及TCP6共享服务/ABI及真实Ring3门见上；公共read/write的NetworkStream与IPC对象号隔离已补；双族来源/分片成本、Runtime归属选择、真实出站FIFO计费及新增Service字节公平入口见顶部；公平NIC接线、Ring3同接口争用与RX归属待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/TCP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
-| QoS / 整形 | 可信接口worker可显式复用原全局/主TaskKey桶，按真实帧/失败尝试收费；真实NIC已验证同一worker任务桶；实际socket出站FIFO任务桶收费见顶部，RX仍worker，优先级和公平排队待接 | 部分接入 |
+| QoS / 整形 | 实际socket出站FIFO沿原任务桶按真实帧/失败尝试收费；新增Service DRR按wire字节公平并可绕过独立受限流；真实NIC公平接线及Ring3持续争用尚待验，RX仍worker，优先级及SMP待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 请求/租期/续租/回退、服务器来源与原配置原子更新 | 未实现 |

@@ -1,6 +1,7 @@
 //! Connected UDP descriptions and explicit per-process network domains.
 //! The original Network is moved in, never replaced or exposed to user numbers.
 use super::{Ingest, OpenError, Session, Transmit};
+mod fair;
 mod listeners;
 mod policy_set;
 mod tcp6;
@@ -24,6 +25,9 @@ use crate::{
 use core::{
     matches,
     sync::atomic::{AtomicU64, Ordering},
+};
+pub use fair::{
+    BlockedFlow, FairAttempt, FairBlock, FairError, FairIdle, FairStateUpdate, FairTransmit,
 };
 use listeners::Description as ListenerDescription;
 pub use policy_set::PolicySet;
@@ -185,6 +189,7 @@ pub struct Service<'a> {
     now_ms: u64,
     filtered: u64,
     wire_stats: WireStats,
+    fair: fair::State,
 }
 impl<'a> Service<'a> {
     pub fn new(network: Network) -> Result<Self, Errno> {
@@ -199,6 +204,7 @@ impl<'a> Service<'a> {
             now_ms: 0,
             filtered: 0,
             wire_stats: WireStats::default(),
+            fair: fair::State::new(),
         })
     }
     pub fn with_tcp_pools<const N: usize>(

@@ -156,28 +156,18 @@ impl Service<'_> {
             }
         }
     }
-    /// Called under the same kernel serialization as Runtime syscalls. The
-    /// control worker is used only for the explicit reasons returned to caller.
-    /// Admission failure retains the packet and all original fragmentation state.
-    pub fn transmit_owned<
+    pub(super) fn attribute_wire<
         B: Backend,
         const F: usize,
         const V: usize,
         const M: usize,
         const C: usize,
-        E,
     >(
-        &mut self,
-        runtime: &mut Runtime<B, F, V, M, C>,
+        &self,
+        runtime: &Runtime<B, F, V, M, C>,
         control: IoOwner,
-        interface: InterfaceId,
-        budget: &mut Budget,
-        submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
-    ) -> Result<OwnedTransmit<E>, WireError> {
-        let egress = self
-            .network
-            .peek_egress(interface, budget)
-            .map_err(WireError::Network)?;
+        egress: Egress,
+    ) -> Result<WireCharge, WireError> {
         let attribution = match self.wire_description(egress)? {
             WireDescription::Control(reason) => WireCharge::Control {
                 reason,
@@ -220,20 +210,10 @@ impl Service<'_> {
                 }
             }
         };
-        if let WireCharge::Control { owner, .. } = attribution {
-            runtime
-                .validate_io_owner(owner)
-                .map_err(WireError::ControlOwner)?;
-        }
-        let mut session = Session::open(runtime, &mut self.network, attribution.owner(), interface)
-            .map_err(|error| match error {
-                OpenError::Owner(e) => WireError::ControlOwner(e),
-                OpenError::Network(e) => WireError::Network(e),
-            })?;
-        let outcome = session
-            .transmit(budget, self.now_ms, submit)
-            .map_err(WireError::Network)?;
-        let (charged, completed) = match &outcome {
+        Ok(attribution)
+    }
+    pub(super) fn record_wire<E>(&mut self, attribution: WireCharge, outcome: &Transmit<E>) {
+        let (charged, completed) = match outcome {
             Transmit::Accepted { charged, .. } => (*charged, *charged),
             Transmit::Backpressured { charged } | Transmit::Rejected { charged, .. } => {
                 (*charged, 0)
@@ -254,6 +234,44 @@ impl Service<'_> {
                     self.wire_stats.control_completed.saturating_add(completed);
             }
         }
+    }
+    /// Called under the same kernel serialization as Runtime syscalls. The
+    /// control worker is used only for the explicit reasons returned to caller.
+    /// Admission failure retains the packet and all original fragmentation state.
+    pub fn transmit_owned<
+        B: Backend,
+        const F: usize,
+        const V: usize,
+        const M: usize,
+        const C: usize,
+        E,
+    >(
+        &mut self,
+        runtime: &mut Runtime<B, F, V, M, C>,
+        control: IoOwner,
+        interface: InterfaceId,
+        budget: &mut Budget,
+        submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
+    ) -> Result<OwnedTransmit<E>, WireError> {
+        let egress = self
+            .network
+            .peek_egress(interface, budget)
+            .map_err(WireError::Network)?;
+        let attribution = self.attribute_wire(runtime, control, egress)?;
+        if let WireCharge::Control { owner, .. } = attribution {
+            runtime
+                .validate_io_owner(owner)
+                .map_err(WireError::ControlOwner)?;
+        }
+        let mut session = Session::open(runtime, &mut self.network, attribution.owner(), interface)
+            .map_err(|error| match error {
+                OpenError::Owner(e) => WireError::ControlOwner(e),
+                OpenError::Network(e) => WireError::Network(e),
+            })?;
+        let outcome = session
+            .transmit(budget, self.now_ms, submit)
+            .map_err(WireError::Network)?;
+        self.record_wire(attribution, &outcome);
         Ok(OwnedTransmit {
             egress,
             attribution,

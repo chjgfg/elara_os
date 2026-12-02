@@ -3,6 +3,18 @@
 use super::*;
 use crate::network::egress::{EgressCandidate, Origin, SelectionError};
 
+impl EgressCandidate {
+    /// Scheduling and the final handoff use exactly the same native flow rule.
+    pub fn same_flow(self, other: Self) -> bool {
+        self.egress.interface == other.egress.interface
+            && same_flow(self.egress.origin, other.egress.origin)
+    }
+    /// Queue continuity only; this never authorizes a replayed fragment.
+    pub fn same_datagram(self, other: Self) -> bool {
+        self.egress.interface == other.egress.interface && self.identity.0 == other.identity.0
+    }
+}
+
 impl Network {
     /// Logical FIFO observations only. No Budget, clock, history, queue cursor,
     /// counter or DAD submission state changes while examining candidates.

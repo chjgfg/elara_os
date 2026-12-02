@@ -291,8 +291,28 @@ SELECTION_TESTS = frozenset([
     'network::queue::tests::zero_capacity_and_out_of_range_reads_never_index_the_ring',
     'network::fragment::tests::outbound_ticket_exhaustion_never_wraps_or_consumes_ipv4_identifiers',
 ])
-TOTAL = 767
-GROUPS = {'memory':53, 'device':81, 'network':318, 'network_runtime':67,
+FAIR_TESTS = frozenset(
+    'network_runtime::tests::socket_tests::fair_tests::'+name for name in [
+        'single_packet_refill_cannot_starve_a_continuously_backlogged_socket',
+        'continuous_small_and_large_flows_are_fair_by_real_wire_bytes_and_keep_fifo',
+        'exhausted_head_is_skipped_without_borrowing_worker_or_overtaking_same_socket',
+        'rejection_and_backpressure_debit_deficit_once_and_preserve_original_packet',
+        'all_owner_waits_retain_individual_reasons_and_no_backend_cost',
+        'original_wire_budget_blocks_every_candidate_without_runtime_admission',
+        'foreign_runtime_cannot_admit_fair_candidates_or_charge_any_bucket',
+        'creator_close_reassigns_queued_wire_to_actual_heir_and_final_close_purges_it',
+        'denied_control_owner_is_reported_without_blocking_an_independent_owned_socket',
+    ]) | frozenset(
+    'network_runtime::sockets::fair::scheduler::tests::'+name for name in [
+        'drained_turn_advances_before_single_packet_flow_refills',
+        'continuous_datagram_preserves_credit_but_fifo_drain_and_refill_cannot_reuse_it',
+        'changed_owner_key_cannot_inherit_credit_even_for_identical_live_datagram',
+        'blocked_flow_cannot_bank_quanta_across_repeated_waits',
+        'unavailable_first_packet_never_selects_later_packet_of_same_key',
+        'empty_observation_discards_every_flow_and_turn',
+    ])
+TOTAL = 782
+GROUPS = {'memory':53, 'device':81, 'network':318, 'network_runtime':82,
           'runtime_policy':42, 'user_runtime':202, 'timekeeping':4}
 
 def expected():
@@ -353,6 +373,9 @@ def expected():
     if len(result) != 751 or result & SELECTION_TESTS or len(SELECTION_TESTS) != 16:
         raise AssertionError('all original 751 identities plus sixteen exact queue selection tests')
     result |= SELECTION_TESTS
+    if len(result) != 767 or result & FAIR_TESTS or len(FAIR_TESTS) != 15:
+        raise AssertionError('all original 767 identities plus fifteen byte-fair Service guards')
+    result |= FAIR_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

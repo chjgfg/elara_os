@@ -74,6 +74,10 @@ def policy(flags):
             'src/network/tcp/channels/mod.rs', 'src/network/tcp/channels/tests.rs',
             'src/network/tcp/channels/wire/mod.rs', 'src/network/tcp/channels/wire/tests.rs',
             'src/network_runtime/sockets/wire/mod.rs', 'src/network_runtime/sockets/wire/tests.rs',
+            'src/network_runtime/selection/mod.rs',
+            'src/network_runtime/sockets/fair/mod.rs', 'src/network_runtime/sockets/fair/tests.rs',
+            'src/network_runtime/sockets/fair/scheduler/mod.rs',
+            'src/network_runtime/sockets/fair/scheduler/tests.rs',
             'src/network/tcp/ipv6/mod.rs', 'src/network/tcp/ipv6/tests.rs',
             'src/network/tcp/ipv6/harness.rs', 'src/network/tcp/flow/mod.rs',
             'src/network/tcp/channels/ipv6/mod.rs', 'src/network/engine/ipv6_tcp/mod.rs',
@@ -117,7 +121,7 @@ def policy(flags):
     tests = n.run([OUT/'shared-tests.exe', '--test-threads=1'], env=n.environment())
     identities = re.findall(r'^test (\S+) \.\.\. ok$', tests['output'], re.M)
     n.require(len(identities) == len(set(identities)) == census.TOTAL, 'unique complete shared census')
-    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS | census.LISTENER_TESTS | census.IPV6_TESTS | census.POLICY_SET_TESTS | census.DNS_PIPELINE_TESTS | census.EDNS_TESTS | census.ND_TESTS | census.UDP6_RUNTIME_TESTS | census.TCP6_TESTS | census.TCP6_RUNTIME_TESTS | census.SOCKET_ISOLATION_TESTS | census.LISTENER6_CORE_TESTS | census.LISTENER6_RUNTIME_TESTS | census.EGRESS_TESTS | census.SOCKET_OWNER_TESTS | census.WIRE_CHARGE_TESTS | census.SELECTION_TESTS)
+    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS | census.LISTENER_TESTS | census.IPV6_TESTS | census.POLICY_SET_TESTS | census.DNS_PIPELINE_TESTS | census.EDNS_TESTS | census.ND_TESTS | census.UDP6_RUNTIME_TESTS | census.TCP6_TESTS | census.TCP6_RUNTIME_TESTS | census.SOCKET_ISOLATION_TESTS | census.LISTENER6_CORE_TESTS | census.LISTENER6_RUNTIME_TESTS | census.EGRESS_TESTS | census.SOCKET_OWNER_TESTS | census.WIRE_CHARGE_TESTS | census.SELECTION_TESTS | census.FAIR_TESTS)
               and len(NEW_TESTS) == 19,
               'every original identity retained plus named socket ABI and TCP channel guards')
     groups = census.validate(identities)

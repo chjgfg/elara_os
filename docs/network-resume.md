@@ -1,5 +1,25 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-02：Service公平核心完整验收通过，准备交付
+
+23072已exit0，禁止再poll或重复启动。正式回执docs/network-fair-service-acceptance-2026-12-02.json已生成，独立--verify-receipt实际输出FAIR_SERVICE_RECEIPT_OK shared=782 controls=8+3 boots=12 nic_fair=false；782共享、根库Network318/Runtime82/User208、no_std、格式、严格Clippy、11项必要性对照、原六协议12次完整exit33及48项逐启动归属日志篡改拒绝通过。正式回执SHA256为e6a1c2d93fddd214728f24ad0684d302f10e939c37b752f85995ba716116a7e5，30份历史JSON/663份原保护源码保持。
+
+已逐项审查本增量：原队列/Runtime/IoShaper复用、实际owner、同流FIFO、失败完整费用、单后端尝试及单包refill饥饿均有正反例。接下来点名17文件、核对暂存原字节、单中文提交/main安全快进/分别推送并ls-remote；交付精确提交与远端证据以Git和target/network-fair-service/交付记录为准。提交前HEAD仍813eacc；其他会话Shell改动不纳入。下一增量为SocketProbe真实NIC公平接线和可证伪Ring3持续争用，设计见target/network-wire-attribution/task_plan.md。整体七项与用户态NET继续active。
+
+## 2026-12-02：同源完整验收23072
+
+96695已exit0，11项完整必要性对照及JSON往返完成，证据target/network-fair-service/controls-development-final.json。35632严格全目标Clippy已exit0。当前唯一活动session23072运行fair_service_acceptance.py --full --controls-receipt上述证据 --qemu D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/qemu-20260811/qemu-system-x86_64.exe --zig D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe --receipt docs/network-fair-service-acceptance-2026-12-02.json。工具逐项重建并核对精确mutated compiler input及所有同源/历史/依赖后复用11项，继续实跑782共享/no_std/Clippy/根库和原六协议12次完整启动。源码/README/能力账本/工具冻结，正式回执及独立verify之前不认领本里程碑通过。
+
+## 2026-12-02：完整对照96695进行中
+
+25046已exit1：前七项正确失败，第八项反例没有还原旧的turn_open=false而未命中，不能认领正式通过。已仅修反例构造，生产实现/测试判据不变；39200单门已exit0，严格编译后的原缺陷精确命中single-packet refill must not monopolize断言。当前唯一活动session96695执行fair_service_acceptance.py --controls --receipt target/network-fair-service/controls-development-final.json；全部11项完整回执通过后，以相同源码--full --controls-receipt该文件续跑782共享/no_std/Clippy/根库及原六协议12次完整启动，不重放已完成整批。源码、工具、README和账本继续冻结。
+
+## 2026-12-02：当前公平Service正式验收25046
+
+已交付HEAD/main/双远端main现场核对均为813eacc4a5f5b4a0dad47ff25b74ee425346e2ba。当前公平Service增量未提交；单包refill游标饥饿的两个新增测试先0通过/2失败，修复后Runtime完整82通过/0失败。正式session25046运行fair_service_acceptance.py --full，目标docs/network-fair-service-acceptance-2026-12-02.json，要求782共享、11项严格业务对照及原六协议12次完整启动；尚无正式结果，不认领通过。源码、工具、README、能力账本冻结，仅本记录和target活动计划可更新。
+
+用户已授权清理无用旧包：已删除两个已核查目录内47个旧ZIP，共861396641字节，剩余0；旧包HEAD均在main历史内，唯一旧路径flow.rs已迁为flow/mod.rs，仅模块说明更新。下文旧归档路径、半小时保存安排及保留要求均为已失效历史，禁止据此恢复周期操作或再次提醒用户；源码/Git/正式回执均未删除。后续只汇报网络开发实际进展。
+
 ## 2026-12-02：准确选帧核心完整验收与独立复核通过
 
 正式session13093已exit0，不再轮询或重复启动。正式回执docs/network-selection-acceptance-2026-12-02.json已生成，独立命令输出SELECTION_RECEIPT_OK shared=767 controls=13+31 boots=12 fair_queuing=false。672份当前冻结输入、657份原保护源码及29份旧JSON逐字节核对通过；原751项加16项新守卫、根库Network318/Runtime67/User208、no_std、格式及严格Clippy通过。44项必要性对照均先严格编译，再命中指定业务失败；六协议各新盘/重启共12次完整exit33，逐帧费用及48项日志篡改拒绝通过。
