@@ -4,11 +4,13 @@ use crate::memory::{Access, Backend, PAGE_SIZE};
 use crate::task_runtime::policy::IoAdmission;
 use core::matches;
 mod dhcp_control;
+mod dns_query;
 mod listeners;
 mod ownership;
 mod query;
 mod tcp6;
 mod udp6;
+pub use dns_query::{DnsExpectation, DnsIdentity, DnsQuery, DnsQueryState, DNS_CONFIG_BYTES};
 pub use ownership::{SocketIoKind, SocketIoOwner, SocketOwnerError};
 pub use tcp6::Tcp6Open;
 pub use udp6::{SocketAddress6, Udp6Open};
@@ -71,6 +73,15 @@ pub enum TcpQuiescence {
 /// Failed receive MUST preserve the authorized datagram, including short buffers.
 pub trait SocketServices {
     fn key(&self) -> &ServiceKey;
+    /// Existing query grant only. Identity revalidation grants no socket rights.
+    fn query_dns(
+        &mut self,
+        _caller: Pid,
+        _query: DnsQuery,
+        _output: &mut [u8; DNS_CONFIG_BYTES],
+    ) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
     /// Independent privileged DHCP grant. Read-only query/socket authority
     /// never implies control; providers without this facility fail closed.
     fn control_dhcp(
@@ -201,6 +212,14 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
 /// interface and trusted configuration. Output is pinned before any effect.
 /// Time comes only from the original provider's monotonic Service clock.
 /// Layout and native decoder: sdk/net/dhcp/dhcp.h.
+/// DNS query(9): [version=1,index_pair,publisher,instance,interface_generation,
+/// publication_generation,output_ptr,output_len=128]. Expected identity is
+/// either four zero words (initial read) or four nonzero words (exact check).
+/// index_pair low32 selects display index; high32 is expected ticket index
+/// (zero for initial read). Both present indexes are 1..4.
+/// Reuses query grant, process memory/pins and original I/O budget; no socket
+/// rights or implicit replacement configuration. sdk/net/dns_config documents
+/// Ready/Unavailable/Blocked/Stale/ForeignService and remaining TOCTOU limits.
 pub(super) fn execute<
     B: Backend,
     const F: usize,
@@ -231,14 +250,16 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     block: bool,
 ) -> SysResult {
     let mut header = [0; 64];
-    if call.args[0] > 8 || call.args[2] != 64 {
+    if call.args[0] > 9 || call.args[2] != 64 {
         return SysResult::Error(Errno::Invalid);
     }
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
         return SysResult::Error(error);
     }
-    if (word(&header, 6) != 0 && !(call.args[0] == 0 && matches!(word(&header, 0), 4..=6 | 8)))
-        || word(&header, 7) != 0
+    if call.args[0] != 9
+        && ((word(&header, 6) != 0
+            && !(call.args[0] == 0 && matches!(word(&header, 0), 4..=6 | 8)))
+            || word(&header, 7) != 0)
     {
         return SysResult::Error(Errno::Invalid);
     }
@@ -251,6 +272,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
         6 => listeners::accept(r, pid, &header, io, listeners::PeerFormat::V6),
         7 => query::execute(r, pid, &header, io),
         8 => dhcp_control::execute(r, pid, &header, io),
+        9 => dns_query::execute(r, pid, &header, io),
         _ => unreachable!("operation range checked"),
     };
     if block

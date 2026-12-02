@@ -88,6 +88,9 @@ pub(super) struct Publisher {
     exhausted: [bool; INTERFACES],
 }
 impl Publisher {
+    pub(super) fn identity(&self) -> u64 {
+        self.identity
+    }
     pub(super) fn new() -> Result<Self, Errno> {
         let identity = PUBLISHERS
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))

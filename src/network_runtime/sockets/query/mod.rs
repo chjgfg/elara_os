@@ -8,6 +8,24 @@ pub(super) struct Grant {
     interfaces: [Option<InterfaceId>; INTERFACES],
 }
 impl Service<'_> {
+    pub(super) fn query_interface(&self, caller: Pid, index: u64) -> Result<InterfaceId, Errno> {
+        let grant = self
+            .domains
+            .iter()
+            .flatten()
+            .find(|d| d.pid == caller)
+            .and_then(|d| d.query)
+            .ok_or(Errno::Permission)?;
+        let interface = grant
+            .interfaces
+            .iter()
+            .flatten()
+            .copied()
+            .find(|id| (id.slot + 1) as u64 == index)
+            .ok_or(Errno::Permission)?;
+        self.network.config(interface).map_err(errno)?;
+        Ok(interface)
+    }
     /// Privileged assignment, independent of UDP/TCP rights. Adding this grant
     /// cannot open a socket, replace an existing grant, or mutate configuration.
     /// Fork/spawn inherit the same bounded grant; exit removes it with the domain.

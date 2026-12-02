@@ -1,6 +1,12 @@
 # 网络子系统能力与验收账本
 
-## 用户态netd与租约DNS发布基础（2026-12-02，集成验收中）
+## Applied DHCP DNS只读用户接口（2026-12-03，集成验收中）
+
+在b84111c已双推的netd基础上集成独立开发提交933cd0ca的[dns_query入口](../src/network_runtime/sockets/dns_query/README.md)、原syscall49 op9及[固定128字节SDK](../src/user_runtime/sdk/net/dns_config/dns_config.h)。查询沿原PID的query grant、完整InterfaceId、provider身份、输出写权限/pin及Runtime/IoShaper，仅投影可信Service的applied DHCP DNS；原slot/index和四项身份逐项复核，Ready/Unavailable/Blocked/Stale/ForeignService显式分开，非Ready清空身份及配置，不采用候选或替换配置。票据不授UDP/TCP或DHCP控制权。
+
+本批入口为[dns_query_acceptance.py](../tools/network/dns_query_acceptance.py)，将重新执行18项专项、879项共享、no_std、严格全目标Clippy、13项Rust与3项SDK必要性对照。root保留现有publication测试元组修复，补充生产ELF的--no-undefined与原W^X/INTERP/NEEDED/容量审计及反例，扩展工具源码身份冻结；原开发回执不冒充当前集成结果。SDK真实程序仅链接、没有新增Ring3执行，DNS自动接NSS/传输授权、独立服务监督及读后到发送间TOCTOU仍未闭合。
+
+## 用户态netd与租约DNS发布基础（2026-12-02，2026-12-03验收交付）
 
 在37b8176基线上增加独立[netd程序](../src/user_runtime/apps/net_service/README.md)、原Service内的[applied DNS发布](../src/network_runtime/sockets/dns_publication/README.md)和[保留失败所有权的TCP池挂接](../src/network_runtime/sockets/tcp_attachment/README.md)。netd沿原op8/ticks/sleep驱动共享DHCP租约，默认持续运行，受控--for-ticks只锚定一次绝对边界，退出不Stop；DNS发布只读观察已应用租约的DNS与完整Interface身份，非候选DNS，并在变更/停止/失效时撤回旧身份。TCP挂接使用显式Attached/Rejected返回原Pool及具体错误，尚不包含动态重建或生命周期迁移。
 
@@ -11,7 +17,7 @@ python -X utf8 -B -u tools/network/net_service_integration.py --full
 python -X utf8 -B -u tools/network/net_service_integration.py --verify-receipt docs/network-net-service-acceptance-2026-12-02.json
 ~~~
 
-本节先记录验收契约，正式JSON实际生成且独立重放通过后才认领该里程碑。模型T1/T2不冒充来宾长期续租；本批前台netd仍继承Shell控制grant，尚无独立服务监督、系统DNS查询op9、NSS自动配置、DHCP后HTTP或失效IoOwner全局推进；新增公网连接0。所有来宾帧仅QEMU user backend内DHCP/ARP，Windows网络配置修改0。
+正式[netd回执](network-net-service-acceptance-2026-12-02.json)已通过四次完整启动及独立回放，SHA256为ce4e9811776ecc52386c9b6a39b1a81d84eae051dd270ca13a90587e2ead9199；提交b84111c已合main、双推并分别ls-remote核对。允许每次10帧，拒绝每次零帧，真实netd ELF7920字节。历史回执保存原冻结输入，本节现为后续op9集成账本。模型T1/T2不冒充来宾长期续租；本批前台netd仍继承Shell控制grant，尚无独立服务监督、系统DNS查询op9、NSS自动配置、DHCP后HTTP或失效IoOwner全局推进；新增公网连接0。所有来宾帧仅QEMU user backend内DHCP/ARP，Windows网络配置修改0。
 
 ## 用户态显式EDNS与原NSS兼容集成（2026-12-02）
 

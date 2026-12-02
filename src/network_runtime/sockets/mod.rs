@@ -4,6 +4,7 @@ use super::{Ingest, OpenError, Session, Transmit};
 mod dhcp;
 mod dhcp_control;
 mod dns_publication;
+mod dns_query;
 mod fair;
 mod listeners;
 mod policy_set;
@@ -595,6 +596,14 @@ impl<'a> Service<'a> {
 impl SocketServices for Service<'_> {
     fn key(&self) -> &ServiceKey {
         &self.key
+    }
+    fn query_dns(
+        &mut self,
+        caller: Pid,
+        query: crate::user_runtime::sockets::DnsQuery,
+        output: &mut [u8; crate::user_runtime::sockets::DNS_CONFIG_BYTES],
+    ) -> Result<(), Errno> {
+        self.dns_query_snapshot(caller, query, output)
     }
     fn query_network(
         &mut self,

@@ -1,5 +1,21 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-03：DNS op9主线正式验收及独立回放通过，正在交付
+
+session99290已终态exit0，DNS_QUERY_ACCEPTANCE_OK controls=13 native_controls=3；独立session74989执行dns_query_acceptance.py --verify-receipt target/network-dns-query-root-r1/dns-query-acceptance.json也exit0，输出DNS_QUERY_RECEIPT_OK shared=879 tests=18 controls=16 ring3=0。正式[本地回执](../target/network-dns-query-root-r1/dns-query-acceptance.json) SHA256为1019e516e15e5d4b37333f03c5090e84f9249ca095cbba0cee15bd2c782e0bd7；773完整输入、421原生/共享闭包、42历史回执保持，356 SDK检查/21调用、18专项/879共享、no_std与严格all-targets Clippy均通过。13 Rust反例均编译0后指定业务测试101，3 SDK反例均编译0后指定断言1；8项损坏回执均被拒绝。严格链接ELF4776字节、4段、无undefined/NEEDED或W+X，未执行。237本地引用有效、源码pycache0、主树11个Shell文件原SHA保持。
+
+本批仅为原生产Runtime/Service与C SDK的原生集成层，不含Ring3/NIC/NSS或新增公网证明；docs/network.md正文仍为本次冻结契约，实际终态以本段与回执为准。计划点名暂存、单中文提交、安全快进main、分别双推及ls-remote核对，交付确证写target/network-dns-query-root-r1/delivery.json，未生成前不认领双推。完整七项和用户态NET目标active，Windows网络配置修改0。
+
+后续解析适配器开发4d65486ccf525de924014986cb50e7b80d90fefe已交：56场景/904检查、16摘门及独立回放通过，待root精准集成重跑，不复用其源快照回执；agent继续设计同InterfaceId与query/open/send原子绑定。TCP typed agent继续原正式批次10540；Shell agent发现CLI拒绝合法单末尾点DNS名，保留原输出拼写契约后修入口门，失败批次不拼入新四启动。
+
+## 2026-12-03：netd已双推，DNS op9当前主线冻结验收99290运行中
+
+netd提交b84111c0ccf0adddb0d73e2ea7868a3861254f18已安全快进main，分别push Gitee/GitHub；两次git ls-remote与独立交付进程均读取两端相同完整SHA，target/network-net-service-ring3-r2/delivery.json已往返回读。主树11个Shell文件原SHA保持，network-stack提交后曾clean。旧44047/37462/9978均已终态exit0，不再poll。
+
+root现已精准导入933cd0ca的DNS op9增量，排除已与提交逐字相同的publication测试元组改动，语义合并账本；没有导入CLI/RA/TCP后续链。runner补严格ELF链接/原装载审计及反例、完整execution_source与历史JSON冻结、独立--verify-receipt及8项损坏回执控制。九个改动Rust文件rustfmt检查及Python入口--help均exit0。唯一新正式session99290执行dns_query_acceptance.py --out-dir target/network-dns-query-root-r1 --cargo-target-dir target/network-net-service-ring3-r1/dependency，重新跑18专项/879共享/13Rust+3SDK反例/严格Clippy和no_std；源码、工具、docs/network.md及模块README冻结，本接续文件不在冻结。未生成本批回执前不认领通过；该批不运行Ring3或NIC，不能当作DHCP DNS已接NSS或HTTP。
+
+三个子agent继续：edns_formal_runner在独立树冻结54+解析场景/16控制与真实ELF，tcp_attachment_next已过13专项/961共享并跑12控制，nss_cli_complete补真实Shell配置文件与统一NSS链接门并准备四启动。完整七项及用户态NET目标active，Windows网络配置修改0。
+
 ## 2026-12-03：netd正式四启动与独立回放已通过，正在交付
 
 session44047已终态exit0，不再poll或重复完整批次。NET_SERVICE_RING3_ACCEPTANCE_OK shared=861 boots=4 netd=1 supervision=0 nss=0；1745项native检查/17项摘门、11项DNS发布与9项TCP挂接/13项摘门均通过。允许/拒绝各初启重启4次完整内核均exit33；允许每次10帧，分别完成两次DORA+候选ARP，重启保持租约/XID/取得和截止时间，Stop撤销地址与路由；拒绝每次零帧、精确Permission13。真实netd ELF7920字节，保留原16KiB、W^X、无undefined/NEEDED/INTERP门。长期续租、独立监督、NSS自动发布和DHCP后HTTP仍未认领，新增公网连接0，Windows网络配置修改0。
