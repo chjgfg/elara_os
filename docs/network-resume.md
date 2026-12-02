@@ -1,4 +1,20 @@
-# 网络任务断电接续记录
+# 网络任务开发与历史接续记录
+
+## 2026-12-02：准确选帧核心完整验收与独立复核通过
+
+正式session13093已exit0，不再轮询或重复启动。正式回执docs/network-selection-acceptance-2026-12-02.json已生成，独立命令输出SELECTION_RECEIPT_OK shared=767 controls=13+31 boots=12 fair_queuing=false。672份当前冻结输入、657份原保护源码及29份旧JSON逐字节核对通过；原751项加16项新守卫、根库Network318/Runtime67/User208、no_std、格式及严格Clippy通过。44项必要性对照均先严格编译，再命中指定业务失败；六协议各新盘/重启共12次完整exit33，逐帧费用及48项日志篡改拒绝通过。
+
+本次只交付原四深度队列候选/非队头提交及同流、分片、代际保序基础。fair_queuing=false、service_uses_selection=false；实际SocketProbe仍走原FIFO收费，RX仍worker，完整七项及用户态NET仍未完成。提交/双推证据以Git和target/network-selection/交付记录为准；下一步是原Service的实际wire字节公平调度与争用验收，设计约束已写target/network-wire-attribution/task_plan.md。
+
+用户已取消断电周期保存，保持stopped_by_user/next_save_due=null，不运行checkpoint.py、不生成恢复ZIP、不建任务；旧恢复包保留。本记录是普通开发记录。Windows网络配置不改，不触碰其他会话源码，不派子代理。
+
+## 2026-12-02T12:39:16.123526+08:00 准备准确选帧核心正式验收
+
+此前18e2cf558c32e55b2a3e777345ec701cb6f3f458已交付main及两个远端，不能重复提交。本轮候选/非队头记录发送核心在codex/network-stack开发，原队列四深度及每流/分片顺序保持，未接Service公平调度。开发根库318项Network及767共享测试已通过；十三项新摘门已严格编译并命中指定业务失败。共享完整门因新增测试三处Clippy写法告警曾exit1，现只修正测试写法、增加no_std反例的测试std声明，未放宽生产门或期望；正式767/44门/六协议12次完整启动尚需全部通过并独立verify，之前不得认领交付。
+
+正式入口tools/network/selection_acceptance.py，回执目标docs/network-selection-acceptance-2026-12-02.json。恢复先查Git、正式回执独立verify及target/network-wire-attribution/task_plan.md中的活动session；旧开发71543已exit0，20724已exit1，不重复poll。只完成并验收本核心后才单中文提交、main快进、分别推Gitee/GitHub及ls-remote；整体网络/用户态NET、字节公平、多队列/SMP继续in_progress。
+
+用户再次取消断电恢复，现场RUNNING_CHECKPOINT_PY=0，periodic_power_recovery=stopped_by_user且next_save_due=null。不运行checkpoint.py、不生成双盘ZIP、不建任务，旧包保留；此文件只是普通开发与历史记录。Windows网络配置不动，不碰D盘其他会话文件，不派子代理。
 
 ## 2026-12-02T12:04:47.010335+08:00 实际wire计费完整门及独立回读通过
 

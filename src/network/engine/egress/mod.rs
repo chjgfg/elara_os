@@ -13,6 +13,15 @@ impl Network {
         let frame = self.transmit_head(id, budget)?;
         let i = self.interface(self.interface_index(id)?);
         let original = i.transmit.front().ok_or(Error::WouldBlock)?;
+        self.egress_for(id, original, &frame)
+    }
+    pub(super) fn egress_for(
+        &self,
+        id: InterfaceId,
+        original: &Frame,
+        frame: &Frame,
+    ) -> Result<Egress, Error> {
+        let i = self.interface(self.interface_index(id)?);
         let origin = match wire::network_payload(i.config.link, original.as_bytes())? {
             wire::NetworkPayload::Ipv4(bytes) => {
                 let ip = wire::ip(bytes)?;

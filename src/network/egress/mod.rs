@@ -1,6 +1,6 @@
 //! Read-only wire provenance from the original queued datagram, before splitting.
 //! These observations are not user capabilities or proof of a backend handoff.
-use super::{AddressFamily, Endpoint, Endpoint6, InterfaceId, SocketId};
+use super::{AddressFamily, Endpoint, Endpoint6, Error, InterfaceId, SocketId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tuple {
@@ -52,4 +52,28 @@ pub struct Egress {
     pub origin: Origin,
     /// Actual next wire frame, including link headers/padding and this fragment.
     pub wire_bytes: usize,
+}
+
+/// An observation of one exact next fragment of one queued datagram. This is
+/// not an admission permit; every gate is revalidated at the recorded handoff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EgressCandidate {
+    pub(in crate::network) egress: Egress,
+    pub(in crate::network) identity: (u64, usize),
+}
+impl EgressCandidate {
+    pub fn egress(self) -> Egress {
+        self.egress
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionError {
+    Network(Error),
+    StaleCandidate,
+    EarlierFlowPacket,
+}
+impl From<Error> for SelectionError {
+    fn from(error: Error) -> Self {
+        Self::Network(error)
+    }
 }

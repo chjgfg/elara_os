@@ -169,14 +169,24 @@ impl Network {
         now: u64,
         submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
     ) -> Result<RecordedTransmit<E>, Error> {
+        self.transmit_recorded_at_with(interface, 0, budget, now, submit)
+    }
+    pub(super) fn transmit_recorded_at_with<E>(
+        &mut self,
+        interface: InterfaceId,
+        position: usize,
+        budget: &mut Budget,
+        now: u64,
+        submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
+    ) -> Result<RecordedTransmit<E>, Error> {
         self.interface_index(interface)?;
         self.time(now)?;
-        let frame = self.transmit_head(interface, budget)?;
+        let frame = self.transmit_at(interface, position, budget)?;
         let prepared = self.prepare_sent(interface, &frame, now)?;
         let status = submit(frame.as_bytes());
         match status {
             TransmitStatus::Accepted => {
-                self.commit_transmit(interface, budget)?;
+                self.commit_transmit_at(interface, position, budget)?;
                 Ok(RecordedTransmit::Accepted(
                     self.sent_history.commit(prepared),
                 ))

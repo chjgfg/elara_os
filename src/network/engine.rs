@@ -20,6 +20,7 @@ mod history;
 mod ipv6;
 mod ipv6_nd;
 mod ipv6_tcp;
+mod selection;
 use super::{ipv6::nd::Address6, Ipv6};
 static INSTANCES: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy)]
@@ -1060,6 +1061,14 @@ impl Network {
             .ok_or(Error::NeighborFull)
     }
     fn transmit_head(&self, interface: InterfaceId, budget: &Budget) -> Result<Frame, Error> {
+        self.transmit_at(interface, 0, budget)
+    }
+    fn transmit_at(
+        &self,
+        interface: InterfaceId,
+        position: usize,
+        budget: &Budget,
+    ) -> Result<Frame, Error> {
         let at = self.interface_index(interface)?;
         if !self.interface(at).up {
             return Err(Error::LinkDown);
@@ -1067,7 +1076,7 @@ impl Network {
         let i = self.interface(at);
         let (frame, _) = i
             .transmit
-            .front()
+            .get(position)
             .ok_or(Error::WouldBlock)?
             .next(i.config.link, i.config.mtu);
         budget.check(false, frame.len)?;
@@ -1104,6 +1113,14 @@ impl Network {
         interface: InterfaceId,
         budget: &mut Budget,
     ) -> Result<Frame, Error> {
+        self.commit_transmit_at(interface, 0, budget)
+    }
+    fn commit_transmit_at(
+        &mut self,
+        interface: InterfaceId,
+        position: usize,
+        budget: &mut Budget,
+    ) -> Result<Frame, Error> {
         let at = self.interface_index(interface)?;
         if !self.interface(at).up {
             return Err(Error::LinkDown);
@@ -1111,7 +1128,7 @@ impl Network {
         let i = self.interface(at);
         let (frame, next) = i
             .transmit
-            .front()
+            .get(position)
             .ok_or(Error::WouldBlock)?
             .next(i.config.link, i.config.mtu);
         let len = frame.len;
@@ -1121,12 +1138,12 @@ impl Network {
         interface.stats.tx_frames = interface.stats.tx_frames.saturating_add(1);
         interface.stats.tx_bytes = interface.stats.tx_bytes.saturating_add(len as u64);
         if next == 0 {
-            interface.transmit.pop();
+            interface.transmit.remove(position);
         } else {
             interface
                 .transmit
-                .front_mut()
-                .expect("front was present")
+                .get_mut(position)
+                .expect("selected entry was present")
                 .advance(next);
         }
         Ok(frame)

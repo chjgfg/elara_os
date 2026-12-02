@@ -273,8 +273,26 @@ WIRE_CHARGE_TESTS = frozenset('network_runtime::tests::socket_tests::wire_tests:
     'wire_binding_requires_full_tuple_epoch_and_exact_interface',
     'shared_port_pending_binding_becomes_exact_accepted_channel',
 ])
-TOTAL = 751
-GROUPS = {'memory':53, 'device':81, 'network':302, 'network_runtime':67,
+SELECTION_TESTS = frozenset([
+    'network::engine::selection::tests::selected_middle_entry_keeps_unselected_order_and_tracks_exact_bytes',
+    'network::engine::selection::tests::same_udp_socket_keeps_fifo_even_across_different_remote_peers',
+    'network::engine::selection::tests::identical_replacement_and_replayed_tokens_never_alias_the_new_packet',
+    'network::engine::selection::tests::wrap_and_non_head_removal_never_treat_physical_slots_as_fifo_positions',
+    'network::engine::selection::tests::non_head_rejection_and_backpressure_leave_every_cursor_and_credit_untouched',
+    'network::engine::selection::tests::non_head_budget_clock_and_full_history_fail_before_any_backend_attempt',
+    'network::engine::selection::tests::family_and_socket_generation_and_interface_instance_remain_exact',
+    'network::engine::selection::tests::original_filter_purge_and_link_reset_cannot_resurrect_selected_packets',
+    'network::engine::selection::tests::tcp_distinct_tuples_may_interleave_but_same_stream_never_overtakes',
+    'network::engine::selection::tests::control_flow_stays_fifo_while_an_independent_socket_can_pass',
+    'network::engine::selection::tests::selected_fragment_cursor_rejects_replay_and_keeps_original_origin_after_interleaving',
+    'network::engine::selection::tests::candidate_reads_are_pure_and_selected_dad_probe_commits_only_on_accept',
+    'network::queue::tests::wrapped_middle_removal_and_refill_keep_logical_fifo',
+    'network::queue::tests::every_wrap_length_and_removal_matches_fifo_model',
+    'network::queue::tests::zero_capacity_and_out_of_range_reads_never_index_the_ring',
+    'network::fragment::tests::outbound_ticket_exhaustion_never_wraps_or_consumes_ipv4_identifiers',
+])
+TOTAL = 767
+GROUPS = {'memory':53, 'device':81, 'network':318, 'network_runtime':67,
           'runtime_policy':42, 'user_runtime':202, 'timekeeping':4}
 
 def expected():
@@ -332,6 +350,9 @@ def expected():
     if len(result) != 739 or result & WIRE_CHARGE_TESTS or len(WIRE_CHARGE_TESTS) != 12:
         raise AssertionError('all original 739 identities plus twelve actual wire charging guards')
     result |= WIRE_CHARGE_TESTS
+    if len(result) != 751 or result & SELECTION_TESTS or len(SELECTION_TESTS) != 16:
+        raise AssertionError('all original 751 identities plus sixteen exact queue selection tests')
+    result |= SELECTION_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result

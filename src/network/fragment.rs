@@ -9,6 +9,15 @@ const PAYLOAD: usize = MTU - 20;
 // Never reuse a non-atomic IPv4 ID during this kernel/process lifetime, even
 // across Network instances or removed/recreated interfaces. Exhaustion is loud.
 static IDENTIFIERS: AtomicU64 = AtomicU64::new(0);
+// Separate from IPv4 IDs: a queued datagram is never confused with replacement
+// bytes or another fragment, even when its FIFO position or port is reused.
+static OUTBOUND_IDS: AtomicU64 = AtomicU64::new(1);
+
+fn outbound_id(source: &AtomicU64) -> Result<u64, Error> {
+    source
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .map_err(|_| Error::IdentityExhausted)
+}
 
 pub(super) fn identifier(source: &AtomicU64) -> Result<u16, Error> {
     source
@@ -239,6 +248,7 @@ impl Reassembly {
 /// can still inspect original ports/payload after the first piece is handed off.
 pub(super) struct Outbound {
     pub frame: Frame,
+    id: u64,
     offset: usize,
     fragmented: bool,
 }
@@ -276,9 +286,13 @@ impl Outbound {
         }
         Ok(Self {
             frame,
+            id: outbound_id(&OUTBOUND_IDS)?,
             offset: 0,
             fragmented,
         })
+    }
+    pub fn identity(&self) -> (u64, usize) {
+        (self.id, self.offset)
     }
     pub fn next(&self, link: Link, mtu: usize) -> (Frame, usize) {
         if !self.fragmented {
@@ -333,3 +347,6 @@ pub(super) fn allow(mut packet: Frame) -> Frame {
     wire::fix_ip_checksum(&mut packet.bytes[..20]);
     packet
 }
+
+#[cfg(test)]
+mod tests;
