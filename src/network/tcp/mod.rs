@@ -486,12 +486,16 @@ impl<'a> Service<'a> {
         network: &Network,
         id: Id,
         port: u16,
+        family: AddressFamily,
     ) -> Result<Id, Failure> {
         let (_, generation) = self.reusable(network, id)?;
         if port == 0 {
             return Err(Failure::InvalidConfig);
         }
-        let local = address(network.tcp_config(self.lease)?.address);
+        let local = match family {
+            AddressFamily::Ipv4 => address(network.tcp_config(self.lease)?.address),
+            AddressFamily::Ipv6 => self.address6(network)?,
+        };
         let socket = self.retired[id.slot].take().ok_or(Failure::Capacity)?;
         let handle = self.sockets.add(socket);
         let socket = self.sockets.get_mut::<protocol::Socket>(handle);
@@ -500,7 +504,7 @@ impl<'a> Service<'a> {
             self.retired[id.slot] = Some(self.sockets.remove(handle));
             return Err(Failure::InvalidConfig);
         }
-        let fresh = self.publish_reused(id, handle, generation, port, true, AddressFamily::Ipv4);
+        let fresh = self.publish_reused(id, handle, generation, port, true, family);
         self.entries[id.slot]
             .as_mut()
             .expect("published slot")

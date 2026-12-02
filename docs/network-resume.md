@@ -1,5 +1,30 @@
 # 网络任务断电接续记录
 
+## 2026-12-02T08:50:22.683221+08:00：IPv6共享监听核心完整门通过，准备交付
+
+session8959已exit0，禁止再poll。独立verify实际LISTENER6_CORE_RECEIPT_OK shared=702 new_controls=8 old_controls=15 boots=10 listener6_ring3=false。正式回执docs/network-listener6-core-acceptance-2026-12-02.json，原SHA256 d398999d2c1dca91978e4ed8d353e192143006463715f0aefafd3a65b2a5d2ab。702共享、根库Network290/Runtime49/User189、no_std/严格全目标Clippy/格式、8新+15旧编译后指定断言、独立TCP6线包及篡改、UDP4/TCP4/listener4/UDP6/TCP6各新盘和重启共10次完整exit33，638份受保护源码及23份历史JSON原字节保持。306处本地文件目标已回读（现正式JSON已存在），Python AST及diff空白通过；无pycache。
+
+本轮新增IPv6 bind_listener6/accept6与6测试，仍复用原四槽/缓冲、端口历史和完成FIFO；原Runtime/ABI/SDK/Ring3未改，不能将旧TCP6 Ring3回归冒充IPv6 listener用户接线。准备点名中文提交、main快进、分别双推ls-remote；实际提交号与交付结果由下一检查点记录。交付后直接接上节IPv6 listener Runtime/ABI设计；整体七项和用户态NET仍active。冻结源码/README/network账本保持正式原字节，不改JSON哈希绕门，Git切换/添加使用-c core.autocrlf=false。
+
+## 2026-12-02T08:43:01.566000+08:00：IPv6监听核心正式完整门运行中
+
+当前唯一活动验收session8959。702项共享全通过，根库Runtime49/User189已全通过，当前严格Clippy及后续root Network290/原15项TCP6对照/独立线包/10次旧Ring3回归继续执行；未产生正式回执，不得报里程碑完成。8项新摘门在本轮full已严格编译并命中指定断言。17757已exit1（RST对照命中unwrap，未被接受），16313剩余3门已exit0；此前所有59434/43043/78011/71626等均已退出，禁止再poll。RST guard已改为比较Result==Ok(53001)，业务期望和清退门未放宽。
+
+冻结README、network账本和所有源码工具；仅本恢复记录及target计划可更新。新正式工具tools/network/listener6_acceptance.py，目标docs/network-listener6-core-acceptance-2026-12-02.json，独立verify通过后逐文件复审、点名中文提交、合main、双推ls-remote；Git switch/merge/add用-c core.autocrlf=false，本次改动字节已固定LF，历史JSON不改。
+
+后续直接接IPv6 listener原Runtime/ABI/SDK：建议SocketServices新增open_listener6(TcpListen)/accept6(TcpAccepted6)，默认NotImplemented；复用原监听/流描述和四槽Pool，地址族与peer策略在发布流前检查。syscall49可分配protocol8和accept op6，20字节peer；旧未知号守卫8/6需明确迁到9/7，保留字不放宽。当前尚未实现这段，不能作完成证据。D盘其他会话不动，不改Windows网络配置，不派子代理，不建定时任务。
+
+## 08:36接续增量：IPv6共享listener核心
+
+原HEAD/main/双远端仍为ead2f22，未产生新提交。6项真实Ethernet/ND/TCP6 listener测试已经严格编译并全部通过；旧696项在前次整跑均通过，新FIFO夹具误将SynReceived等同于两个最终ACK同时产生，现已改为捕获并扣住实际ACK后逆序投递，未扩大容量/栈/等待。新增listener6_acceptance.py，census为702，8项新摘门开发预检session17757正在执行，尚无正式IPv6 listener回执，也还未接Runtime/ABI/Ring3。最近08:30完整ZIP710文件逐字节/fsync通过，下一次最迟09:00，最新索引仍target/network-dns-pipeline/checkpoint-latest.json。前轮594/696等均为历史冻结数量；不修改历史JSON。
+
+## 最新交付与下一步（08:21，以检查点时间为准）
+
+TCP6真实Ring3正式里程碑已完成中文提交ead2f22058b650d10600d0d84edf98a2c79366f4，main已安全快进，Gitee/GitHub分别推送后两次实际ls-remote与本地完全相同。最终现场verify仍通过shared696/boots18，源码与正式回执原字节一致；整体七项与用户态NET仍active。现在开始IPv6共享listener/backlog核心，再接原Runtime/ABI/Ring3；下面08:17“准备提交”等为历史。
+
+交付后发现系统级Git core.autocrlf=true在switch时把11份已验源码及本轮JSON改成CRLF。已逐文件证明仅换行差异、与HEAD blob及正式SHA256完全匹配后恢复验收原字节，22份历史JSON原字节从未改变，独立verify再次通过，点名git add仅刷新stat/index并确认没有新diff。未修改全局/系统Git或Windows配置。后续所有git switch/merge/add明确使用git -c core.autocrlf=false，冻结前统一当前改动文件字节并核对；不靠改JSON哈希绕门，也不再裸switch触发转换。
+
+
 ## 最新正式验收：TCP6 Ring3完整门已通过（08:17）
 
 session9951实际exit0，禁止再poll。正式回执docs/network-tcp6-ring3-acceptance-2026-12-02.json已独立verify：TCP6_RING3_RECEIPT_OK shared=696 boots=18 tcp6_boots=8 regressions=8 hardware_controls=2 isolation_controls=1。SHA256 d7cb467c784f691b0367800369f3f28719fa21bb0348d5ecf486b537ba25d770。四组TCP6新盘/重启共8次、原UDP4/TCP4/listener4/UDP6各2次共8次均完整exit33（含Shell/块设备/重启留存）；两项实际Ring3指定失败exit35，另IPC类型门摘除严格编译后指定Return(1)/Invalid断言exit101。每次TCP6的7项独立oracle篡改均被拒绝，22份历史JSON及631份受保护源码保持。

@@ -4,8 +4,8 @@
 use super::{Channel, Failure, Network, Pool, Release, Remove, Slot, State};
 use crate::network::{
     queue::Queue,
-    tcp::{Accept, Lease, CONNECTIONS},
-    Endpoint,
+    tcp::{Accept, Accept6, Lease, CONNECTIONS},
+    AddressFamily, Endpoint, Endpoint6, Error,
 };
 use core::matches;
 
@@ -21,6 +21,11 @@ pub struct Accepted {
     pub peer: Endpoint,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Accepted6 {
+    pub channel: Channel,
+    pub peer: Endpoint6,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListenerStats {
     pub backlog: usize,
     pub pending: usize,
@@ -31,8 +36,9 @@ pub struct ListenerStats {
 pub(super) struct Listener {
     id: ListenerId,
     port: u16,
+    family: AddressFamily,
     limit: usize,
-    ready: Queue<Accepted, CONNECTIONS>,
+    ready: Queue<Channel, CONNECTIONS>,
 }
 
 impl Pool<'_> {
@@ -58,6 +64,25 @@ impl Pool<'_> {
         network: &mut Network,
         port: u16,
         backlog: usize,
+    ) -> Result<ListenerId, Failure> {
+        self.bind_listener_family(network, port, backlog, AddressFamily::Ipv4)
+    }
+    /// IPv6 uses the same reservations, port history and completion FIFO.
+    /// There is no implicit dual-stack or address-family fallback.
+    pub fn bind_listener6(
+        &mut self,
+        network: &mut Network,
+        port: u16,
+        backlog: usize,
+    ) -> Result<ListenerId, Failure> {
+        self.bind_listener_family(network, port, backlog, AddressFamily::Ipv6)
+    }
+    fn bind_listener_family(
+        &mut self,
+        network: &mut Network,
+        port: u16,
+        backlog: usize,
+        family: AddressFamily,
     ) -> Result<ListenerId, Failure> {
         self.transport.validate(network)?;
         if !(1..=CONNECTIONS).contains(&backlog) {
@@ -101,6 +126,7 @@ impl Pool<'_> {
         self.listeners[at] = Some(Listener {
             id,
             port,
+            family,
             limit: backlog,
             ready: Queue::new(),
         });
@@ -113,7 +139,8 @@ impl Pool<'_> {
     }
     fn fill_listener(&mut self, network: &Network, at: usize) -> Result<(), Failure> {
         let listener = self.listeners[at].as_ref().ok_or(Failure::StaleSocket)?;
-        let (owner, port, limit) = (listener.id, listener.port, listener.limit);
+        let (owner, port, limit, family) =
+            (listener.id, listener.port, listener.limit, listener.family);
         for _ in self.pending_count(owner)..limit {
             let Some((slot, old)) =
                 self.slots
@@ -128,7 +155,9 @@ impl Pool<'_> {
                 // explicit in ListenerStats rather than allocating elsewhere.
                 break;
             };
-            let id = self.transport.listen_shared_reserved(network, old, port)?;
+            let id = self
+                .transport
+                .listen_shared_reserved(network, old, port, family)?;
             self.slots[slot] = Slot::Pending {
                 id,
                 owner,
@@ -151,7 +180,7 @@ impl Pool<'_> {
                     .ready;
                 for _ in 0..ready.len() {
                     let item = ready.pop().expect("bounded accept queue");
-                    if item.channel.0 != id {
+                    if item.0 != id {
                         assert!(ready.push(item).is_ok(), "vacated accept queue slot");
                     }
                 }
@@ -179,18 +208,27 @@ impl Pool<'_> {
             let Some((_, id, owner)) = next else {
                 break;
             };
-            let Accept::Connected(peer) = self.transport.accept(network, id)? else {
-                return Err(Failure::InvalidState);
-            };
             let listener_at = self.listener_index(owner)?;
+            let family = self.listeners[listener_at]
+                .as_ref()
+                .expect("validated listener")
+                .family;
+            let connected = match family {
+                AddressFamily::Ipv4 => {
+                    matches!(self.transport.accept(network, id)?, Accept::Connected(_))
+                }
+                AddressFamily::Ipv6 => {
+                    matches!(self.transport.accept6(network, id)?, Accept6::Connected(_))
+                }
+            };
+            if !connected {
+                return Err(Failure::InvalidState);
+            }
             self.listeners[listener_at]
                 .as_mut()
                 .expect("validated listener")
                 .ready
-                .push(Accepted {
-                    channel: Channel(id),
-                    peer,
-                })
+                .push(Channel(id))
                 .map_err(|_| Failure::Capacity)?;
             self.slots[id.slot] = Slot::Pending {
                 id,
@@ -208,30 +246,56 @@ impl Pool<'_> {
     /// FIFO by first observed completion. No peer bytes are read and the stream
     /// is not exposed until the exact listener token has been validated.
     pub fn accept(&mut self, network: &Network, listener: ListenerId) -> Result<Accepted, Failure> {
+        let (at, channel) = self.ready_channel(network, listener, AddressFamily::Ipv4)?;
+        let Accept::Connected(peer) = self.transport.accept(network, channel.0)? else {
+            return Err(Failure::InvalidState);
+        };
+        self.activate_ready(at, channel);
+        Ok(Accepted { channel, peer })
+    }
+    /// A wrong-family accept never removes a peer or changes its ownership.
+    pub fn accept6(
+        &mut self,
+        network: &Network,
+        listener: ListenerId,
+    ) -> Result<Accepted6, Failure> {
+        let (at, channel) = self.ready_channel(network, listener, AddressFamily::Ipv6)?;
+        let Accept6::Connected(peer) = self.transport.accept6(network, channel.0)? else {
+            return Err(Failure::InvalidState);
+        };
+        self.activate_ready(at, channel);
+        Ok(Accepted6 { channel, peer })
+    }
+    fn ready_channel(
+        &self,
+        network: &Network,
+        listener: ListenerId,
+        family: AddressFamily,
+    ) -> Result<(usize, Channel), Failure> {
         let at = self.listener_index(listener)?;
         self.transport.validate(network)?;
-        let ready = *self.listeners[at]
-            .as_ref()
-            .expect("validated listener")
-            .ready
-            .front()
-            .ok_or(Failure::WouldBlock)?;
-        match self.slots[ready.channel.0.slot] {
+        let description = self.listeners[at].as_ref().expect("validated listener");
+        if description.family != family {
+            return Err(Failure::Core(Error::AddressFamilyMismatch));
+        }
+        let ready = *description.ready.front().ok_or(Failure::WouldBlock)?;
+        match self.slots[ready.0.slot] {
             Slot::Pending {
                 id,
                 owner,
                 queued: true,
-            } if id == ready.channel.0 && owner == listener => {
-                self.slots[id.slot] = Slot::Active(id);
-            }
+            } if id == ready.0 && owner == listener => {}
             _ => return Err(Failure::StaleSocket),
         }
+        Ok((at, ready))
+    }
+    fn activate_ready(&mut self, at: usize, channel: Channel) {
+        self.slots[channel.0.slot] = Slot::Active(channel.0);
         self.listeners[at]
             .as_mut()
             .expect("validated listener")
             .ready
             .pop();
-        Ok(ready)
     }
     pub fn listener_stats(
         &self,
@@ -283,3 +347,6 @@ impl Pool<'_> {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+mod ipv6_tests;

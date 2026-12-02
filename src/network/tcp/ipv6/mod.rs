@@ -7,7 +7,7 @@ pub enum Accept6 {
     Connected(Endpoint6),
 }
 impl<'a> Service<'a> {
-    fn address6(&mut self, network: &Network) -> Result<IpAddress, Failure> {
+    pub(super) fn address6(&mut self, network: &Network) -> Result<IpAddress, Failure> {
         self.validate(network)?;
         let (ip, prefix) = network.tcp_address6(self.lease)?;
         let address = IpAddress::Ipv6(ip.0.into());

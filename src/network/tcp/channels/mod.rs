@@ -7,7 +7,7 @@ use super::{
     Service, SocketStorage, State, MAX_BUFFER_BYTES,
 };
 use listeners::Listener;
-pub use listeners::{Accepted, ListenerId, ListenerStats};
+pub use listeners::{Accepted, Accepted6, ListenerId, ListenerStats};
 
 pub struct Buffers<'a> {
     rx: &'a mut [u8],

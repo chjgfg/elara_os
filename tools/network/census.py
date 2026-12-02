@@ -202,8 +202,17 @@ TCP6_RUNTIME_TESTS = frozenset([
 SOCKET_ISOLATION_TESTS = frozenset([
     'user_runtime::tests::service_tests::socket_tests::isolation_tests::network_stream_never_aliases_local_ipc_or_charges_generic_read_write',
 ])
-TOTAL = 696
-GROUPS = {'memory':53, 'device':81, 'network':284, 'network_runtime':49,
+LISTENER6_CORE_TESTS = frozenset(
+    'network::tcp::channels::listeners::ipv6_tests::'+name for name in [
+        'tcp6_half_open_backlog_consumes_one_original_slot_without_growing',
+        'tcp6_listener_fifo_follows_wire_completion_and_close_preserves_binary_streams',
+        'tcp6_listener_original_capacity_wait_and_rearm_never_reuse_stream_identity',
+        'tcp6_listener_preflight_stale_tokens_and_shared_port_history_are_atomic',
+        'tcp6_listener_reset_prunes_only_aborted_peer_and_rearms_original_buffers',
+        'tcp6_listener_wrong_family_keeps_pending_and_ready_connections_untouched',
+    ])
+TOTAL = 702
+GROUPS = {'memory':53, 'device':81, 'network':290, 'network_runtime':49,
           'runtime_policy':42, 'user_runtime':183, 'timekeeping':4}
 
 def expected():
@@ -246,6 +255,9 @@ def expected():
     if len(result) != 695 or result & SOCKET_ISOLATION_TESTS or len(SOCKET_ISOLATION_TESTS) != 1:
         raise AssertionError('all original 695 identities plus one TCP4/TCP6 IPC namespace isolation guard')
     result |= SOCKET_ISOLATION_TESTS
+    if len(result) != 696 or result & LISTENER6_CORE_TESTS or len(LISTENER6_CORE_TESTS) != 6:
+        raise AssertionError('all original 696 identities plus six IPv6 shared listener backlog tests')
+    result |= LISTENER6_CORE_TESTS
     if len(result) != TOTAL or dict(Counter(name.split('::',1)[0] for name in result)) != GROUPS:
         raise AssertionError('declared complete current census')
     return result
