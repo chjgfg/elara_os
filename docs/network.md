@@ -1,5 +1,18 @@
 # 网络子系统能力与验收账本
 
+## 用户态netd与租约DNS发布基础（2026-12-02，集成验收中）
+
+在37b8176基线上增加独立[netd程序](../src/user_runtime/apps/net_service/README.md)、原Service内的[applied DNS发布](../src/network_runtime/sockets/dns_publication/README.md)和[保留失败所有权的TCP池挂接](../src/network_runtime/sockets/tcp_attachment/README.md)。netd沿原op8/ticks/sleep驱动共享DHCP租约，默认持续运行，受控--for-ticks只锚定一次绝对边界，退出不Stop；DNS发布只读观察已应用租约的DNS与完整Interface身份，非候选DNS，并在变更/停止/失效时撤回旧身份。TCP挂接使用显式Attached/Rejected返回原Pool及具体错误，尚不包含动态重建或生命周期迁移。
+
+正式入口为[netd集成runner](../tools/network/net_service_integration.py)，独立[报文验收器](../tools/network/net_service_wire.py)检查实际UART。完整门执行1745项用户态模型检查与17项摘门、11项DNS发布/9项TCP挂接及13项摘门、861项共享测试（原841加20，重复执行不累计），并在原双核完整内核中运行实际ip/netcfg/netd。允许/拒绝两种镜像各初启重启，逐次保存原始六键capture并只读重放完整DMA/IRQ/上下文/持久卷/内存门。netd三次进程依次获取、退出重启、Stop后重新获取，报文中必须真实DORA和候选ARP；重启保留租约/XID/期限，Stop撤销地址及路由。
+
+~~~powershell
+python -X utf8 -B -u tools/network/net_service_integration.py --full
+python -X utf8 -B -u tools/network/net_service_integration.py --verify-receipt docs/network-net-service-acceptance-2026-12-02.json
+~~~
+
+本节先记录验收契约，正式JSON实际生成且独立重放通过后才认领该里程碑。模型T1/T2不冒充来宾长期续租；本批前台netd仍继承Shell控制grant，尚无独立服务监督、系统DNS查询op9、NSS自动配置、DHCP后HTTP或失效IoOwner全局推进；新增公网连接0。所有来宾帧仅QEMU user backend内DHCP/ARP，Windows网络配置修改0。
+
 ## 用户态显式EDNS与原NSS兼容集成（2026-12-02）
 
 在3d86700已交付的受权ip/DHCP基线上，集成用户库的显式EDNS0 parser、one-shot resolver、四槽持久TCP流水线和固定NSS入口。实现及各自native边界分别见[resolver](../src/user_runtime/sdk/net/resolver/README.md)、[pipeline](../src/user_runtime/sdk/net/pipeline/README.md)和[NSS](../src/user_runtime/sdk/net/nss/README.md)；公开类型集中在[net.h](../src/user_runtime/sdk/net/net.h)。原API布局、普通DNS默认值、syscall49和Service权限保持，DO/AD不代表DNSSEC验签。

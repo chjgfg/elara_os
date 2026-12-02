@@ -11,15 +11,21 @@ impl Service<'_> {
         now: u64,
     ) -> Result<(), Error> {
         self.advance(now)?;
-        self.network.start_dhcp(interface, config, now)
+        let result = self.network.start_dhcp(interface, config, now);
+        self.refresh_dns_publications();
+        result
     }
     pub fn poll_dhcp(&mut self, interface: InterfaceId, now: u64) -> Result<Progress, Error> {
         self.advance(now)?;
-        self.network.poll_dhcp(interface, now)
+        let result = self.network.poll_dhcp(interface, now);
+        self.refresh_dns_publications();
+        result
     }
     pub fn stop_dhcp(&mut self, interface: InterfaceId, now: u64) -> Result<(), Error> {
         self.advance(now)?;
-        self.network.stop_dhcp(interface, now)
+        let result = self.network.stop_dhcp(interface, now);
+        self.refresh_dns_publications();
+        result
     }
     pub fn dhcp_status(&self, interface: InterfaceId) -> Result<Status, Error> {
         self.network.dhcp_status(interface)

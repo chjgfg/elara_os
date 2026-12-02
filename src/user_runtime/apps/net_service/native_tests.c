@@ -1,0 +1,134 @@
+/* Actual SDK, policy and event loop; only raw syscalls are modeled. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+enum { STATIC_STATE, ACQUIRE, LIFE, START_RACE, SERVICE_REVERSE };
+static unsigned checks,calls,sleeps,writes,polls,starts,renew_polls,rebind_polls,scenario;
+static unsigned actions[256],again_left,control_jump,sleep_jump,output_jump,write_failure,malformed;
+static el_u64 tick,control_target,sleep_target,output_target,limit;
+static unsigned tick_query_jump;static el_u64 tick_query_target;
+static int limited;static el_i64 control_result,sleep_result;
+static el_dhcp_status fixture;static char captured[16384];static unsigned captured_size;
+static void check(int yes,const char *why){
+    checks++;if(!yes){fprintf(stderr,"NET_SERVICE_NATIVE_FAIL %s\n",why);exit(1);}
+}
+static void word(unsigned char *b,unsigned at,el_u64 n){for(unsigned i=0;i<8;i++)b[at+i]=(unsigned char)(n>>(8*i));}
+static void disabled(void){memset(&fixture,0,sizeof(fixture));word(fixture.bytes,0,1);word(fixture.bytes,8,256);word(fixture.bytes,16,1);word(fixture.bytes,24,1000+tick*10);}
+static void active(unsigned phase){disabled();word(fixture.bytes,32,1);word(fixture.bytes,40,phase);word(fixture.bytes,48,42);word(fixture.bytes,64,1030);}
+static void lease(unsigned at,int renewed){
+    unsigned char *p=fixture.bytes+at;word(p,0,1);p[8]=10;p[11]=42;p[12]=24;p[13]=3;p[16]=10;p[19]=1;p[20]=10;p[23]=53;p[28]=10;p[31]=1;
+    word(p,32,renewed?1080:1000);word(p,40,renewed?1180:1030);word(p,48,renewed?1250:1060);word(p,56,renewed?1300:1100);
+}
+static void bound(void){active(4);lease(96,0);}
+static void reset(void){
+    calls=sleeps=writes=polls=starts=renew_polls=rebind_polls=scenario=0;again_left=control_jump=sleep_jump=output_jump=write_failure=malformed=0;
+    tick=control_target=sleep_target=output_target=limit=0;tick_query_jump=0;tick_query_target=0;limited=0;control_result=256;sleep_result=0;captured_size=0;captured[0]=0;disabled();
+}
+static el_i64 mock_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){
+    if(n==1){
+        const char *p=(const char *)b;check(a==11||a==12,"only original inherited output handles");
+        check(c&&c<=192&&p[c-1]=='\n'&&!memchr(p,'\n',(size_t)c-1),"one complete bounded record per raw write");writes++;
+        if(write_failure){if(write_failure==1)return(el_i64)c-1;if(write_failure==2)return-EL_AGAIN;if(write_failure==3)return 0;if(write_failure==4)return-EL_INTR;return-5;}
+        check(c<sizeof(captured)-captured_size,"bounded test output");memcpy(captured+captured_size,p,(size_t)c);captured_size+=(unsigned)c;captured[captured_size]=0;
+        if(output_jump){tick=output_target;output_jump=0;}return(el_i64)c;
+    }
+    if(n==4){check(!a&&!b&&!c,"only original tick query");el_u64 now=tick;if(tick_query_jump){tick=tick_query_target;tick_query_jump=0;}return(el_i64)now;}
+    if(n==26){
+        check(!b&&!c&&a>tick,"sleep deadline stays future and absolute");
+        check(!limited||a<=limit,"sleep never passes original stop deadline");
+        check(a-tick<=1,"backpressure and Bound wait at most one original tick");sleeps++;
+        if(sleep_jump){tick=sleep_target;sleep_jump=0;return sleep_result;}
+        if(sleep_result)return sleep_result;tick=a;return 0;
+    }
+    check(n==49&&a==8&&c==64,"only actual DHCP op8 is permitted");
+    const el_u64 *r=(const el_u64 *)b;check(r[0]==1&&r[1]<=3&&r[3]==256,"actual fixed version and DHCP output size");
+    for(unsigned i=4;i<8;i++)check(!r[i],"reserved request words stay zero");
+    check(r[1]!=EL_DHCP_STOP,"driver never stops the shared lease");
+    check(!limited||tick<limit,"control never runs at or beyond stop deadline");
+    check(calls<256,"driver never spins without clock progress");actions[calls++]=(unsigned)r[1];
+    if(scenario==LIFE)check(r[1]!=EL_DHCP_START,"bound restart never starts existing shared lease");
+    if(r[1]==EL_DHCP_START)starts++;if(r[1]==EL_DHCP_POLL)polls++;
+    if(control_jump){tick=control_target;control_jump=0;}
+    if(again_left){again_left--;return-EL_AGAIN;}
+    if(control_result!=256)return control_result;
+    if(scenario==ACQUIRE){
+        if(r[1]==EL_DHCP_START)active(1);
+        if(r[1]==EL_DHCP_POLL){unsigned phase=polls<2?1:polls==2?2:polls==3?3:4;active(phase);if(phase==3)lease(176,0);if(phase==4)lease(96,0);}
+    }else if(scenario==LIFE&&r[1]==EL_DHCP_POLL){
+        unsigned phase=tick<3?4:tick<6?5:tick<8?6:4;active(phase);lease(96,tick>=8);
+        if(tick>=3)word(fixture.bytes,48,43);if(phase==5)renew_polls++;if(phase==6)rebind_polls++;
+    }else if(scenario==START_RACE&&r[1]==EL_DHCP_START){bound();return-EL_BUSY;}
+    word(fixture.bytes,24,scenario==SERVICE_REVERSE&&calls>1?999:1000+tick*10);
+    if(malformed)fixture.bytes[255]=1;memcpy((void *)r[2],fixture.bytes,256);return 256;
+}
+static int run_until(el_u64 until){
+    char digits[24],value[24];unsigned n=0,at=0;do{digits[n++]=(char)('0'+until%10);until/=10;}while(until);while(n)value[at++]=digits[--n];value[at]=0;
+    char *argv[]={"netd","--until-tick",value},*env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};
+    limit=0;check(decimal(value,&limit),"test deadline roundtrip");limited=1;return el_main(3,argv,env);
+}
+static int run_forever(void){char *argv[]={"netd"},*env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};return el_main(1,argv,env);}
+static int run_for(el_u64 ticks){
+    char digits[24],value[24];unsigned n=0,at=0;el_u64 remaining=ticks;
+    do{digits[n++]=(char)('0'+remaining%10);remaining/=10;}while(remaining);
+    while(n)value[at++]=digits[--n];value[at]=0;
+    char *argv[]={"netd","--for-ticks",value},*env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};
+    limited=1;limit=ticks<=~(el_u64)0-tick?tick+ticks:~(el_u64)0;return el_main(3,argv,env);
+}
+int main(void){
+    netd_state state;el_u64 wake=0;
+    for(unsigned failure=1;failure<=3;failure++){
+        reset();active(10);word(fixture.bytes,80,failure);netd_init(&state);
+        check(netd_observe(&state,0,&fixture)==NETD_ABORT&&state.exit_code==75,"exhaustion is terminal without reset");
+    }
+    reset();scenario=LIFE;bound();check(run_until(10)==0,"controlled stop exits successfully");
+    check(starts==0&&polls==9&&renew_polls==3&&rebind_polls==2&&calls==10&&sleeps==10,"continuous Poll drives modeled T1 and T2 after Bound");
+    check(strstr(captured,"state=bound")&&strstr(captured,"state=renewing")&&strstr(captured,"state=rebinding")&&strstr(captured,"xid=43")&&strstr(captured,"state=stopped"),"modeled renewal transitions are explicit");
+    check(el_dhcp_word(fixture.bytes,96)==1&&el_dhcp_word(fixture.bytes,48)==43,"controlled exit preserves shared lease and XID");
+    unsigned first_calls=calls;check(run_until(13)==0&&actions[first_calls]==EL_DHCP_STATUS&&starts==0&&polls==11,"restart observes retained shared state before Poll");
+    reset();scenario=ACQUIRE;check(run_until(8)==0&&actions[0]==EL_DHCP_STATUS&&actions[1]==EL_DHCP_START&&starts==1&&polls==6,"disabled startup acquires once and keeps polling after Bound");
+    check(strstr(captured,"state=selecting")&&strstr(captured,"state=requesting")&&strstr(captured,"state=probing")&&strstr(captured,"state=bound"),"startup reports actual validated control phases");
+    reset();scenario=START_RACE;check(run_until(5)==0&&calls==5&&actions[0]==0&&actions[1]==1&&actions[2]==0&&actions[3]==3&&strstr(captured,"state=start-race"),"competing Start rereads shared state without stop or reset");
+    reset();active(9);lease(176,0);check(run_until(4)==0&&polls==3&&strstr(captured,"state=apply-blocked")&&!strstr(captured,"state=bound"),"ApplyBlocked remains degraded and continues bounded Poll");
+    for(unsigned phase=1;phase<=8;phase++){
+        reset();active(phase);if(phase==4)lease(96,0);check(run_until(3)==0&&polls==2&&starts==0,"every active phase keeps original control state");
+    }
+    for(unsigned failure=1;failure<=3;failure++){
+        static const char *names[]={"","attempts-exhausted","identity-exhausted","service-clock-exhausted"};
+        reset();active(10);word(fixture.bytes,80,failure);check(run_until(8)==75&&calls==1&&!starts&&!sleeps&&strstr(captured,names[failure]),"all exhaustion classes exit explicitly without restart");
+    }
+    reset();bound();again_left=3;check(run_until(6)==0&&calls==6&&polls==2&&sleeps==6&&strstr(captured,"state=budget-wait"),"budget denial yields and never extends absolute stop");
+    reset();control_result=-EL_AGAIN;check(run_until(4)==0&&calls==4&&sleeps==4&&tick==4,"persistent backpressure uses one fixed stop deadline");
+    reset();bound();tick=20;control_jump=1;control_target=19;check(run_until(50)==1&&calls==1&&!sleeps&&strstr(captured,"state=tick-reversed")&&!strstr(captured,"state=bound"),"post-control tick reversal rejects successful reply");
+    reset();bound();scenario=SERVICE_REVERSE;check(run_until(5)==1&&calls==2&&sleeps==1&&strstr(captured,"state=service-reversed"),"service millisecond reversal is independent of ticks");
+    for(unsigned late=5;late<=6;late++){
+        reset();bound();control_jump=1;control_target=late;check(run_until(5)==0&&calls==1&&!sleeps&&strstr(captured,"state=stopped")&&!strstr(captured,"state=bound"),"control reply at or after fixed stop cannot publish Bound");
+    }
+    reset();bound();output_jump=1;output_target=5;check(run_until(5)==0&&calls==1&&!sleeps,"delayed output cannot append a wait past stop");
+    reset();bound();tick=10;sleep_jump=1;sleep_target=9;check(run_until(30)==1&&calls==1&&sleeps==1&&strstr(captured,"state=tick-reversed"),"sleep clock reversal is terminal");
+    reset();bound();sleep_jump=1;sleep_target=0;check(run_until(10)==1&&calls==1&&sleeps==1&&strstr(captured,"state=sleep-stalled"),"successful early sleep cannot spin the driver");
+    reset();bound();control_result=-EL_INTR;check(run_until(10)==130&&calls==1&&!sleeps&&strstr(captured,"state=interrupted"),"interrupted control exits without stop");
+    reset();bound();sleep_result=-EL_INTR;check(run_until(10)==130&&calls==1&&sleeps==1&&strstr(captured,"state=interrupted"),"interrupted sleep exits without stop");
+    reset();bound();sleep_result=-13;check(run_until(10)==1&&calls==1&&sleeps==1&&strstr(captured,"state=sleep-error"),"sleep failure never retries with hidden timing");
+    reset();bound();control_result=-13;check(run_until(10)==1&&calls==1&&!sleeps&&strstr(captured,"state=control-error"),"permission denial cannot borrow another grant");
+    reset();bound();control_result=-EL_BUSY;check(run_until(10)==1&&calls==1&&!sleeps,"Busy is recoverable only for a competing Start");
+    reset();bound();malformed=1;check(run_until(10)==1&&calls==1&&!sleeps&&!strstr(captured,"state=bound"),"actual SDK rejects malformed state before rendering");
+    reset();bound();tick=~(el_u64)0;check(run_forever()==1&&calls==1&&!sleeps&&strstr(captured,"state=tick-exhausted"),"unlimited driver rejects tick overflow without wrapping");
+    reset();bound();check(run_until(0)==0&&!calls&&!sleeps,"expired stop boundary performs no control");
+    reset();bound();tick=20;check(run_for(3)==0&&tick==23&&calls==3&&polls==2&&sleeps==3&&!starts,"relative duration anchors one absolute deadline at invocation");
+    check(strstr(captured,"start_tick=20 nss=unchanged")!=0,"driver publishes original invocation anchor without resetting it");
+    reset();bound();tick=20;check(run_for(0)==0&&!calls&&!sleeps,"zero relative duration performs no control");
+    reset();bound();tick=~(el_u64)0;check(run_for(1)==2&&!calls&&!sleeps&&!writes,"relative deadline overflow rejects before control or output");
+    reset();bound();tick=~(el_u64)0;check(run_for(0)==0&&!calls&&!sleeps,"relative zero remains valid at maximum tick");
+    reset();bound();tick=20;tick_query_jump=1;tick_query_target=19;check(run_for(3)==1&&!calls&&!sleeps&&strstr(captured,"state=tick-reversed"),"relative entry clock cannot reverse before first control");
+    reset();bound();tick=20;control_jump=1;control_target=23;check(run_for(3)==0&&calls==1&&!sleeps&&!strstr(captured,"state=bound"),"relative duration never extends after delayed control");
+    for(unsigned mode=1;mode<=5;mode++){reset();bound();write_failure=mode;check(run_until(5)==23&&calls==1&&!sleeps&&writes==1&&!captured_size,"partial failed or interrupted output is terminal without retry");}
+    reset();bound();check(run_until(2)==0&&strstr(captured,"nss=unchanged"),"fresh invocation clears local output state and never claims NSS");
+    char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};
+    const char *bad[]={"","-1","1x","18446744073709551616"};
+    for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++){reset();char *argv[]={"netd","--until-tick",(char *)bad[i]};check(el_main(3,argv,env)==2&&!calls&&!sleeps&&!writes,"invalid absolute stop has no side effects");}
+    reset();char *bad_args[]={"netd","--server","10.0.0.1"};check(el_main(3,bad_args,env)==2&&!calls,"user cannot override trusted DHCP or interface configuration");
+    char *argv[]={"netd"},*duplicate[]={"ELARA_STDOUT=11","ELARA_STDOUT=12",0},*missing[]={0};
+    check(el_main(1,argv,duplicate)==2&&!calls&&el_main(1,argv,missing)==2&&!calls,"inherited output capabilities must be explicit and unique");
+    reset();netd_init(&state);check(netd_clock(&state,~(el_u64)0,0,0)==NETD_CONTINUE&&netd_wake(&state,0,0,&wake)==NETD_ABORT,"pure scheduling policy checks overflow");
+    printf("NET_SERVICE_NATIVE_OK checks=%u host_network_operations=0 boundary=modeled_only\n",checks);return 0;
+}

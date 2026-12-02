@@ -1,0 +1,164 @@
+"""Actual user netd policy/SDK model, necessity controls and freestanding ELF.
+
+No QEMU, external networking, kernel changes or Windows configuration changes.
+Only the raw syscall boundary is modeled; lease transitions are not wire proof.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+MODULE = ROOT / "src/user_runtime/apps/net_service"
+SDK = ROOT / "src/user_runtime/sdk"
+
+
+def require(ok, why):
+    if not ok:
+        raise AssertionError(why)
+
+
+def hashes():
+    paths = [Path(__file__)]
+    for directory in (MODULE, SDK):
+        paths.extend(p for p in directory.rglob("*") if p.is_file() and p.suffix in {".c", ".h", ".S", ".md"})
+    return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
+
+
+def source():
+    header = (SDK / "elara.h").read_text(encoding="utf-8")
+    for old, new in [("typedef unsigned long el_u64;", "typedef unsigned long long el_u64;"),
+                     ("typedef long el_i64;", "typedef long long el_i64;")]:
+        require(header.count(old) == 1, "actual LP64 scalar definition")
+        header = header.replace(old, new, 1)
+    begin = header.index("static inline el_i64 el_call(")
+    end = header.index("\n}", begin) + 2
+    header = (header[:begin] + "static el_i64 mock_call(el_u64,el_u64,el_u64,el_u64);\n"
+              + "static inline el_i64 el_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){return mock_call(n,a,b,c); }"
+              + header[end:])
+    header = header.replace("static inline ", "static inline __attribute__((unused)) ")
+    parts = [header]
+    for path, include in [
+        (SDK / "net/dhcp/dhcp.h", '#include "../../elara.h"'),
+        (SDK / "net/dhcp/mod.c", '#include "dhcp.h"'),
+        (MODULE / "service.h", '#include "../../sdk/net/dhcp/dhcp.h"'),
+        (MODULE / "policy.c", '#include "service.h"'),
+        (MODULE / "mod.c", '#include "service.h"'),
+    ]:
+        text = path.read_text(encoding="utf-8")
+        require(text.count(include) == 1, "exact actual source include " + str(path))
+        parts.append(text.replace(include, "", 1))
+    parts.append((MODULE / "native_tests.c").read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
+def run(args, out, *, text=None, expected=0):
+    args = [str(arg) for arg in args]
+    print("COMMAND", subprocess.list2cmdline(args), flush=True)
+    temporary = out / "compiler-temp"
+    temporary.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, TMP=str(temporary), TEMP=str(temporary), TMPDIR=str(temporary))
+    child = subprocess.Popen(args, cwd=ROOT, env=env, stdin=subprocess.PIPE if text is not None else None,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="strict")
+    if text is not None:
+        child.stdin.write(text)
+        child.stdin.close()
+    lines = []
+    for line in child.stdout:
+        print(line, end="", flush=True)
+        lines.append(line)
+    code = child.wait()
+    print("COMMAND_EXIT", code, flush=True)
+    require(code == expected, f"expected exit {expected}, got {code}")
+    return {"command": args, "exit": code, "output": "".join(lines)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--zig", type=Path, default=Path("D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe"))
+    parser.add_argument("--out-dir", type=Path, required=True)
+    args = parser.parse_args()
+    out = (ROOT / args.out_dir).resolve()
+    require(out.is_relative_to(ROOT / "target"), "products only in this worktree target")
+    require(args.zig.is_file(), "explicit existing compiler")
+    out.mkdir(parents=True, exist_ok=True)
+    receipt = out / "net-service-acceptance.json"
+    require(not receipt.exists(), "never overwrite an acceptance receipt")
+    before = hashes()
+    actual = source()
+    flags = [args.zig, "cc", "-x", "c", "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]
+    binary = out / "native.exe"
+    evidence = {"scope": "actual SDK/policy/event loop; modeled raw control/tick/sleep/write only; no Ring3, supervision, wire or NSS claim",
+                "host_network_operations": 0, "source_freeze_scope": "this module, all SDK source files and this runner; not the full kernel tree"}
+    evidence["native_build"] = run([*flags, "-", "-o", binary], out, text=actual)
+    evidence["native"] = run([binary], out)
+    matched = re.search(r"NET_SERVICE_NATIVE_OK checks=(\d+) host_network_operations=0 boundary=modeled_only", evidence["native"]["output"])
+    require(matched is not None, "all real SDK and driver native assertions")
+    evidence["checks"] = int(matched.group(1))
+    post = "/* Check fresh time before consuming even a successful control reply. */\n        decision=netd_clock(&state,el_ticks(),limited,deadline);"
+    controls = [
+        ("continuous-poll", "state->action=EL_DHCP_POLL;", "state->action=EL_DHCP_STATUS;", "continuous Poll drives modeled T1 and T2 after Bound"),
+        ("restart-status", ".action=EL_DHCP_STATUS,.mode=NETD_DISABLED", ".action=EL_DHCP_START,.mode=NETD_DISABLED", "bound restart never starts existing shared lease"),
+        ("absolute-stop", "limited&&now>=deadline", "limited&&now>deadline", "control never runs at or beyond stop deadline"),
+        ("relative-anchor", "deadline+=start;", "deadline+=0;", "relative duration anchors one absolute deadline at invocation"),
+        ("relative-overflow", "if(deadline>~(el_u64)0-start)return 2;", "if(0&&deadline>~(el_u64)0-start)return 2;", "relative deadline overflow rejects before control or output"),
+        ("relative-initial-clock", "state.have_tick=1;state.tick=start;", "state.have_tick=0;state.tick=start;", "relative entry clock cannot reverse before first control"),
+        ("reported-anchor", "!number(&line,start)", "!number(&line,start-start)", "driver publishes original invocation anchor without resetting it"),
+        ("tick-reversal", "state->have_tick&&now<state->tick", "state->have_tick&&now<state->tick&&0", "post-control tick reversal rejects successful reply"),
+        ("service-reversal", "state->have_service&&now<state->service_ms", "state->have_service&&now<state->service_ms&&0", "service millisecond reversal is independent of ticks"),
+        ("fresh-control-clock", post, "/* necessity control: stale pre-control ticks */\n        decision=NETD_CONTINUE;", "post-control tick reversal rejects successful reply"),
+        ("exhaustion", "return abort_with(state,mode,75);", "state->mode=mode;return NETD_CONTINUE;", "exhaustion is terminal without reset"),
+        ("no-stop", "/* Leaving the driver never stops or restarts the shared interface lease. */", "el_dhcp_control(EL_DHCP_STOP,&snapshot);", "driver never stops the shared lease"),
+        ("sleep-progress", "if(now<wake)return abort_with(state,NETD_SLEEP_STALLED,1);", "if(now<wake&&0)return abort_with(state,NETD_SLEEP_STALLED,1);", "successful early sleep cannot spin the driver"),
+        ("actual-op8", "el_call(49,8,(el_u64)request,sizeof(request))", "el_call(49,7,(el_u64)request,sizeof(request))", "only actual DHCP op8 is permitted"),
+        ("sdk-validation", "result==EL_DHCP_BYTES&&el_dhcp_valid(out)", "result==EL_DHCP_BYTES", "actual SDK rejects malformed state before rendering"),
+        ("absolute-wake", "*wake=state->tick+1;", "*wake=1;", "sleep deadline stays future and absolute"),
+        ("blocked-is-not-bound", "state->mode=(netd_mode)el_dhcp_word(snapshot->bytes,40);", "state->mode=el_dhcp_word(snapshot->bytes,40)==9?NETD_BOUND:(netd_mode)el_dhcp_word(snapshot->bytes,40);", "ApplyBlocked remains degraded and continues bounded Poll"),
+    ]
+    evidence["controls"] = []
+    for name, old, new, assertion in controls:
+        require(actual.count(old) == 1, "unique actual gate " + name)
+        mutation = actual.replace(old, new, 1)
+        mutated = out / (name + ".exe")
+        build = run([*flags, "-", "-o", mutated], out, text=mutation)
+        failed = run([mutated], out, expected=1)
+        require("NET_SERVICE_NATIVE_FAIL " + assertion in failed["output"], "designated production gate assertion " + name)
+        evidence["controls"].append({"name": name, "build": build, "failed": failed})
+    elf = out / "netd.elf"
+    freestanding = [args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-ffreestanding",
+                    "-fno-stack-protector", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-mno-red-zone",
+                    "-Oz", "-g0", "-Werror", "-Wall", "-Wextra", "-fPIC", "-ffunction-sections",
+                    "-fdata-sections", "-fvisibility=hidden", "-shared",
+                    "-Wl,-e,_start,--gc-sections,-s,--hash-style=sysv,-z,now,-z,relro,--build-id=none,-z,max-page-size=4096"]
+    evidence["freestanding_build"] = run([*freestanding, SDK / "start.S", SDK / "runtime.c", SDK / "threads.c",
+                                            SDK / "thread.S", SDK / "net/dhcp/mod.c", MODULE / "policy.c", MODULE / "mod.c", "-o", elf], out)
+    data = elf.read_bytes()
+    require(data[:6] == b"\x7fELF\x02\x01" and len(data) <= 16 * 1024, "real little-endian ELF64 within 16KiB boot loader limit")
+    header = struct.unpack_from("<16sHHIQQQIHHHHHH", data)
+    require(header[1:4] == (3, 62, 1) and header[9] == 56 and header[5] + header[9] * header[10] <= len(data), "actual bounded x86-64 ET_DYN program headers")
+    segments = [struct.unpack_from("<IIQQQQQQ", data, header[5] + i * header[9]) for i in range(header[10])]
+    require(not any(p[0] == 3 for p in segments), "no host ELF interpreter")
+    require(any(p[0] == 1 and p[1] & 1 and p[3] <= header[4] < p[3] + p[5] for p in segments), "real entry is inside a file-backed executable load segment")
+    dynamic = [p for p in segments if p[0] == 2]
+    require(len(dynamic) == 1, "one actual ELF dynamic table")
+    entries = [struct.unpack_from("<qQ", data, dynamic[0][2] + i) for i in range(0, dynamic[0][5], 16)]
+    require(not any(tag == 1 for tag, _ in entries), "no DT_NEEDED host library")
+    evidence["elf"] = {"path": str(elf), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                         "entry": header[4], "segments": len(segments), "host_interpreter": False, "needed_libraries": [], "executed": False}
+    require(hashes() == before, "no module or SDK source drift during acceptance")
+    evidence["sources"] = before
+    encoded = json.dumps(evidence, ensure_ascii=False, indent=2) + "\n"
+    receipt.write_text(encoded, encoding="utf-8")
+    require(json.loads(receipt.read_text(encoding="utf-8")) == evidence, "receipt JSON roundtrip")
+    print(f"NET_SERVICE_ACCEPTANCE_OK checks={evidence['checks']} controls={len(controls)} elf_bytes={len(data)} host_network_operations=0 receipt={receipt}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

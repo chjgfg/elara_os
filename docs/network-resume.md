@@ -1,5 +1,25 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-03：netd正式四启动与独立回放已通过，正在交付
+
+session44047已终态exit0，不再poll或重复完整批次。NET_SERVICE_RING3_ACCEPTANCE_OK shared=861 boots=4 netd=1 supervision=0 nss=0；1745项native检查/17项摘门、11项DNS发布与9项TCP挂接/13项摘门均通过。允许/拒绝各初启重启4次完整内核均exit33；允许每次10帧，分别完成两次DORA+候选ARP，重启保持租约/XID/取得和截止时间，Stop撤销地址与路由；拒绝每次零帧、精确Permission13。真实netd ELF7920字节，保留原16KiB、W^X、无undefined/NEEDED/INTERP门。长期续租、独立监督、NSS自动发布和DHCP后HTTP仍未认领，新增公网连接0，Windows网络配置修改0。
+
+正式[netd回执](network-net-service-acceptance-2026-12-02.json)已生成，SHA256为ce4e9811776ecc52386c9b6a39b1a81d84eae051dd270ca13a90587e2ead9199。独立session37462执行net_service_integration.py --verify-receipt docs/network-net-service-acceptance-2026-12-02.json，exit0并输出NET_SERVICE_RECEIPT_OK shared=861 recorded_boots=4 fresh_boots=0。765份输入、41份历史JSON、5契约已再次逐项核对保持。验收契约正文保持原冻结字节，实际结果以本段及正式JSON为准。交付前核对主树11个Shell文件，点名暂存、单中文提交、安全快进main、双端push后分别ls-remote；交付记录写target/network-net-service-ring3-r2/delivery.json，未生成前不认领双推。
+
+本轮子agent三个阶段均已交：CLI/NSS开发e45639b9与私网真实fork/exec四启动6a76cc52；DHCP DNS op9开发933cd0ca；TCP生命周期890dd1a，均尚未root集成/main/push。已重新分派：edns_formal_runner在network-dhcp实现lease-aware C resolver；tcp_attachment_next在network-ra接齐typed挂接与deferred/suspended生命周期；nss_cli_complete审查CLI与root统一Shell/配置runner接线，已确认缺生产NSS链接源/三个配置文件、config镜像无UDP/TCP grant及pool，后续必须实际补齐再整机验收。root加3子agent并发，完整七项及用户态NET目标active。
+
+## 2026-12-02：netd最终同源门44047已启动
+
+上一16526已按精确PID4520停止自有进程树并终态exit1，未进入QEMU、不生成正式回执。补了rustfmt两处，并通过严格all-targets Clippy session83985 exit0。TCP agent只读审查发现实际relative截止时间和启动卷重放门缺口，现每条netd记录追加真实start_tick、保持192字节上限；oracle校验600/40 ticks单一边界及early-stop/anchor-drift，对执行卷hash及归档三ELF逐字节复核，修复hash的netd篡改仍须红。模型新增一项anchor断言/必要性控制，最终预期1745检查/17反例；11+9 Rust/861共享保持。源码AST/22种oracle合成损坏拒绝已过，synthetic_only。
+
+唯一新正式session44047执行net_service_integration.py --full --output-dir target/network-net-service-ring3-r2 --cargo-target-dir target/network-net-service-ring3-r1/dependency，只复用Cargo编译缓存，不复用旧验收结果。冻结765份输入/41历史JSON/5契约详target/network-net-service-ring3-r2/inputs.json。启动前后源码/契约持续冻结，本记录不在冻结中。TCP新开发提交890dd1a已交、尚未root集成；NSS e45639b后继续真实CLI四启动，DNS op9在独立树完成879共享/18专项、仍收口13+3反例。完整目标active，不修改Windows网络配置。
+
+## 2026-12-02：netd完整集成门16526运行中
+
+EDNS提交37b8176已合main且Gitee/GitHub实际ls-remote核对，交付记录target/network-user-edns-full-r1/delivery.json。当前root精确导入61a1f3f/16d7e0e/572f33f的netd、applied DNS发布和typed TCP attachment，增加--for-ticks与独立net_service_wire/net_service_integration；尚未本批提交。原生1744/16已先独立验证，新完整入口session16526正在重跑同源native→允许/拒绝各初启重启4次QEMU user。源码/历史JSON/契约冻结见target/network-net-service-ring3-r1/inputs.json，不修改src/tests/tools/README/docs/network.md及模块README；本接续记录不在冻结。session61130并行根all-targets Clippy。正式net-service JSON未生成前不认领来宾netd通过，不含监督/长租期续租/NSS自动配置/DHCP后HTTP。
+
+三个子agent：tcp_rebind_complete在network-ra正式session67874收口948共享/16反例；nss_cli_complete在network-user-dns已提交e45639b原生63+16场景/11控制，继续private hub真实fork/exec CLI；edns_formal_runner在network-dhcp接op9系统DNS只读查询，仍开发中。本批root不导入这些冻结外源码。四路并行，完整七项与用户态NET目标active，Windows网络配置修改0。
+
 ## 2026-12-02：EDNS四层原生与原NSS四启动已通过，正在交付
 
 session35201已终态exit0，USER_EDNS_INTEGRATION_OK layers=4 legacy_nss_boots=4 edns_boots=0。随后独立进程执行user_edns_integration.py --verify-receipt docs/network-user-edns-acceptance-2026-12-02.json，exit0；正式JSON的SHA256为9a546d5383a633cb95ebe6fa2ceaae4f994f061b7923a7633ccf01866cd01ee2。752份source、40份历史JSON和3份模块契约逐项保持。四次兼容启动均原双核完整内核exit33；不得把它们计为EDNS wire、DNSSEC或公网。没有delivery记录前不认领双推。

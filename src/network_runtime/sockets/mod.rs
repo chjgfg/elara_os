@@ -3,11 +3,13 @@
 use super::{Ingest, OpenError, Session, Transmit};
 mod dhcp;
 mod dhcp_control;
+mod dns_publication;
 mod fair;
 mod listeners;
 mod policy_set;
 mod query;
 mod tcp6;
+mod tcp_attachment;
 mod udp6;
 mod wire;
 use crate::{
@@ -29,11 +31,15 @@ use core::{
     matches,
     sync::atomic::{AtomicU64, Ordering},
 };
+pub use dns_publication::{
+    DnsBlocked, DnsPublication, DnsSnapshot, DnsUnavailable, DnsUpdate, DnsValidation,
+};
 pub use fair::{
     BlockedFlow, FairAttempt, FairBlock, FairError, FairIdle, FairStateUpdate, FairTransmit,
 };
 use listeners::Description as ListenerDescription;
 pub use policy_set::PolicySet;
+pub use tcp_attachment::{TcpAttachError, TcpAttachment};
 pub use wire::{OwnedTransmit, WireCharge, WireControl, WireError, WireStats};
 static OBJECTS: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +194,7 @@ pub struct Service<'a> {
     network: Network,
     domains: [Option<Domain>; 16],
     dhcp_controls: [Option<dhcp_control::Controller>; crate::network::INTERFACES],
+    dns_publications: dns_publication::Publisher,
     descriptions: [Option<Description>; SOCKETS],
     tcp_pools: [Option<(InterfaceId, Pool<'a>)>; crate::network::INTERFACES],
     tcp_descriptions: [Option<TcpDescription>; SOCKETS],
@@ -204,6 +211,7 @@ impl<'a> Service<'a> {
             network,
             domains: [None; 16],
             dhcp_controls: [None; crate::network::INTERFACES],
+            dns_publications: dns_publication::Publisher::new()?,
             descriptions: [None; SOCKETS],
             tcp_pools: [const { None }; crate::network::INTERFACES],
             tcp_descriptions: [None; SOCKETS],
@@ -229,20 +237,13 @@ impl<'a> Service<'a> {
     }
     /// Attach caller-owned storage without moving the existing network again.
     /// The pool must belong to this network instance and interface.
+    /// Compatibility API: an error consumes the pool. Retryable callers should
+    /// use try_attach_tcp_pool(), which returns the rejected original pool.
     pub fn attach_tcp_pool(&mut self, id: InterfaceId, pool: Pool<'a>) -> Result<(), Errno> {
-        self.network.config(id).map_err(errno)?;
-        if pool.interface_id(&self.network).map_err(tcp_errno)? != id
-            || self.tcp_pools.iter().flatten().any(|(old, _)| *old == id)
-        {
-            return Err(Errno::Invalid);
+        match self.try_attach_tcp_pool(id, pool) {
+            TcpAttachment::Attached => Ok(()),
+            TcpAttachment::Rejected { reason, .. } => Err(reason.errno()),
         }
-        let slot = self
-            .tcp_pools
-            .iter_mut()
-            .find(|slot| slot.is_none())
-            .ok_or(Errno::NoMemory)?;
-        *slot = Some((id, pool));
-        Ok(())
     }
     fn tcp_pool_index(&self, interface: InterfaceId) -> Result<usize, Errno> {
         self.tcp_pools
@@ -320,6 +321,7 @@ impl<'a> Service<'a> {
         }
         self.network.expire_fragments(now_ms)?;
         self.now_ms = now_ms;
+        self.refresh_dns_publications();
         Ok(())
     }
     pub fn stats(&self) -> Stats {
@@ -499,9 +501,12 @@ impl<'a> Service<'a> {
         budget: &mut Budget,
     ) -> Result<Ingest, OpenError> {
         let now = self.now_ms;
-        self.session(runtime, owner, interface)?
+        let result = self
+            .session(runtime, owner, interface)?
             .ingest(bytes, budget, now)
-            .map_err(OpenError::Network)
+            .map_err(OpenError::Network);
+        self.refresh_dns_publications();
+        result
     }
     pub fn transmit<
         B: Backend,
