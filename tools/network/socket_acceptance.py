@@ -78,6 +78,7 @@ def policy(flags):
             'src/network_runtime/sockets/fair/mod.rs', 'src/network_runtime/sockets/fair/tests.rs',
             'src/network_runtime/sockets/fair/scheduler/mod.rs',
             'src/network_runtime/sockets/fair/scheduler/tests.rs',
+            'src/user_runtime/baremetal/socket_probe/fair/mod.rs',
             'src/network/tcp/ipv6/mod.rs', 'src/network/tcp/ipv6/tests.rs',
             'src/network/tcp/ipv6/harness.rs', 'src/network/tcp/flow/mod.rs',
             'src/network/tcp/channels/ipv6/mod.rs', 'src/network/engine/ipv6_tcp/mod.rs',

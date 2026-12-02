@@ -121,6 +121,21 @@ impl Prepared {
     }
 }
 impl Service<'_> {
+    /// Privileged observation of the original queue; not an admission permit.
+    pub fn egress_candidates(
+        &self,
+        interface: InterfaceId,
+    ) -> Result<[Option<crate::network::egress::EgressCandidate>; QUEUE_DEPTH], Error> {
+        self.network.egress_candidates(interface)
+    }
+    /// Explicit privileged retirement gives up later ICMP association. Never
+    /// inferred automatically from an untrusted incoming acknowledgement.
+    pub fn forget_sent_packet(
+        &mut self,
+        packet: crate::network::SentPacketId,
+    ) -> Result<(), Error> {
+        self.network.forget_sent_packet(packet)
+    }
     fn fair_candidates<
         B: Backend,
         const F: usize,

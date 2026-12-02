@@ -1,5 +1,21 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-02：真实NIC完整验收通过，准备提交
+
+15890已exit0，禁止再poll或重复完整门。正式docs/network-fair-nic-acceptance-2026-12-02.json已生成，3349683字节，SHA256 c5754842c4664b968ecd8d4a2a14a1b2d20d78d5549d71381806d445e55bdbbb。独立verify实际输出FAIR_NIC_RECEIPT_OK shared=782 boots=18 fairness=real_wire fifo=rejected。782共享、根库Network318/Runtime82/User208、no_std、格式及严格Clippy通过；681输入冻结、31历史JSON与670原保护源码保持。
+
+INTx/块设备MSI-X共存正例各初启与重启，四次均256数据/256 ACK、517帧，前253次两socket持续积压，最大前缀差2646小于固定2756；两次FIFO镜像严格构建/Clippy与完整exit33后，实际差148680被同一公平判据拒绝。原UDP4/TCP4/listener4/UDP6/TCP6/listener6各两次完整exit33和逐帧原归属篡改门保持。NIC仍共享PIC INTx，争用仅同进程两socket，未冒充不同进程、RX归属或SMP完成。
+
+源码/工具/README/唯一能力账本保持该验收原字节。当前准备点名13文件暂存与逐字节核对、中文提交、main安全快进、分别推送双远端和ls-remote。此前058ba8a已交付不重复。下一增量优先补实际不同进程socket争用与继承者收费证据，再继续RX归属、多队列/SMP及其余覆盖矩阵；总目标继续active。D盘其他会话11文件不动，Windows网络配置不改。
+
+## 2026-12-02：公平Service已交付，真实NIC增量完整门准备
+
+058ba8a59d88ca10c172416edf80397d47e78cf7已单中文提交、main安全快进、分别推Gitee/GitHub；实际git ls-remote两端main均与本地一致。此前17文件逐字节暂存审查及独立FAIR_SERVICE_RECEIPT_OK通过。主目录其他会话11文件哈希保持，wire文件仅索引状态刷新后安全快进，没有提交或还原Shell改动。
+
+后续真实NIC默认transmit_fair，新增同进程两独立UDP socket持续争用夹具。1994首次开发因原32槽/30秒历史满而exit1，不计通过；采用原显式forget接口，仅私有测试在实际ACK经过原ingest后退休对应本地数据/ACK凭据，容量和期限未改。96297两次完整INTx启动及517帧独立判据通过；随后增加真实NIC空闲机会门，要求实测charged=completed。6050相同新节拍的FIFO对照两次完整exit33、每次最大字节差148680被原2756上界准确拒绝。上述session均已结束，不再poll。
+
+接下来冻结README、唯一账本、工具和源码运行fair_nic_acceptance.py --full，目标docs/network-fair-nic-acceptance-2026-12-02.json；782共享及18次完整启动后独立verify、逐文件审查、单中文提交/main快进/双推/ls-remote。正式回执不存在就是本增量尚未验收交付。NIC仍共享PIC INTx；MSI-X仅块设备共存，RX归属和多队列/SMP等完整七项继续active。
+
 ## 2026-12-02：Service公平核心完整验收通过，准备交付
 
 23072已exit0，禁止再poll或重复启动。正式回执docs/network-fair-service-acceptance-2026-12-02.json已生成，独立--verify-receipt实际输出FAIR_SERVICE_RECEIPT_OK shared=782 controls=8+3 boots=12 nic_fair=false；782共享、根库Network318/Runtime82/User208、no_std、格式、严格Clippy、11项必要性对照、原六协议12次完整exit33及48项逐启动归属日志篡改拒绝通过。正式回执SHA256为e6a1c2d93fddd214728f24ad0684d302f10e939c37b752f85995ba716116a7e5，30份历史JSON/663份原保护源码保持。

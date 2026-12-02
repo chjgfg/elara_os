@@ -10,13 +10,17 @@ use crate::network_runtime::sockets::Policy;
 use crate::{
     network::{Budget, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, TransmitStatus},
     network_runtime::{
-        sockets::{OwnedTransmit, Service, WireCharge, WireError},
+        sockets::{
+            FairAttempt, FairBlock, FairIdle, FairStateUpdate, OwnedTransmit, Service, WireCharge,
+        },
         Ingest, Transmit,
     },
     user_runtime::{IoOwner, Pid},
 };
 use alloc::boxed::Box;
 use core::format_args;
+#[cfg(feature = "network-fair-probe")]
+mod fair;
 #[cfg(feature = "network-tcp6-probe")]
 mod tcp6;
 #[cfg(any(feature = "network-udp6-probe", feature = "network-tcp6-probe"))]
@@ -29,6 +33,8 @@ pub(super) struct SocketProbe {
     started: u64,
     tx: u64,
     rx: u64,
+    #[cfg(feature = "network-fair-probe")]
+    fair: fair::Probe,
 }
 impl SocketProbe {
     fn tcp_pool(network: &mut Network, interface: InterfaceId, seed: u64) -> Pool<'static> {
@@ -93,6 +99,8 @@ impl SocketProbe {
             started: 0,
             tx: 0,
             rx: 0,
+            #[cfg(feature = "network-fair-probe")]
+            fair: fair::Probe::new(),
         }
     }
     pub fn start(&mut self, runtime: &mut Processes, pids: [Pid; 2]) {
@@ -115,6 +123,18 @@ impl SocketProbe {
                     } else {
                         remote[0] -= 2;
                     }
+                }
+                if cfg!(feature = "network-fair-probe") {
+                    local = if i == 0 {
+                        [22000, 22001]
+                    } else {
+                        [23000, 23001]
+                    };
+                    remote = if i == 0 {
+                        [23000, 23001]
+                    } else {
+                        [22000, 22001]
+                    };
                 }
                 policy(
                     self.ids[i],
@@ -156,31 +176,98 @@ impl SocketProbe {
             }
             let mut budget = Budget::new(65536, 65536, 64);
             for _ in 0..4 {
+                // Measure the queue policy at actual idle-device opportunities;
+                // production retry accounting is unchanged and tested separately.
+                #[cfg(feature = "network-fair-probe")]
+                if stack.transmit_state(i).unwrap()
+                    != super::device_hardware::net::TransmitState::Idle
+                {
+                    break;
+                }
+                #[cfg(feature = "network-fair-probe")]
+                if i == 0 && !self.fair.ready(&self.service, self.ids[i]) {
+                    break;
+                }
                 let tx = &mut self.tx;
-                match self
-                    .service
-                    .transmit_owned(runtime, owner, self.ids[i], &mut budget, |b| {
-                        match stack.transmit(i, b) {
-                            Ok(super::device_hardware::net::Transmit::Accepted) => {
-                                *tx += b.len() as u64;
-                                machine::print(format_args!("SOCKET_NIC_TX index={} hex=", i));
-                                for byte in b {
-                                    machine::print(format_args!("{:02x}", byte));
-                                }
-                                machine::print(format_args!("\n"));
-                                TransmitStatus::Accepted
-                            }
-                            Ok(super::device_hardware::net::Transmit::Backpressured) => {
-                                TransmitStatus::Backpressured
-                            }
-                            Err(e) => TransmitStatus::Rejected(e),
+                #[cfg(feature = "network-fair-probe")]
+                let mut fair_packet = None;
+                let submit = |b: &[u8]| match stack.transmit(i, b) {
+                    Ok(super::device_hardware::net::Transmit::Accepted) => {
+                        #[cfg(feature = "network-fair-probe")]
+                        {
+                            fair_packet = fair::Probe::packet(i, b);
                         }
-                    }) {
-                    Ok(OwnedTransmit {
+                        *tx += b.len() as u64;
+                        machine::print(format_args!("SOCKET_NIC_TX index={} hex=", i));
+                        for byte in b {
+                            machine::print(format_args!("{:02x}", byte));
+                        }
+                        machine::print(format_args!("\n"));
+                        TransmitStatus::Accepted
+                    }
+                    Ok(super::device_hardware::net::Transmit::Backpressured) => {
+                        TransmitStatus::Backpressured
+                    }
+                    Err(e) => TransmitStatus::Rejected(e),
+                };
+                #[cfg(not(feature = "network-fifo-control"))]
+                let report = self
+                    .service
+                    .transmit_fair(runtime, owner, self.ids[i], &mut budget, submit)
+                    .unwrap_or_else(|error| panic!("RING3_SOCKET_FAIR_TX {error:?}"));
+                #[cfg(feature = "network-fifo-control")]
+                let report = crate::network_runtime::sockets::FairTransmit {
+                    result: match self.service.transmit_owned(
+                        runtime,
+                        owner,
+                        self.ids[i],
+                        &mut budget,
+                        submit,
+                    ) {
+                        Ok(packet) => Ok(FairAttempt {
+                            packet,
+                            state: FairStateUpdate::Reconciled,
+                        }),
+                        Err(crate::network_runtime::sockets::WireError::Network(
+                            crate::network::Error::WouldBlock,
+                        )) => Err(FairIdle::Empty),
+                        Err(error) => panic!("RING3_SOCKET_FIFO_CONTROL {error:?}"),
+                    },
+                    blocked: [None; crate::network::QUEUE_DEPTH],
+                };
+                for blocked in report.blocked.into_iter().flatten() {
+                    match blocked.reason {
+                        FairBlock::Wait { until } => machine::print(format_args!(
+                            "SOCKET_FAIR_WAIT index={} until={} detail={:?}\n",
+                            i, until, blocked.attribution
+                        )),
+                        FairBlock::EarlierFlowPacket => {}
+                        FairBlock::Network(
+                            error @ (crate::network::Error::SentHistoryFull
+                            | crate::network::Error::BudgetExhausted
+                            | crate::network::Error::WouldBlock),
+                        ) => machine::print(format_args!(
+                            "SOCKET_FAIR_NETWORK_WAIT index={} reason={:?}\n",
+                            i, error
+                        )),
+                        other => panic!("RING3_SOCKET_FAIR_BLOCK {other:?}"),
+                    }
+                }
+                let FairAttempt { packet, state } = match report.result {
+                    Ok(attempt) => attempt,
+                    Err(FairIdle::Empty | FairIdle::Blocked) => break,
+                };
+                match packet {
+                    OwnedTransmit {
+                        egress,
                         attribution,
-                        outcome: Transmit::Accepted { charged, .. },
+                        outcome: Transmit::Accepted { charged, tracking },
                         ..
-                    }) => {
+                    } => {
+                        #[cfg(feature = "network-fair-probe")]
+                        self.fair.accepted(egress, tracking, fair_packet);
+                        #[cfg(not(feature = "network-fair-probe"))]
+                        let _ = (egress, tracking);
                         let class = match attribution {
                             WireCharge::Creator { .. } => "creator",
                             WireCharge::Inherited { .. } => "inherited",
@@ -195,13 +282,24 @@ impl SocketProbe {
                             attribution
                         ));
                     }
-                    Ok(OwnedTransmit {
-                        outcome: Transmit::Wait { .. } | Transmit::Backpressured { .. },
+                    OwnedTransmit {
+                        outcome: Transmit::Backpressured { .. },
                         ..
-                    })
-                    | Err(WireError::Network(crate::network::Error::WouldBlock)) => break,
+                    } => {
+                        assert_eq!(
+                            state,
+                            FairStateUpdate::Reconciled,
+                            "RING3_SOCKET_FAIR_STATE"
+                        );
+                        break;
+                    }
                     other => panic!("RING3_SOCKET_TX {other:?}"),
                 }
+                assert_eq!(
+                    state,
+                    FairStateUpdate::Reconciled,
+                    "RING3_SOCKET_FAIR_STATE"
+                );
             }
             let mut bytes = [0; 1514];
             for _ in 0..4 {
@@ -215,7 +313,13 @@ impl SocketProbe {
                     .unwrap()
                 {
                     Ingest::Processed { result, .. } => {
-                        result.unwrap();
+                        let result = result.unwrap();
+                        #[cfg(feature = "network-fair-probe")]
+                        if i == 0 && result == crate::network::Receive::Udp {
+                            self.fair.acknowledged(&mut self.service, &bytes[..len]);
+                        }
+                        #[cfg(not(feature = "network-fair-probe"))]
+                        let _ = result;
                         stack.consume_receive(i).unwrap();
                         self.rx += len as u64;
                     }
@@ -226,6 +330,8 @@ impl SocketProbe {
         }
     }
     pub fn done(&mut self) {
+        #[cfg(feature = "network-fair-probe")]
+        self.fair.done();
         #[cfg(any(feature = "network-udp6-probe", feature = "network-tcp6-probe"))]
         udp6::done(&self.service, self.ids, Self::tag6());
         let stats = self.service.stats();

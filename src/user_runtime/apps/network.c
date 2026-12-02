@@ -112,11 +112,14 @@ static int backlog_probe(unsigned side,el_u64 ready){
     trace(side?"RING3_BACKLOG_SERVER_OK streams=2\n":"RING3_BACKLOG_CLIENT_OK streams=2\n");
     return 80;
 }
+#include "network/fair.h"
 int el_main(el_u64 argc,char **argv,char **envp) {
     for(el_u64 i=0;envp[i];i++){
         const char *s=envp[i],*key="ELARA_STDOUT=";while(*key&&*s==*key){s++;key++;}
         if(!*key){while(*s)output=output*10+(el_u64)(*s++-'0');}
     }
+    if(argc==3&&el_equal(argv[1],"fair")&&argv[2][1]==0&&(argv[2][0]=='0'||argv[2][0]=='1'))
+        return fair_probe((unsigned)(argv[2][0]-'0'));
     if(argc==4&&el_equal(argv[1],"backlog")&&argv[2][1]==0&&(argv[2][0]=='0'||argv[2][0]=='1')&&number(argv[3]))
         return backlog_probe((unsigned)(argv[2][0]-'0'),number(argv[3]));
     if(argc==4&&el_equal(argv[1],"tcp")&&argv[2][1]==0&&(argv[2][0]=='0'||argv[2][0]=='1')&&number(argv[3]))
