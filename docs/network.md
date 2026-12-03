@@ -1,5 +1,20 @@
 # 网络子系统能力与验收账本
 
+## 显式 DHCP DNS 与原 NSS 来源顺序集成（2026-12-03）
+
+在 `feb85283b10d85c96fda9adbcf9d597f5ea2070f` 主线上接入 [selected NSS](../src/user_runtime/sdk/net/nss/selected/README.md)。Elara 只读启动卷必须在 `/etc/nss-dns.conf` 明确选择 `fixed` 或 `dhcp 1 0`；没有默认服务器、隐式 slot 或失败后固定 DNS 回退。名称校验、`hosts: files dns` 等来源顺序、VFS 读取权限和绝对期限继续复用原 NSS，DHCP 查询复用原 applied publication 与 bound UDP resolver。配置停用、授权失效、关闭失败等不会被误报成可继续下个来源的 DNS 无地址。
+
+本批统一入口是 [nss_selected_integration.py](../tools/network/nss_selected_integration.py)，正式状态以[同源集成回执](network-nss-selected-acceptance-2026-12-03.json)及独立复验为准；回执不存在或未通过时不认领主线交付。入口重新运行完整共享测试身份、no_std/严格 Clippy、81 场景/2093 检查及 4 个 selected 生产摘门，保留原固定 NSS 42 场景/8 摘门、记录边界 9 场景/1 摘门以及 EDNS NSS 60 场景/1269 检查与 33 个原生反例。原 bound resolver 的 58 场景属于 selected 的内嵌回归，不将它们再次相加。
+
+~~~powershell
+python -X utf8 -B -u tools/network/nss_selected_integration.py
+python -X utf8 -B -u tools/network/nss_selected_integration.py --verify-receipt docs/network-nss-selected-acceptance-2026-12-03.json
+~~~
+
+整机部分包括原固定 NSS 允许/拒绝两镜像各初启及重启共四次，以及 DHCP selected 专用 worker 两次独立新盘完整启动，总计六次。它保留完整 Ring3/Shell/双核/IRQ/块设备/CPU 上下文和 DMA 清退门；selected 原始观察在每次 VM 返回后立即保存，独立重放实际 DHCP DORA、所发布 DNS 的 A 查询、结果归属及 Stop 后零发送。selected 的固定 resolv.conf 故意无权限且格式非法，用于证明 DHCP 模式不借固定文件出网。原 NSS 四启动仍单独证明原固定配置和跨重启持久卷行为。
+
+本批只是用户库和专用 DHCP worker 接线，尚不是交互 `getent/curl` 的 DHCP 选择、NSS 自动重载、独立 netd 监督、混合模式单 ELF、DHCP 选择下的 EDNS/TCP 回退、DNSSEC 或 TLS/HTTPS。DNS 事务使用 `www.baidu.com`，回答可能是特殊用途地址，不证明公网源站直达。全部网络只经 QEMU 私有 hub/user 后端和 loopback UART 控制，不修改 Windows 网卡、DNS、路由、防火墙、代理、服务或驱动配置。历史正式 JSON 保持原字节；完整网络总目标仍未完成。
+
 ## 较新 DHCP/RX 主线上的 IPv6 核心集成验收（2026-12-03）
 
 本轮从 `f445ae95edfcc12db4eadfa433525d3cfac13aaf` 接入下述已冻结的显式 RA/RS/SLAAC、三地址 TCP 和精确地址退休增量，保留 DHCP DNS 的原子绑定、发送撤销门及 UDP4 接收任务归属。原 `f450591` 开发回执只证明自己的源码快照；较新主线是否通过，以[同源集成复核记录](network-ipv6-mainline-verification-2026-12-03.json)的状态和独立复验为准，文件尚未生成时不认领本轮验收或交付。

@@ -1,5 +1,17 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-03：selected NSS 六启动及独立回执复验通过，进入里程碑交付
+
+`python -X utf8 -B -u tools/network/nss_selected_integration.py` 已实际 exit0，输出 `NSS_SELECTED_INTEGRATION_OK shared=993 selected=81 controls=4 boots=6 windows_network_changes=0`；正式回执为 `docs/network-nss-selected-acceptance-2026-12-03.json`，状态 `milestone_passed`，829 项执行源身份保持，16 类回执篡改均被拒绝。六次启动为原固定 NSS 允许/拒权各初启及重启四次、selected 两次新盘完整来宾；后两次证明真实 DHCP DORA、租约 DNS 查询及 Stop 后零发送，不冒充公网源站或持久卷重启。另起进程的 `--verify-receipt` 已 exit0；14 文件逐项审查、补丁独立 index 重放和 ZIP 逐字往返均通过，源码及工具无 `__pycache__`。交付输出统一保留于 `target/network-nss-selected-final-review-r1/`，单提交、合 main 和双推仍按真实完成后登记。
+
+上段所述三个 agent 的任务已继续递进：EDNS 真实 wire 与显式可信熵交付包已冻结，并由 root 独立复验，等待较新主线集成；目前三个 agent 分别执行 TCP4 RX 归属、UDP6 RX 归属，以及 netd 长租约续租/失效恢复。DHCP forced loss 后活动 TCP 的退休和重新获址恢复需要生产反例确认，不提前声称安全。后续仍接背压、ping、HTTP、交互 NSS、端口生命周期等冻结增量；完整网络七项及用户态 NET 目标保持 active，Windows 网络配置修改0。
+
+## 2026-12-03：RA 已正式双推，selected NSS 在新主线上集成
+
+上一段“待提交、main仍f445”的状态已由实际交付取代：`feb85283b10d85c96fda9adbcf9d597f5ea2070f` 已中文提交并快进 main，Gitee/GitHub 两次 push 均 exit0，两个 `git ls-remote` 的 main 完全同值。完整回执及两端实际输出在 `target/network-ra-integrated-r4/final-review/delivery.json`，主工作区其他会话 11 个 Shell dirty 文件原 SHA 全部保持。原 RA 同源复验只属于该冻结源，不能直接用于之后的新 selected 源。
+
+当前分支 `codex/network-selected-integrated` 从该提交接入 selected NSS 十文件补丁，并补同源聚合入口、每次 selected VM 返回后的即时原始观察保存及本账本。下一正式命令是 `python -X utf8 -B -u tools/network/nss_selected_integration.py`；将运行原生/原固定 NSS/EDNS 兼容、全部 993 唯一共享身份、no_std/Clippy 及固定 NSS 四次加 selected 两次共六次完整启动。回执、独立复验、逐文件审查、合 main 和双推前不提前认领交付。三个 agent 继续 TCP4 RX 归属、EDNS 真实 wire 和可信熵；Windows 网络配置修改0，完整七项与用户态 NET 目标保持 active。
+
 ## 2026-12-03：IPv6 集成正式四启动与独立复验通过，进入单提交交付
 
 session73645 已终态 exit0，不再轮询；输出 IPV6_MAINLINE_INTEGRATION_OK boots=4 autonomous_ipv6_ring3=false host_network_changes=0。新同源RX与DHCP各993项共享测试，合计仍只有993个唯一身份，不重复累计；RX两次私有hub及DHCP的INTx/MSI-X两次完整内核启动均通过，原Ring3/Shell/双核/IRQ/DMA/持久卷门保留。DHCP实际198.18.0.213回答仅证明租约DNS查询链，不是新公网源站访问。核心435/80+官方cap2与Service退休13/11证据仍保持各自范围。
