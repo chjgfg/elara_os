@@ -15,7 +15,9 @@ mod retirement;
 mod tcp6;
 mod tcp_attachment;
 mod tcp_lifecycle;
+mod tcp_rx;
 pub use tcp_lifecycle::TcpLifecycleError;
+pub(crate) use tcp_rx::TcpRxControl;
 #[cfg(test)]
 #[path = "tcp_lifecycle/tests.rs"]
 mod tcp_lifecycle_tests;
@@ -209,6 +211,19 @@ struct Description {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RxAttribution {
+    Datagram6 {
+        object: u64,
+        socket: SocketId,
+        local: Endpoint6,
+        peer: Endpoint6,
+        owner: IoOwner,
+        inherited: bool,
+    },
+    Control6 {
+        owner: IoOwner,
+        candidate: (SocketId, Endpoint6, Endpoint6),
+        reason: udp6::rx::ControlReason6,
+    },
     Creator {
         object: u64,
         socket: SocketId,
@@ -223,6 +238,20 @@ pub(crate) enum RxAttribution {
         peer: Endpoint,
         owner: IoOwner,
     },
+    Stream {
+        object: u64,
+        channel: Channel,
+        local: Endpoint,
+        peer: Endpoint,
+        owner: IoOwner,
+        inherited: bool,
+    },
+    StreamControl {
+        owner: IoOwner,
+        local: Endpoint,
+        peer: Endpoint,
+        reason: TcpRxControl,
+    },
     Control {
         owner: IoOwner,
         candidate: Option<(SocketId, Endpoint, Endpoint)>,
@@ -231,8 +260,12 @@ pub(crate) enum RxAttribution {
 impl RxAttribution {
     pub(crate) fn owner(self) -> IoOwner {
         match self {
-            Self::Creator { owner, .. }
+            Self::Datagram6 { owner, .. }
+            | Self::Control6 { owner, .. }
+            | Self::Creator { owner, .. }
             | Self::Inherited { owner, .. }
+            | Self::Stream { owner, .. }
+            | Self::StreamControl { owner, .. }
             | Self::Control { owner, .. } => owner,
         }
     }
@@ -604,6 +637,12 @@ impl<'a> Service<'a> {
         bytes: &[u8],
         control: IoOwner,
     ) -> RxAttribution {
+        if let Ok(Some(ingress)) = self.network.preview_tcp4_ingress(interface, bytes) {
+            return self.tcp_rx_attribution(runtime, ingress, control);
+        }
+        if let Ok(Some(candidate)) = self.network.preview_udp6_ingress(interface, bytes) {
+            return self.udp6_rx_attribution(runtime, candidate, control);
+        }
         let Ok(Some((socket, local, peer))) = self.network.preview_udp_ingress(interface, bytes)
         else {
             return RxAttribution::Control {

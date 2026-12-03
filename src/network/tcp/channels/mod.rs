@@ -3,6 +3,8 @@
 mod listeners;
 mod ipv6;
 mod wire;
+mod ingress;
+pub use ingress::IngressBinding;
 mod lifecycle;
 use super::{
     Accept, Endpoint, Failure, Id, InterfaceId, Network, PollReport, Read, Remove, Retirement,

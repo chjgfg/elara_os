@@ -1,5 +1,44 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-03：TCP4/UDP6 RX 同源正式验收通过，进入交付清理
+
+`rx_mainline_integration.py` 的 r3 批次实际终态 exit0，输出
+`RX_MAINLINE_OK shared=1017 retained=1002 new=15 successful_boots=10 failure_boots=2 windows_network_changes=0`。
+[正式回执](network-rx-mainline-acceptance-2026-12-03.json)为 milestone_passed；
+原1002身份全部保留，新增TCP4 13项和UDP6 2项，三个no_std、全目标Clippy、
+五个严格编译后的指定原生失败全部通过。五组各两次完整成功启动分别覆盖
+新TCP4、新UDP6、原UDP4、原TCP4、原UDP6；另两次硬件摘门为指定失败，
+不计为成功启动。独立解码的每启动RX字节为972、1066、636、792、1003，
+各自两次一致，实际收费与原始帧对应。源码冻结862文件，SHA256
+`17e391bc8595752db6286416e1f5f38506b8db685fddc77f94b6df8f9b79ffaf`。
+
+范围限已建立TCP4合法数据/纯ACK与connected未分片UDP6的精确可读Socket/任务
+wire归属；预算Wait不推进协议、不消费原NIC帧，重试只收费一次。
+握手、关闭、无读者及歧义等显式保留worker成本；TCP6、Echo、分片重组成本、
+网络多队列/SMP及完整自动IPv6生命周期仍未由本批证明，也不是新增公网验收。
+完整七项与用户态NET目标仍active。复验入口为
+`python -X utf8 -B -u tools/network/rx_mainline_evidence.py --output target/network-rx-mainline-r3 --verify-receipt docs/network-rx-mainline-acceptance-2026-12-03.json`。
+本批README同步了主线组合入口；完整能力矩阵中旧TCP/IPv6 RX待接表述按此限定增量修订，
+其余未完成范围保留。
+
+源码/工具冻结后另起进程独立复验，随后逐文件精确补丁/ZIP往返、中文单提交、
+main快进、Gitee/GitHub分别推送与ls-remote核对，完成后回收
+network-tcp-rx-owner、network-udp6-rx-owner、network-rx-combined-mainline三棵旧树。
+三树212份必要源码及记录已压为6308269字节并逐字回读通过，归档位于D盘项目
+target/worktree-retirement-20261203-r1/rx；实际清理量与远端SHA以最终delivery记录为准。
+主工作区其他会话11份Shell dirty使用既有SHA基线保护，绝不混入提交。
+
+修订：上一节ping已完成中文提交`0f667cdf8457f225252c4fdab2840a03471f661b`、
+合main、双推和双ls-remote；四棵已交付旧树已移除，C盘实际释放21824790528字节。
+其下“进入交付”“尚未删除”等为当时历史状态。下一里程碑先独立集成netd长期续租17文件，
+再接IPv4家族退休和独立TCP恢复；不得借用旧/bin/net_renewal五启动证明新/bin/net_tcp_renewal。
+
+验收器修订留痕：r2共享/no_std/Clippy成功后主动终止，未完成来宾；
+反例build记录实际没有source字段。r3正例仍严格核对build.source，反例改核对真实
+manifest/feature及完整候选源唯一生产门变化，禁止伪填source；两份真实旧schema合同
+和十项篡改拒绝先通过后才重新冻结执行r3。所有新构建复用D盘同一共享缓存，
+Windows网络配置修改0。
+
 ## 2026-12-03：ping完整同源验收通过，进入38文件里程碑交付
 
 session56414实际终态exit0；输出PING_MAINLINE_OK shared=1002 new=9 fresh_boots=4 exchanges=8 windows_network_changes=0。正式回执docs/network-ping-mainline-acceptance-2026-12-03.json为milestone_passed；SDK12、CLI26、4个严格编译后业务失败对照、精确原993加新增9身份、no_std和全目标Clippy通过；允许/拒权各两次完整启动及16种回执篡改门通过。正在另起进程独立复核并完成38文件原字节补丁/ZIP往返；Git提交、合main及双远端核对按实际完成后登记。8次Echo为QEMU私有网关，不外推公网ICMP或DHCP Ring3 ping，完整七项及用户态NET仍active。

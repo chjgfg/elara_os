@@ -4,6 +4,7 @@
 pub mod dhcp;
 pub mod dns;
 pub mod egress;
+pub mod ingress;
 mod engine;
 mod filter;
 mod fragment;

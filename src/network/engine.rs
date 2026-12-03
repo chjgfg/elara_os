@@ -18,6 +18,7 @@ mod deferred;
 mod dhcp;
 mod egress;
 mod history;
+mod ingress;
 mod ipv6;
 mod ipv6_addressing;
 mod ipv6_nd;
@@ -1348,6 +1349,22 @@ impl Network {
         interface: InterfaceId,
         bytes: &[u8],
     ) -> Result<Option<(SocketId, Endpoint, Endpoint)>, Error> {
+        let Some(ip) = self.preview_local_ipv4_ingress(interface, bytes)? else {
+            return Ok(None);
+        };
+        if ip.protocol != 17 {
+            return Ok(None);
+        }
+        let Some(binding) = self.udp_ingress_binding(interface, &ip)? else {
+            return Ok(None);
+        };
+        Ok(Some((binding.socket, binding.local, binding.peer)))
+    }
+    fn preview_local_ipv4_ingress<'a>(
+        &self,
+        interface: InterfaceId,
+        bytes: &'a [u8],
+    ) -> Result<Option<wire::Ip<'a>>, Error> {
         let at = self.interface_index(interface)?;
         let state = self.interface(at);
         if !state.up || bytes.len() > FRAME_BYTES {
@@ -1378,13 +1395,10 @@ impl Network {
             return Ok(None);
         }
         let ip = wire::ip(ip_bytes)?;
-        if !self.validate_ip(at, &ip, source_mac)? || ip.protocol != 17 {
+        if !self.validate_ip(at, &ip, source_mac)? {
             return Ok(None);
         }
-        let Some(binding) = self.udp_ingress_binding(interface, &ip)? else {
-            return Ok(None);
-        };
-        Ok(Some((binding.socket, binding.local, binding.peer)))
+        Ok(Some(ip))
     }
     fn udp_ingress_binding<'a>(
         &self,

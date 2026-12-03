@@ -1138,6 +1138,8 @@ fn finish(k: &mut Kernel) -> usize {
             "ring3_dhcp_dns_applied_query_binding_revocation"
         } else if cfg!(feature = "network-rx-owner-probe") {
             "ring3_udp_rx_owner_exact_peer_wait_fallback_inherited"
+        } else if cfg!(feature = "network-tcp-rx-probe") {
+            "ring3_tcp4_established_rx_data_ack_wait_and_wire_charge"
         } else if cfg!(feature = "network-external-probe") {
             "ring3_external_dns_tcp_http_original_runtime"
         } else if cfg!(feature = "network-user-dns-pipeline-probe") {
@@ -1156,6 +1158,8 @@ fn finish(k: &mut Kernel) -> usize {
             "ring3_tcp6_ethernet_dad_nd_stream_fork_exec_reclaim"
         } else if cfg!(feature = "network-tcp-probe") {
             "ring3_tcp_capability_usercopy_blocking_and_half_close"
+        } else if cfg!(feature = "network-udp6-rx-owner-probe") {
+            "ring3_udp6_rx_owner_exact_peer_wait_fallback_inherited"
         } else if cfg!(feature = "network-udp6-probe") {
             "ring3_udp6_ethernet_dad_nd_capability_fork_exec_reclaim"
         } else {
@@ -1614,6 +1618,8 @@ fn launch_network(k: &mut Kernel) -> usize {
             &[b"network", b"fair", role]
         } else if cfg!(feature = "network-listener-probe") {
             &[b"network", b"backlog", role, ready_text.as_bytes()]
+        } else if cfg!(feature = "network-tcp-rx-probe") {
+            &[b"network", b"tcp-rx", role, ready_text.as_bytes()]
         } else if cfg!(feature = "network-tcp-probe") {
             &[b"network", b"tcp", role, ready_text.as_bytes()]
         } else {

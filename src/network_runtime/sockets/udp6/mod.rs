@@ -1,6 +1,7 @@
 //! Connected UDP6 on the original Network and shared capability descriptions.
 use super::*;
 use crate::network::{DadProgress6, UDP6_BYTES};
+pub(super) mod rx;
 
 impl Policy {
     pub fn udp6(

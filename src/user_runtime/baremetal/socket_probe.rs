@@ -11,7 +11,7 @@ use crate::network::tcp::{
     feature = "network-user-dns-probe"
 )))]
 use crate::network_runtime::sockets::Policy;
-#[cfg(feature = "network-rx-owner-probe")]
+#[cfg(any(feature = "network-rx-owner-probe", feature = "network-tcp-rx-probe"))]
 use crate::network_runtime::sockets::RxAttribution;
 use crate::{
     network::{Budget, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, TransmitStatus},
@@ -33,8 +33,12 @@ mod dns;
 mod fair;
 #[cfg(feature = "network-tcp6-probe")]
 mod tcp6;
+#[cfg(feature = "network-tcp-rx-probe")]
+mod tcp_rx;
 #[cfg(any(feature = "network-udp6-probe", feature = "network-tcp6-probe"))]
 mod udp6;
+#[cfg(feature = "network-udp6-rx-owner-probe")]
+mod udp6_rx;
 
 pub(super) struct SocketProbe {
     pub service: Box<Service<'static>>,
@@ -43,6 +47,8 @@ pub(super) struct SocketProbe {
     started: u64,
     tx: u64,
     rx: u64,
+    #[cfg(feature = "network-udp6-rx-owner-probe")]
+    udp6_rx: udp6_rx::Probe,
     #[cfg(feature = "network-fair-probe")]
     fair: fair::Probe,
     #[cfg(feature = "network-rx-owner-probe")]
@@ -59,6 +65,8 @@ pub(super) struct SocketProbe {
     rx_wait_frame: Option<(usize, usize, u64)>,
     #[cfg(feature = "network-rx-owner-probe")]
     rx_wait_retried: bool,
+    #[cfg(feature = "network-tcp-rx-probe")]
+    tcp_rx: tcp_rx::Probe,
 }
 impl SocketProbe {
     fn tcp_pool(network: &mut Network, interface: InterfaceId, seed: u64) -> Pool<'static> {
@@ -123,6 +131,8 @@ impl SocketProbe {
             started: 0,
             tx: 0,
             rx: 0,
+            #[cfg(feature = "network-udp6-rx-owner-probe")]
+            udp6_rx: udp6_rx::Probe::new(),
             #[cfg(feature = "network-fair-probe")]
             fair: fair::Probe::new(),
             #[cfg(feature = "network-rx-owner-probe")]
@@ -139,6 +149,8 @@ impl SocketProbe {
             rx_wait_frame: None,
             #[cfg(feature = "network-rx-owner-probe")]
             rx_wait_retried: false,
+            #[cfg(feature = "network-tcp-rx-probe")]
+            tcp_rx: tcp_rx::Probe::new(),
         }
     }
     #[cfg(not(feature = "network-user-dns-probe"))]
@@ -426,11 +438,39 @@ impl SocketProbe {
                     }
                     (control, attribution)
                 };
-                #[cfg(not(feature = "network-rx-owner-probe"))]
+                #[cfg(feature = "network-tcp-rx-probe")]
+                let (control_owner, tcp_attribution) = {
+                    let control = owners[1 - i];
+                    let attribution = self.tcp_rx.before(
+                        &self.service,
+                        runtime,
+                        self.ids[i],
+                        i,
+                        &bytes[..len],
+                        (control, owners[i]),
+                    );
+                    (control, attribution)
+                };
+                #[cfg(feature = "network-udp6-rx-owner-probe")]
+                let (control_owner, attribution6) = self.udp6_rx.prepare(
+                    &self.service,
+                    runtime,
+                    self.ids[i],
+                    i,
+                    owners,
+                    &bytes[..len],
+                );
+                #[cfg(not(any(
+                    feature = "network-rx-owner-probe",
+                    feature = "network-tcp-rx-probe",
+                    feature = "network-udp6-rx-owner-probe"
+                )))]
                 let control_owner = owner;
-                #[cfg(feature = "network-rx-owner-probe")]
+                #[cfg(feature = "network-udp6-rx-owner-probe")]
+                let before6 = (budget.remaining(), runtime.io_totals());
+                #[cfg(any(feature = "network-rx-owner-probe", feature = "network-tcp-rx-probe"))]
                 let before_budget = budget.remaining();
-                #[cfg(feature = "network-rx-owner-probe")]
+                #[cfg(any(feature = "network-rx-owner-probe", feature = "network-tcp-rx-probe"))]
                 let before_io_totals = runtime.io_totals();
                 match self
                     .service
@@ -444,8 +484,23 @@ impl SocketProbe {
                     .unwrap()
                 {
                     Ingest::Processed { result, charged } => {
-                        #[cfg(not(feature = "network-rx-owner-probe"))]
+                        #[cfg(feature = "network-udp6-rx-owner-probe")]
+                        self.udp6_rx
+                            .processed(i, owners, attribution6, &bytes[..len], charged);
+                        #[cfg(not(any(
+                            feature = "network-rx-owner-probe",
+                            feature = "network-tcp-rx-probe",
+                            feature = "network-udp6-rx-owner-probe"
+                        )))]
                         let _ = charged;
+                        #[cfg(feature = "network-tcp-rx-probe")]
+                        self.tcp_rx.processed(
+                            i,
+                            &bytes[..len],
+                            tcp_attribution,
+                            charged,
+                            owners[i],
+                        );
                         #[cfg(feature = "network-rx-owner-probe")]
                         {
                             assert_eq!(charged, len as u64, "RING3_RX_OWNER_WIRE_CHARGE");
@@ -481,6 +536,17 @@ impl SocketProbe {
                                 RxAttribution::Creator { .. } => "creator",
                                 RxAttribution::Inherited { .. } => "inherited",
                                 RxAttribution::Control { .. } => "control",
+                                RxAttribution::Stream {
+                                    inherited: false, ..
+                                } => "creator",
+                                RxAttribution::Stream {
+                                    inherited: true, ..
+                                } => "inherited",
+                                RxAttribution::StreamControl { .. } => "control",
+                                RxAttribution::Datagram6 { .. }
+                                | RxAttribution::Control6 { .. } => {
+                                    panic!("RING3_RX_OWNER_UNEXPECTED_IPV6")
+                                }
                             };
                             machine::print(format_args!("RING3_RX_OWNER_WIRE index={} hex=", i));
                             for byte in &bytes[..len] {
@@ -504,6 +570,23 @@ impl SocketProbe {
                         self.rx += len as u64;
                     }
                     Ingest::Wait { .. } => {
+                        #[cfg(feature = "network-tcp-rx-probe")]
+                        {
+                            assert_eq!(budget.remaining(), before_budget, "TCP4_RX_WAIT_BUDGET");
+                            assert_eq!(
+                                runtime.io_totals(),
+                                before_io_totals,
+                                "TCP4_RX_WAIT_CREDIT"
+                            );
+                            self.tcp_rx.waiting(i, &bytes[..len]);
+                        }
+                        #[cfg(feature = "network-udp6-rx-owner-probe")]
+                        self.udp6_rx.wait(
+                            i,
+                            &bytes[..len],
+                            before6,
+                            (budget.remaining(), runtime.io_totals()),
+                        );
                         #[cfg(feature = "network-rx-owner-probe")]
                         {
                             assert_eq!(
@@ -532,6 +615,10 @@ impl SocketProbe {
         }
     }
     pub fn done(&mut self) {
+        #[cfg(feature = "network-tcp-rx-probe")]
+        self.tcp_rx.done(self.rx);
+        #[cfg(feature = "network-udp6-rx-owner-probe")]
+        self.udp6_rx.done(&self.service);
         #[cfg(feature = "network-fair-probe")]
         self.fair.done();
         #[cfg(any(feature = "network-udp6-probe", feature = "network-tcp6-probe"))]

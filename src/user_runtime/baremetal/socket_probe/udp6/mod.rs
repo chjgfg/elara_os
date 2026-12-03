@@ -23,15 +23,16 @@ pub(super) fn configure(network: &mut Network, ids: [InterfaceId; 2]) {
 }
 #[cfg(all(feature = "network-udp6-probe", not(feature = "network-tcp6-probe")))]
 pub(super) fn policy(id: InterfaceId, index: usize) -> Policy {
-    Policy::udp6(
-        id,
-        [22000 + index as u16; 2],
-        address(2 - index as u8),
-        128,
-        [22001 - index as u16; 2],
-        [true; 2],
-    )
-    .unwrap()
+    let mut local = [22000 + index as u16; 2];
+    let mut remote = [22001 - index as u16; 2];
+    if cfg!(feature = "network-udp6-rx-owner-probe") {
+        if index == 0 {
+            local[1] = 22002;
+        } else {
+            remote[1] = 22002;
+        }
+    }
+    Policy::udp6(id, local, address(2 - index as u8), 128, remote, [true; 2]).unwrap()
 }
 pub(super) fn poll(
     service: &mut Service<'_>,

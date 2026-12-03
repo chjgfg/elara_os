@@ -13,8 +13,12 @@ mod policy_set_tests;
 mod tcp6_tests;
 #[path = "udp6/tests.rs"]
 mod udp6_tests;
+#[path = "udp6/rx_tests.rs"]
+mod udp6_rx_tests;
 #[path = "wire/tests.rs"]
 mod wire_tests;
+#[path = "tcp_rx/tests.rs"]
+mod tcp_rx_tests;
 use crate::network::tcp::{
     channels::{Buffers, Pool},
     SocketStorage,

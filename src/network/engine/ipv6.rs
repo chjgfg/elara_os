@@ -7,7 +7,115 @@ use crate::network::{
     },
     DatagramInfo6, Endpoint6, Ipv6,
 };
+#[cfg(test)]
+#[path = "ipv6/rx_tests.rs"]
+mod rx_tests;
 impl Network {
+    /// Read-only receive ownership preview. The committed ingest retains all
+    /// original budget, clock, filtering and queue admission gates. Only one
+    /// validated unfragmented UDP6 socket can provide a candidate.
+    pub fn preview_udp6_ingress(
+        &self,
+        interface: InterfaceId,
+        bytes: &[u8],
+    ) -> Result<Option<(SocketId, Endpoint6, Endpoint6)>, Error> {
+        let at = self.interface_index(interface)?;
+        let state = self.interface(at);
+        if !state.up || bytes.len() > FRAME_BYTES {
+            return Ok(None);
+        }
+        let (packet, source_mac) = match state.config.link {
+            Link::Loopback => match wire::network_payload(Link::Loopback, bytes)? {
+                wire::NetworkPayload::Ipv6(packet) => (packet, None),
+                _ => return Ok(None),
+            },
+            Link::Ethernet(mac) => {
+                let frame = wire::ethernet(bytes)?;
+                if frame.protocol != 0x86dd || frame.destination != mac {
+                    return Ok(None);
+                }
+                (frame.data, Some(frame.source))
+            }
+        };
+        let ip = wire6::packet(packet)?;
+        if ip.protocol != 17 {
+            return Ok(None);
+        }
+        if state
+            .filter
+            .decide(Direction::Ingress, filter::frame(state.config.link, bytes)?)
+            .action
+            == Action::Drop
+        {
+            return Ok(None);
+        }
+        match state.config.link {
+            Link::Loopback => {
+                if ip.source != Ipv6::LOOPBACK || ip.destination != Ipv6::LOOPBACK {
+                    return Ok(None);
+                }
+            }
+            Link::Ethernet(mac) => {
+                let Some(address) = state.ipv6 else {
+                    return Ok(None);
+                };
+                let Some(source_mac) = source_mac else {
+                    return Ok(None);
+                };
+                if !source_mac.unicast()
+                    || ip.data.len() + 40 > state.config.mtu
+                    || !ip.source.unicast()
+                    || ((ip.source == address.config.address
+                        || state.addressing.owns(ip.source, self.now))
+                        && source_mac != mac)
+                    || self.data_address6(at, ip.destination).is_err()
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        let udp = wire6::udp(&ip)?;
+        let mut candidate = None;
+        for (slot, socket) in self.sockets.iter().enumerate() {
+            let Some(socket) = socket else {
+                continue;
+            };
+            if socket.interface != interface
+                || socket.family != AddressFamily::Ipv6
+                || socket.port != udp.destination
+                || !socket
+                    .ipv6_address
+                    .is_some_and(|address| address.address() == ip.destination)
+            {
+                continue;
+            }
+            if candidate.is_some() {
+                return Ok(None);
+            }
+            let id = SocketId {
+                instance: self.instance,
+                slot,
+                generation: self.socket_generations[slot],
+            };
+            // Recheck the exact interface/socket/address generation, not just
+            // the visible address bytes of an expired and recreated binding.
+            self.socket_index(id)?;
+            candidate = Some(id);
+        }
+        Ok(candidate.map(|socket| {
+            (
+                socket,
+                Endpoint6 {
+                    address: ip.destination,
+                    port: udp.destination,
+                },
+                Endpoint6 {
+                    address: ip.source,
+                    port: udp.source,
+                },
+            )
+        }))
+    }
     pub(super) fn udp_family_index(
         &self,
         socket: SocketId,

@@ -40,6 +40,9 @@ static int tcp_quiesce_all(const el_u64 *streams,unsigned count){
         if(el_sleep_until(el_ticks()+1))return 0;
     }
 }
+#ifdef ELARA_TCP_RX_PROBE
+#include "network/tcp_rx.h"
+#else
 static int tcp_probe(unsigned side,el_u64 ready){
     if(!tcp_request(side,ready))return 230;
     el_u64 local=21000+side,peer=21001-side,ip=0x0a000002-side;
@@ -63,6 +66,7 @@ static int tcp_probe(unsigned side,el_u64 ready){
     if(el_close(stream))return 208;
     return 80;
 }
+#endif
 static int backlog_probe(unsigned side,el_u64 ready){
     if(!tcp_request(side,ready))return 230;
     el_u64 streams[2];
@@ -124,6 +128,10 @@ int el_main(el_u64 argc,char **argv,char **envp) {
         return backlog_probe((unsigned)(argv[2][0]-'0'),number(argv[3]));
     if(argc==4&&el_equal(argv[1],"tcp")&&argv[2][1]==0&&(argv[2][0]=='0'||argv[2][0]=='1')&&number(argv[3]))
         return tcp_probe((unsigned)(argv[2][0]-'0'),number(argv[3]));
+#ifdef ELARA_TCP_RX_PROBE
+    if(argc==4&&el_equal(argv[1],"tcp-rx")&&argv[2][1]==0&&(argv[2][0]=='0'||argv[2][0]=='1')&&number(argv[3]))
+        return tcp_probe((unsigned)(argv[2][0]-'0'),number(argv[3]));
+#endif
     int after=argc==4&&el_equal(argv[1],"after");
     if(!after&&(argc!=2||argv[1][1]||argv[1][0]<'0'||argv[1][0]>'1'))return 101;
     el_u64 side=after?0:(el_u64)(argv[1][0]-'0'),port=20000+side,peer=20001-side,ip=0x0a000002-side;
