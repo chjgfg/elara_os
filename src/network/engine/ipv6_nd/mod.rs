@@ -27,11 +27,10 @@ impl Network {
             return Err(Error::InvalidConfig);
         }
         if i.ipv6.is_some()
-            || self
-                .interfaces
-                .iter()
-                .flatten()
-                .any(|i| i.ipv6.is_some_and(|a| a.config.address == config.address))
+            || self.interfaces.iter().flatten().any(|i| {
+                i.ipv6.is_some_and(|a| a.config.address == config.address)
+                    || i.addressing.owns(config.address, self.now)
+            })
         {
             return Err(Error::AddressInUse);
         }
@@ -65,7 +64,22 @@ impl Network {
         }
         let a = self.interface(at).ipv6.ok_or(Error::InvalidConfig)?;
         self.time(now)?;
-        let state = match a.state {
+        let state = self.poll_dad_address(at, a, now)?;
+        self.interface_mut(at)
+            .ipv6
+            .as_mut()
+            .expect("configured IPv6")
+            .state = state;
+        self.ipv6_address(id)
+    }
+    /// Shared unchanged one-probe transition for static and autonomous slots.
+    pub(super) fn poll_dad_address(
+        &mut self,
+        at: usize,
+        a: Address6,
+        now: u64,
+    ) -> Result<AddressState6, Error> {
+        Ok(match a.state {
             AddressState6::ProbeNeeded { not_before } if now >= not_before => {
                 let Link::Ethernet(mac) = self.interface(at).config.link else {
                     return Err(Error::InvalidConfig);
@@ -87,13 +101,7 @@ impl Network {
             },
             AddressState6::Waiting { until } if now >= until => AddressState6::Preferred,
             state => state,
-        };
-        self.interface_mut(at)
-            .ipv6
-            .as_mut()
-            .expect("configured IPv6")
-            .state = state;
-        self.ipv6_address(id)
+        })
     }
     pub(super) fn ipv6_source(&self, at: usize) -> Result<Ipv6, Error> {
         if self.interface(at).config.link == Link::Loopback {
@@ -124,10 +132,22 @@ impl Network {
         };
         Ok(ip.protocol == 58
             && (ip.destination == a.config.address.solicited_node()
-                || ip.destination == Ipv6::ALL_NODES)
+                || ip.destination == Ipv6::ALL_NODES
+                || match self.interface(at).addressing.slot {
+                    crate::network::ipv6::addressing::Slot::Live(c) => {
+                        c.valid.live(self.now)
+                            && ip.destination == c.address.config.address().solicited_node()
+                    }
+                    _ => false,
+                })
             && frame.destination == ip.destination.multicast_mac())
     }
-    pub(super) fn ipv6_next_hop(&self, at: usize, destination: Ipv6) -> Result<Ipv6, Error> {
+    pub(super) fn ipv6_next_hop_from(
+        &self,
+        at: usize,
+        source: Ipv6,
+        destination: Ipv6,
+    ) -> Result<Ipv6, Error> {
         if self.interface(at).config.link == Link::Loopback {
             return if destination == Ipv6::LOOPBACK {
                 Ok(destination)
@@ -135,15 +155,14 @@ impl Network {
                 Err(Error::NoRoute)
             };
         }
-        let a = self.interface(at).ipv6.ok_or(Error::InvalidConfig)?.config;
+        let a = self.data_address6(at, source)?.config;
         if !destination.unicast() || (a.address.link_local() && !destination.link_local()) {
             return Err(Error::NoRoute);
         }
-        if a.on_link(destination) {
-            Ok(destination)
-        } else {
-            a.gateway.ok_or(Error::NoRoute)
-        }
+        self.interface(at)
+            .router_discovery
+            .route(a, destination, self.now)
+            .next_hop()
     }
     pub(super) fn send_ethernet6(
         &mut self,
@@ -153,11 +172,12 @@ impl Network {
         now: u64,
     ) -> Result<SendOutcome<Ipv6>, Error> {
         let i = self.interface(at);
-        let a = i.ipv6.ok_or(Error::InvalidConfig)?.config;
+        let source = wire6::packet(packet.as_bytes())?.source;
+        let a = self.data_address6(at, source)?.config;
         let Link::Ethernet(mac) = i.config.link else {
             return Err(Error::InvalidConfig);
         };
-        let hop = self.ipv6_next_hop(at, destination)?;
+        let hop = self.ipv6_next_hop_from(at, source, destination)?;
         if packet.len > i.config.mtu {
             return Err(Error::MessageTooLarge);
         }
@@ -171,7 +191,7 @@ impl Network {
             return Err(Error::Filtered);
         }
         let bytes = packet.len;
-        if hop == a.address {
+        if self.data_address6(at, hop).is_ok() {
             self.enqueue(at, wire::wrap_ethernet(packet, mac, mac))?;
             return Ok(SendOutcome::Queued { bytes });
         }
@@ -255,12 +275,21 @@ impl Network {
         let Link::Ethernet(mac) = self.interface(at).config.link else {
             return Err(PacketError::Source.into());
         };
+        if self.interface(at).router_discovery.enabled && ip.data.first() == Some(&134) {
+            return self.receive_router_advertisement(at, ip, source, now);
+        }
         let message = nd::parse(ip, source)?;
         if source == mac {
             return Ok(Receive::Ignored(Ignore::NotForUs));
         }
+        if let super::ipv6_addressing::CandidateNd::Handled(received) =
+            self.receive_slaac_dad(at, ip, &message, now)
+        {
+            return Ok(received);
+        }
         match message {
             Message::Solicitation { target, source_mac } => {
+                let a = self.data_address6(at, target).unwrap_or(a);
                 if target != a.config.address
                     || (ip.destination != target && ip.destination != target.solicited_node())
                 {
@@ -276,7 +305,7 @@ impl Network {
                 let (destination, target_mac, solicited) = if ip.source == Ipv6::UNSPECIFIED {
                     (Ipv6::ALL_NODES, Ipv6::ALL_NODES.multicast_mac(), false)
                 } else {
-                    if ip.source == a.config.address {
+                    if self.data_address6(at, ip.source).is_ok() {
                         return Err(PacketError::Source.into());
                     }
                     (ip.source, source_mac.unwrap_or(source), true)
@@ -290,7 +319,10 @@ impl Network {
                 target_mac,
                 solicited,
             } => {
-                if ip.destination != a.config.address && ip.destination != Ipv6::ALL_NODES {
+                if ip.destination != a.config.address
+                    && ip.destination != Ipv6::ALL_NODES
+                    && self.data_address6(at, ip.destination).is_err()
+                {
                     return Ok(Receive::Ignored(Ignore::NotForUs));
                 }
                 if target == a.config.address && a.state != AddressState6::Preferred {
@@ -299,7 +331,7 @@ impl Network {
                 }
                 if a.state != AddressState6::Preferred
                     || !solicited
-                    || ip.destination != a.config.address
+                    || self.data_address6(at, ip.destination).is_err()
                 {
                     return Ok(Receive::Ignored(Ignore::UnsolicitedNeighbor));
                 }
@@ -329,6 +361,8 @@ impl Network {
     fn duplicate_ipv6(&mut self, at: usize) {
         let i = self.interface_mut(at);
         i.ipv6.as_mut().expect("configured IPv6").state = AddressState6::Duplicate;
+        i.router_discovery.solicitation =
+            crate::network::ipv6::rs::RouterSolicitation6::Ready { accepted: 0 };
         let count = i.transmit.len();
         for _ in 0..count {
             let packet = i.transmit.pop().expect("bounded queue");
@@ -364,10 +398,16 @@ pub(super) fn committed(i: &mut Interface, bytes: &[u8]) {
         return;
     };
     if source == Ipv6::UNSPECIFIED {
-        if let Some(a) = &mut i.ipv6 {
+        let submitted = |a: &mut Address6| {
             if a.config.address == target && a.state == AddressState6::ProbeQueued {
                 a.state = AddressState6::ProbeSubmitted;
             }
+        };
+        if let Some(a) = &mut i.ipv6 {
+            submitted(a);
+        }
+        if let crate::network::ipv6::addressing::Slot::Live(c) = &mut i.addressing.slot {
+            submitted(&mut c.address);
         }
     } else {
         for n in i.neighbors.iter_mut().flatten() {
@@ -383,10 +423,16 @@ pub(super) fn discarded(i: &mut Interface, bytes: &[u8]) {
         return;
     };
     if source == Ipv6::UNSPECIFIED {
-        if let Some(a) = &mut i.ipv6 {
+        let discarded = |a: &mut Address6| {
             if a.config.address == target && a.state == AddressState6::ProbeQueued {
                 a.state = AddressState6::ProbeNeeded { not_before: 0 };
             }
+        };
+        if let Some(a) = &mut i.ipv6 {
+            discarded(a);
+        }
+        if let crate::network::ipv6::addressing::Slot::Live(c) = &mut i.addressing.slot {
+            discarded(&mut c.address);
         }
     } else {
         for n in &mut i.neighbors {

@@ -127,6 +127,7 @@ impl Service<'_> {
             access: request
                 .peer
                 .map_or(TcpAccess::Pending, |_| TcpAccess::Allowed),
+            backend: retirement::Backend::Live,
         });
         Ok(id)
     }

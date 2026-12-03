@@ -29,17 +29,45 @@ impl Pool<'_> {
             Tuple::V4 { local, peer } => (local.into(), peer.into()),
             Tuple::V6 { local, peer } => (local.into(), peer.into()),
         };
+        let mut revoked_match = false;
         for slot in &self.slots {
             let id = match *slot {
                 Slot::Active(id) | Slot::Pending { id, .. } => id,
                 _ => continue,
             };
-            let entry = self.transport.entry(network, id)?;
-            let Ok(handle) = entry.handle() else { continue };
+            let entry = self.transport.identity_entry(network, id)?;
+            let Ok(handle) = entry.handle() else {
+                // The descriptor may already be retired while its accepted
+                // channel still owns the original buffers. Keep its revoked
+                // tuple explicit until that channel is released.
+                if entry.peer == Some(peer)
+                    && entry.ipv6_address.is_some_and(|address| {
+                        local
+                            == Peer::from(crate::network::Endpoint6 {
+                                address: address.address(),
+                                port: entry.port,
+                            })
+                            && network
+                                .tcp_binding6(self.transport.lease, address, false)
+                                .is_err()
+                    })
+                {
+                    revoked_match = true;
+                }
+                continue;
+            };
             let socket = self.transport.sockets.get::<protocol::Socket>(handle);
             if socket.local_endpoint().map(Peer::from) != Some(local)
                 || socket.remote_endpoint().map(Peer::from) != Some(peer)
             {
+                continue;
+            }
+            if entry.ipv6_address.is_some_and(|address| {
+                network
+                    .tcp_binding6(self.transport.lease, address, false)
+                    .is_err()
+            }) {
+                revoked_match = true;
                 continue;
             }
             return Ok(match *slot {
@@ -49,6 +77,10 @@ impl Pool<'_> {
             });
         }
         // A transport-generated RST or final ACK can outlive its channel.
-        Ok(WireBinding::TransportControl)
+        if revoked_match {
+            Err(Failure::StaleSocket)
+        } else {
+            Ok(WireBinding::TransportControl)
+        }
     }
 }

@@ -1,7 +1,10 @@
 //! Shared IPv6 base wire/filter and UDP on loopback or explicit static Ethernet.
 //! Ethernet uses bounded NS/NA and DAD; RA, NUD and user ABI remain separate.
 use super::{Error, MTU};
+pub mod addressing;
 pub mod nd;
+pub mod ra;
+pub mod rs;
 pub(crate) mod wire;
 pub use nd::{AddressState6, DadProgress6, Ipv6Config, DAD_WAIT_MS};
 pub const UDP6_BYTES: usize = MTU - 48;

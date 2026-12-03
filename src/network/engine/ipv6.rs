@@ -1,6 +1,12 @@
 //! IPv6 UDP shares the original socket pool, payload queues and TX admission.
 use super::*;
-use crate::network::{ipv6::wire as wire6, DatagramInfo6, Endpoint6, Ipv6};
+use crate::network::{
+    ipv6::{
+        addressing::{AddressId6, AddressSlot6},
+        wire as wire6,
+    },
+    DatagramInfo6, Endpoint6, Ipv6,
+};
 impl Network {
     pub(super) fn udp_family_index(
         &self,
@@ -22,21 +28,33 @@ impl Network {
         }
         self.bind_udp_family(interface, port, AddressFamily::Ipv6)
     }
+    /// Explicit binding to one validated address epoch. Deprecated autonomous
+    /// addresses remain usable only by their already established bindings.
+    pub fn bind_udp6_address(
+        &mut self,
+        interface: InterfaceId,
+        address: AddressId6,
+        port: u16,
+    ) -> Result<SocketId, Error> {
+        self.interface_index(interface)?;
+        if address.interface() != interface {
+            return Err(Error::NoRoute);
+        }
+        self.address_binding6(address)?;
+        if address.slot() == AddressSlot6::Autonomous {
+            let info = self.ipv6_address_table(interface)?[1].ok_or(Error::NoRoute)?;
+            if !info.preferred.live(self.now) {
+                return Err(Error::NoRoute);
+            }
+        }
+        self.bind_udp_family_address(interface, port, AddressFamily::Ipv6, Some(address))
+    }
     pub fn udp_endpoint6(&self, socket: SocketId) -> Result<Endpoint6, Error> {
         let s = self.sockets[self.udp_family_index(socket, AddressFamily::Ipv6)?]
             .as_ref()
             .expect("validated socket");
-        let at = self.interface_index(s.interface)?;
         Ok(Endpoint6 {
-            address: if self.interface(at).config.link == Link::Loopback {
-                Ipv6::LOOPBACK
-            } else {
-                self.interface(at)
-                    .ipv6
-                    .ok_or(Error::InvalidConfig)?
-                    .config
-                    .address
-            },
+            address: s.ipv6_address.ok_or(Error::InvalidConfig)?.address(),
             port: s.port,
         })
     }
@@ -57,7 +75,12 @@ impl Network {
         if !self.interface(at).up {
             return Err(Error::LinkDown);
         }
-        let source = self.ipv6_source(at)?;
+        self.time(now)?;
+        let s = self.sockets[self.udp_family_index(socket, AddressFamily::Ipv6)?]
+            .as_ref()
+            .expect("validated live address binding");
+        let source = s.ipv6_address.ok_or(Error::InvalidConfig)?.address();
+        self.data_address6(at, source)?;
         if self.interface(at).config.link == Link::Loopback && destination.address != Ipv6::LOOPBACK
         {
             return Err(Error::NoRoute);
@@ -70,7 +93,6 @@ impl Network {
             destination,
             payload,
         )?;
-        self.time(now)?;
         if self.interface(at).config.link != Link::Loopback {
             return self.send_ethernet6(at, destination.address, frame, now);
         }
@@ -143,14 +165,23 @@ impl Network {
                 if ip.protocol == 58 {
                     return self.receive_nd(at, &ip, source_mac, now);
                 }
-                if a.state != crate::network::AddressState6::Preferred {
-                    return Ok(Receive::Ignored(Ignore::TentativeAddress));
-                }
-                if !ip.source.unicast() || (ip.source == a.config.address && source_mac != mac) {
+                if !ip.source.unicast()
+                    || ((ip.source == a.config.address
+                        || self.interface(at).addressing.owns(ip.source, now))
+                        && source_mac != mac)
+                {
                     return Err(PacketError::Source.into());
                 }
-                if ip.destination != a.config.address {
-                    return Ok(Receive::Ignored(Ignore::NotForUs));
+                if self.data_address6(at, ip.destination).is_err() {
+                    return Ok(Receive::Ignored(
+                        if ip.destination == a.config.address
+                            || self.interface(at).addressing.owns(ip.destination, now)
+                        {
+                            Ignore::TentativeAddress
+                        } else {
+                            Ignore::NotForUs
+                        },
+                    ));
                 }
             }
         }
@@ -170,7 +201,11 @@ impl Network {
         }
         let udp = wire6::udp(&ip)?;
         let Some(socket) = self.sockets.iter_mut().flatten().find(|s| {
-            s.interface == id && s.family == AddressFamily::Ipv6 && s.port == udp.destination
+            s.interface == id
+                && s.family == AddressFamily::Ipv6
+                && s.port == udp.destination
+                && s.ipv6_address
+                    .is_some_and(|address| address.address() == ip.destination)
         }) else {
             // ICMPv6 port-unreachable generation is a later milestone.
             return Ok(Receive::Ignored(Ignore::UnboundPort));

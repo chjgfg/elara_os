@@ -19,7 +19,10 @@ mod dhcp;
 mod egress;
 mod history;
 mod ipv6;
+mod ipv6_addressing;
 mod ipv6_nd;
+mod ipv6_ra;
+mod ipv6_rs;
 mod ipv6_tcp;
 mod query;
 pub use query::InterfaceSnapshot;
@@ -82,6 +85,8 @@ struct Neighbor {
 struct Interface {
     dhcp: Option<super::dhcp::Client>,
     ipv6: Option<Address6>,
+    addressing: super::ipv6::addressing::State,
+    router_discovery: super::ipv6::ra::State,
     errors: Queue<IcmpNotification, QUEUE_DEPTH>,
     tcp_active: bool,
     tcp_epoch: u64,
@@ -97,6 +102,7 @@ struct Interface {
     stats: InterfaceStats,
 }
 struct Socket {
+    ipv6_address: Option<super::ipv6::addressing::AddressId6>,
     family: AddressFamily,
     interface: InterfaceId,
     port: u16,
@@ -172,6 +178,13 @@ impl Network {
         {
             return Err(Error::StaleSocket);
         }
+        if self.sockets[id.slot]
+            .as_ref()
+            .and_then(|s| s.ipv6_address)
+            .is_some_and(|address| self.address_binding6(address).is_err())
+        {
+            return Err(Error::StaleSocket);
+        }
         Ok(id.slot)
     }
     fn time(&mut self, now: u64) -> Result<(), Error> {
@@ -180,6 +193,12 @@ impl Network {
         }
         self.now = now;
         self.expire_dhcp(now);
+        for at in 0..self.interfaces.len() {
+            if self.interfaces[at].is_some() {
+                self.interface_mut(at).addressing.expire(now);
+                self.purge_address_sockets6(at);
+            }
+        }
         Ok(())
     }
     fn interface(&self, at: usize) -> &Interface {
@@ -206,6 +225,8 @@ impl Network {
         self.interfaces[at] = Some(Interface {
             dhcp: None,
             ipv6: None,
+            addressing: super::ipv6::addressing::State::new(),
+            router_discovery: super::ipv6::ra::State::new(),
             errors: Queue::new(),
             tcp_active: false,
             tcp_epoch: 0,
@@ -264,6 +285,10 @@ impl Network {
             }
             interface.tcp_receive.clear();
             interface.neighbors.fill(None);
+            interface.router_discovery.clear();
+            interface
+                .addressing
+                .retire(super::ipv6::addressing::SlaacRetirement6::LinkCycle);
             if let Some(address) = &mut interface.ipv6 {
                 address.state = super::AddressState6::ProbeNeeded { not_before: 0 };
             }
@@ -422,6 +447,7 @@ impl Network {
             } else {
                 ipv6_nd::discarded(i, frame.as_bytes());
                 dhcp::discarded(i, frame.as_bytes());
+                ipv6_rs::discarded(i, frame.as_bytes());
                 let (frames, bytes) = frame.cost(i.config.link, i.config.mtu);
                 i.filter_stats
                     .record_many(Direction::Egress, decision, bytes, frames);
@@ -705,6 +731,20 @@ impl Network {
         port: u16,
         family: AddressFamily,
     ) -> Result<SocketId, Error> {
+        let address = if family == AddressFamily::Ipv6 {
+            Some(self.static_address_id6(interface)?)
+        } else {
+            None
+        };
+        self.bind_udp_family_address(interface, port, family, address)
+    }
+    fn bind_udp_family_address(
+        &mut self,
+        interface: InterfaceId,
+        port: u16,
+        family: AddressFamily,
+        address: Option<super::ipv6::addressing::AddressId6>,
+    ) -> Result<SocketId, Error> {
         let interface_at = self.interface_index(interface)?;
         if port == 0 {
             return Err(Error::InvalidEndpoint);
@@ -715,12 +755,12 @@ impl Network {
         {
             return Err(Error::AddressInUse);
         }
-        if self
-            .sockets
-            .iter()
-            .flatten()
-            .any(|s| s.interface == interface && s.family == family && s.port == port)
-        {
+        if self.sockets.iter().flatten().any(|s| {
+            s.interface == interface
+                && s.family == family
+                && s.port == port
+                && s.ipv6_address == address
+        }) {
             return Err(Error::AddressInUse);
         }
         let at = self
@@ -732,6 +772,7 @@ impl Network {
             .checked_add(1)
             .ok_or(Error::IdentityExhausted)?;
         self.sockets[at] = Some(Socket {
+            ipv6_address: address,
             family,
             interface,
             port,
@@ -775,6 +816,7 @@ impl Network {
             .expect("validated socket");
         let port = socket.port;
         let family = socket.family;
+        let address6 = socket.ipv6_address.map(|id| id.address());
         let at = self.interface_index(socket.interface)?;
         let i = self.interface_mut(at);
         let mut purged = 0;
@@ -792,7 +834,7 @@ impl Network {
                 (AddressFamily::Ipv6, wire::NetworkPayload::Ipv6(bytes)) => {
                     super::ipv6::wire::packet(bytes)
                         .ok()
-                        .filter(|p| p.protocol == 17)
+                        .filter(|p| p.protocol == 17 && Some(p.source) == address6)
                         .and_then(|p| super::ipv6::wire::udp(&p).ok())
                         .is_some_and(|p| p.source == port && discard(p.data))
                 }
@@ -1113,6 +1155,7 @@ impl Network {
             .get(position)
             .ok_or(Error::WouldBlock)?
             .next(i.config.link, i.config.mtu);
+        self.validate_ra_transmit(at, &frame)?;
         budget.check(false, frame.len)?;
         Ok(frame)
     }
@@ -1166,10 +1209,12 @@ impl Network {
             .ok_or(Error::WouldBlock)?
             .next(i.config.link, i.config.mtu);
         let len = frame.len;
+        self.validate_ra_transmit(at, &frame)?;
         budget.charge(false, len)?;
         let interface = self.interface_mut(at);
         ipv6_nd::committed(interface, frame.as_bytes());
         dhcp::committed(interface, frame.as_bytes());
+        ipv6_rs::committed(interface, frame.as_bytes());
         interface.stats.tx_frames = interface.stats.tx_frames.saturating_add(1);
         interface.stats.tx_bytes = interface.stats.tx_bytes.saturating_add(len as u64);
         if next == 0 {
@@ -1250,8 +1295,10 @@ impl Network {
     /// declines fragments and every non-local/non-UDP path; those remain
     /// charged to the interface worker until reassembly has an explicit
     /// ownership contract. The committed path uses udp_ingress_binding
-    /// below for the exact socket and tuple decision.
-    pub(crate) fn preview_udp_ingress(
+    /// below for the exact socket and tuple decision. This hint neither grants
+    /// Runtime permission nor consumes the frame; the serialized owner must
+    /// still use the original authorized ingest and I/O budget gates.
+    pub fn preview_udp_ingress(
         &self,
         interface: InterfaceId,
         bytes: &[u8],

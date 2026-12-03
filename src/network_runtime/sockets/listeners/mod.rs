@@ -12,6 +12,7 @@ pub(super) struct Description {
     read: bool,
     write: bool,
     policy: Policy,
+    pub(super) backend: retirement::Backend,
 }
 impl Service<'_> {
     pub(super) fn listen_tcp(&mut self, caller: Pid, request: TcpListen) -> Result<u64, Errno> {
@@ -74,6 +75,7 @@ impl Service<'_> {
             read: request.read,
             write: request.write,
             policy,
+            backend: retirement::Backend::Live,
         });
         Ok(id)
     }
@@ -110,6 +112,9 @@ impl Service<'_> {
             .ok_or(Errno::BadHandle)?;
         if description.policy.protocol != protocol {
             return Err(Errno::Invalid);
+        }
+        if description.backend.retired() {
+            return Err(Errno::BadHandle);
         }
         if !(read || write) || (read && !description.read) || (write && !description.write) {
             return Err(Errno::Permission);
@@ -167,6 +172,7 @@ impl Service<'_> {
             write,
             policy: description.policy,
             access: TcpAccess::Allowed,
+            backend: retirement::Backend::Live,
         });
         Ok((id, peer))
     }
@@ -179,6 +185,10 @@ impl Service<'_> {
             });
         }
         let description = *description;
+        if description.backend.retired() {
+            self.listeners[at] = None;
+            return Ok(Retirement::AlreadyRemoved);
+        }
         let pool_at = self.tcp_pool_index(description.interface)?;
         let pool = &mut self.tcp_pools[pool_at]
             .as_mut()

@@ -1,5 +1,61 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-03：IPv6 集成正式四启动与独立复验通过，进入单提交交付
+
+session73645 已终态 exit0，不再轮询；输出 IPV6_MAINLINE_INTEGRATION_OK boots=4 autonomous_ipv6_ring3=false host_network_changes=0。新同源RX与DHCP各993项共享测试，合计仍只有993个唯一身份，不重复累计；RX两次私有hub及DHCP的INTx/MSI-X两次完整内核启动均通过，原Ring3/Shell/双核/IRQ/DMA/持久卷门保留。DHCP实际198.18.0.213回答仅证明租约DNS查询链，不是新公网源站访问。核心435/80+官方cap2与Service退休13/11证据仍保持各自范围。
+
+正式 docs/network-ipv6-mainline-verification-2026-12-03.json 已实际生成，状态 bounded_core_integration_passed，原始SHA256为64eaecab87310b58d132edffcf1025f4d979f6f937a5a2c01c6264d62751f837。单独执行 python -X utf8 -B -u tools/network/ipv6_mainline_acceptance.py --verify-receipt docs/network-ipv6-mainline-verification-2026-12-03.json 的session98574已exit0；target/network-ra-integrated-r4/final_receipt_controls.py的session38859也exit0，18种状态/身份/源码/历史/编译失败冒充反例/容量/ELF/组件哈希/启动数/IPv6外推/宿主范围篡改全部被原审计器拒绝，原回执字节未变，fresh_boots=0。
+
+待提交范围为原50个RA集成文件加正式复核JSON，最终须刷新51文件raw清单并用独立Git索引往返；main仍f445ae95，本段不提前认领提交、合并或双推。主树11个Shell dirty文件按原SHA保护。下一selected NSS十文件补丁已在独立索引同RA组合试合成功，生产源码未改；端口最终包由root独立verify通过，三个agent继续TCP4接收归属、EDNS真实wire及可信熵。Windows网络配置修改0，完整目标active。
+
+## 2026-12-03：RA r4 核心终态通过，正在执行新源四次 IPv4 完整回归
+
+session86859 已终态 exit0，实际输出 NETWORK_SLAAC_TCP_OK tests=435 tcp=12 controls=80 baremetal=2 host_network_operations=0；全部80项机制反例、官方cap2容量反例、no_std、device/user/user_fixture严格build及Clippy均通过。正式核心回执为 target/network-ra-integrated-r4/slaac-tcp.json，状态 bounded_core_tcp_data_plane_passed，不再轮询或重跑已完成core。
+
+当前唯一root正式批次为session73645：python -X utf8 -B -u tools/network/ipv6_mainline_acceptance.py --core-receipt target/network-ra-integrated-r4/slaac-tcp.json --retirement-receipt target/network-ra-integrated-r3/retirement.json --output-dir target/network-ipv6-mainline-r2。已进入rx_owner_integration.py，依次重做RX两次与DHCP两次完整启动；总回执尚未生成，不能提前认领这四次成功，也不将IPv4回归算自主IPv6 Ring3/NIC或公网IPv6验收。终态后须独立 --verify-receipt docs/network-ipv6-mainline-verification-2026-12-03.json、篡改拒绝及最终文件清单往返，再提交合main双推。
+
+用户询问剩余范围：完整矩阵24类，其中18类部分实现或接入、6类未实现；类别大小不同，不换算完成百分比。待实现六类为连接跟踪/NAT、网桥/虚拟接口/隔离视图、隧道/特定加密协议、无线管理/认证、VPN管理、TLS/证书库；现有类别内仍有多队列/SMP、TCP/IPv6/分片RX归属、DNSSEC、长期配置服务及其他缺项。Shell基础已合main，CLI/NSS、HTTP、ping等冻结分支有验收但尚须顺序集成，不能算主线已交付。主线仍f445ae95，Windows网络配置修改0，完整目标继续active。
+
+## 2026-12-03：cap3 预检完整通过，RA r4 核心正式验收与 CLI 独立复验
+
+session74154 已终态 exit0，输出 DHCP_DNS_LOOKUP_DEVELOPMENT_OK no_receipt=1；包含真实 cap3 Cargo artifact、十项 selector 拒绝、原 58 场景/1076 检查、SDK356/21、绑定SDK67/5、8192异常输入、六项实际Service/Runtime测试、no_std及严格ELF链接。它只是 quick 预检，不算本批 DHCP 两次启动或正式交付。
+
+唯一当前 root 正式进程为 session86859：python -X utf8 -B -u -c 显式设置 slaac_tcp_acceptance.OUT 到 target/network-ra-integrated-r4/slaac-tcp 后调用 main，参数 --receipt target/network-ra-integrated-r4/slaac-tcp.json。设备、用户fixture、listener6用户内核的严格build/Clippy、no_std及435项核心已过，正在跑全部80项机制反例和官方cap2反例，尚无最终回执。新执行闭包822文件，SHA256为4b3e1ce8e40e390a9c3d12084353a7ab54520432c44b458cc99048da441d23e6。原r3 retirement回执的445项实际输入已逐一复核仍与当前完全一致；config selector不在该执行输入内，故后续可以复用其13项退休/11反例和993共享结果，不重复无关执行。新core通过后启动 ipv6_mainline_acceptance.py，显式 --core-receipt target/network-ra-integrated-r4/slaac-tcp.json、--retirement-receipt target/network-ra-integrated-r3/retirement.json、--output-dir target/network-ipv6-mainline-r2，重做新源RX2与DHCP2并独立verify。
+
+CLI最终包已由root独立核对14文件、4回执、6依赖及补丁SHA；native和DHCP/fixed/denied三组verify全部实际exit0，后者各recorded_boots=2、fresh_boots=0，不重复计启动。交付位于network-nss-cli树的target/network-nss-cli-delivery-final-r2，manifest SHA256为572f3348d7b662eab420aa33d06a14636b95aea3999764cd4db0b1162a272e1c；与本RA源码仅baremetal/Cargo.toml重叠，须保留cap3局部合并。NSS agent已在network-user-edns-ring3独立树继续显式EDNS真实报文，CLI保持冻结。
+
+本批50文件已用独立Git index导出/再导入同tree e618d8e07d8690c4f0670324e007b3746ec74988，补丁与逐文件raw SHA在target/network-ra-integrated-r4；后续正式JSON及本接续记录更新后须刷新最终清单。另从network-stack树按原SHA原字节恢复了两个历史target JSON，使旧文档引用在本树可打开，明确不作为新源验收。主线仍f445ae95，未新增提交或双推；Windows网络配置不改，完整目标继续active。
+
+## 2026-12-03：RA 聚合 r1 因旧依赖特性判据终止，容量门已修正
+
+session42338 已明确 exit1，不再轮询。RX 组件已输出 RX_OWNER_INTEGRATION_OK shared=993 boots=2 controls=3，但 DHCP native 在 Cargo 编译成功后，被 config_acceptance.select_smoltcp 的旧精确特性集合拒绝，尚未执行本批 DHCP 两次启动，也未生成正式 IPv6 集成回执。旧门漏掉了本里程碑明确要求的 iface-max-addr-count-3；实际摘门对照证明它会拒绝真实 cap3、却接受删除 cap3 的事件，因此不是通过放宽阈值处理。
+
+现仅修正该 selector 的精确特性集合为 cap3，保留原版本/来源/库类型/真实 Cargo 路径/无宿主和无分配门，并新增缺容量、容量2、双容量和 alloc 四种拒绝。AST 与 py_compile 已成功，实际 Cargo artifact 选择通过，原六项加新增四项全部拒绝，历史 mtime 错选仍在编译成功后触发指定身份断言。预检 session74154 正在跑新源 DHCP quick；正式 core/retirement/RX/DHCP 将使用修正后的新同源回执，旧 r1 结果不冒充新源执行。
+
+另有原 wrapper 的十二种内存篡改拒绝已通过，45 份历史原始 JSON 字节保持、源码及工具中的 __pycache__ 为零。主线仍 f445ae95，没有本批新提交或双推。NSS agent 已完成 DHCP/fixed/denied 六次真实启动，正收集最终交付；端口 agent 的实际 Service/Runtime/ABI bounded_tcp 14 项已过，尚无同启动连续 curl 来宾结果；熵 agent 已在独立 network-entropy-kernel 树开工。Windows 网络配置不改，完整网络目标继续 active。
+
+## 2026-12-03：RA 第三轮核心与退休门通过，四次主线回归运行中
+
+第三轮核心 session63873 已实际 exit0，输出 NETWORK_SLAAC_TCP_OK tests=435 tcp=12 controls=80 baremetal=2；官方 cap-2 容量反例、设备/用户/fixture 严格构建及 Clippy 均通过。退休 session20320 已实际 exit0，输出 TCP_SERVICE_RETIREMENT_OK shared=993 retirement=13 controls=11。两个新同源输入分别为 target/network-ra-integrated-r3/slaac-tcp.json 与 retirement.json，不再轮询已结束进程。
+
+聚合入口 tools/network/ipv6_mainline_acceptance.py 已启动，唯一当前 session42338；正在执行 target/network-ipv6-mainline-r1 的 RX 两次和 DHCP DNS 两 IRQ 模式两次新启动回归。它先核对 435 核心身份和 993 共享身份的精确历史并集，再核对原始报文、完整来宾门和 822 份执行输入。正式 network-ipv6-mainline-verification-2026-12-03.json 尚未生成前，不认领整批集成交付。四次 IPv4 回归不冒充自主 IPv6 Ring3/NIC 或公网 IPv6 证明。src/tests/tools/docs/network.md 继续冻结。
+
+并行 HTTP 扩展八次完整启动已正式通过，agent 已独立复验并交付 21 文件精准补丁；慢响应压力有丢包，不能说零丢包或新增公网验收。ping 的四启动和背压交付待后续按真实依赖同源集成。selected DHCP NSS CLI 正在稳定串口 oracle 后执行六次正式启动；TCP 有界自动选端口先在真实 CLI 配合旧端口语义模型复现第二次请求失败，再继续原 Service 与来宾验证。root 另请 HTTP agent 只读复核本批 TCP/用户引用退休契约。主线仍为 f445ae95，尚无本批新提交或双推；Windows 网络配置修改为 0，完整七项及用户态 NET 目标保持 active。
+
+## 2026-12-03：RA 第二轮发现非 RX feature 编译门，第三轮重新冻结
+
+第二轮 core session75624 已明确 exit1：435 核心及 80 机制反例已执行，设备/fixture 构建通过，但用户 listener6 feature 构建被 socket_probe.rs 的 RX 专用未使用导入/变量挡住；未生成正式成功回执，不认领通过。retirement session60320 已 exit0 且独立核对 993 身份精确并集与 11 反例，但随后探针源码调整，所以最终正式证据仍从 r3 重跑。仅为 RxAttribution、matches 加原 feature 条件，非 RX 分支显式丢弃 charged，原 RX 计费断言保持；rustfmt 检查及两个 Python 入口 py_compile 已通过。
+
+tools/network/slaac_tcp_acceptance.py 改为先严格构建设备/用户/fixture，随后保留全部核心、容量及机制反例；源码冻结扩大到 src/tests/tools 的真实代码及构建输入。统一聚合入口改读 target/network-ra-integrated-r3 的新回执，RX2+DHCP2 四次实际启动仍须随后新跑。主线仍为 f445ae95，root 源码未提交，另一个会话的 11 个 Shell 文件保留。ping 子任务已独立四启动/8次私有网关 Echo 通过，仍待与本批及独立背压依赖同源集成。完整网络目标 active，Windows 网络配置修改为 0。
+
+## 2026-12-03：显式 IPv6 自动配置集成较新 DHCP/RX 主线
+
+root 当前位于 network-nss-mainline 目录的 codex/network-ra-integrated 分支，基线 f445ae95edfcc12db4eadfa433525d3cfac13aaf。该基线的 RX 里程碑已合 main 并分别双推、ls-remote 核对；本轮尚未提交 IPv6 集成。RA 冻结交付的 44 文件补丁 SHA256 ec9190e4eb6dbe73a1d7659745a43bc39749fd99c13ce96c9138172225c7b070 已精准导入；唯一账本文本冲突同时保留 RX、DHCP 与历史 RA 三组记录。另按实际 CRLF 原字节接入两个 test-only std 测试门，没有重复应用或全文件格式化。
+
+首轮核心 session55845 在严格独立 no_std 编译时发现 RX 的 preview_udp_ingress 私有桥接未被独立库引用，exit1；完整失败证据已由原 runner 保存，不算通过。同期 Service 退休 session17559 已完整 exit0，993 共享身份、13 退休专项、11 摘门、根库三组回归及 all-target Clippy 均通过；接收提示随后仅调整为公开只读核心 API，因此正式证据仍须从同一最终源码重跑。现统一聚合入口 tools/network/ipv6_mainline_acceptance.py 已编译检查，计划使用 target/network-ra-integrated-r2 的新核心/退休回执，再执行 RX 两启动和 DHCP DNS 两 IRQ 模式启动。最终状态以 docs/network.md 顶部与 network-ipv6-mainline-verification-2026-12-03.json 为准。
+
+selected DHCP NSS 冻结10文件交付已由 root 独立验证 exit0：81原生场景、4必要性对照、两次完整来宾启动、ELF16216字节；仅专用解析程序，不代表 getent/curl 已接。子 agent 继续分体 CLI；HTTP agent 因慢响应实际触发 SentHistoryFull→panic，先独立修复有界等待/重试；ping agent 在最新 RX 主线集成并补 DHCP Stop/同址重得撤销守卫。TLS 官方 rustls/ring 候选闭包实测 ELF1022328字节、无undefined/NEEDED，超现有装载上限，仍为未执行的可行性证据。完整七项与用户态 NET 总目标继续 active，Windows 网络配置修改0。
+
 ## 2026-12-03：RX 在 DHCP 主线上的完整同源验收通过
 
 正式命令 python -X utf8 -B -u tools/network/rx_owner_integration.py --output-dir target/network-rx-mainline-r1 已 exit0；随后单独 --verify-receipt docs/network-rx-owner-acceptance-2026-12-03.json 再次 exit0。结果为916项唯一共享测试、0失败/0忽略、no_std、根all-targets严格Clippy和3项编译成功后指定业务失败摘门；同一镜像初启/重启两次完整双核Ring3均exit33，原33条UART命令/2个控制事件、异步块IRQ、持久卷初建/保留及XSAVE入口门全部保持。每次8帧636字节，creator258/inherited198/control180，外来peer60；真实138字节Wait保留原帧，唯一Retry，actors/sockets/references归零。正式回执的独立verify不启动新QEMU，不能把复验再记作新启动。

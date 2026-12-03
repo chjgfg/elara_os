@@ -18,6 +18,18 @@ impl Pool<'_> {
     /// separate service concern. This does not claim POSIX listener semantics.
     pub fn listen6(&mut self, network: &Network, port: u16) -> Result<Channel, Failure> {
         self.transport.validate(network)?;
+        self.free()?;
+        let address = network.tcp_static_address6(self.transport.lease)?;
+        self.listen6_address(network, port, address)
+    }
+    /// Explicit address binding retains the original reservation and buffers.
+    pub fn listen6_address(
+        &mut self,
+        network: &Network,
+        port: u16,
+        address: crate::network::ipv6::addressing::AddressId6,
+    ) -> Result<Channel, Failure> {
+        self.transport.validate(network)?;
         let (mut at, mut reserved) = self.free()?;
         // A passive port may be rearmed only with its original buffers. Prefer
         // that reservation even when an earlier unrelated slot is free.
@@ -33,7 +45,9 @@ impl Pool<'_> {
                 }
             }
         }
-        let id = self.transport.listen6_reserved(network, reserved, port)?;
+        let id = self
+            .transport
+            .listen6_address_reserved(network, reserved, port, address)?;
         self.slots[at] = Slot::Active(id);
         Ok(Channel(id))
     }

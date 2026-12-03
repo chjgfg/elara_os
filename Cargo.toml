@@ -14,7 +14,7 @@ name = "elara-host"
 path = "src/main.rs"
 
 [dependencies]
-smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-reno"] }
+smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-reno", "iface-max-addr-count-3"] }
 rpassword = "=7.3.1"
 cap-std = "=3.4.4"
 serde = { version = "=1.0.228", features = ["derive"] }

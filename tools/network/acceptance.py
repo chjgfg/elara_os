@@ -373,7 +373,7 @@ def inline_source(sources):
             return match['indent']+(match['visibility'] or '')+'mod '+name+' {\n'+expand(found[0], (*stack, file))+'\n}'
         return declaration.sub(replace, sources[file])
     module = expand('mod.rs', ())
-    return "#![no_std]\n#![forbid(unsafe_code)]\npub mod network {\n" + module + "\n}\n"
+    return "#![no_std]\n#![forbid(unsafe_code)]\n#[cfg(test)]\nextern crate std;\npub mod network {\n" + module + "\n}\n"
 
 
 def controls(rust_flags, prefix=None):

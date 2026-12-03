@@ -239,6 +239,7 @@ pub enum Receive {
     EchoReply,
     ReplyQueued,
     NeighborLearned,
+    RouterAdvertisement,
     Ignored(Ignore),
 }
 /// Resolving never retains the caller's payload. Retry explicitly at retry_at.

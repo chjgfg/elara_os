@@ -31,6 +31,13 @@ impl<'a> Buffers<'a> {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Channel(Id);
+/// A revoked address is distinct from an invalid pool/channel identity.
+/// This observation does not release any caller-owned buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingState {
+    Usable,
+    AddressRevoked(crate::network::ipv6::addressing::AddressId6),
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
     Unused,
@@ -176,6 +183,29 @@ impl<'a> Pool<'a> {
     pub fn state(&self, network: &Network, channel: Channel) -> Result<State, Failure> {
         self.active(channel)?;
         self.transport.state(network, channel.0)
+    }
+    pub fn channel_binding_state(
+        &self,
+        network: &Network,
+        channel: Channel,
+    ) -> Result<BindingState, Failure> {
+        self.active(channel)?;
+        let entry = self.transport.identity_entry(network, channel.0)?;
+        self.address_binding_state(network, entry.ipv6_address)
+    }
+    fn address_binding_state(
+        &self,
+        network: &Network,
+        address: Option<crate::network::ipv6::addressing::AddressId6>,
+    ) -> Result<BindingState, Failure> {
+        let Some(address) = address else {
+            return Ok(BindingState::Usable);
+        };
+        match network.tcp_binding6(self.transport.lease, address, false) {
+            Ok(_) => Ok(BindingState::Usable),
+            Err(super::Error::NoRoute) => Ok(BindingState::AddressRevoked(address)),
+            Err(error) => Err(Failure::Core(error)),
+        }
     }
     pub fn peer(&self, network: &Network, channel: Channel) -> Result<Accept, Failure> {
         self.active(channel)?;

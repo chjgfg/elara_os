@@ -11,19 +11,22 @@ use crate::network::tcp::{
     feature = "network-user-dns-probe"
 )))]
 use crate::network_runtime::sockets::Policy;
+#[cfg(feature = "network-rx-owner-probe")]
+use crate::network_runtime::sockets::RxAttribution;
 use crate::{
     network::{Budget, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, TransmitStatus},
     network_runtime::{
         sockets::{
-            FairAttempt, FairBlock, FairIdle, FairStateUpdate, OwnedTransmit, RxAttribution,
-            Service, WireCharge,
+            FairAttempt, FairBlock, FairIdle, FairStateUpdate, OwnedTransmit, Service, WireCharge,
         },
         Ingest, Transmit,
     },
     user_runtime::{IoOwner, Pid},
 };
 use alloc::boxed::Box;
-use core::{format_args, matches};
+use core::format_args;
+#[cfg(feature = "network-rx-owner-probe")]
+use core::matches;
 #[cfg(feature = "network-user-dns-probe")]
 mod dns;
 #[cfg(feature = "network-fair-probe")]
@@ -441,6 +444,8 @@ impl SocketProbe {
                     .unwrap()
                 {
                     Ingest::Processed { result, charged } => {
+                        #[cfg(not(feature = "network-rx-owner-probe"))]
+                        let _ = charged;
                         #[cfg(feature = "network-rx-owner-probe")]
                         {
                             assert_eq!(charged, len as u64, "RING3_RX_OWNER_WIRE_CHARGE");

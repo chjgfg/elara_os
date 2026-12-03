@@ -1,8 +1,9 @@
 //! Bounded shared-port listeners. Each unaccepted connection owns one original
 //! caller buffer pair. Accepted streams keep their own identity after listener
 //! close; no allocation, hidden clock or replacement transport is involved.
-use super::{Channel, Failure, Network, Pool, Release, Remove, Slot, State};
+use super::{BindingState, Channel, Failure, Network, Pool, Release, Remove, Slot, State};
 use crate::network::{
+    ipv6::addressing::AddressId6,
     queue::Queue,
     tcp::{Accept, Accept6, Lease, CONNECTIONS},
     AddressFamily, Endpoint, Endpoint6, Error,
@@ -37,11 +38,32 @@ pub(super) struct Listener {
     id: ListenerId,
     port: u16,
     family: AddressFamily,
+    ipv6_address: Option<AddressId6>,
     limit: usize,
     ready: Queue<Channel, CONNECTIONS>,
 }
 
 impl Pool<'_> {
+    pub fn listener_binding_state(
+        &self,
+        network: &Network,
+        id: ListenerId,
+    ) -> Result<BindingState, Failure> {
+        self.transport.validate(network)?;
+        let at = self.listener_index(id)?;
+        let listener = self.listeners[at].as_ref().ok_or(Failure::StaleSocket)?;
+        self.address_binding_state(network, listener.ipv6_address)
+    }
+    fn listener_binding(&self, network: &Network, at: usize) -> Result<(), Failure> {
+        self.transport.validate(network)?;
+        let listener = self.listeners[at].as_ref().ok_or(Failure::StaleSocket)?;
+        if let Some(address) = listener.ipv6_address {
+            network
+                .tcp_binding6(self.transport.lease, address, false)
+                .map_err(|_| Failure::StaleSocket)?;
+        }
+        Ok(())
+    }
     fn listener_index(&self, id: ListenerId) -> Result<usize, Failure> {
         self.listeners
             .get(id.slot)
@@ -65,7 +87,7 @@ impl Pool<'_> {
         port: u16,
         backlog: usize,
     ) -> Result<ListenerId, Failure> {
-        self.bind_listener_family(network, port, backlog, AddressFamily::Ipv4)
+        self.bind_listener_family(network, port, backlog, AddressFamily::Ipv4, None)
     }
     /// IPv6 uses the same reservations, port history and completion FIFO.
     /// There is no implicit dual-stack or address-family fallback.
@@ -75,7 +97,19 @@ impl Pool<'_> {
         port: u16,
         backlog: usize,
     ) -> Result<ListenerId, Failure> {
-        self.bind_listener_family(network, port, backlog, AddressFamily::Ipv6)
+        self.transport.validate(network)?;
+        let address = network.tcp_static_address6(self.transport.lease)?;
+        self.bind_listener6_address(network, port, backlog, address)
+    }
+    /// The caller explicitly selects one address epoch for the entire backlog.
+    pub fn bind_listener6_address(
+        &mut self,
+        network: &mut Network,
+        port: u16,
+        backlog: usize,
+        address: AddressId6,
+    ) -> Result<ListenerId, Failure> {
+        self.bind_listener_family(network, port, backlog, AddressFamily::Ipv6, Some(address))
     }
     fn bind_listener_family(
         &mut self,
@@ -83,6 +117,7 @@ impl Pool<'_> {
         port: u16,
         backlog: usize,
         family: AddressFamily,
+        ipv6_address: Option<AddressId6>,
     ) -> Result<ListenerId, Failure> {
         self.transport.validate(network)?;
         if !(1..=CONNECTIONS).contains(&backlog) {
@@ -118,6 +153,9 @@ impl Pool<'_> {
         {
             self.transport.reusable(network, id)?;
         }
+        if let Some(address) = ipv6_address {
+            self.transport.local6(network, address, true)?;
+        }
         let id = ListenerId {
             lease: self.transport.lease,
             slot: at,
@@ -127,6 +165,7 @@ impl Pool<'_> {
             id,
             port,
             family,
+            ipv6_address,
             limit: backlog,
             ready: Queue::new(),
         });
@@ -138,9 +177,15 @@ impl Pool<'_> {
         Ok(id)
     }
     fn fill_listener(&mut self, network: &Network, at: usize) -> Result<(), Failure> {
+        self.listener_binding(network, at)?;
         let listener = self.listeners[at].as_ref().ok_or(Failure::StaleSocket)?;
-        let (owner, port, limit, family) =
-            (listener.id, listener.port, listener.limit, listener.family);
+        let (owner, port, limit, family, ipv6_address) = (
+            listener.id,
+            listener.port,
+            listener.limit,
+            listener.family,
+            listener.ipv6_address,
+        );
         for _ in self.pending_count(owner)..limit {
             let Some((slot, old)) =
                 self.slots
@@ -155,9 +200,9 @@ impl Pool<'_> {
                 // explicit in ListenerStats rather than allocating elsewhere.
                 break;
             };
-            let id = self
-                .transport
-                .listen_shared_reserved(network, old, port, family)?;
+            let id =
+                self.transport
+                    .listen_shared_reserved(network, old, port, family, ipv6_address)?;
             self.slots[slot] = Slot::Pending {
                 id,
                 owner,
@@ -167,6 +212,16 @@ impl Pool<'_> {
         Ok(())
     }
     pub(super) fn poll_listeners(&mut self, network: &mut Network) -> Result<(), Failure> {
+        // Revocation closes only this listener's unaccepted children. Accepted
+        // channels retain independent identities and require explicit release.
+        for at in 0..self.listeners.len() {
+            if let Some(listener) = &self.listeners[at] {
+                if self.listener_binding(network, at).is_err() {
+                    let id = listener.id;
+                    self.close_listener(network, id)?;
+                }
+            }
+        }
         for at in 0..self.slots.len() {
             let Slot::Pending { id, owner, .. } = self.slots[at] else {
                 continue;
@@ -273,7 +328,7 @@ impl Pool<'_> {
         family: AddressFamily,
     ) -> Result<(usize, Channel), Failure> {
         let at = self.listener_index(listener)?;
-        self.transport.validate(network)?;
+        self.listener_binding(network, at)?;
         let description = self.listeners[at].as_ref().expect("validated listener");
         if description.family != family {
             return Err(Failure::Core(Error::AddressFamilyMismatch));
@@ -303,7 +358,7 @@ impl Pool<'_> {
         id: ListenerId,
     ) -> Result<ListenerStats, Failure> {
         let at = self.listener_index(id)?;
-        self.transport.validate(network)?;
+        self.listener_binding(network, at)?;
         let listener = self.listeners[at].as_ref().expect("validated listener");
         let pending = self.pending_count(id);
         Ok(ListenerStats {

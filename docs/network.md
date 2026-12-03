@@ -1,5 +1,24 @@
 # 网络子系统能力与验收账本
 
+## 较新 DHCP/RX 主线上的 IPv6 核心集成验收（2026-12-03）
+
+本轮从 `f445ae95edfcc12db4eadfa433525d3cfac13aaf` 接入下述已冻结的显式 RA/RS/SLAAC、三地址 TCP 和精确地址退休增量，保留 DHCP DNS 的原子绑定、发送撤销门及 UDP4 接收任务归属。原 `f450591` 开发回执只证明自己的源码快照；较新主线是否通过，以[同源集成复核记录](network-ipv6-mainline-verification-2026-12-03.json)的状态和独立复验为准，文件尚未生成时不认领本轮验收或交付。
+
+统一入口为 [ipv6_mainline_acceptance.py](../tools/network/ipv6_mainline_acceptance.py)。先分别运行完整核心及 Service 退休验收，再由统一入口核对原 RA 与较新 DHCP/RX 的测试身份并集、所有必要性反例、no_std/Clippy 和实际裸机 ELF 构建；最后重新执行 UDP4 RX 两次私有 hub 启动和 DHCP DNS 的 INTx/MSI-X 两次完整启动。原历史 JSON 保持原字节，完整命令、原始输出和每份源码身份随新复核记录保留。
+
+~~~powershell
+python -X utf8 -B -u tools/network/slaac_tcp_acceptance.py --receipt target/network-ra-integrated-r3/slaac-tcp.json
+python -X utf8 -B -u tools/network/tcp_retirement_acceptance.py --receipt target/network-ra-integrated-r3/retirement.json
+python -X utf8 -B -u tools/network/ipv6_mainline_acceptance.py
+python -X utf8 -B -u tools/network/ipv6_mainline_acceptance.py --verify-receipt docs/network-ipv6-mainline-verification-2026-12-03.json
+~~~
+
+四次整机启动只回归既有 IPv4 接线，不能当作自主 IPv6 的 Ring3 ABI、网卡执行或公网证明；默认开机 IPv6 策略、完整 NUD/MLD 和可信熵仍未交付。宿主 socket 用于 UART loopback 控制和 QEMU user 后端连接，不修改 Windows 网络配置。
+
+集成修订：原 RX 预分类接口仅在整个 Runtime crate 中被引用，严格独立网络库构建会报未使用私有接口。本轮将原只读提示方法公开给独立核心调用者，不改变解析/过滤判据；它不授予 Runtime 权限、不消耗帧或预算，实际 ingest 仍重走原授权和计费门。生产 `-D warnings` 保持。
+
+第二轮严格 listener6 裸机构建发现 RX 探针专用导入和费用变量在非 RX feature 下未被使用；仅把专用导入限定到原 feature，并在非 RX 分支显式忽略已处理的费用字段，RX 的归属和费用断言保持。核心入口现先执行设备及用户 ELF 的严格构建，再执行全部核心/反例；同时冻结 src/tests/tools 的实际构建输入，避免只记录网络目录却遗漏探针与构建辅助来源。失败批次不计为通过，第三轮从最终同源源码重新验收。
+
 ## IPv4 connected UDP 接收 Socket/任务归属（2026-12-03）
 
 新增接收方向的精确归属：只读预分类与实际UDP入队共用同一核心解析，验证完整InterfaceId、SocketId、地址/端口、校验和、过滤和当前读取权限。合法可读引用优先归属创建者，创建者无可读引用时选择活跃继承进程；外来peer、ARP/控制报文及不确定归属保留接口worker。write-only句柄不提供接收任务身份。沿原Runtime/IoShaper按实际帧字节预留，预算耗尽返回Wait、原帧不消费，补充预算后重试原帧。
@@ -29,6 +48,21 @@ python -X utf8 -B -u tools/network/dhcp_dns_integration.py --verify-receipt docs
 ~~~
 
 本增量不等于系统 NSS 自动装入、DHCP 后 HTTP/HTTPS、长期租约续租、物理网卡或网络整体完成。固定配置 Shell/NSS 仍由下节自己的历史回执界定。QEMU 只使用进程内 user 后端，宿主 socket 用于 UART 控制及 QEMU user 后端，不修改 Windows 网络配置。
+## 受限 IPv6 显式自动配置核心集成（2026-12-03，开发验收通过）
+
+本批以 `f450591` 为基线，精准接入六个历史 RA/RS/SLAAC/地址撤销增量，保留主线 DHCP、TCP 空闲池生命周期、Shell 和 DNS 接线。入口为[RA 路由](../src/network/ipv6/ra/mod.rs)、[RS 驱动](../src/network/engine/ipv6_rs/mod.rs)、[地址身份](../src/network/ipv6/addressing/mod.rs)、[显式数据激活](../src/network/engine/ipv6_addressing/data.rs)、[TCP 地址接线](../src/network/tcp/ipv6/mod.rs)和[用户描述收尾契约](../src/network_runtime/sockets/retirement/README.md)。
+
+RA 必须由可信内核显式启用，依赖既有静态控制地址；最多保留 2 个学习路由器和 4 个 on-link 前缀，仍沿原 8 槽邻居缓存及 4 槽报文队列。RS 最多 3 次真实提交，背压/过滤丢弃不冒充发送成功；时间由原调用者推进，不创建隐藏时钟、线程或第二 Runtime。单个 SLAAC 候选由调用者提供 IID 和初始 DAD 延迟，分别核对 preferred/valid 寿命、候选 DAD、寿命缩减保护及完整 `AddressId6`；候选获取与数据使用之间另有显式激活门。
+
+原 IPv4、静态 IPv6 和一个已激活自主 IPv6 地址可在原 TCP 池中持久同驻。UDP/TCP 绑定保留精确地址代际；deprecated 但 valid 的旧绑定可以继续传输，新连接不继承旧地址选择。有效期到期、策略撤销或链路重验后，旧帧和旧连接不能因地址字节相同而复活。Service 在原 Pool 轮询之前识别精确 IPv6 地址撤销；listener 只回收未 accept 的子连接，已接受流及 dup/fork 引用继续持有原缓冲，最后 close 才释放。本批不把 foreign/stale 后端错误吞成正常退休，也不实现 DHCP IPv4 强制失效后的家族级退休。
+
+[核心验收入口](../tools/network/slaac_tcp_acceptance.py)实际通过 435 项独立核心测试（其中自主 TCP 专项 12 项）、80 项机制摘门及 1 项官方 cap-2 容量对照；[退休验收入口](../tools/network/tcp_retirement_acceptance.py)复用的共享 harness 实际通过 986 项唯一身份（其中退休专项 13 项），另有 11 项退休摘门。各反例都先严格编译成功，再由指定业务断言恰好 0 passed/1 failed、exit 101；编译失败和超时不计通过。最终测试入口修复后的根库 network/user_runtime 回归分别为 589/243 项，和共享集合有重叠，不累加为不同测试。两套实际裸机 ELF、用户 fixture 的构建/Clippy、根库 all-target Clippy、no_std、33 个 Rust 文件局部格式和 7 个 Python 文件编译均通过；原始命令、输出、身份及源码哈希见[聚合开发回执](network-ipv6-autoconfig-acceptance-2026-12-03.json)。
+
+资源分两种口径：整批相对 `f450591`，`Network` 为 144504→146616 字节（+2112），`network::tcp::Service` 为 16904→17144（+240），`network::tcp::channels::Pool` 为 18576→19040（+464）。这些类型存在嵌套，不能直接相加，也不是整个内核的运行内存总量。另以相同集成源码、仅切换官方 cap-2/cap-3 依赖及对应编译期容量断言做成对对照：第三 CIDR 槽令 Interface/TCP Service/Pool 各 +16 字节，Network、512 字节 SocketStorage、4 个连接和原报文队列上限不变；不能把该槽位对照说成整批 RA 零增长。
+
+本批只有进程内报文交换及裸机构建证据：自主地址 Ring3 ABI、真实 NIC 执行、公网 IPv6、开机默认自动 IPv6 联网、完整 NUD/MLD、隐私地址、可信 IID/ISN 熵与 SEND 均未获本批验收。新 QEMU 启动、宿主 socket 和 Windows 网络配置修改均为 0；不改宿主网卡、DNS、路由、防火墙、代理、服务或注册表。整体网络模块继续 in_progress。
+
+修订记录：矩阵下述 IPv6 邻居、双族、路由、TCP 四项不再把已验核心写成完全缺失，状态仍为部分实现；其他章节的历史回执和 65 份既有 JSON 原字节保留。合并冲突保留 DHCP 与 IPv6 的到期/提交/丢弃门，以及 query/retirement 两个模块入口。独立 no_std 测试入口只增加 test-only `extern crate std`，不引入 std prelude。资源工具从固定历史清单重建官方 cap-2 库，不再依赖旧 worktree 遗留二进制；原混用历史状态的资源失败记录不算通过，容量对照不改磁盘生产门、不放宽原资源断言。
 
 ## Shell 命令统一 NSS 配置（2026-12-03，固定配置 Ring3 验收通过）
 
@@ -957,11 +991,11 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 包缓冲与生命周期 | 固定帧/FIFO及实例代际、共享物理页DMA及停止后回收已有；UDP4/TCP4用户能力和listener/accepted独立生命周期已实现；IPv6回环/静态Ethernet UDP复用原载荷队列且按族清退，有限DAD及链路重验见顶部；共享流分片完全隔离待接 | 部分实现 |
 | 收发队列、批处理与 CPU 分工 | 原四槽队列、准确非队头提交及同流/分片保序已接Service DRR与真实NIC，新增Ring3同接口同进程两socket持续积压及FIFO反例；每轮最多4次、原共享PIC INTx与块设备MSI-X共存；父子进程争用新增验收条件见顶部，多CPU网络分工及多队列待接 | 部分实现 |
 | Ethernet 与其他链路封装 | Ethernet II 已有；VLAN 等封装仍未实现 | 部分实现 |
-| ARP / IPv6 邻居发现 | ARP重试/到期及共享8槽的有限IPv6 NS/NA、单地址DAD已有；完整NUD/MLD、RA/SLAAC仍待实现 | 部分实现 |
-| IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6固定头/完整伪首部、::1及显式静态Ethernet UDP/TCP核心、单地址DAD已接；通用多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
-| 路由与转发 | IPv4静态最长前缀及IPv6单前缀/显式网关已有；IPv6通用路由表、转发与跳数/MTU错误待实现 | 部分实现 |
+| ARP / IPv6 邻居发现 | ARP重试/到期及共享8槽的有限IPv6 NS/NA已有；新增显式RA/RS、单候选SLAAC和静态/自主地址DAD核心，限定验收见顶部；完整NUD/MLD、自主地址用户ABI/NIC和默认自动配置策略待接 | 部分实现 |
+| IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6固定头/完整伪首部、::1、静态Ethernet UDP/TCP和显式激活的自主地址UDP/TCP核心已接；自主地址Ring3/NIC与公网IPv6尚未验收，通用多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
+| 路由与转发 | IPv4静态最长前缀及IPv6静态前缀/显式网关已有；新增显式RA学习的最多2路由器/4个on-link前缀、寿命撤销及原队列最终路由复核；通用IPv6路由管理、转发与跳数/MTU错误待实现 | 部分实现 |
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
-| TCP | 可靠流/Reno/FIN及借用缓冲已有；新增显式空闲Pool暂停/恢复、保留原SocketSet与RX/TX缓冲、验证DHCP已应用租约并切换transport epoch，边界见顶部回执；活动连接和用户引用会阻止暂停，NAK/强制地址丢失后的家族级退休/重建及自动策略仍未完成。TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
+| TCP | 可靠流/Reno/FIN及借用缓冲已有；新增IPv4/静态IPv6/自主IPv6三CIDR持久同驻、精确AddressId6撤销和Service用户引用/缓冲收尾，限定核心及进程内验收见顶部；新增显式空闲Pool暂停/恢复、保留原SocketSet与RX/TX缓冲、验证DHCP已应用租约并切换transport epoch，边界见顶部回执；活动连接和用户引用会阻止暂停，NAK/强制地址丢失后的家族级退休/重建及自动策略仍未完成。TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
 | Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；TCP/IPv6/分片归属待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/TCP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |

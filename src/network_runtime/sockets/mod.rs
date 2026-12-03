@@ -10,6 +10,7 @@ mod fair;
 mod listeners;
 mod policy_set;
 mod query;
+mod retirement;
 mod tcp6;
 mod tcp_attachment;
 mod tcp_lifecycle;
@@ -19,6 +20,9 @@ pub use tcp_lifecycle::TcpLifecycleError;
 mod tcp_lifecycle_tests;
 mod udp6;
 mod wire;
+#[cfg(test)]
+#[path = "retirement/tests.rs"]
+mod retirement_tests;
 use crate::{
     memory::Backend,
     network::{
@@ -209,6 +213,7 @@ struct TcpDescription {
     write: bool,
     policy: Policy,
     access: TcpAccess,
+    backend: retirement::Backend,
 }
 #[derive(Clone, Copy)]
 enum TcpAccess {
@@ -394,6 +399,7 @@ impl<'a> Service<'a> {
     /// Advance the bounded TCP service on the same Network used by UDP and the
     /// existing interface worker. Actual frames still pass through transmit().
     pub fn poll_tcp(&mut self, limit: usize) -> Result<(), Errno> {
+        self.reconcile_tcp_retirement()?;
         for (_, pool) in self.tcp_pools.iter_mut().flatten() {
             if matches!(
                 pool.attachment(&self.network).map_err(tcp_errno)?,
@@ -408,7 +414,7 @@ impl<'a> Service<'a> {
             let Some(description) = self.tcp_descriptions[at] else {
                 continue;
             };
-            if matches!(description.access, TcpAccess::Denied) {
+            if matches!(description.access, TcpAccess::Denied) || description.backend.retired() {
                 continue;
             }
             let pool_at = self.tcp_pool_index(description.interface)?;
@@ -473,6 +479,9 @@ impl<'a> Service<'a> {
     }
     fn tcp_ready(&mut self, at: usize, read: bool) -> Result<TcpDescription, Errno> {
         let mut description = self.tcp_descriptions[at].ok_or(Errno::BadHandle)?;
+        if description.backend.retired() {
+            return Err(Errno::BadHandle);
+        }
         if matches!(description.access, TcpAccess::Denied) {
             return Err(Errno::Permission);
         }
@@ -689,7 +698,6 @@ impl<'a> Service<'a> {
                     Ok(
                         TcpRelease::Reusable | TcpRelease::IdentityExhausted | TcpRelease::Revoked,
                     ) => Retirement::Closed,
-                    Err(TcpFailure::StaleSocket) => Retirement::AlreadyRemoved,
                     Err(error) => return Err(tcp_errno(error)),
                 }
             };
@@ -832,6 +840,7 @@ impl SocketServices for Service<'_> {
             access: request
                 .peer
                 .map_or(TcpAccess::Pending, |_| TcpAccess::Allowed),
+            backend: retirement::Backend::Live,
         });
         Ok(id)
     }

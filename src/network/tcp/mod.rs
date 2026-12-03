@@ -1,4 +1,4 @@
-//! Reliable IPv4 and static IPv6 streams using smoltcp 0.14, through the existing core gates.
+//! Reliable IPv4 and exact-epoch IPv6 streams through the existing core gates.
 //! No host backend, allocation, hidden clock, worker or Runtime is created.
 pub mod channels;
 mod quiescence;
@@ -25,6 +25,9 @@ use smoltcp::{
 };
 pub const CONNECTIONS: usize = 4;
 pub const MAX_BUFFER_BYTES: usize = 65_535;
+/// One IPv4 CIDR and the original static/autonomous IPv6 address pair.
+pub const IP_ADDRESS_SLOTS: usize = 1 + super::ipv6::addressing::IPV6_ADDRESSES;
+const _: () = assert!(smoltcp::config::IFACE_MAX_ADDR_COUNT == IP_ADDRESS_SLOTS);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Lease {
     pub interface: InterfaceId,
@@ -108,6 +111,7 @@ pub enum Wake {
 }
 #[derive(Clone, Copy)]
 struct Entry {
+    ipv6_address: Option<super::ipv6::addressing::AddressId6>,
     owned: Owned,
     generation: u64,
     port: u16,
@@ -233,6 +237,17 @@ impl<'a> Service<'a> {
         Ok(())
     }
     fn entry(&self, network: &Network, id: Id) -> Result<Entry, Failure> {
+        let entry = self.identity_entry(network, id)?;
+        if let Some(address) = entry.ipv6_address {
+            network
+                .tcp_binding6(self.lease, address, false)
+                .map_err(|_| Failure::StaleSocket)?;
+        }
+        Ok(entry)
+    }
+    // Retirement may reclaim the exact old descriptor after its address epoch
+    // is revoked. Normal capability operations always use entry() above.
+    fn identity_entry(&self, network: &Network, id: Id) -> Result<Entry, Failure> {
         self.validate(network)?;
         if id.lease != self.lease {
             return Err(Failure::StaleSocket);
@@ -295,6 +310,7 @@ impl<'a> Service<'a> {
     ) -> Id {
         let handle = self.sockets.add(socket);
         self.entries[slot] = Some(Entry {
+            ipv6_address: None,
             owned: Owned::Active(handle),
             generation,
             port,
@@ -378,6 +394,7 @@ impl<'a> Service<'a> {
         let handle = self.sockets.add(socket);
         self.retired[slot] = Some(self.sockets.remove(handle));
         self.entries[slot] = Some(Entry {
+            ipv6_address: None,
             owned: Owned::Closed,
             generation,
             port: 0,
@@ -395,7 +412,7 @@ impl<'a> Service<'a> {
         })
     }
     fn reusable(&self, network: &Network, id: Id) -> Result<(Entry, u64), Failure> {
-        let entry = self.entry(network, id)?;
+        let entry = self.identity_entry(network, id)?;
         if !matches!(entry.owned, Owned::Closed) {
             return Err(Failure::InvalidState);
         }
@@ -414,6 +431,7 @@ impl<'a> Service<'a> {
         family: AddressFamily,
     ) -> Id {
         self.entries[id.slot] = Some(Entry {
+            ipv6_address: None,
             owned: Owned::Active(handle),
             generation,
             port,
@@ -499,6 +517,7 @@ impl<'a> Service<'a> {
         id: Id,
         port: u16,
         family: AddressFamily,
+        ipv6_address: Option<super::ipv6::addressing::AddressId6>,
     ) -> Result<Id, Failure> {
         let (_, generation) = self.reusable(network, id)?;
         if port == 0 {
@@ -506,7 +525,9 @@ impl<'a> Service<'a> {
         }
         let local = match family {
             AddressFamily::Ipv4 => address(network.tcp_config(self.lease)?.address),
-            AddressFamily::Ipv6 => self.address6(network)?,
+            AddressFamily::Ipv6 => {
+                self.local6(network, ipv6_address.ok_or(Failure::InvalidConfig)?, false)?
+            }
         };
         let socket = self.retired[id.slot].take().ok_or(Failure::Capacity)?;
         let handle = self.sockets.add(socket);
@@ -517,6 +538,10 @@ impl<'a> Service<'a> {
             return Err(Failure::InvalidConfig);
         }
         let fresh = self.publish_reused(id, handle, generation, port, true, family);
+        self.entries[id.slot]
+            .as_mut()
+            .expect("published slot")
+            .ipv6_address = ipv6_address;
         self.entries[id.slot]
             .as_mut()
             .expect("published slot")
@@ -532,7 +557,12 @@ impl<'a> Service<'a> {
         }
         match entry.family {
             AddressFamily::Ipv4 => self.listen_reserved(network, id, entry.port),
-            AddressFamily::Ipv6 => self.listen6_reserved(network, id, entry.port),
+            AddressFamily::Ipv6 => self.listen6_address_reserved(
+                network,
+                id,
+                entry.port,
+                entry.ipv6_address.ok_or(Failure::InvalidConfig)?,
+            ),
         }
     }
     pub fn state(&self, network: &Network, id: Id) -> Result<State, Failure> {
@@ -647,8 +677,14 @@ impl<'a> Service<'a> {
     }
     /// Clear owned copies while retaining the original buffers for explicit reuse.
     pub fn retire(&mut self, network: &mut Network, id: Id, mode: Remove) -> Result<(), Failure> {
-        let entry = self.entry(network, id)?;
-        if mode == Remove::OnlyClosed && self.state(network, id)? != State::Closed {
+        let entry = self.identity_entry(network, id)?;
+        let closed = match entry.owned {
+            Owned::Closed => true,
+            Owned::Active(handle) => {
+                self.sockets.get::<protocol::Socket>(handle).state() == State::Closed
+            }
+        };
+        if mode == Remove::OnlyClosed && !closed {
             return Err(Failure::InvalidState);
         }
         self.purge_owned(network, entry)?;
@@ -869,13 +905,19 @@ impl<'a> Service<'a> {
         }
         network.tcp_poll_start(self.lease, now)?;
         self.now = now;
+        // Retire invalid epochs before smoltcp sees any timer, staged packet or
+        // ingress; preserve each unrelated descriptor and its original buffers.
+        let address_closed = self.retire_invalid_ipv6(network)?;
+        if network.ipv6_address_table(self.lease.interface)?[0].is_some() {
+            self.sync6(network)?;
+        }
         let limit = work_limit.min(QUEUE_DEPTH);
         let mut left = limit;
         let mut queued = 0;
         self.capture_peers(network)?;
         self.interface.poll_maintenance(time);
         self.maintain(time, network.tcp_config(self.lease)?.mtu());
-        let mut closed_connections = self.reap_closed(network)?;
+        let mut closed_connections = address_closed + self.reap_closed(network)?;
         let mut egress = self.flush(network, now, &mut left, &mut queued);
         let mut received = 0;
         let mut generated = 0;

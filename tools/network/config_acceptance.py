@@ -125,7 +125,7 @@ def select_smoltcp(messages, explicit=None):
     require(len(packages) == 1 and packages[0]["version"] == "0.14.0", "one locked smoltcp 0.14.0 package")
     package = packages[0]
     require(artifact["package_id"] == package["source"] + "#smoltcp@" + package["version"], "exact locked smoltcp package identity")
-    expected = {"medium-ip", "proto-ipv4", "proto-ipv6", "socket", "socket-tcp", "socket-tcp-reno"}
+    expected = {"medium-ip", "proto-ipv4", "proto-ipv6", "socket", "socket-tcp", "socket-tcp-reno", "iface-max-addr-count-3"}
     require(set(artifact["features"]) == expected, "exact no-host no-allocation smoltcp features")
     require(artifact["target"]["crate_types"] == ["lib"] and not artifact["profile"]["test"], "host library profile, not a test or executable")
     libraries = [Path(p).resolve() for p in artifact["filenames"] if p.endswith(".rlib")]
@@ -156,6 +156,10 @@ def dependency_controls(messages, out):
         ("wrong-package", [dict(item, package_id="registry+unrelated#smoltcp@0.14.0")], None),
         ("host-feature", [dict(item, features=item["features"] + ["std"])], None),
         ("missing-ipv6", [dict(item, features=[f for f in item["features"] if f != "proto-ipv6"])], None),
+        ("missing-capacity", [dict(item, features=[f for f in item["features"] if f != "iface-max-addr-count-3"])], None),
+        ("capacity-two", [dict(item, features=["iface-max-addr-count-2" if f == "iface-max-addr-count-3" else f for f in item["features"]])], None),
+        ("conflicting-capacities", [dict(item, features=item["features"] + ["iface-max-addr-count-2"])], None),
+        ("allocation-feature", [dict(item, features=item["features"] + ["alloc"])], None),
         ("wrong-explicit-path", [item], newer),
     ]:
         try:
@@ -164,7 +168,7 @@ def dependency_controls(messages, out):
             rejected.append(name)
         else:
             raise AssertionError("selector must reject " + name)
-    require(len(rejected) == 6, "all exact dependency identity rejections")
+    require(len(rejected) == 10, "all exact dependency identity rejections")
     # Reproduce the actual prior mtime predicate in a child, with the same two
     # existing files. Python compilation must succeed; the identity assertion
     # must fail because the former predicate selects the unrelated newer file.

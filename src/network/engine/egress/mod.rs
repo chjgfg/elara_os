@@ -123,10 +123,17 @@ impl Network {
     ) -> Origin {
         if protocol == 17 {
             for (slot, socket) in self.sockets.iter().enumerate() {
-                if socket
-                    .as_ref()
-                    .is_some_and(|s| s.interface == id && s.family == family && s.port == port)
-                {
+                if socket.as_ref().is_some_and(|s| {
+                    s.interface == id
+                        && s.family == family
+                        && s.port == port
+                        && match tuple {
+                            Tuple::V4 { .. } => true,
+                            Tuple::V6 { local, .. } => s
+                                .ipv6_address
+                                .is_some_and(|address| address.address() == local.address),
+                        }
+                }) {
                     return Origin::Udp {
                         socket: SocketId {
                             instance: self.instance,
