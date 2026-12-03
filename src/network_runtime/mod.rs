@@ -43,6 +43,7 @@ pub enum Ingest {
 pub enum OpenError {
     Owner(ServiceIoError),
     Network(Error),
+    DnsBinding(crate::user_runtime::Errno),
 }
 enum Charge {
     NotAttempted,

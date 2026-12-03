@@ -107,7 +107,7 @@ impl Service<'_> {
 fn put(bytes: &mut [u8], at: usize, value: u64) {
     bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
 }
-fn unavailable(reason: DnsUnavailable) -> u64 {
+pub(super) fn unavailable(reason: DnsUnavailable) -> u64 {
     match reason {
         DnsUnavailable::Disabled => 1,
         DnsUnavailable::NoServers => 2,
@@ -143,6 +143,17 @@ fn unavailable(reason: DnsUnavailable) -> u64 {
                     Failure::ClockExhausted => 3,
                 }
         }
+    }
+}
+pub(super) fn blocked(reason: super::DnsBlocked) -> u64 {
+    match reason {
+        super::DnsBlocked::Interface(_) => 1,
+        super::DnsBlocked::LinkDown => 2,
+        super::DnsBlocked::CandidateNotApplied => 3,
+        super::DnsBlocked::AddressMismatch => 4,
+        super::DnsBlocked::LeaseExpired => 5,
+        super::DnsBlocked::ClockBeforeLease => 6,
+        super::DnsBlocked::GenerationExhausted => 7,
     }
 }
 #[cfg(test)]

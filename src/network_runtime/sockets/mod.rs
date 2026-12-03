@@ -3,6 +3,7 @@
 use super::{Ingest, OpenError, Session, Transmit};
 mod dhcp;
 mod dhcp_control;
+mod dns_binding;
 mod dns_publication;
 mod dns_query;
 mod fair;
@@ -37,6 +38,7 @@ use core::{
     matches,
     sync::atomic::{AtomicU64, Ordering},
 };
+use dns_binding::Binding as DnsBinding;
 pub use dns_publication::{
     DnsBlocked, DnsPublication, DnsSnapshot, DnsUnavailable, DnsUpdate, DnsValidation,
 };
@@ -163,6 +165,7 @@ struct Description {
     references: usize,
     read: bool,
     write: bool,
+    dns_binding: DnsBinding,
 }
 #[derive(Clone, Copy)]
 struct TcpDescription {
@@ -512,6 +515,7 @@ impl<'a> Service<'a> {
         bytes: &[u8],
         budget: &mut Budget,
     ) -> Result<Ingest, OpenError> {
+        self.egress_gate(interface).map_err(OpenError::DnsBinding)?;
         let now = self.now_ms;
         let result = self
             .session(runtime, owner, interface)?
@@ -535,6 +539,7 @@ impl<'a> Service<'a> {
         budget: &mut Budget,
         submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
     ) -> Result<Transmit<E>, OpenError> {
+        self.egress_gate(interface).map_err(OpenError::DnsBinding)?;
         let now = self.now_ms;
         self.session(runtime, owner, interface)?
             .transmit(budget, now, submit)
@@ -616,6 +621,20 @@ impl SocketServices for Service<'_> {
     ) -> Result<(), Errno> {
         self.dns_query_snapshot(caller, query, output)
     }
+    fn open_udp_dns(
+        &mut self,
+        caller: Pid,
+        request: crate::user_runtime::sockets::DnsBoundOpen,
+    ) -> Result<u64, crate::user_runtime::sockets::DnsBindingOpenError> {
+        Service::open_udp_dns(self, caller, request)
+    }
+    fn dns_binding_status(
+        &mut self,
+        caller: Pid,
+        object: u64,
+    ) -> Result<crate::user_runtime::sockets::DnsBindingStatus, Errno> {
+        Service::dns_binding_status(self, caller, object)
+    }
     fn query_network(
         &mut self,
         caller: Pid,
@@ -659,6 +678,7 @@ impl SocketServices for Service<'_> {
             references: 1,
             read: request.read,
             write: request.write,
+            dns_binding: DnsBinding::Plain,
         });
         Ok(id)
     }
@@ -813,7 +833,9 @@ impl SocketServices for Service<'_> {
                 .send(&self.network, description.channel, bytes)
                 .map_err(tcp_errno);
         }
-        let d = self.descriptions[self.index(object)?].expect("description");
+        let at = self.index(object)?;
+        self.revalidate(at)?;
+        let d = self.descriptions[at].expect("description");
         if !d.write {
             return Err(Errno::Permission);
         }
@@ -856,7 +878,9 @@ impl SocketServices for Service<'_> {
                 TcpRead::EndOfStream => Ok(0),
             };
         }
-        let d = self.descriptions[self.index(object)?].expect("description");
+        let at = self.index(object)?;
+        self.revalidate(at)?;
+        let d = self.descriptions[at].expect("description");
         if !d.read {
             return Err(Errno::Permission);
         }

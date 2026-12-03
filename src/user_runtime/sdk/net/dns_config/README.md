@@ -4,4 +4,4 @@
 
 [native_tests.c](native_tests.c) 通过实际 SDK 和 modeled syscall 检查畸形输出及权限边界，不产生 host 网络操作。源码、runner 和系统集成限制见 [Service 入口](../../../../network_runtime/sockets/dns_query/README.md)。
 
-已应用配置到用户态UDP/A查询的独立开发适配器见 [resolver入口](resolver/README.md)。它保留完整票据、显式状态、原errno与关闭失败，不安装系统NSS，也不新增socket授权；可信启动点的query/UDP完整接口绑定仍为未证明边界。
+已应用配置到用户态UDP/A查询的独立开发适配器见 [resolver入口](resolver/README.md)。op10 现通过原 Runtime/Service 把 query grant、UDP Policy、完整 InterfaceId 与 applied publication 原子绑定到 socket；op11 可读取 publication 撤销状态。该适配器仍不安装系统NSS，也没有真实 Ring3/NIC 端到端验收。

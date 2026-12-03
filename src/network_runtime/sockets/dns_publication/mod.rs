@@ -16,6 +16,9 @@ pub struct DnsPublication {
     lease: Lease,
 }
 impl DnsPublication {
+    pub fn publisher(self) -> u64 {
+        self.publisher
+    }
     pub fn interface(self) -> InterfaceId {
         self.interface
     }
@@ -243,6 +246,7 @@ impl Service<'_> {
                 self.dns_publications.observe(entry.interface, observed);
             }
         }
+        self.refresh_bindings();
     }
 }
 #[cfg(test)]

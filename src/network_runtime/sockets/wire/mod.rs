@@ -57,6 +57,7 @@ pub struct OwnedTransmit<E> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WireError {
     Network(Error),
+    DnsBinding(Errno),
     Transport(TcpFailure),
     Provider(SocketOwnerError),
     ControlOwner(ServiceIoError),
@@ -253,6 +254,7 @@ impl Service<'_> {
         budget: &mut Budget,
         submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
     ) -> Result<OwnedTransmit<E>, WireError> {
+        self.egress_gate(interface).map_err(WireError::DnsBinding)?;
         let egress = self
             .network
             .peek_egress(interface, budget)
@@ -267,6 +269,7 @@ impl Service<'_> {
             .map_err(|error| match error {
                 OpenError::Owner(e) => WireError::ControlOwner(e),
                 OpenError::Network(e) => WireError::Network(e),
+                OpenError::DnsBinding(e) => WireError::DnsBinding(e),
             })?;
         let outcome = session
             .transmit(budget, self.now_ms, submit)

@@ -1,12 +1,15 @@
 //! Explicit QEMU user-backend guest adapter. No host configuration or APIs.
 use super::{device_hardware, machine, Processes};
+#[cfg(feature = "network-dhcp-dns-probe")]
+use crate::network::dhcp::{Config as DhcpConfig, Progress as DhcpProgress};
+#[cfg(not(feature = "network-dhcp-dns-probe"))]
+use crate::network::tcp::{
+    channels::{Buffers, Pool},
+    SocketStorage,
+};
 use crate::{
     device::{interrupt::routes::Routing, CompletionMode},
     network::{
-        tcp::{
-            channels::{Buffers, Pool},
-            SocketStorage,
-        },
         Budget, Error, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, Route, TransmitStatus,
     },
     network_runtime::{
@@ -30,6 +33,14 @@ pub struct Probe {
     tx: u64,
     rx: u64,
     dropped: u64,
+    #[cfg(feature = "network-dhcp-dns-probe")]
+    dhcp_bound: bool,
+    #[cfg(feature = "network-dhcp-dns-probe")]
+    dhcp_bound_at: u64,
+    #[cfg(feature = "network-dhcp-dns-probe")]
+    dhcp_stopped: bool,
+    #[cfg(feature = "network-dhcp-dns-probe")]
+    dhcp_apply_blocked: bool,
 }
 impl Probe {
     #[inline(never)]
@@ -46,14 +57,20 @@ impl Probe {
         assert_eq!(runtime.stats().physical.free, original.free - DMA_PAGES);
         assert_eq!(runtime.stats().physical.pinned, original.pinned + DMA_PAGES);
         let mut network = Network::new().unwrap();
-        let config = if cfg!(feature = "network-config-probe") {
+        let config = if cfg!(any(
+            feature = "network-config-probe",
+            feature = "network-dhcp-dns-probe"
+        )) {
             InterfaceConfig::ethernet_unconfigured(Mac(stack.mac(0).unwrap()), 1500).unwrap()
         } else {
             InterfaceConfig::ethernet(Mac(stack.mac(0).unwrap()), Ipv4([10, 0, 2, 15]), 24, 1500)
                 .unwrap()
         };
         let interface = network.add_interface(config).unwrap();
-        if !cfg!(feature = "network-config-probe") {
+        if !cfg!(any(
+            feature = "network-config-probe",
+            feature = "network-dhcp-dns-probe"
+        )) {
             network
                 .add_route(Route {
                     interface,
@@ -64,6 +81,9 @@ impl Probe {
                 })
                 .unwrap();
         }
+        #[cfg(feature = "network-dhcp-dns-probe")]
+        let service = Box::new(Service::new(network).unwrap());
+        #[cfg(not(feature = "network-dhcp-dns-probe"))]
         let service = if cfg!(feature = "network-config-probe") {
             // DHCP changes the IPv4 epoch. No live TCP transport may retain
             // the old configuration; this command milestone grants only
@@ -86,7 +106,12 @@ impl Probe {
             .unwrap();
             Box::new(Service::with_tcp_pools(network, [(interface, pool)]).unwrap())
         };
-        if cfg!(feature = "network-config-probe") {
+        if cfg!(feature = "network-dhcp-dns-probe") {
+            machine::print(format_args!(
+                "EXTERNAL_GUEST_CONFIG ipv4=unconfigured dhcp=true nics=1 dma_pages={}\n",
+                DMA_PAGES
+            ));
+        } else if cfg!(feature = "network-config-probe") {
             machine::print(format_args!("EXTERNAL_GUEST_CONFIG ipv4=unconfigured gateway=none dns=unchanged nics=1 dma_pages={}\n",DMA_PAGES));
         } else {
             machine::print(format_args!("EXTERNAL_GUEST_CONFIG ipv4=10.0.2.15/24 gateway=10.0.2.2 dns=10.0.2.3 nics=1 dma_pages={}\n",DMA_PAGES));
@@ -101,6 +126,14 @@ impl Probe {
             tx: 0,
             rx: 0,
             dropped: 0,
+            #[cfg(feature = "network-dhcp-dns-probe")]
+            dhcp_bound: false,
+            #[cfg(feature = "network-dhcp-dns-probe")]
+            dhcp_bound_at: 0,
+            #[cfg(feature = "network-dhcp-dns-probe")]
+            dhcp_stopped: false,
+            #[cfg(feature = "network-dhcp-dns-probe")]
+            dhcp_apply_blocked: false,
         }
     }
     pub fn sockets(&mut self) -> Option<&mut dyn crate::user_runtime::SocketServices> {
@@ -146,15 +179,45 @@ impl Probe {
     }
     fn authorize(&mut self, runtime: &mut Processes, pid: Pid) {
         assert!(self.owner.is_none());
+        #[cfg(feature = "network-dhcp-dns-probe")]
+        {
+            self.service
+                .authorize_query(runtime, pid, [self.interface])
+                .unwrap();
+            self.service
+                .authorize_dhcp(
+                    runtime,
+                    pid,
+                    self.interface,
+                    DhcpConfig::bounded(0x44534831),
+                )
+                .unwrap();
+            self.service
+                .start_dhcp(self.interface, DhcpConfig::bounded(0x44534831), 0)
+                .unwrap();
+        }
         let udp = Policy::udp(
             self.interface,
-            [53000; 2],
-            Ipv4([10, 0, 2, 3]),
-            32,
+            if cfg!(feature = "network-dhcp-dns-probe") {
+                [53000, 53001]
+            } else {
+                [53000; 2]
+            },
+            if cfg!(feature = "network-dhcp-dns-probe") {
+                Ipv4([10, 0, 2, 0])
+            } else {
+                Ipv4([10, 0, 2, 3])
+            },
+            if cfg!(feature = "network-dhcp-dns-probe") {
+                24
+            } else {
+                32
+            },
             [53; 2],
             [true; 2],
         )
         .unwrap();
+        #[cfg(not(feature = "network-dhcp-dns-probe"))]
         let tcp = Policy::tcp(
             self.interface,
             [54000; 2],
@@ -164,6 +227,11 @@ impl Probe {
             [true; 2],
         )
         .unwrap();
+        #[cfg(feature = "network-dhcp-dns-probe")]
+        self.service
+            .authorize_policies(runtime, pid, PolicySet::single(udp))
+            .unwrap();
+        #[cfg(not(feature = "network-dhcp-dns-probe"))]
         self.service
             .authorize_policies(runtime, pid, PolicySet::pair(udp, tcp).unwrap())
             .unwrap();
@@ -185,6 +253,47 @@ impl Probe {
                 runtime.now() - self.started < 9000,
                 "EXTERNAL_NETWORK_DEADLINE"
             );
+        }
+        #[cfg(feature = "network-dhcp-dns-probe")]
+        if !self.dhcp_bound {
+            match self
+                .service
+                .poll_dhcp(self.interface, runtime.now().checked_mul(10).unwrap())
+            {
+                Ok(DhcpProgress::Bound(_)) => {
+                    self.dhcp_bound = true;
+                    self.dhcp_bound_at = runtime.now();
+                    machine::print(format_args!("DHCP_RING3_BOUND ticks={}\n", runtime.now()));
+                }
+                Ok(progress @ DhcpProgress::ApplyBlocked(_)) if !self.dhcp_apply_blocked => {
+                    self.dhcp_apply_blocked = true;
+                    machine::print(format_args!(
+                        "DHCP_RING3_APPLY_BLOCKED ticks={} progress={:?}\n",
+                        runtime.now(),
+                        progress
+                    ));
+                }
+                Err(error) if !self.dhcp_apply_blocked => {
+                    self.dhcp_apply_blocked = true;
+                    machine::print(format_args!(
+                        "DHCP_RING3_POLL_ERROR ticks={} error={:?}\n",
+                        runtime.now(),
+                        error
+                    ));
+                }
+                _ => {}
+            }
+        }
+        #[cfg(feature = "network-dhcp-dns-probe")]
+        if self.dhcp_bound
+            && !self.dhcp_stopped
+            && runtime.now() >= self.dhcp_bound_at.saturating_add(500)
+        {
+            self.service
+                .stop_dhcp(self.interface, runtime.now().checked_mul(10).unwrap())
+                .unwrap();
+            self.dhcp_stopped = true;
+            machine::print(format_args!("DHCP_RING3_STOPPED ticks={}\n", runtime.now()));
         }
         self.service
             .advance(runtime.now().checked_mul(10).unwrap())
@@ -259,6 +368,8 @@ impl Probe {
             "EXTERNAL_NETWORK_REFERENCES"
         );
         assert!(self.tx > 240 && self.rx > 240, "EXTERNAL_NETWORK_REAL_WIRE");
+        #[cfg(feature = "network-dhcp-dns-probe")]
+        assert!(self.dhcp_bound && self.dhcp_stopped, "DHCP_RING3_LIFECYCLE");
         let irqs = self.stack.interrupt_count(0).unwrap();
         assert!(irqs > 0, "EXTERNAL_NETWORK_IRQ");
         machine::print(format_args!("EXTERNAL_NETWORK_LIFECYCLE actors=0 sockets=0 references=0 tx={} rx={} dropped={} irq={}\n",self.tx,self.rx,self.dropped,irqs));

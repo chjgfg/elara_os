@@ -1,8 +1,23 @@
 # 网络子系统能力与验收账本
 
+## DHCP DNS 与实际 UDP socket 原子绑定（2026-12-03）
+
+在 TCP 生命周期与 Shell/NSS 已合主线的基础上，新增 [DNS-bound UDP 模块](../src/network_runtime/sockets/dns_binding/README.md)。syscall49 op10 同时核对独立 query grant、UDP Policy、完整 InterfaceId、精确 applied publication 和明确选择的 DNS slot；op11 暴露原绑定及锁存的撤销状态。读取快照不再冒充发包授权。原 UDP send/receive、普通/owned/fair egress 都复核该绑定；配置撤回后沿原 close_udp 清退未 handoff 的本 socket 队列，保留其他队列及原 Runtime/IoShaper 费用。已经交给设备的帧不能撤回。
+
+用户态适配器在交付地址前检查仍存活的绑定，再关闭 socket；关闭后只复核原 publication 与绝对 deadline，不再查询已销毁句柄。关闭失败保留原因并阻止交付地址。原生 runner 包含 58 场景/1076 检查、6 项真实 Service/Runtime 绑定测试、原 SDK 与 8192 异常输入回归，以及 17 项严格编译后必须失败的摘门对照。
+
+统一入口为 [dhcp_dns_integration.py](../tools/network/dhcp_dns_integration.py)，实际完成状态以 [同源集成回执](network-dhcp-dns-binding-acceptance-2026-12-03.json) 的 status 与独立复验为准。它在当前主线重新执行原生/全部共享测试、no_std/Clippy，并分别以 INTx/MSI-X 启动完整双核 Ring3 来宾：从无地址启动，经 DHCP DORA 获取配置，实际向所发布 DNS 查询 www.baidu.com，Stop 后旧 send 必须 Stale，最后 close 后 status 必须 BadHandle。独立报文 oracle 核对 DHCP、DNS、撤销窗口，并拒绝三个校验和有效的旧请求插帧反例。旧分支回执不冒充本次同源重跑。
+
+~~~powershell
+python -X utf8 -B -u tools/network/dhcp_dns_integration.py
+python -X utf8 -B -u tools/network/dhcp_dns_integration.py --verify-receipt docs/network-dhcp-dns-binding-acceptance-2026-12-03.json
+~~~
+
+本增量不等于系统 NSS 自动装入、DHCP 后 HTTP/HTTPS、长期租约续租、物理网卡或网络整体完成。固定配置 Shell/NSS 仍由下节自己的历史回执界定。QEMU 只使用进程内 user 后端，不创建宿主 socket，不修改 Windows 网络配置。
+
 ## Shell 命令统一 NSS 配置（2026-12-03，固定配置 Ring3 验收通过）
 
-当前 `codex/network-shell-nss-mainline` 开发树已把 `getent hosts` 与有限 HTTP `curl` 接到用户态 NSS 读取路径：按 `hosts: files dns` 先查 `/etc/hosts`，再使用 `/etc/resolv.conf` 中唯一配置的 DNS 地址；配置读取沿现有 VFS 权限门，解析仅允许 UDP/53，不因截断自动打开 TCP DNS。缺文件、拒绝读取、格式错误、超时及 DNS/HTTP socket 拒绝均由同一命令路径处理。
+主线已把 `getent hosts` 与有限 HTTP `curl` 接到用户态 NSS 读取路径：按 `hosts: files dns` 先查 `/etc/hosts`，再使用 `/etc/resolv.conf` 中唯一配置的 DNS 地址；配置读取沿现有 VFS 权限门，解析仅允许 UDP/53，不因截断自动打开 TCP DNS。缺文件、拒绝读取、格式错误、超时及 DNS/HTTP socket 拒绝均由同一命令路径处理。
 
 同源原生门报告 63 个场景、2322 项断言、16 项 UDP-only 策略检查及 11 项必要性/回归对照通过，严格 freestanding ELF 已构建。随后4次真实 Ring3/QEMU user-backend 启动覆盖 `www.baidu.com`、`www.youtube.com` 的允许和拒绝组合；允许组分别实际得到 HTTP 200 和 HTTP 301，拒绝组均为0个 NIC 帧。主机网络配置变化为0。独立回执校验通过；本条新增账本文字后会以新源码快照再跑验收门。
 
@@ -23,7 +38,7 @@
 
 本批入口为[dns_query_acceptance.py](../tools/network/dns_query_acceptance.py)，正式回执为[target回执](../target/network-dns-query-root-r1/dns-query-acceptance.json)，SHA256 `1019e516e15e5d4b37333f03c5090e84f9249ca095cbba0cee15bd2c782e0bd7`，独立回放通过。773项完整执行源码、421项共享/原生输入、42份历史回执保持；18项DNS查询专项、879项共享、356项SDK检查、21次建模调用及严格all-targets Clippy/no_std均通过；13项Rust和3项SDK摘门均先编译成功，再命中指定业务断言。真实SDK程序严格链接为4776字节，4个load segment、无undefined/NEEDED/W+X；仅链接、未执行。
 
-该 op9 增量已由 `6d9afc33cc72e5cde1ee9ad220ad6429b0b13d69` 合入main并推送Gitee/GitHub，两端main均由git ls-remote核对到同一提交。它仍只证明原生Runtime/Service查询和SDK建模，不含Ring3/NIC/NSS或新增公网连接。后续[applied DNS UDP/A适配器](../src/user_runtime/sdk/net/dns_config/resolver/README.md)在 `4d65486ccf525de924014986cb50e7b80d90fefe` 开发树完成56场景/904检查和16项摘门；root当前同源复验结果见`target/dhcp-dns-resolver-root-r2`。该适配器的可信 query grant 与UDP Policy完整InterfaceId绑定仍未闭合，binding状态明确为UNPROVEN；还没有NSS/Ring3执行证明。打开后的票据逐次复核仍有检查与真实发包之间的TOCTOU，不宣称原子配置+发送。
+该 op9 增量已由 `6d9afc33cc72e5cde1ee9ad220ad6429b0b13d69` 合入main并推送Gitee/GitHub，两端main均由git ls-remote核对到同一提交。旧 op9 回执只证明原生Runtime/Service查询和SDK建模，不含Ring3/NIC/NSS或新增公网连接。后续适配器在 `4d65486ccf525de924014986cb50e7b80d90fefe` 开发树的56场景/904检查、16项摘门曾明确为 InterfaceId 绑定 UNPROVEN；这是历史边界。当前 op10/op11 及发送/egress 复核接线、真实来宾证据以顶部 DNS-bound UDP 增量和其回执为准，仍不宣称系统 NSS 已自动使用 DHCP DNS。
 
 ## 用户态netd与租约DNS发布基础（2026-12-02，2026-12-03验收交付）
 
@@ -939,14 +954,14 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；RX仍worker，优先级及SMP待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
-| DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8和netcfg的真实Ring3/NIC证据以顶部正式配置回执为准；常驻续租、租约持久化及系统DNS发布仍待接 | 部分实现 |
-| 网络配置服务 | 已有独立受权op7只读查询/ip及op8 DHCP管理/netcfg；真实Shell同源执行以顶部正式配置回执为准。常驻服务、接口事件、NSS发布、手工配置及统一回滚未完成 | 部分实现 |
-| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已接显式native入口，真实wire尚未验收；交互NSS接线/自动更新、DNSSEC、系统熵/完整配置权限待接 | 部分实现 |
+| DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8和netcfg的真实Ring3/NIC证据以顶部正式配置回执为准；netd持续驱动及applied DNS发布/查询/受绑定UDP见顶部；长期续租、租约持久化与NSS自动装入待接 | 部分实现 |
+| 网络配置服务 | 已有独立受权op7只读查询/ip及op8 DHCP管理/netcfg；真实Shell同源执行以顶部正式配置回执为准。netd基础已接；独立服务监督、接口事件、NSS自动发布、手工配置及统一回滚未完成 | 部分实现 |
+| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已接显式native入口，真实wire尚未验收；固定配置交互NSS已接；applied DHCP DNS绑定UDP见顶部，自动装入/更新NSS、DNSSEC、系统熵/完整配置权限待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |
 | HTTP 等应用协议 | 原Ring3 TCP4有界HTTP/1.0 GET、Content-Length/EOF及指定站点出网已接，正式门见顶部；chunked/TLS及完整应用待补 | 部分实现 |
-| Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl、受权ip link/ip -4 addr/ip -4 route和netcfg dhcp已接入；命令NSS、ping、ss与受权抓包待补 | 部分实现，正式交付以顶部Shell和配置回执为准 |
+| Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl、受权ip link/ip -4 addr/ip -4 route和netcfg dhcp已接入；命令固定NSS已接；ping、ss与受权抓包待补 | 部分实现，正式交付以顶部Shell和配置回执为准 |
 
 ## 后续连续接入顺序
 

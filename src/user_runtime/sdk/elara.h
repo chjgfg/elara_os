@@ -8,7 +8,7 @@ static inline el_u64 el_strlen(const char *p);
 enum { EL_TLS_MODULES=11 };
 enum { EL_READ=1, EL_WRITE=2, EL_CREATE=4, EL_EXCLUSIVE=8,
        EL_TRUNCATE=16, EL_APPEND=32, EL_CLOEXEC=64 };
-enum { EL_INTR=4, EL_AGAIN=11, EL_NOMEM=12, EL_FAULT=14, EL_BUSY=16, EL_INVALID=22 };
+enum { EL_INTR=4, EL_AGAIN=11, EL_NOMEM=12, EL_FAULT=14, EL_BUSY=16, EL_INVALID=22, EL_STALE=116 };
 typedef struct { const void *data; el_u64 size; } el_string;
 typedef struct {
     el_string path;

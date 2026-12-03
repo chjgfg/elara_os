@@ -83,6 +83,7 @@ impl Service<'_> {
             references: 1,
             read: request.read,
             write: request.write,
+            dns_binding: super::DnsBinding::Plain,
         });
         Ok(id)
     }

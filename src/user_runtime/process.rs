@@ -831,6 +831,18 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         let p = self.process(pid)?;
         Ok(self.memory.read(p.space, address, out)?)
     }
+    #[cfg(test)]
+    pub(crate) fn write_user_for_test(
+        &mut self,
+        pid: Pid,
+        address: u64,
+        bytes: &[u8],
+    ) -> Result<usize, Error> {
+        let p = self.process(pid)?;
+        self.memory
+            .write(p.space, address, bytes)
+            .map_err(Error::Copy)
+    }
     pub fn syscall(&mut self, call: super::Call, io: &mut impl DeviceIo) -> SysResult {
         if let Err(e) = self.flush_io(io) {
             return SysResult::Error(e);

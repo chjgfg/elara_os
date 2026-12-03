@@ -1,5 +1,37 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-03：DHCP DNS 绑定 r5 最终同源通过，进入提交交付
+
+session66232 已终态exit0，不再poll或重跑完整批次。915项共享全部通过且无ignored；58场景1076检查、原SDK356/21、绑定SDK67/5、6项真实Service测试、17项编译成功后业务失败摘门、no_std和严格all-targets Clippy均完成。INTx/MSI-X各一次完整双核Ring3启动均exit33，6项校验和有效旧请求插帧均被独立oracle拒绝。非DHCP静态模式已恢复原10.0.2.3/32授权，原端口不变。本批正式JSON见network-dhcp-dns-binding-acceptance-2026-12-03.json；当前尚未提交或双推，不认领远端交付。
+
+范围修订：冻结账本/runner里的“不创建宿主socket”和host_socket_operations=0不是全部宿主socket数量的证据。实际原始命令使用127.0.0.1 UART控制socket及QEMU进程内user后端；Windows网卡/DNS/路由/代理/防火墙/服务/驱动配置修改为0。正式JSON已补scope_clarification，保留执行源及原始观测字节；下一集成增量会就地改正旧账本文字。www.baidu.com本次DNS答复198.18.0.213，仅证明DHCP配置与DNS事务链，不证明百度公网源站或HTTP/HTTPS。旧r4/r5原序列化回执保留target供溯源。
+
+后续先把本批单提交合main、分别推Gitee/GitHub并ls-remote，再在RX树保留egress_gate和refresh_dns_publications后同源复验；NSS动态选择、HTTP1.1和RA继续独立并行。整体七项及用户态NET目标active。
+
+## 2026-12-03：DHCP r4 两完整启动通过，恢复静态授权原门后 r5 同源重验
+
+session68271 已终态exit0：915项共享、17摘门、INTx/MSI-X两完整双核来宾exit33、6项校验和有效插帧拒绝，独立verify也exit0。交付前审查发现external测试适配器的UDP peer授权无意将原静态模式从10.0.2.3/32扩为10.0.2.0/24；现已仅对DHCP probe保留显式/24，非DHCP精确恢复原/32及原端口，不扩大原静态权限。r4正式JSON已原样移动到target/network-dhcp-dns-integration-r4/receipt-before-static-policy-restoration.json保留，不把旧源回执充作修复后证据。
+
+下一唯一完整命令为python -X utf8 -B -u tools/network/dhcp_dns_integration.py --output-dir target/network-dhcp-dns-integration-r5，同源重新跑原生、915共享、17摘门、no_std/Clippy及两种IRQ完整启动；成功并独立复验后才重新形成docs正式回执、提交与双推。整个网络目标active；Windows网络配置不改。
+
+## 2026-12-03：DHCP 主线绑定冻结验收 r4，RX 与 ping 独立交付待集成
+
+开发 quick session79312 已 exit0，输出 DHCP_DNS_LOOKUP_DEVELOPMENT_OK；58 场景/1076 检查、SDK356/21、绑定 SDK67/5、8192 异常输入与六个真实 Service/Runtime 测试均通过。早期正式 r1 的 915 项共享测试全过，但因导入文件换行转换主动停止；r2 在静态审查发现总 runner 把 nic.run 的 exit 误写成 exit_code 后主动停止，均不形成正式回执，不拼接成最终批次。当前已按原文件约定保留 network_runtime/mod.rs 的 CRLF，其他导入文本恢复 LF；只用命令级 core.autocrlf=false，不改系统 Git 配置。真实 nic.run 元数据预检已 exit0。
+
+正式 r3 session87452 已终态 exit1：原生/915共享/17摘门/no_std/根 all-targets Clippy 全过，但 DHCP 特性内核编译发现授权函数合并后仍引用旧 pids[0] 三处；已逐处改为函数参数 pid。没有启动来宾，不记交付。随后 session93275 对 INTx、MSI-X 两种 DHCP 特性严格 Clippy 均 exit0，输出 DHCP_DNS_FEATURE_PREFLIGHT_OK modes=2。唯一当前正式 session68271 执行 python -X utf8 -B -u tools/network/dhcp_dns_integration.py --output-dir target/network-dhcp-dns-integration-r4，重新执行同源全批；成功后才生成 docs/network-dhcp-dns-binding-acceptance-2026-12-03.json，未生成与独立核对前不认领交付。src/tools/docs/network.md 保持冻结。
+
+RX agent 已固定 53071 字节 delivery.patch（SHA256 4b82c3b2ff48af085c2b6836bd180a09fe48f2b2daf9523db6a9bfb742df8ece），两次完整来宾、582 项去重 network/ownership、3 摘门均通过；另全库1880 passed/4 ignored，忽略项不算通过。ping agent 已完成两允许/两拒绝共4次完整启动，拒绝零帧；额外百度域名回包为特殊地址，仅记域名往返，不能证明真实公网主机可 ping。HTTP11 原生213场景/42790检查已过，CLI仍需分模块满足原16KiB门并进行真实exec/来宾验收。RA六历史提交在另树精准集成，589项network回归已过，资源与反例门在跑。这些独立开发结果尚未合 main。完整七项与用户态 NET 总目标继续 active，Windows 网络配置修改0。
+
+## 2026-12-03：TCP已双推，DHCP绑定增量已精准导入主线集成树
+
+TCP里程碑f4505913b8df9191d1de222460ca0093466564f3已合main并分别推送Gitee/GitHub，两个远端main均由git ls-remote实测核对。主线合并后另实跑909项共享测试exit0，TCP_LIFECYCLE_QUICK_OK management=11 pool=19 controls=0。Shell/NSS早已由9d35e6a、84d7c1d合main，不再列为“未合入”。
+
+root已从network-dhcp旧基线4d65486仅导入24个tracked改动及7个新增文件，不整分支merge；4处冲突保留了当前Shell/NSS和TCP接线，并对external/mod.rs scoped rustfmt。op10/11原子绑定query/UDP完整InterfaceId与applied publication，send/receive和普通/owned/fair egress复核，失效锁存并清退未handoff队列。适配器修正“先close再查询已销毁句柄”的真实缺陷。旧agent已通过58场景/1076检查、17摘门、885项旧基线共享测试和1次完整Ring3；这些不冒充root当前主线验收。
+
+root开发预检session79312正在执行，已实过58/1076、原SDK356/21、绑定SDK67/5及8192敌对输入，正在构建原共享harness。统一完整runner为tools/network/dhcp_dns_integration.py，待冻结同源后执行native/全部共享/no_std/Clippy与INTx、MSI-X两次完整启动；正式JSON尚未生成前不认领本批交付。当前账本见docs/network.md顶部。Windows网络配置未改。
+
+并行：ra_audit的IPv4 UDP RX归属通过两次开发Ring3（8帧636字节、真实Wait/Retry、最终引用清零），尚在摘门与回归；nss_ring3做独立ICMP capability和真实ping，尚无正式Ring3；dhcp_audit转到独立HTTP chunked/显式curl --http1.1。整体七项与用户态NET仍active，RA历史链另待集成，未将NSS自动DHCP发布、TLS、NAT/桥接/VPN、多队列/SMP判为完成。
+
 ## 2026-12-03：DHCP DNS解析适配原生回放通过，下一步绑定真实UDP授权
 
 DNS op9已在`6d9afc33cc72e5cde1ee9ad220ad6429b0b13d69`合入main并双推，双端main相同SHA已核实。随后从`4d65486ccf525de924014986cb50e7b80d90fefe`精准导入lease-aware C DNS adapter。首次root运行因模型拼接runtime.c时把真实`compiler_memory/mod.h`带入native TU、且没有include path而编译失败；已按runtime原`el_mem*`实现边界修正runner，从`compiler_memory/mod.h`前截取，不建替身。

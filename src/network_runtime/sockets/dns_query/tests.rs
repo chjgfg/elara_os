@@ -3,6 +3,7 @@ use crate::memory::*;
 use crate::network::dhcp::{Config, Progress, Status};
 use crate::network::{InterfaceConfig, Mac};
 use crate::task_runtime::policy::Bandwidth;
+use crate::user_runtime::sockets::DNS_BINDING_STATUS_BYTES;
 use crate::user_runtime::{Boot, Spawn, USER_BASE};
 use std::{collections::BTreeMap, vec, vec::Vec};
 
@@ -170,6 +171,38 @@ fn reply(message: u8, xid: u32, dns: u8) -> Vec<u8> {
     frame[42..].copy_from_slice(&payload);
     frame
 }
+fn single_dns(mut frame: Vec<u8>) -> Vec<u8> {
+    let payload = 42;
+    let mut at = payload + 240;
+    while at < frame.len() {
+        let option = frame[at];
+        if option == 255 {
+            break;
+        }
+        let length = frame[at + 1] as usize;
+        if option == 6 {
+            assert_eq!(length, 8);
+            frame[at + 1] = 4;
+            frame.drain(at + 6..at + 10);
+            let ip_len = u16::from_be_bytes([frame[16], frame[17]]) - 4;
+            frame[16..18].copy_from_slice(&ip_len.to_be_bytes());
+            let udp_len = u16::from_be_bytes([frame[38], frame[39]]) - 4;
+            frame[38..40].copy_from_slice(&udp_len.to_be_bytes());
+            frame[24..26].fill(0);
+            let mut sum = 0u32;
+            for pair in frame[14..34].chunks_exact(2) {
+                sum += u16::from_be_bytes([pair[0], pair[1]]) as u32;
+            }
+            while sum >> 16 != 0 {
+                sum = (sum & 65535) + (sum >> 16);
+            }
+            frame[24..26].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+            return frame;
+        }
+        at += 2 + length;
+    }
+    panic!("DHCP response has no DNS option")
+}
 fn credit() -> Budget {
     Budget::new(1_000_000, 1_000_000, 1000)
 }
@@ -299,8 +332,42 @@ fn renew(
 }
 
 use crate::user_runtime::sockets::{
-    DnsExpectation, DnsIdentity, DnsQuery, DnsQueryState, DNS_CONFIG_BYTES,
+    DnsBindingOpenError, DnsBindingReason, DnsBindingRetirement, DnsBoundOpen, DnsExpectation,
+    DnsIdentity, DnsQuery, DnsQueryState, DNS_CONFIG_BYTES,
 };
+fn dns_policy(id: InterfaceId) -> Policy {
+    Policy::udp(
+        id,
+        [9000, 9001],
+        Ipv4([10, 0, 0, 0]),
+        24,
+        [53, 54],
+        [true; 2],
+    )
+    .unwrap()
+}
+fn ticket(publication: DnsPublication, id: InterfaceId) -> DnsIdentity {
+    DnsIdentity::new(
+        (id.slot + 1) as u64,
+        [
+            publication.publisher(),
+            id.instance,
+            id.generation,
+            publication.generation(),
+        ],
+    )
+    .unwrap()
+}
+fn dns_open(identity: DnsIdentity, dns_slot: u64) -> DnsBoundOpen {
+    DnsBoundOpen {
+        interface_index: identity.interface_index(),
+        expected: identity,
+        dns_slot,
+        local_port: 9000,
+        read: true,
+        write: true,
+    }
+}
 fn word_at(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
@@ -578,5 +645,460 @@ fn dns_query_original_grant_inherit_and_forget_apply_to_dns() {
         query(&mut service, child.pid, id, DnsExpectation::Any);
         service.forget(child.pid);
         assert_eq!(service.stats().actors, 0);
+    });
+}
+#[test]
+fn dns_bound_open_requires_both_grants_and_the_exact_publication() {
+    on_stack(|| {
+        let (mut service, mut runtime, boot, id) = setup();
+        let publication = bound(&mut service, &mut runtime, boot, id);
+        let identity = ticket(publication, id);
+        service
+            .authorize_query(&mut runtime, boot.pid, [id])
+            .unwrap();
+        assert_eq!(
+            service.open_udp_dns(boot.pid, dns_open(identity, 0)),
+            Err(DnsBindingOpenError::Errno(Errno::Permission)),
+            "a query grant and identity alone must not grant UDP"
+        );
+    });
+    on_stack(|| {
+        let (mut service, mut runtime, boot, id) = setup();
+        let publication = bound(&mut service, &mut runtime, boot, id);
+        let identity = ticket(publication, id);
+        service
+            .authorize(&mut runtime, boot.pid, dns_policy(id))
+            .unwrap();
+        assert_eq!(
+            service.open_udp_dns(boot.pid, dns_open(identity, 0)),
+            Err(DnsBindingOpenError::Errno(Errno::Permission)),
+            "a UDP grant without the independent query grant must fail"
+        );
+    });
+    on_stack(|| {
+        let (mut service, mut runtime, boot, id) = setup();
+        let publication = bound(&mut service, &mut runtime, boot, id);
+        let identity = ticket(publication, id);
+        service
+            .authorize(&mut runtime, boot.pid, dns_policy(id))
+            .unwrap();
+        service
+            .authorize_query(&mut runtime, boot.pid, [id])
+            .unwrap();
+        for component in 0..4 {
+            let mut words = identity.words();
+            words[component] += 1;
+            let wrong = DnsIdentity::new(identity.interface_index(), words).unwrap();
+            assert!(matches!(
+                service.open_udp_dns(boot.pid, dns_open(wrong, 0)),
+                Err(DnsBindingOpenError::State(
+                    DnsBindingReason::ForeignService | DnsBindingReason::Stale
+                ))
+            ));
+        }
+        assert!(matches!(
+            service.open_udp_dns(boot.pid, dns_open(identity, 2)),
+            Err(DnsBindingOpenError::Errno(Errno::Invalid))
+        ));
+        let object = service
+            .open_udp_dns(boot.pid, dns_open(identity, 0))
+            .unwrap();
+        let status = service.dns_binding_status(boot.pid, object).unwrap();
+        assert_eq!(status.reason, DnsBindingReason::Ready);
+        assert_eq!(status.retirement, DnsBindingRetirement::Active);
+        let outsider = spawn(&mut runtime, 1_000_000);
+        assert_eq!(
+            service.dns_binding_status(outsider.pid, object),
+            Err(Errno::Permission),
+            "status requires both independent grants"
+        );
+        let child = spawn(&mut runtime, 1_000_000);
+        service.inherit(boot.pid, child.pid).unwrap();
+        assert_eq!(
+            service
+                .dns_binding_status(child.pid, object)
+                .unwrap()
+                .reason,
+            DnsBindingReason::Ready,
+            "inherited grants see the shared locked description"
+        );
+        service.retain(object).unwrap();
+        service.close(object);
+        assert_eq!(
+            service.dns_binding_status(boot.pid, object).unwrap().reason,
+            DnsBindingReason::Ready,
+            "a duplicated reference shares the same locked description"
+        );
+        let plain = service
+            .open_udp(
+                boot.pid,
+                UdpOpen {
+                    local_port: 9001,
+                    peer: crate::user_runtime::SocketAddress {
+                        ipv4: [10, 0, 0, 53],
+                        port: 53,
+                    },
+                    read: true,
+                    write: true,
+                },
+            )
+            .unwrap();
+        service.close(plain);
+        service.close(object);
+    });
+}
+#[test]
+fn dns_bound_open_rejects_an_explicit_dns_slot_absent_from_the_applied_lease() {
+    on_stack(|| {
+        let (mut service, mut runtime, boot, id) = setup();
+        service.start_dhcp(id, Config::bounded(XID), 0).unwrap();
+        service.poll_dhcp(id, 0).unwrap();
+        transmit(&mut service, &mut runtime, boot, id);
+        ingest(&mut service, &mut runtime, boot, id, 1, (2, XID, 53));
+        service.poll_dhcp(id, 1).unwrap();
+        transmit(&mut service, &mut runtime, boot, id);
+        service.advance(2).unwrap();
+        let frame = single_dns(reply(5, XID, 53));
+        let owner = runtime.io_owner(boot.pid).unwrap();
+        assert!(matches!(
+            service.ingest(&mut runtime, owner, id, &frame, &mut credit()),
+            Ok(Ingest::Processed {
+                result: Ok(crate::network::Receive::Dhcp(_)),
+                ..
+            })
+        ));
+        service.poll_dhcp(id, 2).unwrap();
+        transmit(&mut service, &mut runtime, boot, id);
+        service.poll_dhcp(id, 3).unwrap();
+        assert!(matches!(
+            service.poll_dhcp(id, 1003),
+            Ok(Progress::Bound(_))
+        ));
+        let publication = ready(&mut service, id);
+        assert_eq!(publication.lease().dns, [Some(Ipv4([10, 0, 0, 53])), None]);
+        service
+            .authorize(&mut runtime, boot.pid, dns_policy(id))
+            .unwrap();
+        service
+            .authorize_query(&mut runtime, boot.pid, [id])
+            .unwrap();
+        assert_eq!(
+            service.open_udp_dns(boot.pid, dns_open(ticket(publication, id), 1)),
+            Err(DnsBindingOpenError::State(DnsBindingReason::NoServer))
+        );
+    });
+}
+#[test]
+fn dns_bound_description_latches_stale_and_purges_only_its_unhanded_datagram() {
+    on_stack(|| {
+        let (mut service, mut runtime, boot, id) = setup();
+        let publication = bound(&mut service, &mut runtime, boot, id);
+        service
+            .authorize(&mut runtime, boot.pid, dns_policy(id))
+            .unwrap();
+        service
+            .authorize_query(&mut runtime, boot.pid, [id])
+            .unwrap();
+        let locked = service
+            .open_udp_dns(boot.pid, dns_open(ticket(publication, id), 0))
+            .unwrap();
+        assert_eq!(service.send(locked, b"stale"), Err(Errno::Again));
+        // Resolve the DHCP DNS server's neighbor using a real ARP exchange;
+        // the first Again must leave the bound description reusable.
+        let owner = runtime.io_owner(boot.pid).unwrap();
+        let mut arp_request = Vec::new();
+        assert!(matches!(
+            service
+                .transmit(&mut runtime, owner, id, &mut credit(), |frame| {
+                    arp_request.extend_from_slice(frame);
+                    TransmitStatus::<()>::Accepted
+                })
+                .unwrap(),
+            Transmit::Accepted { .. }
+        ));
+        assert_eq!(&arp_request[12..14], &0x0806u16.to_be_bytes());
+        let server_mac = [2, 0, 0, 0, 0, 53];
+        let mut arp_reply = [0; 42];
+        arp_reply[..6].copy_from_slice(&MAC.0);
+        arp_reply[6..12].copy_from_slice(&server_mac);
+        arp_reply[12..14].copy_from_slice(&0x0806u16.to_be_bytes());
+        arp_reply[14..16].copy_from_slice(&1u16.to_be_bytes());
+        arp_reply[16..18].copy_from_slice(&0x0800u16.to_be_bytes());
+        arp_reply[18..20].copy_from_slice(&[6, 4]);
+        arp_reply[20..22].copy_from_slice(&2u16.to_be_bytes());
+        arp_reply[22..28].copy_from_slice(&server_mac);
+        arp_reply[28..32].copy_from_slice(&[10, 0, 0, 53]);
+        arp_reply[32..38].copy_from_slice(&MAC.0);
+        arp_reply[38..42].copy_from_slice(&[10, 0, 0, 42]);
+        assert!(matches!(
+            service.ingest(&mut runtime, owner, id, &arp_reply, &mut credit()),
+            Ok(Ingest::Processed {
+                result: Ok(crate::network::Receive::NeighborLearned),
+                ..
+            })
+        ));
+        let renew_at = publication.lease().rebind_at;
+        service.poll_dhcp(id, renew_at).unwrap();
+        let xid = match service.dhcp_status(id).unwrap() {
+            Status::Active(state) => state.transaction_id,
+            Status::Disabled => panic!("DHCP disabled"),
+        };
+        transmit(&mut service, &mut runtime, boot, id);
+        assert_eq!(service.send(locked, b"stale").unwrap(), 5);
+        let plain = service
+            .open_udp(
+                boot.pid,
+                UdpOpen {
+                    local_port: 9001,
+                    peer: crate::user_runtime::SocketAddress {
+                        ipv4: [10, 0, 0, 53],
+                        port: 53,
+                    },
+                    read: true,
+                    write: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(service.send(plain, b"still-live").unwrap(), 10);
+        ingest(
+            &mut service,
+            &mut runtime,
+            boot,
+            id,
+            renew_at + 1,
+            (5, xid, 55),
+        );
+        let status = service.dns_binding_status(boot.pid, locked).unwrap();
+        assert_eq!(status.reason, DnsBindingReason::Stale);
+        assert_eq!(status.retirement, DnsBindingRetirement::Closed);
+        assert_eq!(service.send(locked, b"again"), Err(Errno::Stale));
+        let owner = runtime.io_owner(boot.pid).unwrap();
+        let mut handed_off = Vec::new();
+        assert!(matches!(
+            service
+                .transmit(&mut runtime, owner, id, &mut credit(), |frame| {
+                    handed_off.extend_from_slice(frame);
+                    TransmitStatus::<()>::Accepted
+                })
+                .unwrap(),
+            Transmit::Accepted { .. }
+        ));
+        assert_eq!(&handed_off[30..34], &[10, 0, 0, 53]);
+        assert_eq!(u16::from_be_bytes([handed_off[16], handed_off[17]]), 38);
+        assert_eq!(&handed_off[42..52], b"still-live");
+        service.close(locked);
+        service.close(plain);
+    });
+}
+#[test]
+fn dns_bound_udp_and_query_grants_must_name_the_same_full_interface() {
+    on_stack(|| {
+        let (mut service, mut runtime, boot, id) = setup();
+        let publication = bound(&mut service, &mut runtime, boot, id);
+        let other = service
+            .network
+            .add_interface(InterfaceConfig::loopback())
+            .unwrap();
+        assert_ne!(id, other);
+        service
+            .authorize(&mut runtime, boot.pid, dns_policy(other))
+            .unwrap();
+        service
+            .authorize_query(&mut runtime, boot.pid, [id, other])
+            .unwrap();
+        assert_eq!(
+            service.open_udp_dns(boot.pid, dns_open(ticket(publication, id), 0)),
+            Err(DnsBindingOpenError::State(
+                DnsBindingReason::InterfaceMismatch
+            ))
+        );
+    });
+}
+#[test]
+fn dns_bound_description_latches_withdrawal_block_and_expiry_reasons() {
+    on_stack(|| {
+        for cause in 0..3 {
+            let (mut service, mut runtime, boot, id) = setup();
+            let publication = bound(&mut service, &mut runtime, boot, id);
+            service
+                .authorize(&mut runtime, boot.pid, dns_policy(id))
+                .unwrap();
+            service
+                .authorize_query(&mut runtime, boot.pid, [id])
+                .unwrap();
+            let object = service
+                .open_udp_dns(boot.pid, dns_open(ticket(publication, id), 0))
+                .unwrap();
+            match cause {
+                0 => service.stop_dhcp(id, 1004).unwrap(),
+                1 => service.network.set_link(id, false).unwrap(),
+                _ => service.advance(publication.lease().expires_at).unwrap(),
+            }
+            let status = service.dns_binding_status(boot.pid, object).unwrap();
+            match (cause, status.reason) {
+                (0, DnsBindingReason::Unavailable(_))
+                | (1, DnsBindingReason::Blocked(2))
+                | (2, DnsBindingReason::Unavailable(_)) => {}
+                other => panic!("wrong locked DNS revocation status: {other:?}"),
+            }
+            assert_eq!(status.retirement, DnsBindingRetirement::Closed);
+            assert_eq!(service.send(object, b"denied"), Err(Errno::Stale));
+        }
+    });
+}
+
+struct RuntimeSockets(Service<'static>);
+impl crate::user_runtime::DeviceIo for RuntimeSockets {
+    fn sockets(&mut self) -> Option<&mut dyn crate::user_runtime::SocketServices> {
+        Some(&mut self.0)
+    }
+    fn read(&mut self, _: u64, _: &mut [u8]) -> crate::user_runtime::IoResult {
+        crate::user_runtime::IoResult::Failed {
+            completed: 0,
+            error: Errno::BadHandle,
+        }
+    }
+    fn write(&mut self, _: u64, _: &[u8]) -> crate::user_runtime::IoResult {
+        crate::user_runtime::IoResult::Failed {
+            completed: 0,
+            error: Errno::BadHandle,
+        }
+    }
+}
+
+fn runtime_socket_call(
+    runtime: &mut TestRuntime,
+    boot: Boot,
+    io: &mut RuntimeSockets,
+    operation: u64,
+    words: [u64; 8],
+) -> crate::user_runtime::SysResult {
+    use crate::user_runtime::Call;
+    const TEST_STACK: u64 = crate::user_runtime::USER_END - 4 * 4096;
+    let mut bytes = [0; 64];
+    for (index, value) in words.into_iter().enumerate() {
+        bytes[index * 8..index * 8 + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    runtime
+        .write_user_for_test(boot.pid, TEST_STACK, &bytes)
+        .unwrap();
+    runtime.syscall(
+        Call {
+            number: 49,
+            args: [operation, TEST_STACK, 64],
+        },
+        io,
+    )
+}
+
+#[test]
+fn dns_bound_open_and_status_cross_runtime_into_real_service_and_revoke_on_stop() {
+    on_stack(|| {
+        let (service, mut runtime, boot, id) = setup();
+        let mut io = RuntimeSockets(service);
+        let publication = bound(&mut io.0, &mut runtime, boot, id);
+        io.0.authorize(&mut runtime, boot.pid, dns_policy(id))
+            .unwrap();
+        io.0.authorize_query(&mut runtime, boot.pid, [id]).unwrap();
+        runtime.dispatch().unwrap();
+
+        let identity = ticket(publication, id);
+        let packed = identity.interface_index() | (3 << 16) | (1 << 18) | ((9000u64) << 32);
+        let token = runtime_socket_call(
+            &mut runtime,
+            boot,
+            &mut io,
+            10,
+            [
+                1,
+                packed,
+                identity.words()[0],
+                identity.words()[1],
+                identity.words()[2],
+                identity.words()[3],
+                0,
+                0,
+            ],
+        )
+        .abi();
+        assert!(
+            token > 0,
+            "Runtime op10 should return an owned socket handle"
+        );
+
+        let output = crate::user_runtime::USER_END - 4 * 4096 + 256;
+        let status_result = runtime_socket_call(
+            &mut runtime,
+            boot,
+            &mut io,
+            11,
+            [
+                1,
+                token as u64,
+                output,
+                DNS_BINDING_STATUS_BYTES as u64,
+                0,
+                0,
+                0,
+                0,
+            ],
+        );
+        assert_eq!(status_result, crate::user_runtime::SysResult::Return(128));
+        let mut status = [0; DNS_BINDING_STATUS_BYTES];
+        runtime.read_user(boot.pid, output, &mut status).unwrap();
+        assert_eq!(word_at(&status, 0), 1);
+        assert_eq!(word_at(&status, 8), 128);
+        assert_eq!(word_at(&status, 16), identity.interface_index());
+        for (index, word) in identity.words().into_iter().enumerate() {
+            assert_eq!(word_at(&status, 24 + index * 8), word);
+        }
+        assert_eq!(word_at(&status, 56), 1, "active publication state");
+        assert_eq!(word_at(&status, 72), 1, "active retirement state");
+        assert_eq!(word_at(&status, 88), 0, "selected primary DNS slot");
+        assert_eq!(&status[96..100], &[10, 0, 0, 53]);
+        assert_eq!(&status[100..], &[0; 28], "reserved bytes are zero");
+
+        io.0.stop_dhcp(id, 1004).unwrap();
+        assert_eq!(
+            runtime_socket_call(
+                &mut runtime,
+                boot,
+                &mut io,
+                11,
+                [
+                    1,
+                    token as u64,
+                    output,
+                    DNS_BINDING_STATUS_BYTES as u64,
+                    0,
+                    0,
+                    0,
+                    0
+                ],
+            ),
+            crate::user_runtime::SysResult::Return(128)
+        );
+        runtime.read_user(boot.pid, output, &mut status).unwrap();
+        assert_eq!(
+            word_at(&status, 56),
+            2,
+            "withdrawal status remains observable"
+        );
+        assert_eq!(word_at(&status, 72), 3, "revoked UDP handle is closed");
+        let payload = crate::user_runtime::USER_END - 4 * 4096 + 512;
+        runtime
+            .write_user_for_test(boot.pid, payload, b"x")
+            .unwrap();
+        assert_eq!(
+            runtime_socket_call(
+                &mut runtime,
+                boot,
+                &mut io,
+                1,
+                [token as u64, payload, 1, 0, 0, 0, 0, 0],
+            ),
+            crate::user_runtime::SysResult::Error(Errno::Stale),
+            "publication withdrawal makes the original handle unusable"
+        );
     });
 }

@@ -1,8 +1,6 @@
 use super::*;
 #[path = "fair/tests.rs"]
 mod fair_tests;
-#[path = "wire/tests.rs"]
-mod wire_tests;
 #[path = "listeners/ipv6_tests.rs"]
 mod listener6_tests;
 #[path = "listeners/tests.rs"]
@@ -13,6 +11,8 @@ mod policy_set_tests;
 mod tcp6_tests;
 #[path = "udp6/tests.rs"]
 mod udp6_tests;
+#[path = "wire/tests.rs"]
+mod wire_tests;
 use crate::network::tcp::{
     channels::{Buffers, Pool},
     SocketStorage,

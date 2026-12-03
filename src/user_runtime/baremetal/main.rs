@@ -1134,7 +1134,9 @@ fn finish(k: &mut Kernel) -> usize {
         );
         assert_eq!(k.io.volume.open_descriptions(), 0);
         assert_eq!(k.io.volume.bound_processes(), 0);
-        pass(if cfg!(feature = "network-external-probe") {
+        pass(if cfg!(feature = "network-dhcp-dns-probe") {
+            "ring3_dhcp_dns_applied_query_binding_revocation"
+        } else if cfg!(feature = "network-external-probe") {
             "ring3_external_dns_tcp_http_original_runtime"
         } else if cfg!(feature = "network-user-dns-pipeline-probe") {
             "ring3_dns_persistent_pipeline_permission_cancel_reclaim"

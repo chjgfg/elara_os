@@ -10,7 +10,11 @@ mod ownership;
 mod query;
 mod tcp6;
 mod udp6;
-pub use dns_query::{DnsExpectation, DnsIdentity, DnsQuery, DnsQueryState, DNS_CONFIG_BYTES};
+pub use dns_query::{
+    DnsBindingOpenError, DnsBindingReason, DnsBindingRetirement, DnsBindingStatus, DnsBoundOpen,
+    DnsExpectation, DnsIdentity, DnsQuery, DnsQueryState, DNS_BINDING_STATUS_BYTES,
+    DNS_CONFIG_BYTES,
+};
 pub use ownership::{SocketIoKind, SocketIoOwner, SocketOwnerError};
 pub use tcp6::Tcp6Open;
 pub use udp6::{SocketAddress6, Udp6Open};
@@ -80,6 +84,22 @@ pub trait SocketServices {
         _query: DnsQuery,
         _output: &mut [u8; DNS_CONFIG_BYTES],
     ) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
+    /// Independently authorized UDP plus exact applied-DNS publication. A
+    /// ticket constrains this descriptor; it never grants UDP rights.
+    fn open_udp_dns(
+        &mut self,
+        _caller: Pid,
+        _request: DnsBoundOpen,
+    ) -> Result<u64, DnsBindingOpenError> {
+        Err(DnsBindingOpenError::Errno(Errno::NotImplemented))
+    }
+    fn dns_binding_status(
+        &mut self,
+        _caller: Pid,
+        _object: u64,
+    ) -> Result<DnsBindingStatus, Errno> {
         Err(Errno::NotImplemented)
     }
     /// Independent privileged DHCP grant. Read-only query/socket authority
@@ -220,6 +240,13 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
 /// Reuses query grant, process memory/pins and original I/O budget; no socket
 /// rights or implicit replacement configuration. sdk/net/dns_config documents
 /// Ready/Unavailable/Blocked/Stale/ForeignService and remaining TOCTOU limits.
+/// DNS-bound UDP open(10): [version=1,packed,index_identity0..3,0,0]. packed:
+/// interface index bits0..7, DNS slot bit8, read/write bits16..17, cloexec bit18,
+/// local port bits32..47; every other bit is reserved. Requires the independent
+/// query grant, UDP Policy and exact applied publication on one full interface.
+/// DNS-bound status(11): [version=1,handle,output_ptr,128,0,0,0,0]. Requires
+/// read rights on that bound handle and returns the original ticket plus latched
+/// publication/retirement state. Both calls use the original Runtime I/O bucket.
 pub(super) fn execute<
     B: Backend,
     const F: usize,
@@ -250,7 +277,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     block: bool,
 ) -> SysResult {
     let mut header = [0; 64];
-    if call.args[0] > 9 || call.args[2] != 64 {
+    if call.args[0] > 11 || call.args[2] != 64 {
         return SysResult::Error(Errno::Invalid);
     }
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
@@ -273,6 +300,8 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
         7 => query::execute(r, pid, &header, io),
         8 => dhcp_control::execute(r, pid, &header, io),
         9 => dns_query::execute(r, pid, &header, io),
+        10 => dns_query::open(r, pid, &header, io),
+        11 => dns_query::status(r, pid, &header, io),
         _ => unreachable!("operation range checked"),
     };
     if block

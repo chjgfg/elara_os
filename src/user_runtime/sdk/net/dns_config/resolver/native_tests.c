@@ -9,11 +9,11 @@ static void check(int ok,const char *message){
 }
 enum mode {NORMAL,AGAIN_SEND,AGAIN_RECEIVE,RETRANSMIT,ALWAYS_AGAIN,OPEN_DENIED,
     SEND_DENIED,SEND_SHORT,RECEIVE_FAULT,RECEIVE_LONG,SLEEP_INTR,CLOSE_BUSY,
-    SEND_AND_CLOSE,CONFIG_DENIED,CONFIG_AGAIN,DNS_TC,DNS_NXDOMAIN,
+    SEND_AND_CLOSE,CONFIG_DENIED,CONFIG_AGAIN,DNS_TC,DNS_NXDOMAIN,BINDING_REVOKED,
     LATE_CONFIG,LATE_OPEN,LATE_SEND,LATE_RECEIVE,LATE_CLOSE,CLOCK_BACK,CLOSE_CHANGE};
 static enum mode mode;
-static unsigned config_calls,opens,sends,receives,closes,sleeps,all_calls;
-static unsigned change_at,change_word,state,late_at,dns_mask;
+static unsigned config_calls,binding_calls,opens,bound_open,sends,receives,closes,sleeps,all_calls;
+static unsigned change_at,change_word,state,late_at,dns_mask,binding_state,binding_retirement;
 static el_u64 tick,current[4],expected_server;
 static unsigned char reply[512];
 static el_u64 reply_size;
@@ -22,11 +22,12 @@ static void put64(unsigned char *b,unsigned at,el_u64 value){
     for(unsigned i=0;i<8;i++)b[at+i]=(unsigned char)(value>>(8*i));
 }
 static void reset(void){
-    mode=NORMAL;config_calls=opens=sends=receives=closes=sleeps=all_calls=0;
+    mode=NORMAL;config_calls=binding_calls=opens=bound_open=sends=receives=closes=sleeps=all_calls=0;
     change_at=change_word=late_at=0;state=EL_DNS_READY;dns_mask=3;tick=10;
-    expected_server=0x0a000035;reply_size=0;
+    expected_server=0x0a000035;reply_size=0;binding_state=EL_DNS_BINDING_READY;
+    binding_retirement=EL_DNS_BINDING_ACTIVE;
     for(unsigned i=0;i<4;i++)current[i]=11+i;
-    request=(el_dns_lookup_request){1,0,0x1234,3,"example.com",53000,100,10};
+    request=(el_dns_lookup_request){1,0,0x1234,3,"www.baidu.com",53000,100,10};
 }
 static int active(const char *name){return !selected||strcmp(selected,name)==0;}
 static void snapshot(el_u64 *r){
@@ -60,6 +61,34 @@ static el_i64 mock_call(el_u64 call,el_u64 a,el_u64 b,el_u64 c){
     }
     check(call==49&&c==64,"only original syscall49 frame is used");
     el_u64 *r=(el_u64 *)b;
+    if(a==10){
+        opens++;
+        check(r[0]==1&&r[1]==(request.interface_index|((el_u64)request.dns_slot<<8)
+              |((el_u64)(EL_READ|EL_WRITE)<<16)|(1ULL<<18)|(request.local_port<<32)),
+              "op10 binds selected interface, DNS slot, rights and port");
+        check(r[2]==current[0]&&r[3]==current[1]&&r[4]==current[2]&&r[5]==current[3],
+              "op10 carries the complete exact applied publication identity");
+        check(r[6]==0&&r[7]==0&&state==EL_DNS_READY&&(dns_mask&(1U<<request.dns_slot)),
+              "only ready applied DNS enters bound UDP open");
+        if(mode==LATE_OPEN)tick=100;if(mode==CLOCK_BACK)tick=5;
+        if(mode==OPEN_DENIED)return -13;
+        bound_open=1;return 7;
+    }
+    if(a==11){
+        binding_calls++;
+        check(closes==0,"closed binding handle is never queried");
+        check(r[0]==1&&r[1]==7&&r[3]==EL_DNS_BINDING_STATUS_BYTES&&r[4]==0&&r[5]==0&&r[6]==0&&r[7]==0,
+              "op11 queries the original bound handle with the fixed status ABI");
+        if(mode==BINDING_REVOKED){binding_state=EL_DNS_BINDING_STALE;binding_retirement=EL_DNS_BINDING_CLOSED;}
+        unsigned char *b=(unsigned char *)r[2];memset(b,0,EL_DNS_BINDING_STATUS_BYTES);
+        put64(b,0,1);put64(b,8,128);put64(b,16,request.interface_index);
+        for(unsigned i=0;i<4;i++)put64(b,24+i*8,current[i]);
+        put64(b,56,binding_state);
+        put64(b,64,binding_state==EL_DNS_BINDING_UNAVAILABLE?2:binding_state==EL_DNS_BINDING_BLOCKED?2:0);
+        put64(b,72,binding_retirement);put64(b,88,request.dns_slot);
+        for(unsigned i=0;i<4;i++)b[96+i]=(unsigned char)(expected_server>>(24-8*i));
+        return EL_DNS_BINDING_STATUS_BYTES;
+    }
     if(a==9){
         config_calls++;
         check(r[0]==1&&(r[1]&0xffffffffULL)==1&&r[7]==128,"original DNS read ABI and selected index");
@@ -68,7 +97,7 @@ static el_i64 mock_call(el_u64 call,el_u64 a,el_u64 b,el_u64 c){
         if(mode==CONFIG_AGAIN&&config_calls==3)return -EL_AGAIN;
         snapshot(r);if(mode==LATE_CONFIG&&config_calls==late_at)tick=100;return 128;
     }
-    check(a<=2,"no control, grant, TCP or alternative query syscall");
+    check(a==1||a==2,"op10 is required; no plain UDP open, control, grant, TCP or alternate query");
     if(a==0){
         opens++;
         check(state==EL_DNS_READY,"non-Ready reached forbidden UDP open");
@@ -104,15 +133,18 @@ static el_i64 mock_call(el_u64 call,el_u64 a,el_u64 b,el_u64 c){
 }
 static el_dns_lookup_result run(void){
     scenarios++;el_dns_lookup_result r=el_dns_lookup_applied(&request);
-    check(r.binding==EL_DNS_SOCKET_INTERFACE_UNPROVEN,"adapter never certifies launcher interface binding");
-    check(r.config_calls==config_calls&&r.sends==sends&&r.receives==receives,"report counts actual syscall attempts");
+    check(r.binding==(bound_open?EL_DNS_SOCKET_APPLIED_PUBLICATION:EL_DNS_SOCKET_INTERFACE_UNPROVEN),
+          "binding result reflects whether an op10 publication-locked handle was opened");
+    check(r.config_calls==config_calls&&r.binding_calls==binding_calls&&r.sends==sends&&r.receives==receives,"report counts actual syscall attempts");
     check(r.kind==EL_DNS_LOOKUP_ADDRESS||r.address==0,"failed operation never delivers an address");
     return r;
 }
 static void success(void){
     if(!active("success"))return;reset();el_dns_lookup_result r=run();
     check(r.kind==EL_DNS_LOOKUP_ADDRESS&&r.address==0xcb007107&&r.server==expected_server,"applied DNS resolves exact fixture address");
-    check(r.retirement==EL_DNS_CLOSED&&closes==1&&opens==1&&sends==1&&receives==1&&config_calls==4,"success checks initial open send and delivery then closes");
+    check(r.retirement==EL_DNS_CLOSED&&closes==1&&opens==1&&sends==1&&receives==1&&config_calls==5
+          &&binding_calls==2&&r.binding_state==EL_DNS_BINDING_READY,
+          "success checks bound open, active handle before send and result, then closes");
     check(r.identity.interface_index==1,"original interface slot survives");
     for(unsigned i=0;i<4;i++)check(r.identity.words[i]==11+i,"complete configuration ticket survives");
     reset();request.dns_slot=1;expected_server=0x0a000036;r=run();
@@ -124,8 +156,17 @@ static void not_ready(void){
     if(!active("not-ready"))return;
     for(unsigned value=2;value<=5;value++){reset();state=value;el_dns_lookup_result r=run();
         el_dns_lookup_kind kind=value==2?EL_DNS_LOOKUP_UNAVAILABLE:value==3?EL_DNS_LOOKUP_BLOCKED:value==4?EL_DNS_LOOKUP_STALE:EL_DNS_LOOKUP_FOREIGN_SERVICE;
-        check(r.kind==kind&&r.config_state==value&&opens==0&&sends==0&&closes==0,"non-Ready must prevent UDP open");
+        check(r.kind==kind&&r.config_state==value,"non-ready config maps to its exact lookup status");
+        check(opens==0&&sends==0&&closes==0,"non-Ready must prevent UDP open");
     }
+}
+static void revoked_binding(void){
+    if(!active("binding-revoked"))return;
+    reset();mode=BINDING_REVOKED;el_dns_lookup_result r=run();
+    check(r.kind==EL_DNS_LOOKUP_STALE&&r.binding_state==EL_DNS_BINDING_STALE
+          &&r.binding_retirement==EL_DNS_BINDING_CLOSED&&opens==1&&binding_calls==1
+          &&sends==0&&closes==1,
+          "latched publication revocation is observed before any DNS datagram");
 }
 static void changed(const char *name,unsigned at,el_dns_lookup_stage stage){
     if(!active(name))return;reset();change_at=at;change_word=3;el_dns_lookup_result r=run();
@@ -145,9 +186,9 @@ static void retries(void){
         check(r.kind==EL_DNS_LOOKUP_STALE&&sends==1&&r.datagrams==1&&closes==1,"timed retransmit must revalidate before second datagram");}
     if(!active("retry-success"))return;
     reset();mode=AGAIN_SEND;el_dns_lookup_result r=run();
-    check(r.kind==EL_DNS_LOOKUP_ADDRESS&&sends==2&&r.datagrams==1&&config_calls==5,"AGAIN preserves budgeted Exact checks");
+    check(r.kind==EL_DNS_LOOKUP_ADDRESS&&sends==2&&r.datagrams==1&&config_calls==6,"AGAIN preserves budgeted Exact checks");
     reset();mode=RETRANSMIT;request.retry_ticks=1;r=run();
-    check(r.kind==EL_DNS_LOOKUP_ADDRESS&&sends==2&&r.datagrams==2&&config_calls==5,"bounded timed retransmit succeeds");
+    check(r.kind==EL_DNS_LOOKUP_ADDRESS&&sends==2&&r.datagrams==2&&config_calls==6,"bounded timed retransmit succeeds");
     reset();mode=AGAIN_RECEIVE;r=run();
     check(r.kind==EL_DNS_LOOKUP_ADDRESS&&receives==2&&sends==1,"unrelated DNS answer is ignored");
     reset();mode=ALWAYS_AGAIN;request.deadline_ticks=15;r=run();
@@ -180,7 +221,7 @@ static void deadlines(void){
     if(active("change-during-close")){reset();mode=CLOSE_CHANGE;el_dns_lookup_result r=run();
         check(r.kind==EL_DNS_LOOKUP_STALE&&r.retirement==EL_DNS_CLOSED&&closes==1&&r.address==0,"post-close Exact must gate delivery");}
     if(!active("deadlines"))return;
-    for(unsigned at=1;at<=4;at++){reset();mode=LATE_CONFIG;late_at=at;el_dns_lookup_result r=run();
+    for(unsigned at=1;at<=5;at++){reset();mode=LATE_CONFIG;late_at=at;el_dns_lookup_result r=run();
         check(r.kind==EL_DNS_LOOKUP_TIMEOUT&&opens==(at<=2?0U:1U)&&closes==opens,"configuration syscalls share original deadline");}
     enum mode modes[]={LATE_OPEN,LATE_SEND,CLOCK_BACK};
     for(unsigned i=0;i<3;i++){reset();mode=modes[i];el_dns_lookup_result r=run();
@@ -208,7 +249,7 @@ static void invalid(void){
 }
 int main(int argc,char **argv){
     if(argc==2)selected=argv[1];else check(argc==1,"one optional scenario selector");
-    success();not_ready();changed("open-exact",2,EL_DNS_STAGE_BEFORE_OPEN);
+    success();not_ready();revoked_binding();changed("open-exact",2,EL_DNS_STAGE_BEFORE_OPEN);
     changed("send-exact",3,EL_DNS_STAGE_BEFORE_SEND);changed("result-exact",4,EL_DNS_STAGE_BEFORE_RESULT);
     identities();retries();errors();deadlines();dns_failures();invalid();
     check(scenarios!=0,"selector must execute a real scenario");

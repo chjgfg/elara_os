@@ -184,6 +184,8 @@ impl Service<'_> {
         budget: &mut Budget,
         submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
     ) -> Result<FairTransmit<E>, FairError> {
+        self.egress_gate(interface)
+            .map_err(|error| FairError::Wire(WireError::DnsBinding(error)))?;
         let prepared = match self.fair_candidates(runtime, control, interface) {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -241,6 +243,9 @@ impl Service<'_> {
                 ),
                 Err(OpenError::Owner(error)) => Ok(Transmit::Denied(error)),
                 Err(OpenError::Network(error)) => Err(SelectionError::Network(error)),
+                Err(OpenError::DnsBinding(error)) => {
+                    return Err(FairError::Wire(WireError::DnsBinding(error)))
+                }
             };
             let reason = match result {
                 Ok(Transmit::Wait { until }) => FairBlock::Wait { until },

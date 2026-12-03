@@ -3,6 +3,7 @@ typedef struct {
     el_dns_lookup_request request;
     el_dns_lookup_result result;
     el_u64 tick;
+    el_u64 handle;
 } lookup;
 static int timely(lookup *w,el_dns_lookup_stage stage){
     el_u64 now=el_ticks();
@@ -40,7 +41,41 @@ static int configuration(lookup *w,const el_dns_identity *expected,el_dns_lookup
 }
 static int exact(lookup *w,el_dns_lookup_stage stage){
     el_dns_config snapshot;
-    return configuration(w,&w->result.identity,stage,&snapshot);
+    if(!configuration(w,&w->result.identity,stage,&snapshot))return 0;
+    if(!timely(w,stage))return 0;
+    if(!w->handle)return 1;
+    el_dns_binding_snapshot binding;
+    w->result.binding_calls++;
+    el_i64 code=el_dns_binding_status_query(w->handle,&binding);
+    if(code){
+        w->result.kind=EL_DNS_LOOKUP_TRANSPORT_ERROR;
+        w->result.error=code;w->result.operation_return=code;return 0;
+    }
+    w->result.binding_state=el_dns_binding_word(binding.bytes,56);
+    w->result.binding_detail=el_dns_binding_word(binding.bytes,64);
+    w->result.binding_retirement=el_dns_binding_word(binding.bytes,72);
+    if(w->result.binding_state!=EL_DNS_BINDING_READY
+       ||w->result.binding_retirement!=EL_DNS_BINDING_ACTIVE){
+        switch(w->result.binding_state){
+        case EL_DNS_BINDING_UNAVAILABLE:w->result.kind=EL_DNS_LOOKUP_UNAVAILABLE;break;
+        case EL_DNS_BINDING_BLOCKED:w->result.kind=EL_DNS_LOOKUP_BLOCKED;break;
+        case EL_DNS_BINDING_FOREIGN_SERVICE:w->result.kind=EL_DNS_LOOKUP_FOREIGN_SERVICE;break;
+        case EL_DNS_BINDING_STALE:w->result.kind=EL_DNS_LOOKUP_STALE;break;
+        default:w->result.kind=EL_DNS_LOOKUP_STALE;break;
+        }
+        return 0;
+    }
+    if(el_dns_binding_word(binding.bytes,16)!=w->result.identity.interface_index
+       ||el_dns_binding_word(binding.bytes,88)!=w->request.dns_slot){
+        w->result.kind=EL_DNS_LOOKUP_STALE;return 0;
+    }
+    for(unsigned i=0;i<4;i++)if(el_dns_binding_word(binding.bytes,24+i*8)!=w->result.identity.words[i]){
+        w->result.kind=i==0?EL_DNS_LOOKUP_FOREIGN_SERVICE:EL_DNS_LOOKUP_STALE;return 0;
+    }
+    el_u64 server=0;
+    for(unsigned i=0;i<4;i++)server=(server<<8)|binding.bytes[96+i];
+    if(server!=w->result.server){w->result.kind=EL_DNS_LOOKUP_STALE;return 0;}
+    return timely(w,stage);
 }
 static el_dns_lookup_result finished(lookup *w,el_i64 fd){
     w->result.cause=w->result.kind;
@@ -81,8 +116,12 @@ el_dns_lookup_result el_dns_lookup_applied(const el_dns_lookup_request *request)
     for(unsigned i=0;i<4;i++)w.result.server=(w.result.server<<8)|server[i];
     if(!exact(&w,EL_DNS_STAGE_BEFORE_OPEN))return finished(&w,-1);
     w.result.stage=EL_DNS_STAGE_OPEN;
-    el_i64 fd=el_udp_open(request->local_port,w.result.server,53,EL_READ|EL_WRITE,1);
+    el_dns_binding_request binding={w.result.identity,request->dns_slot,
+                                    (unsigned)request->local_port,EL_READ|EL_WRITE,1};
+    el_i64 fd=el_dns_binding_open(&binding);
     if(fd<0){transport_error(&w,fd);return finished(&w,-1);}
+    w.handle=(el_u64)fd;
+    w.result.binding=EL_DNS_SOCKET_APPLIED_PUBLICATION;
     if(!timely(&w,EL_DNS_STAGE_OPEN))return finished(&w,fd);
     el_u64 sent_at=0;unsigned attempts=0;int sent=0;
     for(;;){
@@ -111,9 +150,16 @@ el_dns_lookup_result el_dns_lookup_applied(const el_dns_lookup_request *request)
                 if(w.result.dns_result!=EL_NET_MISMATCH){
                     w.result.kind=w.result.dns_result==EL_NET_OK?EL_DNS_LOOKUP_ADDRESS:EL_DNS_LOOKUP_DNS_ERROR;
                     w.result.address=address;
+                    // Validate the still-live exact socket before closing it.
+                    // Closing first makes the binding check fail with BadHandle
+                    // and incorrectly discards every otherwise valid answer.
+                    if(!exact(&w,EL_DNS_STAGE_BEFORE_RESULT))return finished(&w,fd);
                     el_dns_lookup_result result=finished(&w,fd);
                     if(result.kind==EL_DNS_LOOKUP_CLEANUP_FAILED)return result;
-                    if(!exact(&w,EL_DNS_STAGE_BEFORE_RESULT))return finished(&w,-1);
+                    // Close can block or yield: recheck the original deadline
+                    // and publication, without querying the retired handle.
+                    if(!configuration(&w,&w.result.identity,EL_DNS_STAGE_AFTER_CLOSE,&snapshot))
+                        return finished(&w,-1);
                     return finished(&w,-1);
                 }
             }
