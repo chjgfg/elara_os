@@ -1,6 +1,9 @@
 # Ring3 Shell 网络命令
 
-`arguments.c` 负责有界参数解析，`mod.c` 通过原用户态 NET SDK 与 syscall49 发起 DNS/HTTP。`getent` 和 `curl` 使用同一个 multicall ELF，由真实 `argv[0]` 区分，原 Shell fork/exec、输出句柄、退出码和预算不变。
+`arguments.c` 负责有界参数解析。`getent` 和 `curl` 使用同一个
+multicall ELF，由真实 `argv[0]` 区分，沿用原 Shell fork/exec、输出句柄、
+退出码和预算。`mod.c` 现通过原 NSS/VFS 配置链选定地址，再使用原
+用户态 NET SDK 和 syscall49 发起 DNS/HTTP。
 
 ```text
 /bin/getent hosts www.baidu.com
@@ -10,12 +13,60 @@
 status
 ```
 
-构建及运行入口是 `python -X utf8 -B -u tools/network/shell_acceptance.py --host www.baidu.com --mode intx`。`network-shell-probe` 镜像为 Shell 显式授予原 UDP53/TCP80 能力，命令继承授权。`network-shell-denied-control` 真镜像移除此授权，两命令必须失败且 NIC 收发帧为零。只使用 QEMU 进程内 user backend，不修改 Windows 网络配置。
+本独立分支尚未提供 NSS 命令的 Ring3 Shell 正式验收入口。集成时须
+同步链接 `resolver/mod.c` 和 `nss/mod.c`，把三个固定 `/etc` 文件及
+其 VFS 权限打包进镜像，再通过真实 fork/exec 验收。原 Shell 回执绑定
+旧源码，不适用于当前 NSS 接线。本模块 runner 只做原生模型与真实
+ELF 链接，不启动 QEMU，也不访问公网或修改 Windows 网络。
 
-本增量沿用 QEMU 静态 IPv4 `10.0.2.15/24`、网关 `10.0.2.2`、DNS `10.0.2.3:53`；DNS 本地端口53000、HTTP本地端口54000，单TCP池。DNS 与 HTTP 共用当前 tick+8000 的绝对截止，响应最多8192字节。DNS 仍为原 UDP-only解析器；HTTP仅GET/80，默认只输出body，`-i`输出完整response。HTTP状态码不强行改成传输错误，正式公网门要求实际200至399响应。
+命令先经原路径规范化与 `el_open` 授权门读取 `/etc/nsswitch.conf`，
+按 `hosts:` 顺序读取 `/etc/hosts`、`/etc/resolv.conf`。配置中的单个
+`nameserver` 决定 DNS 对端，不再在命令中写死 `10.0.2.3`。只有
+`NO_ADDRESS` 可以继续下一个源；权限、配置、超时等错误立即停止。
+即使查询字面 IP 或 hosts 命中，也必须先成功加载完整所需配置。
+getent 的这两种命中不联网；curl 不发 DNS 帧，HTTP 仍须原 TCP80 授权。
 
-HTTPS、userinfo、显式端口、fragment和危险路径明确返回2且不联网。传输错误返回1，DNS无地址6，输出失败23，超时28，响应超界63。尚无NSS、TLS、重定向跟随、通用POSIX选项、并发HTTP、ip/ping/ss或配置服务。DNS/NSS另一个开发分支的结果须统一集成后另验。
+DNS 本地端口53000，HTTP本地端口54000。配置读取、DNS 与 HTTP 共用
+初始 tick+8000 的绝对截止，配置末次 close 返回后额外检查截止。原
+8192字节响应缓冲串行复用为4096字节配置 scratch、解析 scratch 和
+HTTP 响应。默认仍为原普通 DNS、UDP-only，不启用 EDNS、DNSSEC 或
+TCP fallback。命令调用显式 `el_net_nss_resolve_udp_only`，其策略门在
+literal/files/DNS 之前拒绝 `TCP_ON_TC`；直接 UDP-only resolver 也先
+拒绝该策略。通用 NSS/resolver API 仍保留原 TCP fallback 与显式 EDNS
+能力。HTTP 仍仅 GET/80，默认 body，`-i` 输出完整 response。
+HTTP 状态码不强行改成传输错误，正式公网门要求实际200至399响应。
 
-标准编译器内存ABI通过SDK中 `compiler_memory/mod.h` 的hidden weak aliases复用原el_mem*，没有第二套实现，兼容原Shell contract委托给el_mem*的strong包装。保留C聚合清零触发路径；移除该include的真实构建会重现compiler_rt扩张和原16KiB装载上限失败。独立 `/bin/compiler_memory` 及链接原contract的 `/bin/compiler_memory_override` 在Ring3各执行聚合清零、四种标准内存ABI、双向重叠和无符号比较，原16KiB门不变。
+HTTPS、userinfo、显式端口、fragment和危险路径返回2，且不读取配置
+或联网。传输错误返回1，DNS无地址6，输出失败23，超时28，响应超界63。
+尚无 TLS、重定向跟随、通用 POSIX 选项、并发 HTTP、ip/ping/ss 或
+配置服务。NSS 的显式 EDNS API 另有独立验收，未改变本命令默认协议。
 
-正式范围、回执及未完成项仅以 [网络唯一账本](../../../../docs/network.md#ring3-shell-getent与有限curl2026-12-02) 为准。
+本模块验收入口：
+
+```text
+python -X utf8 -B -u tools/network/user_net_cli_nss_acceptance.py --output-dir target/network-user-cli-nss-final-r1 --compiler-cache target/network-user-cli-nss-r3 --runtime-source C:/Users/Administrator/.codex/worktrees/network-stack/elara_os/src/user_runtime/sdk/runtime.c
+```
+
+该命令在本独立分支只读复用已存在的共享 runtime；集成到具有该
+compiler-memory ABI 的主工作区后可省略 `--runtime-source`。输出目录
+必须是 `target/` 下的新目录，重跑须换目录名。
+
+runner 要求27项命令边界、36项完整生产链场景及2322次断言，另有
+16项 UDP-only API 限制场景。11项控制由8项原摘门、真实旧 CLI
+历史对照及2项 UDP-only 策略摘门组成。每项必须先编译成功，再由
+指定业务断言退出1；原生模型结果不计为 Ring3、wire 或公网证据。
+CLI 和4项原应用/API容量回归都保留原16 KiB、W^X、无未定义符号、
+无 NEEDED/INTERP 门及3项 ELF 反例，并绑定实际源码、共享 runtime
+和产物 SHA。当前实测 ELF 字节数为 CLI 16312、原 NSS 应用16248、
+原 pipeline 应用15040、显式 EDNS NSS APIs 14032、显式 EDNS pipeline
+APIs 10016。原 NSS 应用只将既有 trace helper 设为 noinline 以共享
+诊断分支；没有放宽容量门。回执经 fsync、JSON 往返及18项独立篡改
+拒绝；`--verify-receipt` 只回放已有证据，不产生新启动。
+
+标准编译器内存 ABI 与共享 runtime 的身份、16 KiB 装载边界由链接
+审计绑定；本 native runner 不声称执行 `/bin/compiler_memory` 或
+`/bin/compiler_memory_override`。
+
+本目录 README 只记录上述命令接线与 native 证据；网络全局范围由
+[网络唯一账本](../../../../docs/network.md) 管理，Ring3、公网、TLS 和
+通用 POSIX 能力须分别验收。

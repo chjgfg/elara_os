@@ -1,5 +1,15 @@
 # 网络子系统能力与验收账本
 
+## Shell 命令统一 NSS 配置（2026-12-03，固定配置 Ring3 验收通过）
+
+当前 `codex/network-shell-nss-mainline` 开发树已把 `getent hosts` 与有限 HTTP `curl` 接到用户态 NSS 读取路径：按 `hosts: files dns` 先查 `/etc/hosts`，再使用 `/etc/resolv.conf` 中唯一配置的 DNS 地址；配置读取沿现有 VFS 权限门，解析仅允许 UDP/53，不因截断自动打开 TCP DNS。缺文件、拒绝读取、格式错误、超时及 DNS/HTTP socket 拒绝均由同一命令路径处理。
+
+同源原生门报告 63 个场景、2322 项断言、16 项 UDP-only 策略检查及 11 项必要性/回归对照通过，严格 freestanding ELF 已构建。随后4次真实 Ring3/QEMU user-backend 启动覆盖 `www.baidu.com`、`www.youtube.com` 的允许和拒绝组合；允许组分别实际得到 HTTP 200 和 HTTP 301，拒绝组均为0个 NIC 帧。主机网络配置变化为0。独立回执校验通过；本条新增账本文字后会以新源码快照再跑验收门。
+
+此结果仅覆盖来宾镜像内的固定 NSS 配置；`dhcp_dns_integrated=false`、`tls_verified=false`，不证明 DHCP DNS 自动发布、租约/配置变化时旧请求撤销或 HTTPS/TLS。QEMU 使用 `user` 后端，测试目标是已指定的百度与 YouTube，不创建宿主 socket，不修改 Windows 网络配置。Shell 基础模块和早期 `ip`、`netcfg`、`getent/curl` 能力已在 `main`；本节只记录命令 NSS 接线的能力和同源验收边界。完整覆盖矩阵中的 NAT、桥接/VLAN、VPN/TLS、DNSSEC、RX归属及多队列/SMP等缺项仍按各自里程碑继续推进。
+
+最终源码快照的正式回执为[Shell/NSS Ring3验收记录](network-shell-nss-ring3-acceptance-2026-12-03.json)，独立复验命令：`python -X utf8 -B -u tools/network/shell_nss_ring3_acceptance.py --verify-receipt docs/network-shell-nss-ring3-acceptance-2026-12-03.json`。native及实际启动产物保留在`target/`验收目录。
+
 ## Applied DHCP DNS只读用户接口（2026-12-03，原生集成验收通过）
 
 在b84111c已双推的netd基础上集成独立开发提交933cd0ca的[dns_query入口](../src/network_runtime/sockets/dns_query/README.md)、原syscall49 op9及[固定128字节SDK](../src/user_runtime/sdk/net/dns_config/dns_config.h)。查询沿原PID的query grant、完整InterfaceId、provider身份、输出写权限/pin及Runtime/IoShaper，仅投影可信Service的applied DHCP DNS；原slot/index和四项身份逐项复核，Ready/Unavailable/Blocked/Stale/ForeignService显式分开，非Ready清空身份及配置，不采用候选或替换配置。票据不授UDP/TCP或DHCP控制权。

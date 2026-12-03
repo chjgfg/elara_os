@@ -2,6 +2,7 @@
 #include "arguments.h"
 /* Real fork/exec commands. Transport and limits are the original user NET SDK. */
 static unsigned char response[8192];
+static el_net_nss_config names;
 static el_u64 output,error_output;
 static int prefix(const char *text,const char *key){while(*key)if(*text++!=*key++)return 0;return 1;}
 static el_u64 decimal_value(const char *text){
@@ -33,7 +34,13 @@ int el_main(el_u64 argc,char **argv,char **env){
         emit(error_output,"usage: /bin/getent hosts NAME | /bin/curl [-i] http://NAME/PATH\nHTTP only; HTTPS/TLS is unavailable.\n");return 2;
     }
     el_u64 deadline=el_ticks()+8000,ip=0;
-    el_net_result result=el_net_resolve(args.host,0x0a000203,53000,deadline,&ip);
+    const el_net_dns_config transport={0,53000,0,deadline,
+        (unsigned)((el_ticks()^el_getpid())&65535),EL_NET_DNS_UDP_ONLY};
+    el_net_nss_report report;
+    el_net_result result=el_net_nss_load(&transport,&names,response,4096,&report);
+    if(result!=EL_NET_OK)return failed("dns",result);
+    if(el_ticks()>=deadline)return failed("dns",EL_NET_TIMEOUT);
+    result=el_net_nss_resolve_udp_only(args.host,&names,response,sizeof(response),&ip,&report);
     if(result!=EL_NET_OK)return failed("dns",result);
     if(args.command==EL_NET_COMMAND_HOSTS){
         if(!address(ip)||!emit(output," ")||!emit(output,args.host)||!emit(output,"\n"))return 23;return 0;

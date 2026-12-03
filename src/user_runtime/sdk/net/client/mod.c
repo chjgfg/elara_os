@@ -3,7 +3,8 @@ static int pause_until(el_u64 deadline){
     el_u64 now=el_ticks();
     return now<deadline&&el_sleep_until(now+1)==0;
 }
-static el_net_result finish(el_i64 fd,el_net_result result){
+/* Reuse the same close path across the bounded HTTP transfer exits. */
+static __attribute__((noinline)) el_net_result finish(el_i64 fd,el_net_result result){
     return el_close((el_u64)fd)==0?result:EL_NET_IO;
 }
 el_net_result el_net_resolve(const char *host,el_u64 server,el_u64 local,el_u64 deadline,el_u64 *ip){

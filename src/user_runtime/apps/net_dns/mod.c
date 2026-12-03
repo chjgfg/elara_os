@@ -9,7 +9,7 @@ static el_net_nss_config nss_config;
 static char record[256];
 static unsigned record_size;
 static int output_failed;
-static void trace(const char *s){
+static __attribute__((noinline)) void trace(const char *s){
     while(*s&&!output_failed){
         if(record_size==sizeof(record)){output_failed=1;return;}
         record[record_size++]=*s;
@@ -20,7 +20,7 @@ static void trace(const char *s){
     }
 }
 static el_u64 number(const char *s){el_u64 n=0;while(*s>='0'&&*s<='9')n=n*10+(el_u64)(*s++-'0');return *s?0:n;}
-static void decimal(el_u64 n){char d[24],text[24];unsigned length=0,at=0;do{d[length++]=(char)('0'+n%10);n/=10;}while(n);while(length)text[at++]=d[--length];text[at]=0;trace(text);}
+static __attribute__((noinline)) void decimal(el_u64 n){char d[24],text[24];unsigned length=0,at=0;do{d[length++]=(char)('0'+n%10);n/=10;}while(n);while(length)text[at++]=d[--length];text[at]=0;trace(text);}
 static int gate(el_u64 fd,int sending,unsigned char expected_byte){
     unsigned char b=expected_byte;return sending?el_write_wait(fd,&b,1)==1:el_read_wait(fd,&b,1)==1&&b==expected_byte;
 }

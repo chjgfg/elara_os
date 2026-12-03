@@ -20,6 +20,8 @@ struct dns_wire {
     el_net_result (*answer)(const char *,unsigned,const dns_wire *,el_net_dns_transport,
         const unsigned char *,el_u64,el_u64 *,el_net_dns_edns_reply *);
     el_net_result (*truncated)(const char *,unsigned,const dns_wire *,const unsigned char *,el_u64);
+    el_net_result (*fallback)(const char *,const el_net_dns_config *,unsigned char *,el_u64,
+        el_u64 *,el_net_dns_report *,const dns_wire *,el_net_dns_edns_reply *);
 };
 /* Select callbacks at the public entry so an unused wire format is link-dead. */
 static el_net_result query_legacy_for(const char *host,unsigned id,const dns_wire *wire,
@@ -34,6 +36,11 @@ static el_net_result answer_legacy_for(const char *host,unsigned id,const dns_wi
     el_net_dns_transport transport,const unsigned char *p,el_u64 size,el_u64 *ip,el_net_dns_edns_reply *reply){
     (void)wire;(void)reply;
     return transport==EL_NET_DNS_TCP?el_net_dns_answer_tcp(host,id,p,size,ip):el_net_dns_answer(host,id,p,size,ip);
+}
+static el_net_result answer_udp_for(const char *host,unsigned id,const dns_wire *wire,
+    el_net_dns_transport transport,const unsigned char *p,el_u64 size,el_u64 *ip,el_net_dns_edns_reply *reply){
+    (void)wire;(void)transport;(void)reply;
+    return el_net_dns_answer(host,id,p,size,ip);
 }
 static el_net_result answer_edns_for(const char *host,unsigned id,const dns_wire *wire,
     el_net_dns_transport transport,const unsigned char *p,el_u64 size,el_u64 *ip,el_net_dns_edns_reply *reply){
@@ -109,7 +116,7 @@ static el_net_result resolve_wire(const char *host,const el_net_dns_config *c,
     if(!c||!p||!ip||cap<512||cap>65535||!c->server||c->server>0xffffffffUL
        ||!c->udp_port||c->udp_port>65535||c->nonce>65535
        ||(c->fallback!=EL_NET_DNS_UDP_ONLY&&c->fallback!=EL_NET_DNS_TCP_ON_TC)
-       ||(c->fallback==EL_NET_DNS_TCP_ON_TC&&(!c->tcp_port||c->tcp_port>65535)))return EL_NET_INVALID;
+       ||(c->fallback==EL_NET_DNS_TCP_ON_TC&&(!wire->fallback||!c->tcp_port||c->tcp_port>65535)))return EL_NET_INVALID;
     el_u64 udp_cap=512;
     if(wire->mode==DNS_WIRE_EDNS){
         udp_cap=wire->edns.udp_payload;
@@ -145,7 +152,7 @@ static el_net_result resolve_wire(const char *host,const el_net_dns_config *c,
                     if(identity==EL_NET_OK){
                         r->fallback_attempted=1;result=closed(fd,EL_NET_OK,r);
                         if(result!=EL_NET_OK)return result;
-                        return tcp(host,c,p,cap,ip,r,wire,reply);
+                        return wire->fallback(host,c,p,cap,ip,r,wire,reply);
                     }
                     result=identity;
                 }
@@ -159,7 +166,7 @@ static el_net_result resolve_wire(const char *host,const el_net_dns_config *c,
 }
 el_net_result el_net_resolve_config(const char *host,const el_net_dns_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_dns_report *r){
-    const dns_wire wire={DNS_WIRE_LEGACY,{0,0},query_legacy_for,answer_legacy_for,truncated_legacy_for};
+    const dns_wire wire={DNS_WIRE_LEGACY,{0,0},query_legacy_for,answer_legacy_for,truncated_legacy_for,tcp};
     el_net_dns_edns_reply ignored={0};
     return resolve_wire(host,c,p,cap,ip,r,&wire,&ignored);
 }
@@ -167,6 +174,14 @@ el_net_result el_net_resolve_edns_config(const char *host,const el_net_dns_edns_
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_dns_edns_report *r){
     if(!r)return EL_NET_INVALID;
     *r=(el_net_dns_edns_report){0};if(!c)return EL_NET_INVALID;
-    const dns_wire wire={DNS_WIRE_EDNS,c->edns,query_edns_for,answer_edns_for,truncated_edns_for};
+    const dns_wire wire={DNS_WIRE_EDNS,c->edns,query_edns_for,answer_edns_for,truncated_edns_for,tcp};
     return resolve_wire(host,&c->transport,p,cap,ip,&r->transport,&wire,&r->edns);
+}
+el_net_result el_net_resolve_udp_only_config(const char *host,const el_net_dns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_dns_report *r){
+    if(!r)return EL_NET_INVALID;*r=(el_net_dns_report){0};
+    if(!c||c->fallback!=EL_NET_DNS_UDP_ONLY)return EL_NET_INVALID;
+    const dns_wire wire={DNS_WIRE_LEGACY,{0,0},query_legacy_for,answer_udp_for,0,0};
+    el_net_dns_edns_reply ignored={0};
+    return resolve_wire(host,c,p,cap,ip,r,&wire,&ignored);
 }

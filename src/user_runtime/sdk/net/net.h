@@ -44,6 +44,10 @@ el_net_result el_net_nss_load(const el_net_dns_config *,el_net_nss_config *,
     unsigned char *,el_u64,el_net_nss_report *);
 el_net_result el_net_nss_resolve(const char *,const el_net_nss_config *,
     unsigned char *,el_u64,el_u64 *,el_net_nss_report *);
+/* Explicit legacy UDP-only NSS; rejects any other fallback policy before
+ * literal/hosts lookup. Uses the same source-order and configuration worker. */
+el_net_result el_net_nss_resolve_udp_only(const char *,const el_net_nss_config *,
+    unsigned char *,el_u64,el_u64 *,el_net_nss_report *);
 typedef struct {
     unsigned status;
     el_u64 header_bytes, content_bytes;
@@ -74,6 +78,10 @@ el_net_result el_net_dns_truncated_edns(const char *,unsigned,const el_net_dns_e
  * requires its own service grant. close is abort, not acknowledged FIN. */
 el_net_result el_net_resolve_config(const char *, const el_net_dns_config *,
     unsigned char *, el_u64, el_u64 *, el_net_dns_report *);
+/* Same legacy UDP worker, but TCP_ON_TC is invalid rather than downgraded.
+ * This entry need not retain the generic TCP or EDNS code in a small ELF. */
+el_net_result el_net_resolve_udp_only_config(const char *,const el_net_dns_config *,
+    unsigned char *,el_u64,el_u64 *,el_net_dns_report *);
 /* Explicit EDNS transport, preserving the legacy six-field configuration.
  * Scratch must hold the advertised 512..1232-byte UDP payload. No automatic
  * downgrade to plain DNS; DO/AD are not DNSSEC validation. */

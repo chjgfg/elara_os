@@ -42,7 +42,8 @@ static el_net_result canonical(span s,char out[EL_NET_NSS_NAME_BYTES]){
     return EL_NET_OK;
 }
 static el_net_result failure(el_i64 e,el_net_nss_report *r){r->system_error=e;return e==-13?EL_NET_PERMISSION:EL_NET_IO;}
-static el_net_result close_file(el_i64 fd,el_net_result result,el_net_nss_report *r){
+/* Shared VFS cleanup avoids copying close/error handling into each reader exit. */
+static __attribute__((noinline)) el_net_result close_file(el_i64 fd,el_net_result result,el_net_nss_report *r){
     el_i64 e=el_close((el_u64)fd);return e<0?failure(e,r):result;
 }
 static int wait_file(el_u64 deadline){el_u64 now=el_ticks();return now<deadline&&el_sleep_until(now+1)==0;}
@@ -139,6 +140,11 @@ static el_net_result nss_legacy_resolve_for(const char *host,const el_net_dns_co
     const nss_dns *dns,el_net_dns_edns_reply *reply){
     (void)dns;(void)reply;return el_net_resolve_config(host,c,p,cap,ip,&r->dns);
 }
+static el_net_result nss_udp_resolve_for(const char *host,const el_net_dns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
+    const nss_dns *dns,el_net_dns_edns_reply *reply){
+    (void)dns;(void)reply;return el_net_resolve_udp_only_config(host,c,p,cap,ip,&r->dns);
+}
 static el_net_result nss_edns_resolve_for(const char *host,const el_net_dns_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
     const nss_dns *dns,el_net_dns_edns_reply *reply){
@@ -172,6 +178,13 @@ static el_net_result resolve_for(const char *host,const el_net_nss_config *c,
 el_net_result el_net_nss_resolve(const char *host,const el_net_nss_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
     const nss_dns dns={{0,0},nss_legacy_resolve_for};el_net_dns_edns_reply ignored={0};
+    return resolve_for(host,c,p,cap,ip,r,&dns,&ignored);
+}
+el_net_result el_net_nss_resolve_udp_only(const char *host,const el_net_nss_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
+    if(!r)return EL_NET_INVALID;*r=(el_net_nss_report){0};
+    if(!c||c->dns.fallback!=EL_NET_DNS_UDP_ONLY)return EL_NET_INVALID;
+    const nss_dns dns={{0,0},nss_udp_resolve_for};el_net_dns_edns_reply ignored={0};
     return resolve_for(host,c,p,cap,ip,r,&dns,&ignored);
 }
 static int nss_edns_valid(const el_net_dns_edns *edns){

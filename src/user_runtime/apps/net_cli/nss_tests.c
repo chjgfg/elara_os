@@ -1,0 +1,168 @@
+/* Real command, fixed VFS NSS, DNS and HTTP over modeled syscalls only. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define MUST(x) do{if(!(x)){fprintf(stderr,"CLI_NSS_MODEL %s line=%d\n",#x,__LINE__);exit(2);}}while(0)
+#define CHECK(x) do{checks++;if(!(x)){fprintf(stderr,"CLI_NSS_ASSERT %s line=%d\n",#x,__LINE__);exit(1);}}while(0)
+#define CASE(x) do{cases++;CHECK(x);}while(0)
+enum {NORMAL,NX,DNS_DENY,DNS_LATE,TRUNCATED,BAD_DNS,HTTP_DENY,HTTP_LATE,CONFIG_LATE};
+static const char *texts[3],*expected_host;
+static el_u64 positions[3],tick,expected_server,expected_ip,dns_size,http_at;
+static unsigned mode,cases,checks,opened,closed_files,reads,deny_file,missing_file;
+static unsigned udp_opens,dns_sends,dns_closed,tcp_opens,tcp_dns_opens,http_sends,http_closed;
+static unsigned read_error,close_error,write_failure,short_output;
+static unsigned char dns_reply[512],request[1536];static el_u64 request_size;
+static char captured[16384];static el_u64 captured_size;
+static const char http_reply[]="HTTP/1.0 200 OK\r\nContent-Length: 4\r\n\r\nbody";
+static unsigned be16(const unsigned char *p){return ((unsigned)p[0]<<8)|p[1];}
+static void reset(unsigned which){
+    mode=which;tick=100;expected_server=0x0a090002;expected_ip=0x01020304;
+    expected_host="www.baidu.com";positions[0]=positions[1]=positions[2]=0;
+    opened=closed_files=reads=deny_file=missing_file=udp_opens=dns_sends=dns_closed=0;
+    tcp_opens=tcp_dns_opens=http_sends=http_closed=read_error=close_error=write_failure=short_output=0;
+    dns_size=http_at=request_size=captured_size=0;captured[0]=0;
+    texts[0]="hosts: files dns\n";texts[1]="203.0.113.9 Local.Elara local-alias\n";
+    texts[2]="nameserver 10.9.0.2\n";
+}
+static el_i64 mock_call(el_u64 call,el_u64 a,el_u64 b,el_u64 c){
+    if(call==4)return (el_i64)tick;if(call==10)return 11;
+    if(call==26){CHECK(a==tick+1);tick=a;return 0;}
+    if(call==23){CHECK(a==11||a==12);if(write_failure)return -14;
+        if(short_output){if(c>1)c--;else return 0;}
+        MUST(c<sizeof(captured)-captured_size);memcpy(captured+captured_size,(void *)b,(size_t)c);
+        captured_size+=c;captured[captured_size]=0;return (el_i64)c;}
+    if(call==48){el_namespace_request *r=(el_namespace_request *)a;
+        CHECK(b==sizeof(*r)&&!c&&r->operation==8&&r->path.size<r->capacity);
+        memcpy(r->out,r->path.data,(size_t)r->path.size);return (el_i64)r->path.size;}
+    if(call==11){CHECK(c==(EL_READ|EL_CLOEXEC));
+        const char *names[]={"/etc/nsswitch.conf","/etc/hosts","/etc/resolv.conf"};unsigned file=0;
+        while(file<3&&(strlen(names[file])!=b||memcmp((void *)a,names[file],(size_t)b)))file++;
+        CHECK(file<3);if(deny_file==file+1)return -13;if(missing_file==file+1)return -2;opened++;return 20+file;}
+    if(call==0){CHECK(c<=256&&a>=20&&a<=22);unsigned file=(unsigned)a-20;reads++;
+        if(read_error)return -14;if(reads%3==1)return -EL_AGAIN;
+        el_u64 size=strlen(texts[file])-positions[file];if(size>c)size=c;if(size>7)size=7;
+        memcpy((void *)b,texts[file]+positions[file],(size_t)size);positions[file]+=size;return (el_i64)size;}
+    if(call==8){if(a>=20&&a<=22){closed_files++;if(mode==CONFIG_LATE&&a==22)tick=8100;return close_error?-16:0;}
+        CHECK(a==7||a==8);if(a==7)dns_closed++;else http_closed++;return 0;}
+    MUST(call==49&&c==64);const el_u64 *r=(const el_u64 *)b;CHECK(!r[6]&&!r[7]);
+    if(a==0){CHECK(r[4]==(EL_READ|EL_WRITE)&&r[5]==1);
+        if(r[0]==1){
+#ifdef EL_NET_CLI_UDP_ONLY_TESTS
+            /* The direct configured resolver API does not load VFS files. */
+            CHECK(r[1]==53000&&r[2]==expected_server&&r[3]==53);
+#else
+            CHECK(r[1]==53000&&r[2]==expected_server&&r[3]==53&&opened==3);
+#endif
+            udp_opens++;return mode==DNS_DENY?-13:7;}
+        CHECK(r[0]==2);if(r[3]==53){tcp_dns_opens++;return -13;}
+        CHECK(r[1]==54000&&r[2]==expected_ip&&r[3]==80);tcp_opens++;
+        if(mode==HTTP_LATE)tick=8100;return mode==HTTP_DENY?-13:8;}
+    CHECK(!r[3]&&!r[4]&&!r[5]&&r[2]>0&&r[2]<=EL_NET_TRANSFER_BYTES);
+    unsigned char *p=(unsigned char *)r[1];el_u64 size=r[2];
+    if(r[0]==7){CHECK(!dns_closed);
+        if(a==1){dns_sends++;unsigned char question[272];el_u64 used;
+            MUST(el_net_dns_query(expected_host,111,question,sizeof(question),&used)==EL_NET_OK);
+            CHECK(be16(p+10)==0&&size==used&&!memcmp(question,p,(size_t)used));
+            memcpy(dns_reply,p,(size_t)size);dns_reply[2]=(unsigned char)(mode==TRUNCATED?0x83:0x81);
+            dns_reply[3]=(unsigned char)(mode==NX?0x83:0x80);dns_size=size;
+            if(mode!=NX&&mode!=TRUNCATED){const unsigned char rec[]={0xc0,12,0,1,0,1,0,0,0,1,0,4,1,2,3,4};
+                dns_reply[7]=1;memcpy(dns_reply+dns_size,rec,sizeof(rec));dns_size+=sizeof(rec);}
+            if(mode==BAD_DNS)dns_reply[dns_size-5]=3;return (el_i64)size;}
+        CHECK(a==2&&size==512);MUST(dns_size<=size);memcpy(p,dns_reply,(size_t)dns_size);
+        if(mode==DNS_LATE)tick=8100;return (el_i64)dns_size;}
+    CHECK(r[0]==8&&!http_closed);
+    if(a==1){http_sends++;if(http_sends%3==1)return -EL_AGAIN;if(size>5)size=5;
+        MUST(request_size+size<sizeof(request));memcpy(request+request_size,p,(size_t)size);request_size+=size;return (el_i64)size;}
+    CHECK(a==2);request[request_size]=0;
+    CHECK(!strncmp((char *)request,"GET /robots.txt HTTP/1.0\r\n",26)&&strstr((char *)request,expected_host));
+    if(size>11)size=11;if(size>sizeof(http_reply)-1-http_at)size=sizeof(http_reply)-1-http_at;
+    memcpy(p,http_reply+http_at,(size_t)size);http_at+=size;return (el_i64)size;
+}
+static int run(int curl,int headers,const char *host){
+    char url[512];int count=snprintf(url,sizeof(url),"http://%s/robots.txt",host);MUST(count>0&&(size_t)count<sizeof(url));
+    char *get[]={"/bin/getent","hosts",(char *)host};char *http[]={"/bin/curl",url};
+    char *with_headers[]={"/bin/curl","-i",url};
+    char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};
+    return el_main(curl?(headers?3:2):3,curl?(headers?with_headers:http):get,env);
+}
+int main(void){
+#ifdef EL_NET_CLI_UDP_ONLY_TESTS
+    (void)run;reset(NORMAL);
+    el_net_dns_config input={0,53000,0,8100,111,EL_NET_DNS_UDP_ONLY};
+    el_net_nss_config config;el_net_nss_report report;el_net_dns_report direct;
+    unsigned char scratch[8192];el_u64 ip=0;
+    CASE(el_net_nss_load(&input,&config,scratch,4096,&report)==EL_NET_OK);
+    config.dns.fallback=EL_NET_DNS_TCP_ON_TC;config.dns.tcp_port=54001;
+    CASE(el_net_nss_resolve_udp_only("local.elara",&config,scratch,sizeof(scratch),&ip,&report)
+        ==EL_NET_INVALID&&!udp_opens&&!tcp_opens&&!tcp_dns_opens&&report.source==EL_NET_NSS_NONE);
+    CASE(el_net_nss_resolve_udp_only("203.0.113.10",&config,scratch,sizeof(scratch),&ip,&report)
+        ==EL_NET_INVALID&&!udp_opens&&!tcp_opens&&!tcp_dns_opens);
+    CASE(el_net_nss_resolve_udp_only("www.baidu.com",&config,scratch,sizeof(scratch),&ip,&report)
+        ==EL_NET_INVALID&&!udp_opens&&!tcp_opens&&!tcp_dns_opens);
+    CASE(el_net_resolve_udp_only_config("www.baidu.com",&config.dns,scratch,sizeof(scratch),&ip,&direct)
+        ==EL_NET_INVALID&&!udp_opens&&!tcp_dns_opens&&direct.transport==EL_NET_DNS_NONE);
+    CASE(el_net_resolve_udp_only_config("www.baidu.com",0,scratch,sizeof(scratch),&ip,&direct)
+        ==EL_NET_INVALID&&!udp_opens);
+    CASE(el_net_resolve_udp_only_config("www.baidu.com",&config.dns,scratch,sizeof(scratch),&ip,0)
+        ==EL_NET_INVALID&&!udp_opens);
+    CASE(el_net_nss_resolve_udp_only("local.elara",0,scratch,sizeof(scratch),&ip,&report)
+        ==EL_NET_INVALID&&!udp_opens);
+    CASE(el_net_nss_resolve_udp_only("local.elara",&config,scratch,sizeof(scratch),&ip,0)
+        ==EL_NET_INVALID&&!udp_opens);
+    config.dns.fallback=EL_NET_DNS_UDP_ONLY;
+    CASE(el_net_nss_resolve_udp_only("local.elara",&config,scratch,sizeof(scratch),&ip,&report)
+        ==EL_NET_OK&&ip==0xcb007109&&!udp_opens&&!tcp_opens&&report.source==EL_NET_NSS_FILES);
+    CASE(el_net_nss_resolve_udp_only("203.0.113.10",&config,scratch,sizeof(scratch),&ip,&report)
+        ==EL_NET_OK&&ip==0xcb00710a&&!udp_opens&&!tcp_opens&&report.source==EL_NET_NSS_LITERAL);
+    CASE(el_net_nss_resolve_udp_only("www.baidu.com",&config,scratch,sizeof(scratch),&ip,&report)
+        ==EL_NET_OK&&ip==0x01020304&&udp_opens==1&&!tcp_opens&&!tcp_dns_opens&&report.source==EL_NET_NSS_DNS);
+    reset(TRUNCATED);config.dns.deadline=8100;
+    CASE(el_net_resolve_udp_only_config("www.baidu.com",&config.dns,scratch,sizeof(scratch),&ip,&direct)
+        ==EL_NET_TRUNCATED&&udp_opens==1&&!tcp_opens&&!tcp_dns_opens&&!direct.fallback_attempted&&dns_closed==1);
+    reset(NORMAL);config.dns.deadline=tick;
+    CASE(el_net_resolve_udp_only_config("www.baidu.com",&config.dns,scratch,sizeof(scratch),&ip,&direct)
+        ==EL_NET_TIMEOUT&&!udp_opens);
+    reset(NORMAL);config.dns.deadline=8100;
+    CASE(el_net_resolve_udp_only_config("www.baidu.com",&config.dns,scratch,511,&ip,&direct)
+        ==EL_NET_INVALID&&!udp_opens);
+    CASE(el_net_resolve_udp_only_config("www.baidu.com",&config.dns,scratch,65536,&ip,&direct)
+        ==EL_NET_INVALID&&!udp_opens);
+    printf("UDP_ONLY_RESTRICTION_OK cases=%u transport=modeled_only\n",cases);return 0;
+#else
+    reset(NORMAL);CASE(run(0,0,"www.baidu.com")==0&&opened==3&&closed_files==3&&udp_opens==1&&dns_sends==1&&dns_closed==1&&!tcp_opens&&!strcmp(captured,"1.2.3.4 www.baidu.com\n"));
+    reset(NORMAL);expected_server=0x0a080003;texts[2]="nameserver 10.8.0.3\n";CASE(run(0,0,"www.baidu.com")==0&&udp_opens==1);
+    reset(NORMAL);CASE(run(0,0,"LOCAL.ELARA")==0&&!udp_opens&&!tcp_opens&&!strcmp(captured,"203.0.113.9 LOCAL.ELARA\n"));
+    reset(NORMAL);CASE(run(0,0,"203.0.113.10")==0&&!udp_opens&&!tcp_opens&&!strcmp(captured,"203.0.113.10 203.0.113.10\n"));
+    reset(NORMAL);CASE(run(0,0,"local-alias")==0&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);CASE(run(1,0,"www.baidu.com")==0&&udp_opens==1&&tcp_opens==1&&http_closed==1&&!strcmp(captured,"body"));
+    reset(NORMAL);CASE(run(1,1,"www.baidu.com")==0&&!strcmp(captured,http_reply));
+    reset(NORMAL);expected_ip=0xcb007109;expected_host="local.elara";CASE(run(1,0,"local.elara")==0&&!udp_opens&&tcp_opens==1&&!strcmp(captured,"body"));
+    reset(NORMAL);expected_ip=0xcb00710a;expected_host="203.0.113.10";CASE(run(1,0,"203.0.113.10")==0&&!udp_opens&&tcp_opens==1);
+    for(unsigned file=1;file<=3;file++){reset(NORMAL);deny_file=file;
+        CASE(run(1,0,"www.baidu.com")==1&&!udp_opens&&!tcp_opens&&opened==file-1&&closed_files==file-1&&strstr(captured,"net: dns error=10\n"));
+        reset(NORMAL);missing_file=file;CASE(run(0,0,"203.0.113.10")==1&&!udp_opens&&!tcp_opens);}
+    reset(NORMAL);deny_file=3;CASE(run(0,0,"local.elara")==1&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);read_error=1;CASE(run(1,0,"www.baidu.com")==1&&closed_files==1&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);close_error=1;CASE(run(1,0,"www.baidu.com")==1&&closed_files==1&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);texts[0]="hosts: files\n";deny_file=3;CASE(run(0,0,"local.elara")==0&&opened==2&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);texts[0]="hosts: files\n";CASE(run(1,0,"www.baidu.com")==6&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);texts[0]="hosts: files mdns\n";CASE(run(1,0,"www.baidu.com")==1&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);texts[2]="nameserver 10.9.0.2\noptions edns0\n";CASE(run(1,0,"www.baidu.com")==1&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);texts[2]="nameserver 10.9.0.2\nnameserver 10.9.0.3\n";CASE(run(1,0,"www.baidu.com")==1&&!udp_opens&&!tcp_opens);
+    reset(NX);CASE(run(1,0,"www.baidu.com")==6&&udp_opens==1&&!tcp_opens);
+    reset(NX);texts[0]="hosts: dns files\n";expected_host="local.elara";CASE(run(0,0,"local.elara")==0&&udp_opens==1&&!tcp_opens&&strstr(captured,"203.0.113.9"));
+    reset(DNS_DENY);texts[0]="hosts: dns files\n";expected_host="local.elara";CASE(run(1,0,"local.elara")==1&&udp_opens==1&&!dns_sends&&!tcp_opens&&strstr(captured,"net: dns error=10\n"));
+    reset(DNS_LATE);CASE(run(1,0,"www.baidu.com")==28&&udp_opens==1&&!tcp_opens);
+    reset(TRUNCATED);CASE(run(1,0,"www.baidu.com")==1&&udp_opens==1&&!tcp_dns_opens&&!tcp_opens);
+    reset(BAD_DNS);CASE(run(1,0,"www.baidu.com")==1&&udp_opens==1&&!tcp_opens);
+    reset(HTTP_DENY);CASE(run(1,0,"www.baidu.com")==1&&tcp_opens==1&&!http_sends);
+    reset(HTTP_LATE);CASE(run(1,0,"www.baidu.com")==28&&tcp_opens==1&&!http_sends&&http_closed==1);
+    reset(CONFIG_LATE);CASE(run(0,0,"local.elara")==28&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);write_failure=1;CASE(run(1,0,"www.baidu.com")==23&&tcp_opens==1);
+    reset(NORMAL);short_output=1;CASE(run(1,0,"www.baidu.com")==23&&captured_size==3);
+    reset(NORMAL);expected_host="www.youtube.com";CASE(run(0,0,"WWW.YOUTUBE.COM")==0&&udp_opens==1);
+    reset(NORMAL);char *bad[]={"/bin/curl","https://www.baidu.com/"};char *env[]={"ELARA_STDOUT=11",0};
+    CASE(el_main(2,bad,env)==2&&!opened&&!udp_opens&&!tcp_opens);
+    printf("NET_CLI_NSS_CHAIN_OK cases=%u checks=%u transport=modeled_only edns_default=0\n",cases,checks);return 0;
+#endif
+}

@@ -2,14 +2,17 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-static unsigned dns_calls,http_calls;
+static unsigned dns_calls,http_calls,config_calls,cases;
+static el_u64 modeled_tick=100;
 static int short_write;
-static el_net_result dns_error,http_error;
+static el_net_result dns_error,http_error,config_error;
 static char captured[16384];
 static unsigned captured_size;
 static void require(int yes,const char *why){if(!yes){fprintf(stderr,"NET_CLI_NATIVE_FAIL %s\n",why);exit(1);}}
+#define CASE(yes,why) do{cases++;require(yes,why);}while(0)
 static el_i64 mock_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){
-    (void)a;(void)b;(void)c;require(n==4,"command uses only clock outside SDK");return 100;
+    (void)a;(void)b;(void)c;if(n==10)return 11;
+    require(n==4,"command uses only clock and pid outside SDK");return (el_i64)modeled_tick;
 }
 el_i64 el_write_all(el_u64 fd,const void *p,el_u64 size){
     require(fd==11||fd==12,"inherited output handles");
@@ -17,9 +20,14 @@ el_i64 el_write_all(el_u64 fd,const void *p,el_u64 size){
     require(size<sizeof(captured)-captured_size,"bounded captured output");
     memcpy(captured+captured_size,p,(size_t)size);captured_size+=(unsigned)size;captured[captured_size]=0;return (el_i64)size;
 }
-el_net_result el_net_resolve(const char *host,el_u64 server,el_u64 local,el_u64 deadline,el_u64 *ip){
-    dns_calls++;require(strcmp(host,"www.baidu.com")==0,"exact user DNS host");
-    require(server==0x0a000203&&local==53000&&deadline==8100,"original DNS endpoint and absolute deadline");
+el_net_result el_net_nss_load(const el_net_dns_config *t,el_net_nss_config *c,unsigned char *p,el_u64 cap,el_net_nss_report *r){
+    config_calls++;require(p&&cap==4096&&t->server==0&&t->udp_port==53000&&!t->tcp_port
+        &&t->deadline==8100&&t->nonce==111&&t->fallback==EL_NET_DNS_UDP_ONLY,"fixed VFS owns peer and original UDP-only deadline");
+    memset(c,0,sizeof(*c));memset(r,0,sizeof(*r));c->dns=*t;c->ready=config_error==EL_NET_OK;return config_error;
+}
+el_net_result el_net_nss_resolve_udp_only(const char *host,const el_net_nss_config *c,unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
+    dns_calls++;require(config_calls==1&&c->ready&&p&&cap==8192&&r,"NSS follows successful fixed configuration load");
+    require(strcmp(host,"www.baidu.com")==0&&c->dns.deadline==8100,"exact user NSS host and original absolute deadline");
     *ip=0x01020304;return dns_error;
 }
 el_net_result el_net_http_get(const char *host,const char *path,el_u64 ip,el_u64 local,el_u64 deadline,unsigned char *out,el_u64 cap,el_u64 *used,el_net_http_info *info){
@@ -30,21 +38,26 @@ el_net_result el_net_http_get(const char *host,const char *path,el_u64 ip,el_u64
 }
 static int run(unsigned long argc,char **argv){
     char *env[]={"X","ELARA_STDOUT=11","ELARA_STDERR=12",0};
-    captured_size=dns_calls=http_calls=0;captured[0]=0;return el_main(argc,argv,env);
+    captured_size=dns_calls=http_calls=config_calls=0;captured[0]=0;return el_main(argc,argv,env);
 }
 int main(void){
     char *get[]={"/bin/getent","hosts","www.baidu.com"};
     char *curl[]={"/bin/curl","http://www.baidu.com/robots.txt"};
     char *head[]={"curl","-i","http://www.baidu.com/robots.txt"};
-    require(run(3,get)==0&&dns_calls==1&&!http_calls&&strcmp(captured,"1.2.3.4 www.baidu.com\n")==0,"getent actual formatting and SDK call");
-    require(run(2,curl)==0&&dns_calls==1&&http_calls==1&&strcmp(captured,"body")==0,"curl body only");
-    require(run(3,head)==0&&strstr(captured,"HTTP/1.0 200 OK\r\n")&&strstr(captured,"\r\n\r\nbody"),"curl header inclusion");
+    CASE(run(3,get)==0&&config_calls==1&&dns_calls==1&&!http_calls&&strcmp(captured,"1.2.3.4 www.baidu.com\n")==0,"getent actual formatting and NSS call");
+    CASE(run(2,curl)==0&&dns_calls==1&&http_calls==1&&strcmp(captured,"body")==0,"curl body only");
+    CASE(run(3,head)==0&&strstr(captured,"HTTP/1.0 200 OK\r\n")&&strstr(captured,"\r\n\r\nbody"),"curl header inclusion");
     const char *bad[]={"https://www.baidu.com/","http://user@www.baidu.com/","http://www.baidu.com:81/","http://www.baidu.com/#fragment","http://-bad/","http://bad-/","http://a..b/","http://www.baidu.com/\rInjected","http://www.baidu.com/?hello world","http://www.baidu.com?query"};
-    for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++){char *args[]={"curl",(char *)bad[i]};require(run(2,args)==2&&!dns_calls&&!http_calls,"unsupported or unsafe URL emits no network request");}
-    dns_error=EL_NET_TIMEOUT;require(run(2,curl)==28&&dns_calls==1&&!http_calls,"DNS timeout preserves stage and prevents HTTP");dns_error=EL_NET_NO_ADDRESS;require(run(3,get)==6&&!http_calls,"getent no-address failure");dns_error=EL_NET_OK;
-    http_error=EL_NET_TOO_BIG;require(run(2,curl)==63&&http_calls==1&&!strstr(captured,"HTTP/1.0"),"partial response not printed as success");http_error=EL_NET_OK;
-    short_write=1;require(run(2,curl)==23,"output short-write status");short_write=0;
-    char long_host[256];memset(long_host,'a',sizeof(long_host));long_host[255]=0;char *long_args[]={"getent","hosts",long_host};require(run(3,long_args)==2&&!dns_calls,"bounded hostname");
-    char *missing[]={"ELARA_STDOUT=18446744073709551616",0};require(el_main(2,curl,missing)==1,"overflowing inherited handle is rejected");
-    puts("NET_CLI_NATIVE_OK cases=19 transport=modeled_only");return 0;
+    for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++){char *args[]={"curl",(char *)bad[i]};CASE(run(2,args)==2&&!config_calls&&!dns_calls&&!http_calls,"unsupported or unsafe URL emits no config or network request");}
+    dns_error=EL_NET_TIMEOUT;CASE(run(2,curl)==28&&dns_calls==1&&!http_calls,"DNS timeout preserves stage and prevents HTTP");dns_error=EL_NET_NO_ADDRESS;CASE(run(3,get)==6&&!http_calls,"getent no-address failure");dns_error=EL_NET_OK;
+    http_error=EL_NET_TOO_BIG;CASE(run(2,curl)==63&&http_calls==1&&!strstr(captured,"HTTP/1.0"),"partial response not printed as success");http_error=EL_NET_OK;
+    short_write=1;CASE(run(2,curl)==23,"output short-write status");short_write=0;
+    char long_host[256];memset(long_host,'a',sizeof(long_host));long_host[255]=0;char *long_args[]={"getent","hosts",long_host};CASE(run(3,long_args)==2&&!config_calls&&!dns_calls,"bounded hostname");
+    char *missing[]={"ELARA_STDOUT=18446744073709551616",0};CASE(el_main(2,curl,missing)==1,"overflowing inherited handle is rejected");
+    const el_net_result errors[]={EL_NET_PERMISSION,EL_NET_IO,EL_NET_UNSUPPORTED,EL_NET_INVALID,EL_NET_TIMEOUT,EL_NET_TOO_BIG};
+    for(unsigned i=0;i<sizeof(errors)/sizeof(errors[0]);i++){config_error=errors[i];int code=errors[i]==EL_NET_TIMEOUT?28:errors[i]==EL_NET_TOO_BIG?63:1;
+        CASE(run(2,curl)==code&&config_calls==1&&!dns_calls&&!http_calls,"config failure cannot resolve or start HTTP");}
+    config_error=EL_NET_OK;dns_error=EL_NET_PERMISSION;CASE(run(2,curl)==1&&!http_calls,"NSS permission failure prevents HTTP");
+    dns_error=EL_NET_UNSUPPORTED;CASE(run(2,curl)==1&&!http_calls,"NSS unsupported result is not a downgrade");dns_error=EL_NET_OK;
+    printf("NET_CLI_NATIVE_OK cases=%u transport=modeled_only nss_config=1\n",cases);return 0;
 }
