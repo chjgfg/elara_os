@@ -5,6 +5,7 @@ use crate::user_runtime::{ipc::Kind, IoOwner, Pid, Runtime, ServiceKey};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SocketIoKind {
     Datagram,
+    Echo,
     Stream,
     Listener,
 }
@@ -64,6 +65,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         }
         let expected = match kind {
             SocketIoKind::Datagram => Kind::Network,
+            SocketIoKind::Echo => Kind::NetworkEcho,
             SocketIoKind::Stream => Kind::NetworkStream,
             SocketIoKind::Listener => Kind::NetworkListener,
         };

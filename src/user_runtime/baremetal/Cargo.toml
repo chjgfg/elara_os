@@ -32,6 +32,7 @@ network-tcp6-probe = ["network-tcp-probe"]
 network-listener6-probe = ["network-listener-probe", "network-tcp6-probe"]
 network-external-probe = ["network-socket-probe"]
 network-shell-probe = ["network-external-probe"]
+network-ping-probe = ["network-shell-probe"]
 # Negative image: shell commands run without an explicit network grant.
 network-shell-denied-control = ["network-shell-probe"]
 network-config-probe = ["network-shell-probe"]

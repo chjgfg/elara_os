@@ -305,7 +305,12 @@ fn control_and_unbound_transport_have_explicit_cost_paths_without_socket_guessin
     n.send_echo(i, Ipv4::LOOPBACK, 1000, 2, b"x", 0).unwrap();
     assert_eq!(
         accept(&mut n, i, &mut credit()).origin,
-        Origin::Control(ControlOrigin::Icmp4 { kind: 8 })
+        Origin::Echo {
+            source: Ipv4::LOOPBACK,
+            destination: Ipv4::LOOPBACK,
+            identifier: 1000,
+            sequence: 2
+        }
     );
     let udp = wire::udp_packet(Ipv4::LOOPBACK, Ipv4::LOOPBACK, 999, 1000, b"x");
     n.enqueue(
@@ -322,6 +327,39 @@ fn control_and_unbound_transport_have_explicit_cost_paths_without_socket_guessin
             }
         })
     );
+}
+
+#[test]
+fn echo_retirement_removes_exact_identifier_queues_and_sent_history() {
+    let (mut n, i) = setup();
+    let mut b = credit();
+    n.send_echo(i, Ipv4::LOOPBACK, 100, 1, b"first", 0).unwrap();
+    accept(&mut n, i, &mut b);
+    assert_eq!(n.sent_stats().recorded, 1);
+    n.send_echo(i, Ipv4::LOOPBACK, 200, 1, b"keep", 0).unwrap();
+    n.send_echo(i, Ipv4::LOOPBACK, 100, 2, b"retire", 0)
+        .unwrap();
+    for id in [100, 200] {
+        let echo = wire::echo(0, id, 1, b"reply");
+        let packet = output_ip(n.config(i).unwrap(), Ipv4::LOOPBACK, 1, echo.as_bytes()).unwrap();
+        assert_eq!(
+            n.ingest(i, packet.as_bytes(), 0, &mut b),
+            Ok(Receive::EchoReply)
+        );
+    }
+    n.purge_echo(i, 100).unwrap();
+    assert_eq!(n.sent_stats().revoked, 1);
+    assert_eq!(n.stats(i).unwrap().tx_discarded, 1);
+    assert!(matches!(
+        accept(&mut n, i, &mut b).origin,
+        Origin::Echo {
+            identifier: 200,
+            ..
+        }
+    ));
+    assert_eq!(n.peek_egress(i, &b), Err(Error::WouldBlock));
+    assert_eq!(n.receive_echo(i, &mut [0; 32]).unwrap().identifier, 200);
+    assert_eq!(n.peek_echo(i), Err(Error::WouldBlock));
 }
 
 #[test]

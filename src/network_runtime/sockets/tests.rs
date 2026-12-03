@@ -1,4 +1,6 @@
 use super::*;
+#[path = "echo/tests.rs"]
+mod echo_tests;
 #[path = "fair/tests.rs"]
 mod fair_tests;
 #[path = "listeners/ipv6_tests.rs"]

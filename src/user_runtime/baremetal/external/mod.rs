@@ -19,7 +19,7 @@ use crate::{
     user_runtime::{IoOwner, Pid},
 };
 use alloc::boxed::Box;
-use core::format_args;
+use core::{format_args, matches};
 use device_hardware::net::{Receive, Stack};
 
 pub const DMA_PAGES: usize = 3;
@@ -230,12 +230,20 @@ impl Probe {
         )
         .unwrap();
         #[cfg(feature = "network-dhcp-dns-probe")]
-        self.service
-            .authorize_policies(runtime, pid, PolicySet::single(udp))
-            .unwrap();
+        let policies = PolicySet::single(udp);
         #[cfg(not(feature = "network-dhcp-dns-probe"))]
+        let policies = if cfg!(feature = "network-ping-probe") {
+            PolicySet::triple(
+                udp,
+                tcp,
+                Policy::echo(self.interface, Ipv4([0; 4]), 0, [true; 2]).unwrap(),
+            )
+            .unwrap()
+        } else {
+            PolicySet::pair(udp, tcp).unwrap()
+        };
         self.service
-            .authorize_policies(runtime, pid, PolicySet::pair(udp, tcp).unwrap())
+            .authorize_policies(runtime, pid, policies)
             .unwrap();
         self.owner = Some(runtime.io_owner(pid).unwrap());
         self.started = runtime.now();
@@ -305,29 +313,63 @@ impl Probe {
         for _ in 0..4 {
             let stack = &mut self.stack;
             let tx = &mut self.tx;
-            match self
-                .service
-                .transmit(
-                    runtime,
-                    owner,
-                    self.interface,
-                    &mut budget,
-                    |bytes| match stack.transmit(0, bytes) {
-                        Ok(device_hardware::net::Transmit::Accepted) => {
-                            *tx += bytes.len() as u64;
-                            machine::print(format_args!("EXTERNAL_NIC_TX hex="));
-                            for byte in bytes {
-                                machine::print(format_args!("{:02x}", byte));
+            let send = |bytes: &[u8]| match stack.transmit(0, bytes) {
+                Ok(device_hardware::net::Transmit::Accepted) => {
+                    *tx += bytes.len() as u64;
+                    machine::print(format_args!("EXTERNAL_NIC_TX hex="));
+                    for byte in bytes {
+                        machine::print(format_args!("{:02x}", byte));
+                    }
+                    machine::print(format_args!("\n"));
+                    TransmitStatus::Accepted
+                }
+                Ok(device_hardware::net::Transmit::Backpressured) => TransmitStatus::Backpressured,
+                Err(error) => TransmitStatus::Rejected(error),
+            };
+            let outcome = if cfg!(feature = "network-ping-probe") {
+                match self
+                    .service
+                    .transmit_owned(runtime, owner, self.interface, &mut budget, send)
+                {
+                    Ok(sent) => {
+                        if matches!(
+                            sent.egress.origin,
+                            crate::network::egress::Origin::Echo { .. }
+                        ) {
+                            use crate::network_runtime::sockets::WireCharge;
+                            use crate::user_runtime::sockets::SocketIoKind;
+                            assert!(
+                                matches!(
+                                    sent.attribution,
+                                    WireCharge::Creator {
+                                        kind: SocketIoKind::Echo,
+                                        ..
+                                    } | WireCharge::Inherited {
+                                        kind: SocketIoKind::Echo,
+                                        ..
+                                    }
+                                ),
+                                "ECHO_ACTUAL_WIRE_OWNER"
+                            );
+                            if matches!(sent.outcome, Transmit::Accepted { .. }) {
+                                machine::print(format_args!(
+                                    "ECHO_WIRE socket=1 bytes={}\n",
+                                    sent.egress.wire_bytes
+                                ));
                             }
-                            machine::print(format_args!("\n"));
-                            TransmitStatus::Accepted
                         }
-                        Ok(device_hardware::net::Transmit::Backpressured) => {
-                            TransmitStatus::Backpressured
-                        }
-                        Err(error) => TransmitStatus::Rejected(error),
-                    },
-                ) {
+                        Ok(sent.outcome)
+                    }
+                    Err(crate::network_runtime::sockets::WireError::Network(error)) => {
+                        Err(OpenError::Network(error))
+                    }
+                    other => panic!("EXTERNAL_OWNED_NETWORK_TX {other:?}"),
+                }
+            } else {
+                self.service
+                    .transmit(runtime, owner, self.interface, &mut budget, send)
+            };
+            match outcome {
                 Ok(Transmit::Accepted { charged, .. }) => {
                     if let Some(reason) = self.tx_waiting.take() {
                         machine::print(format_args!(

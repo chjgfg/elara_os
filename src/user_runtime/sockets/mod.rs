@@ -42,6 +42,12 @@ pub struct UdpOpen {
     pub write: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EchoOpen {
+    pub peer: SocketAddress,
+    pub read: bool,
+    pub write: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TcpOpen {
     pub local_port: u16,
     /// None creates one passive connection slot; Some connects to one peer.
@@ -122,6 +128,9 @@ pub trait SocketServices {
         Err(Errno::NotImplemented)
     }
     fn open_udp(&mut self, caller: Pid, request: UdpOpen) -> Result<u64, Errno>;
+    fn open_echo(&mut self, _caller: Pid, _request: EchoOpen) -> Result<u64, Errno> {
+        Err(Errno::NotImplemented)
+    }
     fn open_udp6(&mut self, _caller: Pid, _request: Udp6Open) -> Result<u64, Errno> {
         Err(Errno::NotImplemented)
     }
@@ -214,6 +223,8 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
 /// TCP6-connect=6 has the same address words as UDP6; TCP6-passive=7 uses
 /// [7,local_port,0,0,rights,cloexec,0,0]. Passive is one stream, not a backlog.
 /// TCP6-backlog=8 uses [8,local_port,0,0,rights,cloexec,backlog,0].
+/// ICMP4 Echo=9 uses [9,0,IPv4 big-endian,0,rights,cloexec,0,0]; the
+/// transfer prefix is LE u16 zero/sequence on send and kernel id/sequence on receive.
 /// send(1)/receive(2): [handle, ptr, len, blocking,0,0,0,0].
 /// shutdown-write(3): [handle,0,0,0,0,0,0,0]. Datagram handles keep message
 /// boundaries; TCP handles provide bounded byte-stream operations.
@@ -326,8 +337,8 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
 ) -> SysResult {
     let result = (|| {
         let protocol = word(header, 0);
-        if !(1..=8).contains(&protocol)
-            || !(1..=65535).contains(&word(header, 1))
+        if !(1..=9).contains(&protocol)
+            || (protocol != 9 && !(1..=65535).contains(&word(header, 1)))
             || !(1..=3).contains(&word(header, 4))
             || word(header, 5) > 1
             || (matches!(protocol, 4 | 8) && !(1..=4).contains(&word(header, 6)))
@@ -347,6 +358,17 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
             5 if (1..=65535).contains(&word(header, 6)) => None,
             6 if (1..=65535).contains(&word(header, 6)) => None,
             7 if word(header, 2) == 0 && word(header, 3) == 0 => None,
+            9 if word(header, 1) == 0
+                && word(header, 2) <= u32::MAX as u64
+                && word(header, 3) == 0
+                && word(header, 6) == 0
+                && word(header, 7) == 0 =>
+            {
+                Some(SocketAddress {
+                    ipv4: (word(header, 2) as u32).to_be_bytes(),
+                    port: 0,
+                })
+            }
             _ => return Err(Errno::Invalid),
         };
         r.handle_capacity(pid)?;
@@ -368,6 +390,14 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
                 },
             ),
             5 => sockets.open_udp6(pid, udp6::request(header)),
+            9 => sockets.open_echo(
+                pid,
+                EchoOpen {
+                    peer: peer.expect("Echo peer validated"),
+                    read: word(header, 4) & 1 != 0,
+                    write: word(header, 4) & 2 != 0,
+                },
+            ),
             6 | 7 => sockets.open_tcp6(pid, tcp6::request(header)),
             2 | 3 => sockets.open_tcp(
                 pid,
@@ -421,7 +451,9 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
             .flatten()
             .find(|h| h.token == token)
             .expect("new handle")
-            .kind = if matches!(protocol, 1 | 5) {
+            .kind = if protocol == 9 {
+            super::ipc::Kind::NetworkEcho
+        } else if matches!(protocol, 1 | 5) {
             super::ipc::Kind::Network
         } else if matches!(protocol, 4 | 8) {
             super::ipc::Kind::NetworkListener
@@ -461,7 +493,7 @@ fn transfer<B: Backend, const F: usize, const V: usize, const M: usize, const C:
     };
     if !matches!(
         h.kind,
-        super::ipc::Kind::Network | super::ipc::Kind::NetworkStream
+        super::ipc::Kind::Network | super::ipc::Kind::NetworkEcho | super::ipc::Kind::NetworkStream
     ) {
         return SysResult::Error(Errno::BadHandle);
     }

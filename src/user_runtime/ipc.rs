@@ -7,6 +7,7 @@ static IDS: AtomicU64 = AtomicU64::new(1);
 pub(super) enum Kind {
     External,
     Network,
+    NetworkEcho,
     NetworkStream,
     NetworkListener,
     PipeRead,
@@ -18,7 +19,11 @@ impl Kind {
     pub(super) fn is_stream(self) -> bool {
         !core::matches!(
             self,
-            Self::External | Self::Network | Self::NetworkStream | Self::NetworkListener
+            Self::External
+                | Self::Network
+                | Self::NetworkEcho
+                | Self::NetworkStream
+                | Self::NetworkListener
         )
     }
 }
@@ -152,6 +157,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                         Kind::SocketB => h.kind == Kind::SocketA,
                         Kind::External
                         | Kind::Network
+                        | Kind::NetworkEcho
                         | Kind::NetworkStream
                         | Kind::NetworkListener => false,
                     }

@@ -1256,6 +1256,51 @@ impl Network {
             bytes: data.len,
         })
     }
+    pub fn peek_echo(&self, interface: InterfaceId) -> Result<EchoInfo, Error> {
+        let at = self.interface_index(interface)?;
+        let data = self.interface(at).echoes.front().ok_or(Error::WouldBlock)?;
+        Ok(EchoInfo {
+            source: data.source,
+            identifier: data.identifier,
+            sequence: data.sequence,
+            bytes: data.len,
+        })
+    }
+    /// Retire one kernel-allocated Echo identifier from queues and history.
+    /// Backend-accepted copies cannot be recalled; identifiers are not reused.
+    pub fn purge_echo(&mut self, interface: InterfaceId, identifier: u16) -> Result<(), Error> {
+        let at = self.interface_index(interface)?;
+        let i = self.interface_mut(at);
+        for _ in 0..i.transmit.len() {
+            let frame = i.transmit.pop().expect("bounded transmit queue");
+            let remove = match wire::network_payload(i.config.link, frame.as_bytes())? {
+                wire::NetworkPayload::Ipv4(bytes) => wire::ip(bytes).ok().is_some_and(|p| {
+                    p.protocol == 1
+                        && p.data.len() >= 8
+                        && p.data[0] == 8
+                        && u16::from_be_bytes([p.data[4], p.data[5]]) == identifier
+                }),
+                _ => false,
+            };
+            if remove {
+                let (frames, _) = frame.cost(i.config.link, i.config.mtu);
+                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(frames as u64);
+            } else {
+                assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
+            }
+        }
+        for _ in 0..i.echoes.len() {
+            let reply = i.echoes.pop().expect("bounded Echo queue");
+            if reply.identifier != identifier {
+                assert!(i.echoes.push(reply).is_ok(), "vacated queue slot");
+            }
+        }
+        self.revoke_sent_origin(interface, |origin| {
+            matches!(origin,
+            super::history::SentOrigin::Echo { kind: 8, identifier: id, .. } if id == identifier)
+        });
+        Ok(())
+    }
     pub fn receive_echo(
         &mut self,
         interface: InterfaceId,

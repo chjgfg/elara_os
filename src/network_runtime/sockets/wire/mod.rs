@@ -155,6 +155,29 @@ impl Service<'_> {
                 }
                 Ok(WireDescription::Control(WireControl::Transport(origin)))
             }
+            Origin::Echo {
+                source,
+                destination,
+                identifier,
+                sequence,
+            } => {
+                if let Some(d) = self.echoes.iter().flatten().find(|d| {
+                    d.interface == egress.interface
+                        && d.peer.address == destination
+                        && d.identifier == identifier
+                        && d.owns(source, sequence)
+                }) {
+                    Ok(WireDescription::Socket {
+                        object: d.id,
+                        kind: SocketIoKind::Echo,
+                        creator: d.creator,
+                    })
+                } else {
+                    Ok(WireDescription::Control(WireControl::Protocol(
+                        ControlOrigin::Icmp4 { kind: 8 },
+                    )))
+                }
+            }
         }
     }
     pub(super) fn attribute_wire<

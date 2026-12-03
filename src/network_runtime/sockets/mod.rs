@@ -6,6 +6,7 @@ mod dhcp_control;
 mod dns_binding;
 mod dns_publication;
 mod dns_query;
+mod echo;
 mod fair;
 mod listeners;
 mod policy_set;
@@ -35,7 +36,7 @@ use crate::{
     },
     user_runtime::{
         sockets::{SocketIoKind, SocketIoOwner},
-        Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, Tcp6Open, TcpAccepted,
+        EchoOpen, Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, Tcp6Open, TcpAccepted,
         TcpAccepted6, TcpListen, TcpOpen, TcpQuiescence, Udp6Open, UdpOpen,
     },
 };
@@ -47,6 +48,7 @@ use dns_binding::Binding as DnsBinding;
 pub use dns_publication::{
     DnsBlocked, DnsPublication, DnsSnapshot, DnsUnavailable, DnsUpdate, DnsValidation,
 };
+use echo::Description as EchoDescription;
 pub use fair::{
     BlockedFlow, FairAttempt, FairBlock, FairError, FairIdle, FairStateUpdate, FairTransmit,
 };
@@ -61,6 +63,7 @@ enum Protocol {
     Tcp,
     Udp6,
     Tcp6,
+    Echo,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PolicyAddress {
@@ -125,6 +128,29 @@ impl Policy {
         policy.protocol = Protocol::Tcp;
         Ok(policy)
     }
+    pub fn echo(
+        interface: InterfaceId,
+        network: Ipv4,
+        prefix: u8,
+        rights: [bool; 2],
+    ) -> Result<Self, Errno> {
+        if prefix > 32
+            || rights == [false; 2]
+            || (u32::from_be_bytes(network.0) & !Ipv4::mask(prefix)) != 0
+        {
+            return Err(Errno::Invalid);
+        }
+        Ok(Self {
+            protocol: Protocol::Echo,
+            interface,
+            local: [1, 1],
+            network: PolicyAddress::V4(network),
+            prefix,
+            remote: [1, 1],
+            read: rights[0],
+            write: rights[1],
+        })
+    }
     fn allows(self, request: UdpOpen) -> bool {
         self.protocol == Protocol::Udp
             && (self.local[0]..=self.local[1]).contains(&request.local_port)
@@ -147,6 +173,15 @@ impl Policy {
                     port: peer.port,
                 })
             })
+    }
+    fn allows_echo(self, request: EchoOpen) -> bool {
+        self.protocol == Protocol::Echo
+            && request.peer.port == 0
+            && matches!(self.network, PolicyAddress::V4(network) if network.contains(Ipv4(request.peer.ipv4), self.prefix))
+            && Ipv4(request.peer.ipv4).unicast()
+            && (request.read || request.write)
+            && (!request.read || self.read)
+            && (!request.write || self.write)
     }
     fn allows_endpoint(self, peer: Endpoint) -> bool {
         (self.remote[0]..=self.remote[1]).contains(&peer.port)
@@ -241,6 +276,7 @@ pub struct Service<'a> {
     dhcp_controls: [Option<dhcp_control::Controller>; crate::network::INTERFACES],
     dns_publications: dns_publication::Publisher,
     descriptions: [Option<Description>; SOCKETS],
+    echoes: [Option<EchoDescription>; SOCKETS],
     tcp_pools: [Option<(InterfaceId, Pool<'a>)>; crate::network::INTERFACES],
     tcp_descriptions: [Option<TcpDescription>; SOCKETS],
     listeners: [Option<ListenerDescription>; SOCKETS],
@@ -258,6 +294,7 @@ impl<'a> Service<'a> {
             dhcp_controls: [None; crate::network::INTERFACES],
             dns_publications: dns_publication::Publisher::new()?,
             descriptions: [None; SOCKETS],
+            echoes: [None; SOCKETS],
             tcp_pools: [const { None }; crate::network::INTERFACES],
             tcp_descriptions: [None; SOCKETS],
             listeners: [None; SOCKETS],
@@ -373,6 +410,7 @@ impl<'a> Service<'a> {
         Stats {
             actors: self.domains.iter().flatten().count(),
             sockets: self.descriptions.iter().flatten().count()
+                + self.echoes.iter().flatten().count()
                 + self.tcp_descriptions.iter().flatten().count()
                 + self.listeners.iter().flatten().count(),
             references: self
@@ -381,6 +419,12 @@ impl<'a> Service<'a> {
                 .flatten()
                 .map(|s| s.references)
                 .sum::<usize>()
+                + self
+                    .echoes
+                    .iter()
+                    .flatten()
+                    .map(|s| s.references)
+                    .sum::<usize>()
                 + self
                     .tcp_descriptions
                     .iter()
@@ -704,6 +748,9 @@ impl<'a> Service<'a> {
             self.tcp_descriptions[at] = None;
             return Ok(result);
         }
+        if let Some(at) = self.echo_index(object) {
+            return self.retire_echo(at);
+        }
         let at = self.index(object)?;
         let mut d = self.descriptions[at].expect("description");
         if d.references > 1 {
@@ -794,6 +841,9 @@ impl SocketServices for Service<'_> {
             dns_binding: DnsBinding::Plain,
         });
         Ok(id)
+    }
+    fn open_echo(&mut self, caller: Pid, request: EchoOpen) -> Result<u64, Errno> {
+        self.open_echo_description(caller, request)
     }
     fn open_udp6(&mut self, caller: Pid, request: Udp6Open) -> Result<u64, Errno> {
         self.open6(caller, request)
@@ -900,6 +950,14 @@ impl SocketServices for Service<'_> {
         Ok(accepted)
     }
     fn retain(&mut self, object: u64) -> Result<(), Errno> {
+        if let Some(d) = self.echoes.iter_mut().flatten().find(|d| d.id == object) {
+            d.references = d
+                .references
+                .checked_add(1)
+                .filter(|n| *n <= 128)
+                .ok_or(Errno::TooManyFiles)?;
+            return Ok(());
+        }
         if let Some(description) = self.listeners.iter_mut().flatten().find(|d| d.id == object) {
             description.references = description
                 .references
@@ -934,6 +992,9 @@ impl SocketServices for Service<'_> {
         self.retire(object).expect("owned socket reference");
     }
     fn send(&mut self, object: u64, bytes: &[u8]) -> Result<usize, Errno> {
+        if let Some(at) = self.echo_index(object) {
+            return self.send_echo_description(at, bytes);
+        }
         if let Ok(at) = self.tcp_index(object) {
             let description = self.tcp_ready(at, false)?;
             if !description.write {
@@ -974,6 +1035,9 @@ impl SocketServices for Service<'_> {
         }
     }
     fn receive(&mut self, object: u64, bytes: &mut [u8]) -> Result<usize, Errno> {
+        if let Some(at) = self.echo_index(object) {
+            return self.receive_echo_description(at, bytes);
+        }
         if let Ok(at) = self.tcp_index(object) {
             let description = self.tcp_ready(at, true)?;
             if !description.read {

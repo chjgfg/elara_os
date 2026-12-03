@@ -1,5 +1,13 @@
 # 网络子系统能力与验收账本
 
+## ICMPv4 ping 与 DHCP Echo 生命周期集成（2026-12-03）
+
+本批从已双推的660c670接入[Echo模块](../src/network_runtime/sockets/echo/README.md)：独立授权、syscall49、真实ping ELF与applied DHCP lease锁存撤销，覆盖Stop后同址重得、同址续租、NAK/到期和旧排队请求。能力保留每接口一个live Echo capability、一次一个请求、IPv4、-c 1以及启动内identifier不复用的65535次上限。
+
+同源入口[ping_mainline_integration.py](../tools/network/ping_mainline_integration.py)重新运行SDK12/CLI26场景、4个编译成功后指定业务失败对照、原993加新增9项的精确1002共享身份、no_std、全目标Clippy，以及允许/拒绝各两次完整Ring3启动。单一可变构建缓存可显式放在D盘项目target；每次执行的ELF、内核、磁盘和即时原始观察分别保存，不把可变缓存当验收产物。正式状态以[本批回执](network-ping-mainline-acceptance-2026-12-03.json)及独立复验为准，回执不存在时不认领交付。
+
+命令为 python -X utf8 -B -u tools/network/ping_mainline_integration.py --build-cache D:/develop/workspace/rust_workspace/elara_os/target/network-guest-build-cache；独立重放使用 --verify-receipt docs/network-ping-mainline-acceptance-2026-12-03.json。静态地址10.0.2.15到QEMU内部网关10.0.2.2的8次Echo不证明公网ICMP或Ring3 DHCP后ping；ICMP逐socket接收计费、IPv6 ping、TLS及完整网络仍未验收。Windows网络配置修改0。
+
 ## 外部网卡发送历史耗尽时保留原帧等待（2026-12-03）
 
 本批从已交付的 `aafa173` 接入发送预检背压修正：外部网卡服务遇到 `SentHistoryFull` 或 `BudgetExhausted` 时保留原发送帧，结束本轮发送并等待后续正常轮询。原 Service/Session 的提交、共享 Runtime 收费和帧归属门继续负责实际发送，不清空历史、不扩充 32 槽或 30 秒保留时间，也不延长用户请求期限。加强原生守卫，核对到期前后完整帧逐字一致、失败前零费用、成功仅提交和收费一次。

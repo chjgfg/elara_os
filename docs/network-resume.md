@@ -1,5 +1,16 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-03：ping完整同源验收通过，进入38文件里程碑交付
+
+session56414实际终态exit0；输出PING_MAINLINE_OK shared=1002 new=9 fresh_boots=4 exchanges=8 windows_network_changes=0。正式回执docs/network-ping-mainline-acceptance-2026-12-03.json为milestone_passed；SDK12、CLI26、4个严格编译后业务失败对照、精确原993加新增9身份、no_std和全目标Clippy通过；允许/拒权各两次完整启动及16种回执篡改门通过。正在另起进程独立复核并完成38文件原字节补丁/ZIP往返；Git提交、合main及双远端核对按实际完成后登记。8次Echo为QEMU私有网关，不外推公网ICMP或DHCP Ring3 ping，完整七项及用户态NET仍active。
+
+
+## 2026-12-03：背压660c670已双推，接入ping主线增量
+
+背压已中文提交660c670afd905b553075d6562fa907bb3ca543c2、main快进、Gitee/GitHub各实际push成功且两次ls-remote完全同值；9文件补丁/ZIP往返及main另外11个Shell dirty字节保护均通过。实际输出在target/network-backpressure-final-review-r1/delivery.json，993共享及3成功/1指定失败启动只属于该冻结源。
+
+当前codex/network-ping-integrated从660c670接入network-stack冻结ping包的34个源码/工具文件，账本仅追加本次状态；保留原背压和NSS联合存储。新增聚合入口及同源1002/4启动/独立重放后再提交，完整七项目标仍active。正式构建使用现有主机原生缓存与D盘项目target/network-guest-build-cache，来宾最终产物和原始观察仍保留本树target；不再为每个feature复制整棵Cargo缓存。
+
 ## 2026-12-03：背压第四轮完整验收通过，进入9文件里程碑交付
 
 session74611 已终态 exit0，输出 BACKPRESSURE_INTEGRATION_OK shared=993 successful_boots=3 failure_boots=1 windows_network_changes=0。正式 docs/network-backpressure-acceptance-2026-12-03.json 已生成；原CLI/NSS 79场景及11反例、selected81/4、EDNS60/33、原布局16392字节容量拒绝、993共享、no_std、严格Clippy全部完成。四次新执行明确为背压指定失败1次与完整成功3次；慢响应按原期限返回28且零部分正文，不称公网或成功下载。正在另起进程独立复验，随后对9文件做精确补丁/ZIP往返与中文提交、main快进及双远端核对；这些Git动作尚未完成前不提前认领。

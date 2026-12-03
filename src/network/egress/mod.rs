@@ -42,8 +42,17 @@ pub enum ControlOrigin {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
-    Udp { socket: SocketId, tuple: Tuple },
+    Udp {
+        socket: SocketId,
+        tuple: Tuple,
+    },
     Tcp(TcpOrigin),
+    Echo {
+        source: super::Ipv4,
+        destination: super::Ipv4,
+        identifier: u16,
+        sequence: u16,
+    },
     Control(ControlOrigin),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

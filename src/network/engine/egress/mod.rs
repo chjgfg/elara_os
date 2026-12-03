@@ -50,6 +50,12 @@ impl Network {
                             },
                         )
                     }
+                    1 if ip.data.first() == Some(&8) && ip.data.len() >= 8 => Origin::Echo {
+                        source: ip.source,
+                        destination: ip.destination,
+                        identifier: wire::word(ip.data, 4),
+                        sequence: wire::word(ip.data, 6),
+                    },
                     1 => Origin::Control(ControlOrigin::Icmp4 {
                         kind: *ip.data.first().ok_or(PacketError::Truncated)?,
                     }),

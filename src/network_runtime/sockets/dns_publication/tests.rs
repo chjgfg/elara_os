@@ -681,3 +681,6 @@ fn dns_publication_read_does_not_grant_query_dhcp_socket_or_network_budget() {
         );
     });
 }
+
+#[path = "../echo/dhcp_tests.rs"]
+mod echo_dhcp_tests;

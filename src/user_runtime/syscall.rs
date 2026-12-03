@@ -324,6 +324,7 @@ pub(super) fn transfer<
     if matches!(
         h.kind,
         super::ipc::Kind::Network
+            | super::ipc::Kind::NetworkEcho
             | super::ipc::Kind::NetworkStream
             | super::ipc::Kind::NetworkListener
     ) {

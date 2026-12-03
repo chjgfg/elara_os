@@ -74,6 +74,7 @@ fn same_flow(a: Origin, b: Origin) -> bool {
         // A UDP socket may have more than one destination; preserve its order.
         (Origin::Udp { socket: a, .. }, Origin::Udp { socket: b, .. }) => a == b,
         (Origin::Tcp(a), Origin::Tcp(b)) => a == b,
+        (Origin::Echo { .. }, Origin::Echo { .. }) => true,
         // Keep all control frames in one conservative FIFO flow per interface.
         (Origin::Control(_), Origin::Control(_)) => true,
         _ => false,
