@@ -35,9 +35,10 @@ pub struct ListenerStats {
     pub identity_exhausted: usize,
 }
 pub(super) struct Listener {
+    ipv4_binding: Option<super::super::Binding4>,
     id: ListenerId,
     port: u16,
-    family: AddressFamily,
+    pub(super) family: AddressFamily,
     ipv6_address: Option<AddressId6>,
     limit: usize,
     ready: Queue<Channel, CONNECTIONS>,
@@ -52,11 +53,19 @@ impl Pool<'_> {
         self.transport.validate(network)?;
         let at = self.listener_index(id)?;
         let listener = self.listeners[at].as_ref().ok_or(Failure::StaleSocket)?;
+        if let Some(binding) = listener.ipv4_binding {
+            return self.ipv4_binding_state(network, binding);
+        }
         self.address_binding_state(network, listener.ipv6_address)
     }
     fn listener_binding(&self, network: &Network, at: usize) -> Result<(), Failure> {
         self.transport.validate(network)?;
         let listener = self.listeners[at].as_ref().ok_or(Failure::StaleSocket)?;
+        if let Some(binding) = listener.ipv4_binding {
+            network
+                .tcp_binding4(self.transport.lease, binding)
+                .map_err(|_| Failure::StaleSocket)?;
+        }
         if let Some(address) = listener.ipv6_address {
             network
                 .tcp_binding6(self.transport.lease, address, false)
@@ -156,12 +165,20 @@ impl Pool<'_> {
         if let Some(address) = ipv6_address {
             self.transport.local6(network, address, true)?;
         }
+        let ipv4_binding = if family == AddressFamily::Ipv4 {
+            let binding = network.tcp_address4(self.transport.lease)?;
+            self.transport.sync4(network)?;
+            Some(binding)
+        } else {
+            None
+        };
         let id = ListenerId {
             lease: self.transport.lease,
             slot: at,
             generation,
         };
         self.listeners[at] = Some(Listener {
+            ipv4_binding,
             id,
             port,
             family,
@@ -216,7 +233,10 @@ impl Pool<'_> {
         // channels retain independent identities and require explicit release.
         for at in 0..self.listeners.len() {
             if let Some(listener) = &self.listeners[at] {
-                if self.listener_binding(network, at).is_err() {
+                if !matches!(
+                    self.listener_binding_state(network, listener.id)?,
+                    BindingState::Usable
+                ) {
                     let id = listener.id;
                     self.close_listener(network, id)?;
                 }

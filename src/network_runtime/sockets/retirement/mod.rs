@@ -5,11 +5,23 @@ use crate::network::{ipv6::addressing::AddressId6, tcp::channels::BindingState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Backend {
     Live,
-    Retired { address: AddressId6 },
+    Retired {
+        address: AddressId6,
+    },
+    Ipv4Retired {
+        binding: crate::network::tcp::Binding4,
+    },
 }
 impl Backend {
     pub(super) fn retired(self) -> bool {
-        matches!(self, Self::Retired { .. })
+        matches!(self, Self::Retired { .. } | Self::Ipv4Retired { .. })
+    }
+    fn from_binding(state: BindingState) -> Self {
+        match state {
+            BindingState::Usable => Self::Live,
+            BindingState::AddressRevoked(address) => Self::Retired { address },
+            BindingState::Ipv4Revoked(binding) => Self::Ipv4Retired { binding },
+        }
     }
 }
 impl Service<'_> {
@@ -32,13 +44,13 @@ impl Service<'_> {
             let state = pool
                 .listener_binding_state(&self.network, description.listener)
                 .map_err(tcp_errno)?;
-            if let BindingState::AddressRevoked(address) = state {
+            let backend = Backend::from_binding(state);
+            if backend.retired() {
                 // Stop and release only this listener's unaccepted children;
                 // accepted streams keep their independent original buffers.
                 pool.close_listener(&mut self.network, description.listener)
                     .map_err(tcp_errno)?;
-                self.listeners[at].as_mut().expect("exact listener").backend =
-                    Backend::Retired { address };
+                self.listeners[at].as_mut().expect("exact listener").backend = backend;
             }
         }
         for at in 0..self.tcp_descriptions.len() {
@@ -56,13 +68,14 @@ impl Service<'_> {
             let state = pool
                 .channel_binding_state(&self.network, description.channel)
                 .map_err(tcp_errno)?;
-            if let BindingState::AddressRevoked(address) = state {
+            let backend = Backend::from_binding(state);
+            if backend.retired() {
                 // Pool.poll retires the transport descriptor, retaining its
                 // channel and buffers until the last user reference releases it.
                 self.tcp_descriptions[at]
                     .as_mut()
                     .expect("exact stream")
-                    .backend = Backend::Retired { address };
+                    .backend = backend;
             }
         }
         Ok(())

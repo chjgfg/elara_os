@@ -19,13 +19,21 @@ listener 本体、pending backlog、暂存 TX、核心 TCP RX/TX 和 TCP 重组�
 替代资源清退，也不丢帧换取空闲。原 Runtime、ServiceKey、累计预算、过滤与 wire 记账持续保留。
 
 正常 DHCP 换址可先让原空闲 Pool 挂起，完成 candidate 应用，再用同一 Pool 恢复。
-DHCP expiry、NAK 或 `stop_dhcp` 是强制丢失：只要接口已有非零 TCP epoch，接口就保留
-`tcp_ipv4_lost`，包括丢失时已挂起的 Pool；新 DHCP client、同址重新 Bound、`tcp_close`
-和普通配置应用都不会清除它。原 epoch 的 `resume` 返回 `LifecycleError::ConfigurationLost`，
-附着状态下不能借 `suspend` 将其伪装成正常重绑。调用者应显式退出旧 Pool，按新配置独立
-`Pool::open`；只有新 `tcp_open` 成功递增 epoch 后才清除标志。身份检查先于丢失检查，
-旧 Pool 被新 epoch 取代后返回 `StaleTransport`。这里尚未实现强制丢失后的双族自动清退与恢复，
-不声明新的用户 ABI、自动配置策略、对端确认、DMA 完成、Windows 网卡或公网能力。
+DHCP expiry、NAK 或 `stop_dhcp` 是强制丢失：接口保留 `tcp_ipv4_lost`，并递增独立于
+共享 TCP epoch 的 IPv4 家族代际。普通旧 IPv4 句柄在 transport poll 前即不可读写。
+活动原 Pool 的 `poll` 先退休旧 IPv4 描述符、暂存输出和 listener backlog，保留 accepted
+stream 的原缓冲到显式最后 release；IPv6 描述符和共享 TCP epoch 继续有效。只有同一个
+Pool 在 listener 元数据也已清退后提供精确 lease、当前 IPv4 家族代际的内部退休证明，
+才允许待应用 DHCP 配置越过原 `TransportInUse` 门。同址重获不复活旧句柄；新连接显式
+重用原 reservation，并取得新 socket generation 和 IPv4 binding。详见 `../../ipv4/README.md`。
+
+丢失时已经挂起的 Pool 仍不能借 `resume` 复活，返回 `LifecycleError::ConfigurationLost`；
+活动但未完成家族退休的 Pool 也不能借 `suspend` 伪装正常重绑。新 client、历史 loss 清除、
+`tcp_close` 本身不构成旧 Pool 已退休的证明。旧 Pool 被新共享 epoch 取代后仍返回
+`StaleTransport`。这里不声明对端确认、DMA 完成、Windows 网卡或公网能力。
+
+修订记录：2026-12-03 以精确 IPv4 家族退休替代“活动池必须整体退出后重建”的旧边界；
+保留已挂起旧 epoch 的拒绝策略及正常有效租约换址的 `TransportInUse` 行为。
 同一 DHCP client 的 `last_loss` 是保留的历史记录，不能反过来毒化新 TCP epoch；
 首次 TCP epoch 尚未产生时的 DHCP 丢失也不妨碍 deferred Pool 在有效租约应用后首次附着。
 

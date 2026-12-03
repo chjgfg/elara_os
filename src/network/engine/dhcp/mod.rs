@@ -252,6 +252,10 @@ impl Network {
             self.routes[slot] = None;
         }
         let i = self.interface_mut(at);
+        // Revocation has its own identity: IPv6 shares the TCP transport epoch.
+        // Exhaustion is permanent for new TCP4 bindings, never a wrapped epoch.
+        i.tcp_ipv4_generation = i.tcp_ipv4_generation.and_then(|value| value.checked_add(1));
+        i.tcp_ipv4_retired = false;
         // A suspended pool still owns this epoch. A new DHCP client or a
         // same-address lease must not make its lost IPv4 binding usable again.
         if i.tcp_epoch != 0 {
@@ -293,7 +297,10 @@ impl Network {
         {
             return Err(Error::WouldBlock);
         }
-        if changed && self.interface(at).tcp_active {
+        if changed
+            && self.interface(at).tcp_active
+            && !(self.interface(at).tcp_ipv4_lost && self.interface(at).tcp_ipv4_retired)
+        {
             return Err(Error::TransportInUse);
         }
         if self.interfaces.iter().enumerate().any(|(slot, i)| {
@@ -357,7 +364,14 @@ impl Network {
         if let Some(slot) = new_slot {
             self.routes[slot] = route;
         }
-        self.interface_mut(at).config = config;
+        let interface = self.interface_mut(at);
+        interface.config = config;
+        if interface.tcp_active && interface.tcp_ipv4_lost && interface.tcp_ipv4_retired {
+            // Only the same active pool proved every old IPv4 descriptor and
+            // staged frame retired. Old per-entry binding generations stay old.
+            interface.tcp_ipv4_lost = false;
+            interface.tcp_ipv4_retired = false;
+        }
         client.route = new_slot;
         client.state.lease = Some(lease);
         client.state.candidate = None;

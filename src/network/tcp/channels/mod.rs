@@ -39,6 +39,7 @@ pub struct Channel(Id);
 pub enum BindingState {
     Usable,
     AddressRevoked(crate::network::ipv6::addressing::AddressId6),
+    Ipv4Revoked(super::Binding4),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
@@ -193,7 +194,21 @@ impl<'a> Pool<'a> {
     ) -> Result<BindingState, Failure> {
         self.active(channel)?;
         let entry = self.transport.identity_entry(network, channel.0)?;
+        if let Some(binding) = entry.ipv4_binding {
+            return self.ipv4_binding_state(network, binding);
+        }
         self.address_binding_state(network, entry.ipv6_address)
+    }
+    fn ipv4_binding_state(
+        &self,
+        network: &Network,
+        binding: super::Binding4,
+    ) -> Result<BindingState, Failure> {
+        match network.tcp_binding4(self.transport.lease, binding) {
+            Ok(()) => Ok(BindingState::Usable),
+            Err(super::Error::NoRoute) => Ok(BindingState::Ipv4Revoked(binding)),
+            Err(error) => Err(Failure::Core(error)),
+        }
     }
     fn address_binding_state(
         &self,
@@ -286,6 +301,17 @@ impl<'a> Pool<'a> {
     ) -> Result<PollReport, Failure> {
         let report = self.transport.poll(network, now, limit)?;
         self.poll_listeners(network)?;
+        if network.tcp_ipv4_loss(self.transport.lease)? {
+            if self
+                .listeners
+                .iter()
+                .flatten()
+                .any(|listener| listener.family == crate::network::AddressFamily::Ipv4)
+            {
+                return Err(Failure::InvalidState);
+            }
+            network.acknowledge_tcp4_retirement(self.transport.retired4(network)?)?;
+        }
         Ok(report)
     }
     pub fn shutdown(&mut self, network: &mut Network) -> Result<Retirement, Failure> {

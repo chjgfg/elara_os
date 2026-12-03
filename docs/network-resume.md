@@ -1,5 +1,25 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-04：TCP4 DHCP 退休恢复正式同源验收与独立复验通过
+
+正式回执 docs/network-tcp-dhcp-recovery-mainline-acceptance-2026-12-04.json 已实际生成为 milestone_passed。native 原进程退出0，1027项共享测试全通过，原1017身份全部保留、新增10，3个严格no_std、8个严格编译后指定业务失败对照、全目标Clippy和源码一致性均通过。真实来宾4个正例及1个必要性反例全部完成，独立回放检查28项wire、8项构建记录、24项运行观察反例；原21个内核门、应用/Shell精确状态、原netd2300tick和DMA回收均保留。汇总生成及另起进程的 --verify-receipt 两条命令均实际exit0，输出 TCP_DHCP_RECOVERY_MAINLINE_OK shared=1027 retained=1017 added=10 no_std=3 native_controls=8 positive_guest_boots=4 necessary_guest_failures=1 receipt_controls=16 fresh_boots=0 windows_network_changes=0。
+
+最终冻结native889项SHA256为cf34bef62246cdfbf7b083c1f2cdf53c19f96d256b3935f80950d0d0a857e18e；guest885项SHA256为6eb1e80d8508614fc1ac0f543f9af3718a1f1663617d5bd98ecaeec0d45dd223，差集精确仅4个声明README。原始证据位于target/network-tcp-ipv4-retirement-mainline-final-r2及target/network-tcp-recovery-final-r2。本批29文件交付清单、原字节补丁往返、Git提交及两远端实际核对统一登记target/network-tcp-recovery-final-review-r1/delivery.json，以其真实终态为准；不提前认领尚未执行的Git动作。旧候选保全包已逐文件导入验证，待合main且双远端核对后回收旧network-tcp-ipv4-retirement树。当前network-nss-mainline继续复用，保留唯一正式证据；主工作区另11份Shell改动保持原字节。
+
+Windows网络配置修改0；本批只证明私有夹具上的TCP4失址恢复，不新增公网、HTTPS或Ring3 IPv6 sibling证明。完整七项及用户态NET仍active。后续HTTP11/chunked与TCP端口候选仍只是独立开发树结果，须在最新主线完整集成验收后才提交，不因旧开发回执通过就合入。
+
+
+## 2026-12-04：TCP4 强制失效退休与恢复进入主线同源验收
+
+已交付的netd续期提交为a48b93a242a23375256fc82cba3a54f38c8aad96，main/Gitee/GitHub已核对一致；旧network-netd-renewal树已在保留正式证据包后清理。本次从该基线复用network-nss-mainline工作树的codex/network-tcp-retirement-integrated分支，导入旧TCP候选并保留新主线RX ingress；在限定功能完整并验收前不提交、不合main。
+
+新增Binding4家族代际、原Pool私有退休证明、typed IPv4 backend收尾与原池恢复。开发回归实际1027项通过，逐项保留原1017身份、新增10，3项no_std通过。旧network-only摘门内联缺少现主线ingress_debug_for_test的真实消费者，严格-D warnings拒绝，该次不算必要性通过；已从根上改用原完整shared harness内联，单项ordinary-old-binding严格构建后命中Ok(10)/Err(StaleSocket)指定业务红。正式完整六对照与Clippy须重新冻结执行。逐文件复审又实证旧退休验收2个定位锚不再匹配typed backend/listener IPv4分支；现只修这两处定位，保留原破坏机制和断言，正式native扩为6新加2兼容共8反例。首批4+1真实来宾已完整通过，但最终仍须在这次工具修订后重新冻结全量，首批保留诊断而不借给新快照。
+
+真实Ring3 TCP probe已严格编译通过原16KiB ELF门。首轮NAK同址诊断完整内核exit33、应用219：原TCP ABI是BadHandle，probe误套DNS/UDP的Stale；不改生产门，修probe/wire后重新验收，该轮不算通过。计划四场景NAK/expiry各同址和换址，旧流握手/双向payload后保留原handle，四种旧操作均BadHandle；新流真实双向payload、双向FIN/最终ACK。原deferred Pool只首次附着，后续不重建Service/Runtime/池。第五次只摘DHCP退休后再应用门，必须严格构建后应用206/Shell206而完整内核33。
+
+唯一权威范围仍是[网络总账](network.md)。正式汇总入口[脚本](../tools/network/tcp_dhcp_recovery_mainline.py)逐项核对native和guest完整源码、原始UART/backend字节、实际build/feature、指定反例和回执篡改拒绝，正式回执仅全部通过后生成。新构建继续共用D盘缓存；Windows网络配置修改0。本批不认领公网、HTTPS、真实Ring3 IPv6 sibling、独立服务监督或租约落盘；全七项及用户态NET仍active。
+
+
 ## 2026-12-03：独立 netd 真实租约生命周期五启动、必要性反例与重放通过
 
 同源主线验收已通过：从 `b604332efdadde17bd5269f1ae11c280365fbe77` 冻结当前源码，1017项既有共享测试、3项no_std、严格格式/Clippy和内核构建均通过；4个真实租约生命周期场景及1个Bound Poll必要性对照共5次双核来宾启动通过，独立原始报文、UART、输出回压和回执篡改重放全部通过。正式结果见[当前回执](network-netd-renewal-mainline-acceptance-2026-12-04.json)。之前的独立包五启动记录仍是其基线的历史证据，不替代本次同源验收。

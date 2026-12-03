@@ -5,7 +5,9 @@ mod quiescence;
 pub use quiescence::Quiescence;
 mod device;
 pub(crate) mod flow;
+pub(crate) mod ipv4;
 mod ipv6;
+pub use ipv4::Binding4;
 mod lifecycle;
 #[cfg(test)]
 use super::wire;
@@ -111,6 +113,7 @@ pub enum Wake {
 }
 #[derive(Clone, Copy)]
 struct Entry {
+    ipv4_binding: Option<Binding4>,
     ipv6_address: Option<super::ipv6::addressing::AddressId6>,
     owned: Owned,
     generation: u64,
@@ -238,6 +241,11 @@ impl<'a> Service<'a> {
     }
     fn entry(&self, network: &Network, id: Id) -> Result<Entry, Failure> {
         let entry = self.identity_entry(network, id)?;
+        if let Some(binding) = entry.ipv4_binding {
+            network
+                .tcp_binding4(self.lease, binding)
+                .map_err(|_| Failure::StaleSocket)?;
+        }
         if let Some(address) = entry.ipv6_address {
             network
                 .tcp_binding6(self.lease, address, false)
@@ -310,6 +318,7 @@ impl<'a> Service<'a> {
     ) -> Id {
         let handle = self.sockets.add(socket);
         self.entries[slot] = Some(Entry {
+            ipv4_binding: None,
             ipv6_address: None,
             owned: Owned::Active(handle),
             generation,
@@ -336,12 +345,15 @@ impl<'a> Service<'a> {
         tx: &'a mut [u8],
     ) -> Result<Id, Failure> {
         self.validate(network)?;
+        let binding = network.tcp_address4(self.lease)?;
         let (slot, generation) = self.free(port)?;
         let mut socket = self.socket(rx, tx)?;
+        self.sync4(network)?;
         socket
-            .listen((address(network.tcp_config(self.lease)?.address), port))
+            .listen((address(binding.address), port))
             .map_err(|_| Failure::InvalidConfig)?;
-        Ok(self.insert(socket, port, slot, generation, true, AddressFamily::Ipv4))
+        let id = self.insert(socket, port, slot, generation, true, AddressFamily::Ipv4);
+        Ok(self.ipv4_entry(id, binding))
     }
     pub fn connect(
         &mut self,
@@ -352,27 +364,30 @@ impl<'a> Service<'a> {
         tx: &'a mut [u8],
     ) -> Result<Id, Failure> {
         self.validate(network)?;
+        let binding = network.tcp_address4(self.lease)?;
         network.tcp_route(self.lease, remote.address)?;
         if remote.port == 0 {
             return Err(Failure::InvalidConfig);
         }
         let (slot, generation) = self.free(local_port)?;
         let mut socket = self.socket(rx, tx)?;
+        self.sync4(network)?;
         socket
             .connect(
                 self.interface.context(),
                 (address(remote.address), remote.port),
-                (address(network.tcp_config(self.lease)?.address), local_port),
+                (address(binding.address), local_port),
             )
             .map_err(|_| Failure::InvalidConfig)?;
-        Ok(self.insert(
+        let id = self.insert(
             socket,
             local_port,
             slot,
             generation,
             false,
             AddressFamily::Ipv4,
-        ))
+        );
+        Ok(self.ipv4_entry(id, binding))
     }
     pub fn interface_id(&self, network: &Network) -> Result<InterfaceId, Failure> {
         self.validate(network)?;
@@ -394,6 +409,7 @@ impl<'a> Service<'a> {
         let handle = self.sockets.add(socket);
         self.retired[slot] = Some(self.sockets.remove(handle));
         self.entries[slot] = Some(Entry {
+            ipv4_binding: None,
             ipv6_address: None,
             owned: Owned::Closed,
             generation,
@@ -431,6 +447,7 @@ impl<'a> Service<'a> {
         family: AddressFamily,
     ) -> Id {
         self.entries[id.slot] = Some(Entry {
+            ipv4_binding: None,
             ipv6_address: None,
             owned: Owned::Active(handle),
             generation,
@@ -463,7 +480,9 @@ impl<'a> Service<'a> {
         if remote.port == 0 {
             return Err(Failure::InvalidConfig);
         }
-        let local = address(network.tcp_config(self.lease)?.address);
+        let binding = network.tcp_address4(self.lease)?;
+        self.sync4(network)?;
+        let local = address(binding.address);
         let socket = self.retired[id.slot].take().ok_or(Failure::Capacity)?;
         let handle = self.sockets.add(socket);
         self.sockets
@@ -478,7 +497,8 @@ impl<'a> Service<'a> {
             self.retired[id.slot] = Some(self.sockets.remove(handle));
             return Err(Failure::InvalidConfig);
         }
-        Ok(self.publish_reused(id, handle, generation, port, false, AddressFamily::Ipv4))
+        let fresh = self.publish_reused(id, handle, generation, port, false, AddressFamily::Ipv4);
+        Ok(self.ipv4_entry(fresh, binding))
     }
     /// Bind already registered buffers to a passive endpoint. Failure retains
     /// the reserved slot and its original buffers. Only this same passive slot
@@ -493,7 +513,9 @@ impl<'a> Service<'a> {
         {
             self.unused_port(port)?;
         }
-        let local = address(network.tcp_config(self.lease)?.address);
+        let binding = network.tcp_address4(self.lease)?;
+        self.sync4(network)?;
+        let local = address(binding.address);
         let socket = self.retired[id.slot].take().ok_or(Failure::Capacity)?;
         let handle = self.sockets.add(socket);
         self.sockets
@@ -508,7 +530,8 @@ impl<'a> Service<'a> {
             self.retired[id.slot] = Some(self.sockets.remove(handle));
             return Err(Failure::InvalidConfig);
         }
-        Ok(self.publish_reused(id, handle, generation, port, true, AddressFamily::Ipv4))
+        let fresh = self.publish_reused(id, handle, generation, port, true, AddressFamily::Ipv4);
+        Ok(self.ipv4_entry(fresh, binding))
     }
     /// Only Pool's validated listener owner may share an already claimed port.
     fn listen_shared_reserved(
@@ -523,8 +546,16 @@ impl<'a> Service<'a> {
         if port == 0 {
             return Err(Failure::InvalidConfig);
         }
+        let ipv4_binding = if family == AddressFamily::Ipv4 {
+            Some(network.tcp_address4(self.lease)?)
+        } else {
+            None
+        };
         let local = match family {
-            AddressFamily::Ipv4 => address(network.tcp_config(self.lease)?.address),
+            AddressFamily::Ipv4 => {
+                self.sync4(network)?;
+                address(ipv4_binding.ok_or(Failure::InvalidConfig)?.address)
+            }
             AddressFamily::Ipv6 => {
                 self.local6(network, ipv6_address.ok_or(Failure::InvalidConfig)?, false)?
             }
@@ -542,6 +573,10 @@ impl<'a> Service<'a> {
             .as_mut()
             .expect("published slot")
             .ipv6_address = ipv6_address;
+        self.entries[id.slot]
+            .as_mut()
+            .expect("published slot")
+            .ipv4_binding = ipv4_binding;
         self.entries[id.slot]
             .as_mut()
             .expect("published slot")
@@ -907,7 +942,9 @@ impl<'a> Service<'a> {
         self.now = now;
         // Retire invalid epochs before smoltcp sees any timer, staged packet or
         // ingress; preserve each unrelated descriptor and its original buffers.
-        let address_closed = self.retire_invalid_ipv6(network)?;
+        let address_closed =
+            self.retire_invalid_ipv4(network)? + self.retire_invalid_ipv6(network)?;
+        self.sync4(network)?;
         if network.ipv6_address_table(self.lease.interface)?[0].is_some() {
             self.sync6(network)?;
         }

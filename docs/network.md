@@ -1,5 +1,19 @@
 # 网络子系统能力与验收账本
 
+## TCP4 DHCP 强制失效后的原池退休与恢复（2026-12-04）
+
+本里程碑的交付判据是[同源正式回执](network-tcp-dhcp-recovery-mainline-acceptance-2026-12-04.json)的 `milestone_passed`；[汇总和只读复验入口](../tools/network/tcp_dhcp_recovery_mainline.py)同时核对原生与真实来宾的完整源码身份，不能借用之前 DNS UDP 的五启动回执认领 TCP 恢复。
+
+生产实现为 IPv4 TCP 增加独立的完整接口、家族代际、源地址和前缀绑定。NAK、到期或 Stop 强制失效后，普通旧连接在协议轮询前即不可读写；原 Pool 在 timer/ingress 前退休旧 IPv4 descriptor、暂存输出和 listener backlog。原 SocketSet、Runtime、ServiceKey、端口历史及调用者缓冲继续使用，accepted stream 的用户引用保留到最后一次显式关闭。只有原 Pool 已清空活动 IPv4 descriptor、IPv4 暂存帧和 IPv4 listener，核心才消费其精确 lease/家族代际的私有退休证明，允许已探测候选租约应用；同址重获不会复活旧句柄。实现与边界见[TCP4 退休模块](../src/network/tcp/ipv4/README.md)。
+
+原生交付门要求1027项唯一共享测试通过，保留全部1017项已交付身份、精确新增10项，3个严格no_std、全目标Clippy、格式和8个先严格编译后指定业务失败对照（6个新增机制及2个原IPv6退休兼容门）。进程内真实双栈用例检查原IPv6连接贯穿IPv4失效及恢复后继续双向二进制通信，并检查监听backlog、accepted缓冲、多引用最后close、代际耗尽和foreign/LinkDown错误。真实来宾使用[独立Ring3探针](../src/user_runtime/apps/net_tcp_recovery/mod.c)、原独立netd与原VirtIO接线；原deferred Pool仅首次租约应用后附着一次，之后禁止重建Pool/Service/Runtime。四次完整原双核内核分别覆盖NAK同址、NAK换址、到期同址、到期换址：旧TCP先实际握手和双向payload，失效及恢复后旧send/receive/shutdown/quiescence均BadHandle（原TCP用户ABI失效句柄错误；旧DNS身份仍Stale），新TCP实际握手、双向payload、双向FIN及最终ACK。
+
+第五次真实必要性控制只在target私有候选源码摘掉“完成原池家族退休后允许DHCP再应用”的豁免；必须先严格构建成功，再由原应用绝对期限精确返回206，Shell返回206，而独立netd仍按2300tick停止、完整内核仍exit33。编译失败、内核panic或任意其他应用失败都不能算必要性通过。独立判据逐方向核对原NIC与backend的Ethernet字节及TCP/DHCP校验和、seq/ack、源地址和时序；包括把真实旧TCP数据帧放到恢复后仍必须拒绝的有效checksum反例。
+
+本批全部流量只在QEMU socket backend和127.0.0.1私有夹具之间，公网连接0、Windows网络配置修改0。10/40秒租约由真实wire提供，生产时钟、重试参数、16KiB ELF容量、预算及原完整内核门保持。真实IPv6 sibling尚未由本批Ring3门证明，保留上述native证据等级；不外推公网、TLS/HTTPS、独立服务监督、租约持久化或完整网络子系统完成。普通有效租约的主动换址仍保留原TransportInUse门，强制丢失前已经挂起的旧Pool仍返回ConfigurationLost。
+
+修订：此前“TCP4丢失后必须整体销毁共享池才能恢复”的活动池限制由本批精确家族退休替代；此前DNS UDP续期验收的历史范围不改判。正式回执只有在同源原生、四正一反来宾及独立重放全部通过后才生成。判据修订：首轮来宾完整内核33但探针219，原因是误把TCP原BadHandle契约套成DNS/UDP的Stale；该轮不计成功。后续按原Service和syscall门核对四个TCP调用均BadHandle，不更改生产错误语义。逐文件复审另发现旧退休验收有2个反例定位仍依赖旧backend赋值或listener连续文本；仅更新实际生产门的定位，原破坏机制、业务断言和失败码保持，正式验收将这两门加入完整shared严格反例。首批四正一反来宾已跑通，但在这次工具修订后保留为诊断记录，最终重新冻结执行整套验收。
+
 ## TCP4/UDP6 接收任务归属已交付（2026-12-03，12-04同步账本）
 
 提交 `b604332efdadde17bd5269f1ae11c280365fbe77` 已合入 main 并分别推送 Gitee/GitHub，两个远端 main 已用 ls-remote 核对。正式[同源回执](network-rx-mainline-acceptance-2026-12-03.json)记录1017项唯一共享测试、3项no_std、严格格式/Clippy、5项原生指定失败、10次完整成功启动及2次指定硬件失败，独立只读重放通过。能力限 established TCP4 合法数据/纯ACK，以及 connected、未分片、精确peer UDP6，按活跃可读socket引用的TaskKey计实际接收wire费用；额度不足保留原帧等待，控制/不确定来源仍由接口worker承担。
@@ -1051,7 +1065,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6固定头/完整伪首部、::1、静态Ethernet UDP/TCP和显式激活的自主地址UDP/TCP核心已接；自主地址Ring3/NIC与公网IPv6尚未验收，通用多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
 | 路由与转发 | IPv4静态最长前缀及IPv6静态前缀/显式网关已有；新增显式RA学习的最多2路由器/4个on-link前缀、寿命撤销及原队列最终路由复核；通用IPv6路由管理、转发与跳数/MTU错误待实现 | 部分实现 |
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
-| TCP | 可靠流/Reno/FIN及借用缓冲已有；新增IPv4/静态IPv6/自主IPv6三CIDR持久同驻、精确AddressId6撤销和Service用户引用/缓冲收尾，限定核心及进程内验收见顶部；新增显式空闲Pool暂停/恢复、保留原SocketSet与RX/TX缓冲、验证DHCP已应用租约并切换transport epoch，边界见顶部回执；活动连接和用户引用会阻止暂停，NAK/强制地址丢失后的家族级退休/重建及自动策略仍未完成。TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
+| TCP | 可靠流/Reno/FIN及借用缓冲已有；新增IPv4/静态IPv6/自主IPv6三CIDR持久同驻、精确AddressId6撤销和Service用户引用/缓冲收尾，限定核心及进程内验收见顶部；新增显式空闲Pool暂停/恢复、保留原SocketSet与RX/TX缓冲、验证DHCP已应用租约并切换transport epoch，边界见顶部回执；活动连接和用户引用会阻止空闲暂停；新增NAK/expiry/Stop后的IPv4家族退休与原池恢复，旧句柄不复活并保留IPv6，当前交付须满足顶部同源1027项/四正一反来宾及独立复验门；Ring3 IPv6 sibling存活与一般自动管理策略仍未由本批证明。TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
 | Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；established TCP4数据/纯ACK及未分片connected UDP6的RX归属已交付，限定范围见顶部；TCP6、TCP其他状态/Echo/分片归属待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/TCP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |

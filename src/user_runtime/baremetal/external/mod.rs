@@ -85,7 +85,28 @@ impl Probe {
         #[cfg(feature = "network-dhcp-dns-probe")]
         let service = Box::new(Service::new(network).unwrap());
         #[cfg(not(feature = "network-dhcp-dns-probe"))]
-        let service = if cfg!(feature = "network-config-probe") {
+        let service = if cfg!(feature = "network-netd-tcp-recovery-probe") {
+            // Reserve these same two socket buffers before the first DHCP lease.
+            // Later family loss retires descriptors without rebuilding this pool.
+            let storage = Box::leak(Box::new([SocketStorage::EMPTY; 2]));
+            let rx = Box::leak(Box::new([[0; 4096]; 2]));
+            let tx = Box::leak(Box::new([[0; 4096]; 2]));
+            let buffers = Box::leak(Box::new(core::array::from_fn::<_, 2, _>(|_| None)));
+            for ((buffer, rx), tx) in buffers.iter_mut().zip(rx).zip(tx) {
+                *buffer = Some(Buffers::new(rx, tx).unwrap());
+            }
+            let pool = Pool::deferred(
+                &network,
+                interface,
+                storage,
+                buffers,
+                0,
+                0x454c4152415f4558,
+                600_000,
+            )
+            .unwrap();
+            Box::new(Service::with_tcp_pools(network, [(interface, pool)]).unwrap())
+        } else if cfg!(feature = "network-config-probe") {
             // DHCP changes the IPv4 epoch. No live TCP transport may retain
             // the old configuration; this command milestone grants only
             // query/control. The renewal acceptance adds its own explicit
@@ -182,9 +203,29 @@ impl Probe {
                     .unwrap(),
                 )
                 .unwrap();
+            #[cfg(feature = "network-netd-tcp-recovery-probe")]
+            self.service
+                .authorize(
+                    runtime,
+                    pid,
+                    Policy::tcp(
+                        self.interface,
+                        [54000, 54001],
+                        Ipv4([10, 0, 2, 80]),
+                        32,
+                        [80; 2],
+                        [true; 2],
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
             self.owner = Some(runtime.io_owner(pid).unwrap());
             self.started = runtime.now();
-            if cfg!(feature = "network-netd-renewal-probe") {
+            if cfg!(feature = "network-netd-tcp-recovery-probe") {
+                machine::print(format_args!(
+                    "SHELL_CONFIG_GRANT query_dhcp_explicit_tcp80 inherited=true\n"
+                ));
+            } else if cfg!(feature = "network-netd-renewal-probe") {
                 machine::print(format_args!(
                     "SHELL_CONFIG_GRANT query_dhcp_explicit_udp53 inherited=true\n"
                 ));
@@ -331,6 +372,22 @@ impl Probe {
         self.service
             .advance(runtime.now().checked_mul(10).unwrap())
             .unwrap();
+        #[cfg(feature = "network-netd-tcp-recovery-probe")]
+        if matches!(
+            self.service.tcp_pool_attachment(self.interface).unwrap(),
+            crate::network::tcp::channels::Attachment::Suspended { epoch: 0 }
+        ) && matches!(
+            self.service.dhcp_status(self.interface).unwrap(),
+            crate::network::dhcp::Status::Active(state) if state.lease.is_some()
+        ) {
+            assert_eq!(
+                self.service.resume_tcp_pool(self.interface).unwrap(),
+                crate::network::tcp::channels::Lifecycle::Attached { epoch: 1 }
+            );
+            machine::print(format_args!(
+                "TCP_RECOVERY_POOL_ATTACHED epoch=1 original_buffers=true\n"
+            ));
+        }
         self.service.poll_tcp(4).unwrap();
         let mut budget = Budget::new(65536, 65536, 64);
         for _ in 0..4 {

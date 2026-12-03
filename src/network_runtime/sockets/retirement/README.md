@@ -1,4 +1,4 @@
-# TCP 用户描述的精确 IPv6 地址撤销收尾
+# TCP 用户描述的精确地址撤销收尾
 
 本目录的权威入口是 `mod.rs`，真实 Service 定向测试入口是 `tests.rs`。
 核心 pool 身份查询位于 `src/network/tcp/channels/mod.rs` 与
@@ -13,8 +13,11 @@
 相同地址字节的新 epoch 不会复活旧 stream、listener 或已排队报文。
 
 foreign/stale pool、旧 channel/listener generation、LinkDown 等其他后端错误
-仍按原错误上抛。IPv4 配置失效不属于本批正常 typed 退休；本批没有实现
-pool detach/rebuild、配置后重开池、DHCP 到 HTTP 应用集成。
+仍按原错误上抛。2026-12-03 增补 `BindingState::Ipv4Revoked(Binding4)` 和
+`Backend::Ipv4Retired`，只在完整原 Pool/channel/listener 身份通过后，将精确
+IPv4 家族代际或源地址绑定失效识别为正常退休。其多引用、backlog 和最后 close
+遵守下文同一契约，旧 DNS publication 在同址重获后仍失效。生产入口及独立验收见
+`../../../network/tcp/ipv4/README.md`；此修订不表示 DHCP 到 HTTP 应用链已全部验收。
 
 ## 引用和缓冲区契约
 

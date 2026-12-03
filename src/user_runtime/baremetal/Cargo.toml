@@ -41,6 +41,8 @@ network-config-probe = ["network-shell-probe"]
 network-config-denied-control = ["network-config-probe", "network-shell-denied-control"]
 # Private wire acceptance: same original config controls plus explicit DNS UDP.
 network-netd-renewal-probe = ["network-config-probe"]
+# Private TCP recovery wire acceptance with the original deferred pool.
+network-netd-tcp-recovery-probe = ["network-config-probe"]
 network-dhcp-dns-probe = ["network-external-probe"]
 network-socket-msix-probe = ["network-msix-probe", "network-socket-probe"]
 network-msix-probe = ["device-msix", "network-irq-probe"]

@@ -5,6 +5,8 @@ use crate::network::{InterfaceConfig, Mac};
 use crate::task_runtime::policy::Bandwidth;
 use crate::user_runtime::{Boot, Spawn, USER_BASE};
 use std::{collections::BTreeMap, vec, vec::Vec};
+#[path = "tcp_retirement.rs"]
+mod tcp_retirement;
 
 struct Ram {
     pages: Vec<[u8; 4096]>,

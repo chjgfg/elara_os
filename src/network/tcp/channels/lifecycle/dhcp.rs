@@ -2,6 +2,8 @@
 use super::*;
 use crate::network::dhcp::{self, Config, Event, Phase, Progress, Status};
 use std::{vec, vec::Vec};
+#[path = "ipv4_retirement.rs"]
+mod ipv4_retirement;
 const MAC: Mac = Mac([2, 0, 0, 0, 0, 1]);
 const SERVER_MAC: Mac = Mac([2, 0, 0, 0, 0, 99]);
 const SERVER: Ipv4 = Ipv4([10, 0, 0, 99]);

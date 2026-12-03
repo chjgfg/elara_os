@@ -19,6 +19,7 @@ mod dhcp;
 mod egress;
 mod history;
 mod ingress;
+mod ipv4_tcp;
 mod ipv6;
 mod ipv6_addressing;
 mod ipv6_nd;
@@ -92,6 +93,8 @@ struct Interface {
     tcp_active: bool,
     tcp_epoch: u64,
     tcp_ipv4_lost: bool,
+    tcp_ipv4_generation: Option<u64>,
+    tcp_ipv4_retired: bool,
     tcp_receive: Queue<Frame, QUEUE_DEPTH>,
     filter: Policy,
     filter_stats: FilterStats,
@@ -232,6 +235,8 @@ impl Network {
             tcp_active: false,
             tcp_epoch: 0,
             tcp_ipv4_lost: false,
+            tcp_ipv4_generation: Some(0),
+            tcp_ipv4_retired: false,
             tcp_receive: Queue::new(),
             filter: Policy::new(Action::Allow, Action::Allow),
             filter_stats: FilterStats::default(),
@@ -554,6 +559,7 @@ impl Network {
         i.tcp_epoch = epoch;
         i.tcp_active = true;
         i.tcp_ipv4_lost = false;
+        i.tcp_ipv4_retired = false;
         Ok(super::tcp::Lease {
             interface: id,
             epoch: i.tcp_epoch,
@@ -599,7 +605,7 @@ impl Network {
     ) -> Result<SendOutcome, Error> {
         let at = self.tcp_index(lease)?;
         let ip = wire::ip(frame.as_bytes())?;
-        if ip.protocol != 6 || ip.source != self.interface(at).config.address {
+        if ip.protocol != 6 || ip.source != self.tcp_address4(lease)?.address() {
             return Err(PacketError::Source.into());
         }
         wire::tcp(&ip)?;
@@ -608,6 +614,10 @@ impl Network {
             return Err(Error::MessageTooLarge);
         }
         self.time(now)?;
+        // Time may expire DHCP and revoke this family after the read-only check.
+        if ip.source != self.tcp_address4(lease)?.address() {
+            return Err(PacketError::Source.into());
+        }
         self.send_ip(at, destination, frame, now)
     }
     pub(crate) fn tcp_route(
@@ -615,6 +625,7 @@ impl Network {
         lease: super::tcp::Lease,
         destination: Ipv4,
     ) -> Result<(), Error> {
+        self.tcp_address4(lease)?;
         self.next_hop(self.tcp_index(lease)?, destination)?;
         Ok(())
     }
