@@ -20,4 +20,6 @@ runner 执行实际 SDK 原生测试及17个摘门必要性对照，构建不超
 
 真实来宾入口为 tools/network/net_service_integration.py --full；只读重放使用 --verify-receipt docs/network-net-service-acceptance-2026-12-02.json。它在原配置镜像中打包真实bin/netd，通过Shell启动三次独立前台进程，检查首次DORA/ARP、退出重启保留租约、Stop撤销地址与路由后再次获取；允许/拒绝两镜像各初启重启。正式JSON不存在或未独立重放通过时，不认领Ring3通过。net_service_wire.py是独立UART/报文验收器，--self-test只构造合成记录，不构成真实启动证据。
 
-尚未完成：独立服务PID与Shell管理grant隔离、退出监督/有界重启、失效IoOwner与全局过期推进接线、动态TCP池换址、DHCP系统DNS发布及真实来宾长期续租。当前受控前台netd不代表完整常驻网络服务。不能把本程序主体完成报告为用户态网络服务整体完成。
+新增真实租约生命周期验收由 `tools/network/netd_renewal_acceptance.py` 驱动独立 Ring3 `net_renewal` 启动真正的 netd；覆盖受控10/40秒wire租约下的T1单播续租、T2广播重绑定、NAK/到期撤销与重新获取，并核对旧applied-DNS身份、UDP绑定和旧发送失效。第五次真实摘门只在target私有netd ELF省略Bound Poll，要求应用返回215而原完整内核仍正常完成。同源正式回执为 `docs/network-netd-renewal-mainline-acceptance-2026-12-04.json`；此门不缩放生产时钟，不是长时间常驻验收。
+
+尚未完成：独立服务PID与Shell管理grant隔离、退出监督/有界重启、失效IoOwner与全局过期推进接线、IPv4 TCP丢失后的家族级退休和恢复、租约落盘、文件NSS自动发布及长时间常驻运行。applied DHCP DNS查询/原子UDP绑定已由各自里程碑接入，不能继续笼统写成“DHCP DNS均未实现”。当前受控netd不代表完整常驻网络服务，不能把本程序主体完成报告为用户态网络服务整体完成。

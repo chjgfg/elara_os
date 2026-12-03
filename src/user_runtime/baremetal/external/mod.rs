@@ -1,4 +1,4 @@
-//! Explicit QEMU user-backend guest adapter. No host configuration or APIs.
+//! Explicit QEMU guest adapter. No host network configuration or APIs.
 use super::{device_hardware, machine, Processes};
 #[cfg(feature = "network-dhcp-dns-probe")]
 use crate::network::dhcp::{Config as DhcpConfig, Progress as DhcpProgress};
@@ -88,7 +88,8 @@ impl Probe {
         let service = if cfg!(feature = "network-config-probe") {
             // DHCP changes the IPv4 epoch. No live TCP transport may retain
             // the old configuration; this command milestone grants only
-            // query/control, never a hidden ordinary UDP or TCP permission.
+            // query/control. The renewal acceptance adds its own explicit
+            // bounded UDP grant below; no TCP pool is created for this probe.
             Box::new(Service::new(network).unwrap())
         } else {
             let storage = Box::leak(Box::new([SocketStorage::EMPTY; 1]));
@@ -165,11 +166,33 @@ impl Probe {
                     crate::network::dhcp::Config::bounded(0x454c_0001),
                 )
                 .unwrap();
+            #[cfg(feature = "network-netd-renewal-probe")]
+            self.service
+                .authorize(
+                    runtime,
+                    pid,
+                    Policy::udp(
+                        self.interface,
+                        [53000, 53001],
+                        Ipv4([10, 0, 2, 0]),
+                        24,
+                        [53; 2],
+                        [true; 2],
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
             self.owner = Some(runtime.io_owner(pid).unwrap());
             self.started = runtime.now();
-            machine::print(format_args!(
-                "SHELL_CONFIG_GRANT query_dhcp_only inherited=true\n"
-            ));
+            if cfg!(feature = "network-netd-renewal-probe") {
+                machine::print(format_args!(
+                    "SHELL_CONFIG_GRANT query_dhcp_explicit_udp53 inherited=true\n"
+                ));
+            } else {
+                machine::print(format_args!(
+                    "SHELL_CONFIG_GRANT query_dhcp_only inherited=true\n"
+                ));
+            }
         }
         #[cfg(not(feature = "network-config-probe"))]
         {

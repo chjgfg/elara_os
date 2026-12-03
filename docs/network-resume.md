@@ -1,5 +1,20 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-03：独立 netd 真实租约生命周期五启动、必要性反例与重放通过
+
+同源主线验收已通过：从 `b604332efdadde17bd5269f1ae11c280365fbe77` 冻结当前源码，1017项既有共享测试、3项no_std、严格格式/Clippy和内核构建均通过；4个真实租约生命周期场景及1个Bound Poll必要性对照共5次双核来宾启动通过，独立原始报文、UART、输出回压和回执篡改重放全部通过。正式结果见[当前回执](network-netd-renewal-mainline-acceptance-2026-12-04.json)。之前的独立包五启动记录仍是其基线的历史证据，不替代本次同源验收。
+
+
+本批位于独立 `network-netd-renewal` worktree，基线 `feb85283b10d85c96fda9adbcf9d597f5ea2070f`。最终命令 `python -X utf8 -B -u tools/network/netd_renewal_acceptance.py --output-dir target/netd-renewal-final-r3 --build-dir target/netd-renewal-dev-r3/guest --necessity-control` 已实际exit0；四个正例T1/T2/NAK/expiry分别15/18/22/22帧，四次完整原双核内核及第五次真实Bound Poll摘门控制均exit33。正例必须实际应用/Shell零退出；摘门仅在target私有netd ELF把Bound Poll换Status，原10秒租约实际到期，应用/Shell精确返回215、原daemon仍按2300tick退出，因此原内核exit33没有掩盖应用失败。
+
+正式[五启动回执](network-netd-renewal-2026-12-03.json)已从target原样发布，状态milestone_passed。`python -X utf8 -B -u tools/network/netd_renewal_evidence.py --receipt target/netd-renewal-final-r3/receipt.json` 已实际exit0，输出 `NETD_RENEWAL_REPLAY_OK boots=5 wire_controls=35 raw_controls=24`。完整21个原scenario身份、IRQ/DMA/上下文/Shell内存/数据卷门、真实ELF和原始UART及独立backend字节均保留；独立导出/重导入结果以本节后续交付记录为准，不能在其命令实际成功前认领。probe ELF16080字节，仍满足原16KiB门。根all-target Clippy、裸机build/Clippy、scoped rustfmt、AST与diffcheck通过；src/tests/tools下__pycache__为0。
+
+导出命令 `python -X utf8 -B -u tools/network/netd_renewal_evidence.py --receipt docs/network-netd-renewal-2026-12-03.json --export target/netd-renewal-final-r3/renewal-evidence.zip --import-dir target/netd-renewal-final-r3/import-check` 已实际exit0。原ROOT与导入新ROOT分别输出同一 `NETD_RENEWAL_REPLAY_OK boots=5 wire_controls=35 raw_controls=24`，随后 `NETD_RENEWAL_EXPORT_OK files=876 bytes=4494378 reimport=True`。ZIP逐文件size/hash往返核对，不把只会读的文档当可恢复证据；正式JSON SHA256为69ed5b6d90b42297b20f3b174650d3cf09ff61e984f36a093950d93476e3af43，832文件冻结源码SHA256为2aeb316c0f90c9e85a02f6ec2f328f638f40661615ffe5c47fbcad1d20960a07。
+
+原r2完整内核虽exit33，但探针并发stdout遇暂时不可写提前返回23，已明确判失败并保留原始观测，没有重跑碰绿。现输出helper保留原raw256字节上限与固定绝对deadline，正短写仅推进已提交偏移，Again睡原tick，失败仍等待daemon收尾。实际源码native646检查和3个先编译后命中业务断言的摘门对照通过；最终expiry真实命中Again1、partial0并正常完成，其他三例Again0，不把模型短写冒充真实短写。
+
+所有流量只在QEMU私有Ethernet socket backend与127.0.0.1夹具间；百度/YouTube均明确回答夹具10.0.2.80，不是公网源站证明，新增公网连接0、Windows网络配置修改0。此里程碑完成受控10/40秒wire租约的T1/T2/NAK/到期与applied-DNS UDP撤销恢复验收。IPv4 TCP旧连接退休、原池同址/换址恢复、独立监督、租约落盘、文件NSS自动发布及长时间常驻仍是独立未验收能力；不以UDP证据冒充TCP。
+
 ## 2026-12-03：TCP4/UDP6 RX 同源正式验收通过，进入交付清理
 
 `rx_mainline_integration.py` 的 r3 批次实际终态 exit0，输出

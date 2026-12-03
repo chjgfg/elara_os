@@ -1,5 +1,24 @@
 # 网络子系统能力与验收账本
 
+## TCP4/UDP6 接收任务归属已交付（2026-12-03，12-04同步账本）
+
+提交 `b604332efdadde17bd5269f1ae11c280365fbe77` 已合入 main 并分别推送 Gitee/GitHub，两个远端 main 已用 ls-remote 核对。正式[同源回执](network-rx-mainline-acceptance-2026-12-03.json)记录1017项唯一共享测试、3项no_std、严格格式/Clippy、5项原生指定失败、10次完整成功启动及2次指定硬件失败，独立只读重放通过。能力限 established TCP4 合法数据/纯ACK，以及 connected、未分片、精确peer UDP6，按活跃可读socket引用的TaskKey计实际接收wire费用；额度不足保留原帧等待，控制/不确定来源仍由接口worker承担。
+
+TCP6、Echo、TCP其他状态、分片重组成本及多队列/SMP接收分工仍未完成，不将本批外推为全部接收归属。三棵已交付旧RX worktree及Git登记已经清理；当前新批不得借用这份历史回执认领新的源码快照。修订：覆盖矩阵中原“TCP/IPv6归属待接”现按上述限定范围更新。
+
+## netd 真实 T1/T2、NAK/到期与 DNS UDP 恢复验收（2026-12-03）
+
+当前同源正式验收已通过：[回执](network-netd-renewal-mainline-acceptance-2026-12-04.json)冻结 `b604332efdadde17bd5269f1ae11c280365fbe77` 基线上的本次源码，记录1017项原共享测试、3项no_std、严格格式/Clippy、4个真实租约生命周期成功启动及1个真实必要性失败对照。完整入口为[netd_renewal_mainline.py](../tools/network/netd_renewal_mainline.py)；历史独立worktree回执只作其原源码的证据，不替代当前回执。
+
+
+新增 [Ring3 租约探针](../src/user_runtime/apps/net_renewal/README.md) 与[完整验收入口](../tools/network/netd_renewal_acceptance.py)。探针从原 Shell 启动真正的独立 `netd --for-ticks 2300`，自己不推进 DHCP。四个完整原内核场景分别检查 T1 单播续租、T2 广播重绑定并更换服务器/DNS、NAK 撤销后重新获取、原租约到期后重新获取。初次解析 `www.baidu.com`，保留旧 applied-DNS 身份及 UDP53001 绑定，配置变化后要求旧身份 Stale、旧发送 EL_STALE、旧绑定闭合/退休，再用当前 DNS 解析 `www.youtube.com`；NAK/到期必须先实际见到 Unavailable 和对应损失原因。
+
+所有报文均在 QEMU 私有 Ethernet socket backend 与 `127.0.0.1` 夹具之间。域名回答明确为夹具 `10.0.2.80`，新增公网连接0、Windows网络配置修改0。实际10秒租约、3秒T1、6秒T2及后续40秒租约由wire提供，原生产时钟、重试/到期参数、Runtime预算和16KiB用户ELF门保持原约束。独立wire判据逐方向核对backend与原NIC字节，并执行35项含有效checksum的记录篡改拒绝；原完整21个内核场景、双核、IRQ、DMA、内存、Shell和数据卷门仍必须通过。
+
+第五次真实必要性控制仅在target私有ELF中省略netd Bound Poll；必须出现实际租约到期、应用/Shell精确返回215，而原netd仍按原2300tick停止、原完整内核exit33。正式五启动记录仅在全部条件通过后生成，使用[独立证据工具](../tools/network/netd_renewal_evidence.py)重放原始记录并实际导出、重新导入后再重放；Windows网络配置修改和公网连接均为0。此里程碑结论限于上述DNS UDP租约生命周期，不代表IPv4 TCP丢失后的连接退休/恢复、独立服务监督、租约落盘、文件NSS自动发布、长时间常驻或HTTPS已经完成。
+
+此增量只补真实受控租约生命周期及DNS UDP撤销/恢复。IPv4 TCP旧连接的家族级退休与同址/换址恢复、独立服务监督、租约落盘、文件NSS自动发布、长时间常驻运行及HTTPS仍需各自验收；本批不创建TCP池，不以UDP证据宣称TCP恢复。
+
 ## ICMPv4 ping 与 DHCP Echo 生命周期集成（2026-12-03）
 
 本批从已双推的660c670接入[Echo模块](../src/network_runtime/sockets/echo/README.md)：独立授权、syscall49、真实ping ELF与applied DHCP lease锁存撤销，覆盖Stop后同址重得、同址续租、NAK/到期和旧排队请求。能力保留每接口一个live Echo capability、一次一个请求、IPv4、-c 1以及启动内identifier不复用的65535次上限。
@@ -1034,13 +1053,13 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
 | TCP | 可靠流/Reno/FIN及借用缓冲已有；新增IPv4/静态IPv6/自主IPv6三CIDR持久同驻、精确AddressId6撤销和Service用户引用/缓冲收尾，限定核心及进程内验收见顶部；新增显式空闲Pool暂停/恢复、保留原SocketSet与RX/TX缓冲、验证DHCP已应用租约并切换transport epoch，边界见顶部回执；活动连接和用户引用会阻止暂停，NAK/强制地址丢失后的家族级退休/重建及自动策略仍未完成。TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
-| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；TCP/IPv6/分片归属待接 | 部分实现 |
+| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；established TCP4数据/纯ACK及未分片connected UDP6的RX归属已交付，限定范围见顶部；TCP6、TCP其他状态/Echo/分片归属待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/TCP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
-| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，TCP/IPv6/分片、优先级及SMP待接 | 部分接入 |
+| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，established TCP4数据/纯ACK及未分片connected UDP6 RX收费已交付；TCP6、TCP其他状态/Echo/分片、优先级及SMP待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
-| DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8和netcfg的真实Ring3/NIC证据以顶部正式配置回执为准；netd持续驱动及applied DNS发布/查询/受绑定UDP见顶部；长期续租、租约持久化与NSS自动装入待接 | 部分实现 |
+| DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8/netcfg和netd基础按顶部回执验收；受控真实T1/T2/NAK/到期及applied-DNS UDP旧绑定撤销恢复已通过当前同源五启动回执；长时间常驻运行、租约持久化与文件NSS自动装入待接 | 部分实现 |
 | 网络配置服务 | 已有独立受权op7只读查询/ip及op8 DHCP管理/netcfg；真实Shell同源执行以顶部正式配置回执为准。netd基础已接；独立服务监督、接口事件、NSS自动发布、手工配置及统一回滚未完成 | 部分实现 |
 | DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已接显式native入口，真实wire尚未验收；固定配置交互NSS已接；applied DHCP DNS绑定UDP见顶部，自动装入/更新NSS、DNSSEC、系统熵/完整配置权限待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
