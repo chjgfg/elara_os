@@ -148,6 +148,15 @@ fn only_owned_authorized_network_references_can_supply_a_task() {
                 SocketIoOwner::Unreferenced
             }
         );
+        assert_eq!(
+            r.socket_read_io_owner(io.net.key(), id, SocketIoKind::Datagram, p.pid),
+            if owned && read {
+                Ok(SocketIoOwner::Creator(r.io_owner(p.pid).unwrap()))
+            } else {
+                Ok(SocketIoOwner::Unreferenced)
+            },
+            "RX ownership requires a live owned read reference"
+        );
     }
 }
 

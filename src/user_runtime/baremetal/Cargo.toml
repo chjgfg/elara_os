@@ -13,6 +13,7 @@ device-msix = ["device-async"]
 device-vtd = ["device-msix"]
 network-irq-probe = ["device-async"]
 network-socket-probe = ["network-irq-probe", "dep:smoltcp"]
+network-rx-owner-probe = ["network-socket-probe"]
 network-fair-probe = ["network-socket-probe"]
 # Negative acceptance image only: the identical Ring3 fixture uses old FIFO.
 network-fifo-control = ["network-fair-probe"]

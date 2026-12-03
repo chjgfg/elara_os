@@ -1,5 +1,20 @@
 # 网络子系统能力与验收账本
 
+## IPv4 connected UDP 接收 Socket/任务归属（2026-12-03）
+
+新增接收方向的精确归属：只读预分类与实际UDP入队共用同一核心解析，验证完整InterfaceId、SocketId、地址/端口、校验和、过滤和当前读取权限。合法可读引用优先归属创建者，创建者无可读引用时选择活跃继承进程；外来peer、ARP/控制报文及不确定归属保留接口worker。write-only句柄不提供接收任务身份。沿原Runtime/IoShaper按实际帧字节预留，预算耗尽返回Wait、原帧不消费，补充预算后重试原帧。
+
+接收入口继续保留DHCP DNS的egress_gate和refresh_dns_publications；归属调整不绕过配置撤销。只覆盖未分片IPv4 connected UDP，TCP、IPv6、分片重组成本和多队列/SMP网络调度仍待分别接入。
+
+同源入口为[rx_owner_integration.py](../tools/network/rx_owner_integration.py)，最终状态以[独立集成回执](network-rx-owner-acceptance-2026-12-03.json)及只读复验为准。它执行完整共享harness、no_std、严格Clippy、三项先编译成功再命中指定业务断言的摘门，以及同一镜像初启/重启两次完整双核Ring3。独立wire oracle逐帧核对8帧636字节：creator258、inherited198、control180，其中外来peer60字节不归受害socket；验证真实Wait/唯一Retry及引用清零。旧分支结果不冒充当前DHCP主线同源结果。
+
+~~~powershell
+python -X utf8 -B -u tools/network/rx_owner_integration.py
+python -X utf8 -B -u tools/network/rx_owner_integration.py --verify-receipt docs/network-rx-owner-acceptance-2026-12-03.json
+~~~
+
+本批只使用QEMU私有hubport，不接公网。宿主loopback socket仅用于UART控制；不修改Windows网络配置。修订说明：上批冻结正文“不创建宿主socket”的表述已就地改正；旧DHCP正式JSON的scope_clarification保留了真实UART/QEMU范围，不把旧计数理解为所有宿主socket数量。
+
 ## DHCP DNS 与实际 UDP socket 原子绑定（2026-12-03）
 
 在 TCP 生命周期与 Shell/NSS 已合主线的基础上，新增 [DNS-bound UDP 模块](../src/network_runtime/sockets/dns_binding/README.md)。syscall49 op10 同时核对独立 query grant、UDP Policy、完整 InterfaceId、精确 applied publication 和明确选择的 DNS slot；op11 暴露原绑定及锁存的撤销状态。读取快照不再冒充发包授权。原 UDP send/receive、普通/owned/fair egress 都复核该绑定；配置撤回后沿原 close_udp 清退未 handoff 的本 socket 队列，保留其他队列及原 Runtime/IoShaper 费用。已经交给设备的帧不能撤回。
@@ -13,7 +28,7 @@ python -X utf8 -B -u tools/network/dhcp_dns_integration.py
 python -X utf8 -B -u tools/network/dhcp_dns_integration.py --verify-receipt docs/network-dhcp-dns-binding-acceptance-2026-12-03.json
 ~~~
 
-本增量不等于系统 NSS 自动装入、DHCP 后 HTTP/HTTPS、长期租约续租、物理网卡或网络整体完成。固定配置 Shell/NSS 仍由下节自己的历史回执界定。QEMU 只使用进程内 user 后端，不创建宿主 socket，不修改 Windows 网络配置。
+本增量不等于系统 NSS 自动装入、DHCP 后 HTTP/HTTPS、长期租约续租、物理网卡或网络整体完成。固定配置 Shell/NSS 仍由下节自己的历史回执界定。QEMU 只使用进程内 user 后端，宿主 socket 用于 UART 控制及 QEMU user 后端，不修改 Windows 网络配置。
 
 ## Shell 命令统一 NSS 配置（2026-12-03，固定配置 Ring3 验收通过）
 
@@ -21,7 +36,7 @@ python -X utf8 -B -u tools/network/dhcp_dns_integration.py --verify-receipt docs
 
 同源原生门报告 63 个场景、2322 项断言、16 项 UDP-only 策略检查及 11 项必要性/回归对照通过，严格 freestanding ELF 已构建。随后4次真实 Ring3/QEMU user-backend 启动覆盖 `www.baidu.com`、`www.youtube.com` 的允许和拒绝组合；允许组分别实际得到 HTTP 200 和 HTTP 301，拒绝组均为0个 NIC 帧。主机网络配置变化为0。独立回执校验通过；本条新增账本文字后会以新源码快照再跑验收门。
 
-此结果仅覆盖来宾镜像内的固定 NSS 配置；`dhcp_dns_integrated=false`、`tls_verified=false`，不证明 DHCP DNS 自动发布、租约/配置变化时旧请求撤销或 HTTPS/TLS。QEMU 使用 `user` 后端，测试目标是已指定的百度与 YouTube，不创建宿主 socket，不修改 Windows 网络配置。Shell 基础模块和早期 `ip`、`netcfg`、`getent/curl` 能力已在 `main`；本节只记录命令 NSS 接线的能力和同源验收边界。完整覆盖矩阵中的 NAT、桥接/VLAN、VPN/TLS、DNSSEC、RX归属及多队列/SMP等缺项仍按各自里程碑继续推进。
+此结果仅覆盖来宾镜像内的固定 NSS 配置；`dhcp_dns_integrated=false`、`tls_verified=false`，不证明 DHCP DNS 自动发布、租约/配置变化时旧请求撤销或 HTTPS/TLS。QEMU 使用 `user` 后端，测试目标是已指定的百度与 YouTube，宿主 socket 用于 UART 控制及 QEMU user 后端，不修改 Windows 网络配置。Shell 基础模块和早期 `ip`、`netcfg`、`getent/curl` 能力已在 `main`；本节只记录命令 NSS 接线的能力和同源验收边界。完整覆盖矩阵中的 NAT、桥接/VLAN、VPN/TLS、DNSSEC、RX归属及多队列/SMP等缺项仍按各自里程碑继续推进。
 
 最终源码快照的正式回执为[Shell/NSS Ring3验收记录](network-shell-nss-ring3-acceptance-2026-12-03.json)，独立复验命令：`python -X utf8 -B -u tools/network/shell_nss_ring3_acceptance.py --verify-receipt docs/network-shell-nss-ring3-acceptance-2026-12-03.json`。native及实际启动产物保留在`target/`验收目录。
 ## TCP 空闲池暂停与 DHCP 地址重绑（2026-12-03）
@@ -948,10 +963,10 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
 | TCP | 可靠流/Reno/FIN及借用缓冲已有；新增显式空闲Pool暂停/恢复、保留原SocketSet与RX/TX缓冲、验证DHCP已应用租约并切换transport epoch，边界见顶部回执；活动连接和用户引用会阻止暂停，NAK/强制地址丢失后的家族级退休/重建及自动策略仍未完成。TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
-| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；RX每socket归属待接 | 部分实现 |
+| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；TCP/IPv6/分片归属待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/TCP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
-| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；RX仍worker，优先级及SMP待接 | 部分接入 |
+| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，TCP/IPv6/分片、优先级及SMP待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8和netcfg的真实Ring3/NIC证据以顶部正式配置回执为准；netd持续驱动及applied DNS发布/查询/受绑定UDP见顶部；长期续租、租约持久化与NSS自动装入待接 | 部分实现 |

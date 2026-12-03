@@ -1,5 +1,21 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-03：RX 在 DHCP 主线上的完整同源验收通过
+
+正式命令 python -X utf8 -B -u tools/network/rx_owner_integration.py --output-dir target/network-rx-mainline-r1 已 exit0；随后单独 --verify-receipt docs/network-rx-owner-acceptance-2026-12-03.json 再次 exit0。结果为916项唯一共享测试、0失败/0忽略、no_std、根all-targets严格Clippy和3项编译成功后指定业务失败摘门；同一镜像初启/重启两次完整双核Ring3均exit33，原33条UART命令/2个控制事件、异步块IRQ、持久卷初建/保留及XSAVE入口门全部保持。每次8帧636字节，creator258/inherited198/control180，外来peer60；真实138字节Wait保留原帧，唯一Retry，actors/sockets/references归零。正式回执的独立verify不启动新QEMU，不能把复验再记作新启动。
+
+本批仅未分片IPv4 connected UDP接收归属；TCP/IPv6/分片RX与多队列/SMP仍待后续。DHCP egress_gate和refresh_dns_publications保留。QEMU私有hub与loopback UART，Windows网络配置修改0。main中其他会话11个Shell文件的原始SHA已在提交前复核一致。
+
+RA固定交付已由root独立执行target/network-ra-mainline/verify.py通过：46文件、435核心、986共享、80+1+11对照、0QEMU，尚未集成main；TLS前置评估继续。ping静态交付先前独立verify已过，集成须重跑新主线并审查DHCP同址重得时的旧Echo请求；不得仅按旧静态范围认领新主线安全性。NSS selected专用DHCP入口ELF15784字节已过16KiB门，混合ELF18392字节未过；专用probe不冒充混合getent/curl。HTTP默认旧端口54000连续请求受历史防重用门限制，chunked本批以逐请求独立boot验收，之后单独建设有界临时端口生命周期。整体目标继续active。
+
+## 2026-12-03：DHCP c22432d 已双推，RX 主线同源验收进行中
+
+DHCP DNS绑定提交c22432da6c8ecb24b247fc472dee4909f7644b34已安全快进main，分别push Gitee/GitHub，随后两次独立git ls-remote均读到相同完整SHA。target/network-dhcp-dns-integration-r5/delivery.json已写后往返回读；主树其他会话11个Shell文件原SHA全部保持。对应915/17/两完整启动是上一正式r5事实，不重计；Shell/NSS原模块早已合main。
+
+root复用network-nss-mainline目录的codex/network-rx-mainline分支，先将自有RX补丁与逐文件SHA保存target/network-rx-mainline-integration，再精确还原这11个自有任务文件、快进c22432d并3way恢复。唯一main.rs marker冲突已保留DHCP和RX两个feature分支；ingest实际读回保留egress_gate、rx_attribution和refresh_dns_publications。新rx_owner_integration.py补完整source/历史回执冻结、逐次raw六键副本、产物哈希、原Ring3/块I/O/持久化/上下文全部门及独立verify，AST/--help/格式/diffcheck已过。正式session87795正在执行python -X utf8 -B -u tools/network/rx_owner_integration.py --output-dir target/network-rx-mainline-r1；当前正式RX JSON尚未生成，不认领本树来宾已过。
+
+源码、工具和docs/network.md从本批开始冻结，本记录不在冻结内。NSS agent已获c22432d新基线另建selected树；HTTP agent修强原read后截止反例模型、继续原生及私有完整Ring3；RA435核心/80摘门、986共享/11退休反例与2种baremetal门已报通过，固定交付尚待root复核，未合main。整体七项和用户态NET仍active，Windows网络配置修改0。
+
 ## 2026-12-03：DHCP DNS 绑定 r5 最终同源通过，进入提交交付
 
 session66232 已终态exit0，不再poll或重跑完整批次。915项共享全部通过且无ignored；58场景1076检查、原SDK356/21、绑定SDK67/5、6项真实Service测试、17项编译成功后业务失败摘门、no_std和严格all-targets Clippy均完成。INTx/MSI-X各一次完整双核Ring3启动均exit33，6项校验和有效旧请求插帧均被独立oracle拒绝。非DHCP静态模式已恢复原10.0.2.3/32授权，原端口不变。本批正式JSON见network-dhcp-dns-binding-acceptance-2026-12-03.json；当前尚未提交或双推，不认领远端交付。

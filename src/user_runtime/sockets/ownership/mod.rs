@@ -37,6 +37,28 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         kind: SocketIoKind,
         creator: Pid,
     ) -> Result<SocketIoOwner, SocketOwnerError> {
+        self.socket_io_owner_for_access(key, object, kind, creator, false)
+    }
+    /// Select an owner only from a live, owned read reference. RX attribution
+    /// must not inherit a write-only handle merely because it names the same
+    /// object.
+    pub fn socket_read_io_owner(
+        &self,
+        key: &ServiceKey,
+        object: u64,
+        kind: SocketIoKind,
+        creator: Pid,
+    ) -> Result<SocketIoOwner, SocketOwnerError> {
+        self.socket_io_owner_for_access(key, object, kind, creator, true)
+    }
+    fn socket_io_owner_for_access(
+        &self,
+        key: &ServiceKey,
+        object: u64,
+        kind: SocketIoKind,
+        creator: Pid,
+        read_only: bool,
+    ) -> Result<SocketIoOwner, SocketOwnerError> {
         if self.network_service != Some(key.raw()) {
             return Err(SocketOwnerError::ForeignService);
         }
@@ -49,7 +71,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         for process in self.processes.iter().flatten() {
             if !process.handles.iter().flatten().any(|handle| {
                 handle.owned
-                    && (handle.read || handle.write)
+                    && if read_only {
+                        handle.read
+                    } else {
+                        handle.read || handle.write
+                    }
                     && handle.kind == expected
                     && handle.object == object
             }) {

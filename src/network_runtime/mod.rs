@@ -140,6 +140,15 @@ impl<'a, B: Backend, const F: usize, const V: usize, const M: usize, const C: us
         budget: &mut Budget,
         now_ms: u64,
     ) -> Result<Ingest, Error> {
+        self.ingest_attributed(self.owner, bytes, budget, now_ms)
+    }
+    pub(crate) fn ingest_attributed(
+        &mut self,
+        owner: IoOwner,
+        bytes: &[u8],
+        budget: &mut Budget,
+        now_ms: u64,
+    ) -> Result<Ingest, Error> {
         self.network
             .preflight_ingest(self.interface, bytes.len(), now_ms, budget)?;
         let network = &mut *self.network;
@@ -147,7 +156,7 @@ impl<'a, B: Backend, const F: usize, const V: usize, const M: usize, const C: us
         Ok(
             match self
                 .runtime
-                .service_io(self.owner, bytes.len().max(1) as u64, || {
+                .service_io(owner, bytes.len().max(1) as u64, || {
                     let result = network.ingest(interface, bytes, now_ms, budget);
                     (result, bytes.len() as u64)
                 }) {

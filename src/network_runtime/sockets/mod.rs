@@ -30,6 +30,7 @@ use crate::{
         SocketId, TransmitStatus, QUEUE_DEPTH, SOCKETS, UDP_BYTES,
     },
     user_runtime::{
+        sockets::{SocketIoKind, SocketIoOwner},
         Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, Tcp6Open, TcpAccepted,
         TcpAccepted6, TcpListen, TcpOpen, TcpQuiescence, Udp6Open, UdpOpen,
     },
@@ -166,6 +167,36 @@ struct Description {
     read: bool,
     write: bool,
     dns_binding: DnsBinding,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RxAttribution {
+    Creator {
+        object: u64,
+        socket: SocketId,
+        local: Endpoint,
+        peer: Endpoint,
+        owner: IoOwner,
+    },
+    Inherited {
+        object: u64,
+        socket: SocketId,
+        local: Endpoint,
+        peer: Endpoint,
+        owner: IoOwner,
+    },
+    Control {
+        owner: IoOwner,
+        candidate: Option<(SocketId, Endpoint, Endpoint)>,
+    },
+}
+impl RxAttribution {
+    pub(crate) fn owner(self) -> IoOwner {
+        match self {
+            Self::Creator { owner, .. }
+            | Self::Inherited { owner, .. }
+            | Self::Control { owner, .. } => owner,
+        }
+    }
 }
 #[derive(Clone, Copy)]
 struct TcpDescription {
@@ -507,6 +538,76 @@ impl<'a> Service<'a> {
     ) -> Result<Session<'b, B, F, V, M, C>, OpenError> {
         Session::open(runtime, &mut self.network, owner, interface)
     }
+    pub(crate) fn rx_attribution<
+        B: Backend,
+        const F: usize,
+        const V: usize,
+        const M: usize,
+        const C: usize,
+    >(
+        &self,
+        runtime: &Runtime<B, F, V, M, C>,
+        interface: InterfaceId,
+        bytes: &[u8],
+        control: IoOwner,
+    ) -> RxAttribution {
+        let Ok(Some((socket, local, peer))) = self.network.preview_udp_ingress(interface, bytes)
+        else {
+            return RxAttribution::Control {
+                owner: control,
+                candidate: None,
+            };
+        };
+        let mut description = None;
+        for candidate in self.descriptions.iter().flatten() {
+            let Peer::V4(expected_peer) = candidate.peer else {
+                continue;
+            };
+            if candidate.socket != socket
+                || candidate.references == 0
+                || !candidate.read
+                || expected_peer != peer
+                || self.network.udp_endpoint(candidate.socket).ok() != Some(local)
+            {
+                continue;
+            }
+            if description.is_some() {
+                return RxAttribution::Control {
+                    owner: control,
+                    candidate: Some((socket, local, peer)),
+                };
+            }
+            description = Some((candidate.id, candidate.creator));
+        }
+        let Some((object, wire::Creator::Process(creator))) = description else {
+            return RxAttribution::Control {
+                owner: control,
+                candidate: Some((socket, local, peer)),
+            };
+        };
+        let owner =
+            runtime.socket_read_io_owner(&self.key, object, SocketIoKind::Datagram, creator);
+        match owner {
+            Ok(SocketIoOwner::Creator(owner)) => RxAttribution::Creator {
+                object,
+                socket,
+                local,
+                peer,
+                owner,
+            },
+            Ok(SocketIoOwner::Inherited(owner)) => RxAttribution::Inherited {
+                object,
+                socket,
+                local,
+                peer,
+                owner,
+            },
+            Ok(SocketIoOwner::Unreferenced) | Err(_) => RxAttribution::Control {
+                owner: control,
+                candidate: Some((socket, local, peer)),
+            },
+        }
+    }
     pub fn ingest<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>(
         &mut self,
         runtime: &mut Runtime<B, F, V, M, C>,
@@ -517,9 +618,13 @@ impl<'a> Service<'a> {
     ) -> Result<Ingest, OpenError> {
         self.egress_gate(interface).map_err(OpenError::DnsBinding)?;
         let now = self.now_ms;
-        let result = self
-            .session(runtime, owner, interface)?
-            .ingest(bytes, budget, now)
+        runtime.validate_io_owner(owner).map_err(OpenError::Owner)?;
+        self.network.config(interface).map_err(OpenError::Network)?;
+        let charged_owner = self
+            .rx_attribution(runtime, interface, bytes, owner)
+            .owner();
+        let result = Session::open(runtime, &mut self.network, charged_owner, interface)?
+            .ingest_attributed(charged_owner, bytes, budget, now)
             .map_err(OpenError::Network);
         self.refresh_dns_publications();
         result

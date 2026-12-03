@@ -120,6 +120,13 @@ pub struct Network {
     now: u64,
     reassembly: Reassembly,
 }
+
+struct UdpIngressBinding<'a> {
+    socket: SocketId,
+    local: Endpoint,
+    peer: Endpoint,
+    payload: &'a [u8],
+}
 impl Network {
     pub(crate) fn instance_id(&self) -> u64 {
         self.instance
@@ -1239,6 +1246,91 @@ impl Network {
         budget.check(true, bytes)?;
         Ok(at)
     }
+    /// Read-only preview for connected IPv4 UDP ownership. It deliberately
+    /// declines fragments and every non-local/non-UDP path; those remain
+    /// charged to the interface worker until reassembly has an explicit
+    /// ownership contract. The committed path uses udp_ingress_binding
+    /// below for the exact socket and tuple decision.
+    pub(crate) fn preview_udp_ingress(
+        &self,
+        interface: InterfaceId,
+        bytes: &[u8],
+    ) -> Result<Option<(SocketId, Endpoint, Endpoint)>, Error> {
+        let at = self.interface_index(interface)?;
+        let state = self.interface(at);
+        if !state.up || bytes.len() > FRAME_BYTES {
+            return Ok(None);
+        }
+        let config = state.config;
+        let (ip_bytes, source_mac) = match config.link {
+            Link::Loopback => match wire::network_payload(config.link, bytes)? {
+                wire::NetworkPayload::Ipv4(packet) => (packet, None),
+                _ => return Ok(None),
+            },
+            Link::Ethernet(mac) => {
+                let frame = wire::ethernet(bytes)?;
+                if frame.protocol != 0x0800 || frame.destination != mac {
+                    return Ok(None);
+                }
+                (frame.data, Some(frame.source))
+            }
+        };
+        let header = wire::ip_header(ip_bytes)?;
+        if header.fragmented() {
+            return Ok(None);
+        }
+        let decision = state
+            .filter
+            .decide(Direction::Ingress, filter::frame(config.link, bytes)?);
+        if decision.action == Action::Drop {
+            return Ok(None);
+        }
+        let ip = wire::ip(ip_bytes)?;
+        if !self.validate_ip(at, &ip, source_mac)? || ip.protocol != 17 {
+            return Ok(None);
+        }
+        let Some(binding) = self.udp_ingress_binding(interface, &ip)? else {
+            return Ok(None);
+        };
+        Ok(Some((binding.socket, binding.local, binding.peer)))
+    }
+    fn udp_ingress_binding<'a>(
+        &self,
+        interface: InterfaceId,
+        ip: &wire::Ip<'a>,
+    ) -> Result<Option<UdpIngressBinding<'a>>, Error> {
+        if ip.protocol != 17 {
+            return Ok(None);
+        }
+        let udp = wire::udp(ip)?;
+        let Some(slot) = self.sockets.iter().enumerate().find_map(|(slot, socket)| {
+            let socket = socket.as_ref()?;
+            (socket.interface == interface
+                && socket.family == AddressFamily::Ipv4
+                && socket.port == udp.destination)
+                .then_some(slot)
+        }) else {
+            return Ok(None);
+        };
+        let socket_id = SocketId {
+            instance: self.instance,
+            slot,
+            generation: self.socket_generations[slot],
+        };
+        self.socket_index(socket_id)?;
+        Ok(Some(UdpIngressBinding {
+            socket: socket_id,
+            local: Endpoint {
+                address: ip.destination,
+                port: udp.destination,
+            },
+            peer: Endpoint {
+                address: ip.source,
+                port: udp.source,
+            },
+            payload: udp.data,
+        }))
+    }
     pub fn ingest(
         &mut self,
         interface: InterfaceId,
@@ -1530,12 +1622,7 @@ impl Network {
                 Ok(Receive::Tcp)
             }
             17 => {
-                let udp = wire::udp(&ip)?;
-                let Some(socket) = self.sockets.iter_mut().flatten().find(|s| {
-                    s.interface == id
-                        && s.family == AddressFamily::Ipv4
-                        && s.port == udp.destination
-                }) else {
+                let Some(binding) = self.udp_ingress_binding(id, &ip)? else {
                     let reply = self.error_reply(
                         at,
                         IcmpErrorKind::DestinationUnreachable {
@@ -1549,13 +1636,14 @@ impl Network {
                         reply,
                     });
                 };
+                let socket_at = self.socket_index(binding.socket)?;
+                let socket = self.sockets[socket_at]
+                    .as_mut()
+                    .expect("validated UDP socket");
                 let datagram = Datagram {
-                    source: DatagramSource::Ipv4(Endpoint {
-                        address: ip.source,
-                        port: udp.source,
-                    }),
-                    len: udp.data.len(),
-                    bytes: copy_payload(udp.data),
+                    source: DatagramSource::Ipv4(binding.peer),
+                    len: binding.payload.len(),
+                    bytes: copy_payload(binding.payload),
                 };
                 socket
                     .receive

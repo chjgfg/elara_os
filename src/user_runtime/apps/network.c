@@ -128,13 +128,25 @@ int el_main(el_u64 argc,char **argv,char **envp) {
     if(!after&&(argc!=2||argv[1][1]||argv[1][0]<'0'||argv[1][0]>'1'))return 101;
     el_u64 side=after?0:(el_u64)(argv[1][0]-'0'),port=20000+side,peer=20001-side,ip=0x0a000002-side;
     el_i64 fd,copy;
+#ifdef ELARA_RX_OWNER_PROBE
+    el_i64 foreign=-1;
+#endif
     if(after){
         copy=(el_i64)number(argv[2]);fd=(el_i64)number(argv[3]);
         if(!copy||!fd||el_udp_send((el_u64)fd,"x",1,0)!=-9)return 121;
         trace("RING3_UDP_EXEC_CLOEXEC_OK\n");
+#ifdef ELARA_RX_OWNER_PROBE
+        foreign=el_udp_open(20002,0x0a000002,20001,3,0);
+        if(foreign<0||el_udp_send((el_u64)foreign,"F",1,1)!=1)return 127;
+        trace("RING3_RX_FOREIGN_SENT\n");
+#endif
     }else{
         if(el_udp_open(port,ip^0x100,peer,3,0)!=-13)return 102;
-        if(el_udp_open(port+2,ip,peer,3,0)!=-13)return 103;
+        el_u64 denied_port=port+2;
+#ifdef ELARA_RX_OWNER_PROBE
+        denied_port=port+3;
+#endif
+        if(el_udp_open(denied_port,ip,peer,3,0)!=-13){trace("RING3_UDP_DENIED_PORT_UNEXPECTEDLY_GRANTED\n");return 103;}
         fd=el_udp_open(port,ip,peer,3,0);if(fd<0)return 104;
         copy=el_dup((el_u64)fd,0);if(copy<0||el_close((el_u64)fd))return 105;
     }
@@ -158,6 +170,9 @@ int el_main(el_u64 argc,char **argv,char **envp) {
     if(side==0){
         if(el_udp_send((el_u64)copy,bytes,96,1)!=96)return 108;
         if(el_udp_receive((el_u64)copy,out,96,1)!=96||el_memcmp(bytes,out,96))return 109;
+#ifdef ELARA_RX_OWNER_PROBE
+        if(foreign>=0&&el_close((el_u64)foreign))return 128;
+#endif
         if(el_udp_send((el_u64)copy,bytes,0,1))return 110;
         if(el_udp_receive((el_u64)copy,out,0,1))return 111;
         if(el_udp_send((el_u64)copy,"!",1,1)!=1)return 112;

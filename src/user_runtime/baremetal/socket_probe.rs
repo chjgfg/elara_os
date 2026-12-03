@@ -15,14 +15,15 @@ use crate::{
     network::{Budget, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, TransmitStatus},
     network_runtime::{
         sockets::{
-            FairAttempt, FairBlock, FairIdle, FairStateUpdate, OwnedTransmit, Service, WireCharge,
+            FairAttempt, FairBlock, FairIdle, FairStateUpdate, OwnedTransmit, RxAttribution,
+            Service, WireCharge,
         },
         Ingest, Transmit,
     },
     user_runtime::{IoOwner, Pid},
 };
 use alloc::boxed::Box;
-use core::format_args;
+use core::{format_args, matches};
 #[cfg(feature = "network-user-dns-probe")]
 mod dns;
 #[cfg(feature = "network-fair-probe")]
@@ -41,6 +42,20 @@ pub(super) struct SocketProbe {
     rx: u64,
     #[cfg(feature = "network-fair-probe")]
     fair: fair::Probe,
+    #[cfg(feature = "network-rx-owner-probe")]
+    rx_creator_bytes: u64,
+    #[cfg(feature = "network-rx-owner-probe")]
+    rx_inherited_bytes: u64,
+    #[cfg(feature = "network-rx-owner-probe")]
+    rx_foreign_fallback_bytes: u64,
+    #[cfg(feature = "network-rx-owner-probe")]
+    rx_wait_injected: bool,
+    #[cfg(feature = "network-rx-owner-probe")]
+    rx_wait_observed: bool,
+    #[cfg(feature = "network-rx-owner-probe")]
+    rx_wait_frame: Option<(usize, usize, u64)>,
+    #[cfg(feature = "network-rx-owner-probe")]
+    rx_wait_retried: bool,
 }
 impl SocketProbe {
     fn tcp_pool(network: &mut Network, interface: InterfaceId, seed: u64) -> Pool<'static> {
@@ -107,6 +122,20 @@ impl SocketProbe {
             rx: 0,
             #[cfg(feature = "network-fair-probe")]
             fair: fair::Probe::new(),
+            #[cfg(feature = "network-rx-owner-probe")]
+            rx_creator_bytes: 0,
+            #[cfg(feature = "network-rx-owner-probe")]
+            rx_inherited_bytes: 0,
+            #[cfg(feature = "network-rx-owner-probe")]
+            rx_foreign_fallback_bytes: 0,
+            #[cfg(feature = "network-rx-owner-probe")]
+            rx_wait_injected: false,
+            #[cfg(feature = "network-rx-owner-probe")]
+            rx_wait_observed: false,
+            #[cfg(feature = "network-rx-owner-probe")]
+            rx_wait_frame: None,
+            #[cfg(feature = "network-rx-owner-probe")]
+            rx_wait_retried: false,
         }
     }
     #[cfg(not(feature = "network-user-dns-probe"))]
@@ -142,6 +171,9 @@ impl SocketProbe {
                     } else {
                         [22000, 22001]
                     };
+                }
+                if cfg!(feature = "network-rx-owner-probe") && i == 0 {
+                    local = [20000, 20002];
                 }
                 policy(
                     self.ids[i],
@@ -314,12 +346,148 @@ impl SocketProbe {
                     Receive::Empty => break,
                     Receive::Frame(n) => n,
                 };
+                #[cfg(feature = "network-rx-owner-probe")]
+                let (control_owner, attribution) = {
+                    let control = owners[1 - i];
+                    let attribution =
+                        self.service
+                            .rx_attribution(runtime, self.ids[i], &bytes[..len], control);
+                    if let Some((_, waited_len, waited_hash)) =
+                        self.rx_wait_frame.filter(|(index, _, _)| *index == i)
+                    {
+                        assert_eq!(len, waited_len, "RING3_RX_OWNER_WAIT_LENGTH");
+                        assert_eq!(
+                            frame_hash(&bytes[..len]),
+                            waited_hash,
+                            "RING3_RX_OWNER_WAIT_FRAME"
+                        );
+                    }
+                    match attribution {
+                        RxAttribution::Creator {
+                            local, peer, owner, ..
+                        } if i == 1 => {
+                            assert_eq!(owner.task(), owners[1].task(), "RING3_RX_OWNER_CREATOR");
+                            assert_eq!(
+                                (local.port, peer.port),
+                                (20001, 20000),
+                                "RING3_RX_OWNER_EXACT_PEER"
+                            );
+                        }
+                        RxAttribution::Inherited {
+                            local, peer, owner, ..
+                        } if i == 0 => {
+                            assert_ne!(
+                                owner.task(),
+                                owners[0].task(),
+                                "RING3_RX_OWNER_INHERITED_TASK"
+                            );
+                            runtime.validate_io_owner(owner).unwrap();
+                            assert_eq!(
+                                (local.port, peer.port),
+                                (20000, 20001),
+                                "RING3_RX_OWNER_INHERITED_PEER"
+                            );
+                        }
+                        RxAttribution::Control {
+                            owner,
+                            candidate: Some((_, local, peer)),
+                        } if i == 1 && peer.port == 20002 => {
+                            assert_eq!(
+                                owner.task(),
+                                control.task(),
+                                "RING3_RX_OWNER_FOREIGN_FALLBACK"
+                            );
+                            assert_eq!(local.port, 20001, "RING3_RX_OWNER_FOREIGN_LOCAL");
+                        }
+                        RxAttribution::Control {
+                            candidate: None, ..
+                        } => {}
+                        other => panic!("RING3_RX_OWNER_UNEXPECTED {i} {other:?}"),
+                    }
+                    if i == 1
+                        && matches!(attribution, RxAttribution::Creator { .. })
+                        && !self.rx_wait_injected
+                    {
+                        self.rx_wait_injected = true;
+                        let mut reservation =
+                            (crate::user_runtime::EXEC_SET_BYTES as u64).next_power_of_two() / 2;
+                        while reservation != 0 {
+                            match runtime.service_io(owners[1], reservation, || ((), 0)) {
+                                crate::user_runtime::ServiceIo::Complete { .. }
+                                | crate::user_runtime::ServiceIo::Wait { .. } => {}
+                                denied => panic!("RING3_RX_OWNER_DRAIN {denied:?}"),
+                            }
+                            reservation /= 2;
+                        }
+                        self.rx_wait_frame = Some((i, len, frame_hash(&bytes[..len])));
+                    }
+                    (control, attribution)
+                };
+                #[cfg(not(feature = "network-rx-owner-probe"))]
+                let control_owner = owner;
+                #[cfg(feature = "network-rx-owner-probe")]
+                let before_budget = budget.remaining();
+                #[cfg(feature = "network-rx-owner-probe")]
+                let before_io_totals = runtime.io_totals();
                 match self
                     .service
-                    .ingest(runtime, owner, self.ids[i], &bytes[..len], &mut budget)
+                    .ingest(
+                        runtime,
+                        control_owner,
+                        self.ids[i],
+                        &bytes[..len],
+                        &mut budget,
+                    )
                     .unwrap()
                 {
-                    Ingest::Processed { result, .. } => {
+                    Ingest::Processed { result, charged } => {
+                        #[cfg(feature = "network-rx-owner-probe")]
+                        {
+                            assert_eq!(charged, len as u64, "RING3_RX_OWNER_WIRE_CHARGE");
+                            match attribution {
+                                RxAttribution::Creator { .. } => self.rx_creator_bytes += charged,
+                                RxAttribution::Inherited { .. } => {
+                                    self.rx_inherited_bytes += charged
+                                }
+                                RxAttribution::Control {
+                                    candidate: Some((_, _, peer)),
+                                    ..
+                                } if peer.port == 20002 => {
+                                    self.rx_foreign_fallback_bytes += charged
+                                }
+                                _ => {}
+                            }
+                            if let Some((waited_index, waited_len, waited_hash)) =
+                                self.rx_wait_frame.filter(|(index, _, _)| *index == i)
+                            {
+                                assert!(self.rx_wait_observed, "RING3_RX_OWNER_WAIT_NOT_OBSERVED");
+                                assert_eq!(
+                                    (i, len, frame_hash(&bytes[..len])),
+                                    (waited_index, waited_len, waited_hash)
+                                );
+                                self.rx_wait_frame = None;
+                                self.rx_wait_retried = true;
+                                machine::print(format_args!(
+                                    "RING3_RX_OWNER_RETRY index={} bytes={} preserved=1\n",
+                                    i, len
+                                ));
+                            }
+                            let class = match attribution {
+                                RxAttribution::Creator { .. } => "creator",
+                                RxAttribution::Inherited { .. } => "inherited",
+                                RxAttribution::Control { .. } => "control",
+                            };
+                            machine::print(format_args!("RING3_RX_OWNER_WIRE index={} hex=", i));
+                            for byte in &bytes[..len] {
+                                machine::print(format_args!("{:02x}", byte));
+                            }
+                            machine::print(format_args!("\n"));
+                            machine::print(format_args!(
+                                "RING3_RX_OWNER_FRAME index={} bytes={} charged={} class={} task={} creator={}\n",
+                                i, len, charged, class, attribution.owner().task().slot(),
+                                owners[i].task().slot()
+                            ));
+                        }
                         let result = result.unwrap();
                         #[cfg(feature = "network-fair-probe")]
                         if i == 0 && result == crate::network::Receive::Udp {
@@ -330,7 +498,29 @@ impl SocketProbe {
                         stack.consume_receive(i).unwrap();
                         self.rx += len as u64;
                     }
-                    Ingest::Wait { .. } => break,
+                    Ingest::Wait { .. } => {
+                        #[cfg(feature = "network-rx-owner-probe")]
+                        {
+                            assert_eq!(
+                                budget.remaining(),
+                                before_budget,
+                                "RING3_RX_OWNER_WAIT_BUDGET"
+                            );
+                            assert_eq!(
+                                runtime.io_totals(),
+                                before_io_totals,
+                                "RING3_RX_OWNER_WAIT_RUNTIME_CREDIT"
+                            );
+                            if self.rx_wait_frame.is_some_and(|(index, _, _)| index == i) {
+                                self.rx_wait_observed = true;
+                                machine::print(format_args!(
+                                    "RING3_RX_OWNER_WAIT index={} bytes={} preserved=1\n",
+                                    i, len
+                                ));
+                            }
+                        }
+                        break;
+                    }
                     other => panic!("RING3_SOCKET_RX {other:?}"),
                 }
             }
@@ -356,6 +546,34 @@ impl SocketProbe {
             "RING3_SOCKET_OWNER_TOTAL"
         );
         machine::print(format_args!("RING3_SOCKET_WIRE_ACCOUNT socket_charged={} socket_completed={} control_charged={} control_completed={}\n", wire.socket_charged, wire.socket_completed, wire.control_charged, wire.control_completed));
+        #[cfg(feature = "network-rx-owner-probe")]
+        {
+            assert!(self.rx_creator_bytes > 0, "RING3_RX_OWNER_CREATOR_MISSING");
+            assert!(
+                self.rx_inherited_bytes > 0,
+                "RING3_RX_OWNER_INHERITED_MISSING"
+            );
+            assert!(
+                self.rx_foreign_fallback_bytes > 0,
+                "RING3_RX_OWNER_FOREIGN_MISSING"
+            );
+            assert!(
+                self.rx_wait_injected && self.rx_wait_retried,
+                "RING3_RX_OWNER_WAIT_RETRY"
+            );
+            assert!(
+                self.service.stats().filtered_datagrams > 0,
+                "RING3_RX_OWNER_FOREIGN_FILTERED"
+            );
+            assert!(
+                self.rx_wait_frame.is_none(),
+                "RING3_RX_OWNER_FRAME_RETAINED"
+            );
+            machine::print(format_args!(
+                "RING3_RX_OWNER_RESULT creator={} inherited={} foreign_fallback={} wait_retry=1\n",
+                self.rx_creator_bytes, self.rx_inherited_bytes, self.rx_foreign_fallback_bytes
+            ));
+        }
         machine::print(format_args!(
             "RING3_SOCKET_LIFECYCLE actors=0 sockets=0 references=0 tx={} rx={}\n",
             self.tx, self.rx
@@ -370,4 +588,10 @@ impl SocketProbe {
             "UDP6"
         }
     }
+}
+#[cfg(feature = "network-rx-owner-probe")]
+fn frame_hash(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+    })
 }
