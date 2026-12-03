@@ -252,6 +252,11 @@ impl Network {
             self.routes[slot] = None;
         }
         let i = self.interface_mut(at);
+        // A suspended pool still owns this epoch. A new DHCP client or a
+        // same-address lease must not make its lost IPv4 binding usable again.
+        if i.tcp_epoch != 0 {
+            i.tcp_ipv4_lost = true;
+        }
         i.config.address = ZERO;
         i.config.prefix = 0;
         client.route = None;

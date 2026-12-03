@@ -9,6 +9,13 @@
 此结果仅覆盖来宾镜像内的固定 NSS 配置；`dhcp_dns_integrated=false`、`tls_verified=false`，不证明 DHCP DNS 自动发布、租约/配置变化时旧请求撤销或 HTTPS/TLS。QEMU 使用 `user` 后端，测试目标是已指定的百度与 YouTube，不创建宿主 socket，不修改 Windows 网络配置。Shell 基础模块和早期 `ip`、`netcfg`、`getent/curl` 能力已在 `main`；本节只记录命令 NSS 接线的能力和同源验收边界。完整覆盖矩阵中的 NAT、桥接/VLAN、VPN/TLS、DNSSEC、RX归属及多队列/SMP等缺项仍按各自里程碑继续推进。
 
 最终源码快照的正式回执为[Shell/NSS Ring3验收记录](network-shell-nss-ring3-acceptance-2026-12-03.json)，独立复验命令：`python -X utf8 -B -u tools/network/shell_nss_ring3_acceptance.py --verify-receipt docs/network-shell-nss-ring3-acceptance-2026-12-03.json`。native及实际启动产物保留在`target/`验收目录。
+## TCP 空闲池暂停与 DHCP 地址重绑（2026-12-03）
+
+增加显式的 TCP Pool deferred/suspend/resume 生命周期管理。空闲池保留原 SocketSet、调用方提供的 RX/TX 缓冲、端口与代际历史；暂停或恢复前检查活动/已关闭未释放通道、监听、待发队列、核心收发队列、TCP 分片重组及 Ring3 持有的流/监听引用。只有空闲时才允许切换 TCP transport epoch；旧句柄和 wire 来源在新 epoch 下失效。恢复前核对当前 DHCP 已应用地址、租约期限和强制丢失标记；失败不推进时钟、不替换池、不消费缓冲。实现细节见 [TCP 生命周期说明](../src/network/tcp/channels/lifecycle/README.md)。
+
+正式门为 [tcp_lifecycle_acceptance.py](../tools/network/tcp_lifecycle_acceptance.py)，完整回执为 [network-tcp-lifecycle-acceptance-2026-12-03.json](network-tcp-lifecycle-acceptance-2026-12-03.json)，SHA256 `fa5e11accdce53bdc5c29684a4db109f5241d067cb90ac4e80e83c95cc363a73`。同源执行了 909 项共享测试，其中生命周期专项 30 项；16 项摘门控制均先成功编译，再由指定业务断言失败；网络、Socket Runtime、用户态根库回归分别为 371、121、243 项，全目标 Clippy 与 no_std 编译通过。正式回执确认宿主网络操作、宿主 socket 操作和 QEMU 操作均为 0。
+
+这个增量只提供可信 Service 可显式调用的底层空闲池暂停/恢复能力，不新增 Ring3 ABI，也不自动重建正在使用的 TCP 连接；DHCP NAK/强制地址丢失后的家族级 TCP 资源退休和重建仍未实现。它不证明 DHCP DNS 已供应用自动使用，不证明公网连接，也不把网络模块整体标记为完成。
 
 ## Applied DHCP DNS只读用户接口（2026-12-03，原生集成验收通过）
 
@@ -924,7 +931,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6固定头/完整伪首部、::1及显式静态Ethernet UDP/TCP核心、单地址DAD已接；通用多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
 | 路由与转发 | IPv4静态最长前缀及IPv6单前缀/显式网关已有；IPv6通用路由表、转发与跳数/MTU错误待实现 | 部分实现 |
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
-| TCP | 可靠流/Reno/FIN及借用缓冲已有；TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
+| TCP | 可靠流/Reno/FIN及借用缓冲已有；新增显式空闲Pool暂停/恢复、保留原SocketSet与RX/TX缓冲、验证DHCP已应用租约并切换transport epoch，边界见顶部回执；活动连接和用户引用会阻止暂停，NAK/强制地址丢失后的家族级退休/重建及自动策略仍未完成。TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
 | Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；RX每socket归属待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/TCP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |

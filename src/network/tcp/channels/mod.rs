@@ -3,10 +3,12 @@
 mod listeners;
 mod ipv6;
 mod wire;
+mod lifecycle;
 use super::{
     Accept, Endpoint, Failure, Id, InterfaceId, Network, PollReport, Read, Remove, Retirement,
     Service, SocketStorage, State, MAX_BUFFER_BYTES,
 };
+pub use lifecycle::{Attachment, Lifecycle, LifecycleBusy, LifecycleError};
 use listeners::Listener;
 pub use listeners::{Accepted, Accepted6, ListenerId, ListenerStats};
 pub use wire::WireBinding;

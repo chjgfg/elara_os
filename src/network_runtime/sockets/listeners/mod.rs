@@ -7,7 +7,7 @@ pub(super) struct Description {
     pub id: u64,
     pub(super) creator: super::wire::Creator,
     pub(super) listener: ListenerId,
-    interface: InterfaceId,
+    pub(super) interface: InterfaceId,
     pub references: usize,
     read: bool,
     write: bool,

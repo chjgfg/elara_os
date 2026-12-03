@@ -139,6 +139,13 @@ impl Reassembly {
             }
         }
     }
+    /// Read-only lifecycle guard; incomplete or poisoned TCP fragments still own bytes.
+    pub fn pending(&self, interface: InterfaceId, protocol: u8) -> bool {
+        self.entries
+            .iter()
+            .flatten()
+            .any(|entry| entry.key.interface == interface && entry.key.protocol == protocol)
+    }
     pub fn insert(
         &mut self,
         interface: InterfaceId,

@@ -24,6 +24,7 @@ mod ipv6_tcp;
 mod query;
 pub use query::InterfaceSnapshot;
 mod selection;
+mod tcp_lifecycle;
 use super::{ipv6::nd::Address6, Ipv6};
 static INSTANCES: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy)]
@@ -84,6 +85,7 @@ struct Interface {
     errors: Queue<IcmpNotification, QUEUE_DEPTH>,
     tcp_active: bool,
     tcp_epoch: u64,
+    tcp_ipv4_lost: bool,
     tcp_receive: Queue<Frame, QUEUE_DEPTH>,
     filter: Policy,
     filter_stats: FilterStats,
@@ -200,6 +202,7 @@ impl Network {
             errors: Queue::new(),
             tcp_active: false,
             tcp_epoch: 0,
+            tcp_ipv4_lost: false,
             tcp_receive: Queue::new(),
             filter: Policy::new(Action::Allow, Action::Allow),
             filter_stats: FilterStats::default(),
@@ -516,6 +519,7 @@ impl Network {
         let i = self.interface_mut(at);
         i.tcp_epoch = epoch;
         i.tcp_active = true;
+        i.tcp_ipv4_lost = false;
         Ok(super::tcp::Lease {
             interface: id,
             epoch: i.tcp_epoch,

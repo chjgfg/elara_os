@@ -6,6 +6,7 @@ pub use quiescence::Quiescence;
 mod device;
 pub(crate) mod flow;
 mod ipv6;
+mod lifecycle;
 #[cfg(test)]
 use super::wire;
 use super::{
@@ -157,6 +158,8 @@ pub struct Service<'a> {
     timeout_ms: u64,
     completions: u64,
     closed: bool,
+    suspended: bool,
+    bound_ipv4: (Ipv4, u8),
 }
 impl<'a> Service<'a> {
     /// seed must come from trusted entropy for a real network. Fixed seeds in
@@ -214,11 +217,17 @@ impl<'a> Service<'a> {
             timeout_ms,
             completions: 0,
             closed: false,
+            suspended: false,
+            bound_ipv4: (config.address, config.prefix),
         })
     }
     fn validate(&self, network: &Network) -> Result<(), Failure> {
         if self.closed {
             return Err(Failure::Closed);
+        }
+        if self.suspended {
+            network.tcp_attachment_identity(self.lease, false)?;
+            return Err(Failure::InvalidState);
         }
         network.tcp_config(self.lease)?;
         Ok(())
@@ -361,6 +370,9 @@ impl<'a> Service<'a> {
         tx: &'a mut [u8],
     ) -> Result<Id, Failure> {
         self.validate(network)?;
+        self.reserve_buffers(rx, tx)
+    }
+    fn reserve_buffers(&mut self, rx: &'a mut [u8], tx: &'a mut [u8]) -> Result<Id, Failure> {
         let (slot, generation) = self.free_slot()?;
         let socket = self.socket(rx, tx)?;
         let handle = self.sockets.add(socket);

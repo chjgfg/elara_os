@@ -45,8 +45,9 @@ impl<'a> Service<'a> {
     ) -> Result<usize, TcpAttachError> {
         self.network.config(id).map_err(TcpAttachError::Interface)?;
         let actual = pool
-            .interface_id(&self.network)
-            .map_err(TcpAttachError::Pool)?;
+            .interface_identity(&self.network)
+            .map_err(TcpAttachError::Pool)?
+            .0;
         if actual != id {
             return Err(TcpAttachError::InterfaceMismatch {
                 requested: id,

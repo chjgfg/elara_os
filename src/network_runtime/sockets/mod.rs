@@ -11,6 +11,11 @@ mod policy_set;
 mod query;
 mod tcp6;
 mod tcp_attachment;
+mod tcp_lifecycle;
+pub use tcp_lifecycle::TcpLifecycleError;
+#[cfg(test)]
+#[path = "tcp_lifecycle/tests.rs"]
+mod tcp_lifecycle_tests;
 mod udp6;
 mod wire;
 use crate::{
@@ -356,6 +361,12 @@ impl<'a> Service<'a> {
     /// existing interface worker. Actual frames still pass through transmit().
     pub fn poll_tcp(&mut self, limit: usize) -> Result<(), Errno> {
         for (_, pool) in self.tcp_pools.iter_mut().flatten() {
+            if matches!(
+                pool.attachment(&self.network).map_err(tcp_errno)?,
+                crate::network::tcp::channels::Attachment::Suspended { .. }
+            ) {
+                continue;
+            }
             pool.poll(&mut self.network, self.now_ms, limit)
                 .map_err(tcp_errno)?;
         }
