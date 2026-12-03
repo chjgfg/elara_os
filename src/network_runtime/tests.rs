@@ -346,14 +346,65 @@ fn short_core_budget_history_full_and_empty_queue_have_no_shared_charge() {
     }
     queue(&mut n, s);
     let before = r.io_totals();
+    let credit = b.remaining();
+    let mut expected = Vec::new();
+    assert_eq!(
+        n.transmit_with::<()>(i, &mut b, |frame| {
+            expected.extend_from_slice(frame);
+            TransmitStatus::Backpressured
+        }),
+        Ok(TransmitStatus::Backpressured)
+    );
+    for now in [0, crate::network::SENT_PACKET_MS - 1] {
+        assert_eq!(
+            Session::open(&mut r, &mut n, o, i)
+                .unwrap()
+                .transmit::<()>(&mut b, now, |_| panic!("history full backend")),
+            Err(Error::SentHistoryFull)
+        );
+        assert_eq!(r.io_totals(), before);
+        assert_eq!(b.remaining(), credit);
+        assert_eq!(n.stats(i).unwrap().tx_frames, 32);
+        assert_eq!(n.sent_stats().expired, 0);
+    }
+    let mut calls = 0;
     assert_eq!(
         Session::open(&mut r, &mut n, o, i)
             .unwrap()
-            .transmit::<()>(&mut b, 0, |_| panic!("history full backend")),
-        Err(Error::SentHistoryFull)
+            .transmit::<()>(&mut b, crate::network::SENT_PACKET_MS, |frame| {
+                calls += 1;
+                assert_eq!(frame, expected.as_slice());
+                TransmitStatus::Accepted
+            })
+            .map(|result| match result {
+                Transmit::Accepted { charged, .. } => charged,
+                other => panic!("unexpected retry: {other:?}"),
+            }),
+        Ok(expected.len() as u64)
     );
-    assert_eq!(r.io_totals(), before);
-    assert_eq!(n.stats(i).unwrap().tx_frames, 32);
+    assert_eq!(calls, 1);
+    assert_eq!(
+        r.io_totals(),
+        (
+            before.0 + expected.len() as u64,
+            before.1 + expected.len() as u64
+        )
+    );
+    assert_eq!(
+        b.remaining().transmit_bytes,
+        credit.transmit_bytes - expected.len()
+    );
+    assert_eq!(b.remaining().packets, credit.packets - 1);
+    assert_eq!(n.stats(i).unwrap().tx_frames, 33);
+    assert_eq!(n.sent_stats().expired, 32);
+    assert_eq!(
+        Session::open(&mut r, &mut n, o, i).unwrap().transmit::<()>(
+            &mut b,
+            crate::network::SENT_PACKET_MS,
+            |_| panic!("duplicate retry backend")
+        ),
+        Err(Error::WouldBlock)
+    );
 }
 #[test]
 fn valid_and_malformed_ingress_charge_received_bytes_before_parse() {

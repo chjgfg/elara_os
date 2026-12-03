@@ -1,5 +1,19 @@
 # 网络子系统能力与验收账本
 
+## 外部网卡发送历史耗尽时保留原帧等待（2026-12-03）
+
+本批从已交付的 `aafa173` 接入发送预检背压修正：外部网卡服务遇到 `SentHistoryFull` 或 `BudgetExhausted` 时保留原发送帧，结束本轮发送并等待后续正常轮询。原 Service/Session 的提交、共享 Runtime 收费和帧归属门继续负责实际发送，不清空历史、不扩充 32 槽或 30 秒保留时间，也不延长用户请求期限。加强原生守卫，核对到期前后完整帧逐字一致、失败前零费用、成功仅提交和收费一次。
+
+同源入口为 [backpressure_integration.py](../tools/network/backpressure_integration.py)，正式交付以[集成回执](network-backpressure-acceptance-2026-12-03.json)及独立复验为准；回执不存在或未通过时不认领完成。命令 `python -X utf8 -B -u tools/network/backpressure_integration.py` 运行原 CLI/NSS、selected NSS、EDNS 原生及容量门、全部原 993 唯一共享测试、no_std、严格 Clippy、摘掉生产等待分支的真实内核失败对照、慢响应正例和 selected DHCP NSS 两次回归。另起进程复验使用 `python -X utf8 -B -u tools/network/backpressure_integration.py --verify-receipt docs/network-backpressure-acceptance-2026-12-03.json`。
+
+首轮集成在 993 共享、no_std 和 Clippy 通过后，实际固定 NSS CLI 链接为 16392 字节，原 16384 字节门拒绝，尚未进入来宾。内部 NSS 适配器改为各解析器专用参数的联合存储，EDNS 和 selected 回调不再同时占位；原严格链接参数及所有功能保留，独立试链接为 16384 字节。正式链另外只替换回原 NSS 存储布局、保留其余实际 CLI 源和所有链接参数，要求编译成功后仍被原 ELF 容量门拒绝；不是扩装载限制或手工裁剪映像。失败原始产物保留于 `target/network-backpressure-mainline-r1/`，新同源完整验收另用 r2。
+
+第二轮实际通过原 CLI/NSS 79 场景及11反例、selected 81 场景及4反例，原布局16392字节的严格容量失败也重现。EDNS 的60场景通过，但其 dispatch 反例仍按旧位置初始化串定位，因此在产生该指定反例前拒绝，本轮无来宾和正式通过回执。现在直接定位 `.resolve` 的具名函数门，仍摘掉同一 EDNS 分派，原“实际OPT查询”业务断言不改；第三轮完整链使用 r3，所有新正式证据以最终源码为准。
+
+第三轮已完成 993 共享、严格构建、全部原生门和四次实际来宾执行：背压摘门 exit35、背压正例及 selected 两次均 exit33。最终聚合审计错误读取反例构建记录中不存在的 features 字段，exit1，无正式成功回执。校验改为分别核对实际 build/Clippy 命令中的唯一 --features 与原 feature 值；已独立复验保存的两背压来宾，并拒绝四项实际构建 feature 篡改，回放只允许校验器这一项源差异且新启动数0。生产源码未变，第四轮使用 r4 从最终校验源重跑完整链，不将第三轮退出1报告为正式通过。
+
+计划记录四次实际来宾执行，其中一次是指定失败对照、三次是完整成功启动，不将失败启动算作完整通过。慢响应继续保留原始 HTTP 绝对期限，到期必须返回超时且不输出部分正文；本批不证明慢响应下载成功、零丢包或公网源站。fixture 仅将 `www.baidu.com` 指向 QEMU 私有 guestfwd，宿主 socket 仅用于 loopback UART 和私有服务器；Windows 网络配置修改0。原 DHCP/NSS 正式回执保持原字节，完整网络及用户态 NET 目标仍未完成。
+
 ## 显式 DHCP DNS 与原 NSS 来源顺序集成（2026-12-03）
 
 在 `feb85283b10d85c96fda9adbcf9d597f5ea2070f` 主线上接入 [selected NSS](../src/user_runtime/sdk/net/nss/selected/README.md)。Elara 只读启动卷必须在 `/etc/nss-dns.conf` 明确选择 `fixed` 或 `dhcp 1 0`；没有默认服务器、隐式 slot 或失败后固定 DNS 回退。名称校验、`hosts: files dns` 等来源顺序、VFS 读取权限和绝对期限继续复用原 NSS，DHCP 查询复用原 applied publication 与 bound UDP resolver。配置停用、授权失效、关闭失败等不会被误报成可继续下个来源的 DNS 无地址。

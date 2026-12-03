@@ -33,6 +33,7 @@ pub struct Probe {
     tx: u64,
     rx: u64,
     dropped: u64,
+    tx_waiting: Option<Error>,
     #[cfg(feature = "network-dhcp-dns-probe")]
     dhcp_bound: bool,
     #[cfg(feature = "network-dhcp-dns-probe")]
@@ -126,6 +127,7 @@ impl Probe {
             tx: 0,
             rx: 0,
             dropped: 0,
+            tx_waiting: None,
             #[cfg(feature = "network-dhcp-dns-probe")]
             dhcp_bound: false,
             #[cfg(feature = "network-dhcp-dns-probe")]
@@ -326,7 +328,34 @@ impl Probe {
                         Err(error) => TransmitStatus::Rejected(error),
                     },
                 ) {
-                Ok(Transmit::Accepted { .. }) => {}
+                Ok(Transmit::Accepted { charged, .. }) => {
+                    if let Some(reason) = self.tx_waiting.take() {
+                        machine::print(format_args!(
+                            "EXTERNAL_NETWORK_TX_RESUMED ticks={} reason={:?} charged={} tx={}\n",
+                            runtime.now(),
+                            reason,
+                            charged,
+                            self.tx
+                        ));
+                    }
+                }
+                // These errors precede backend admission and commit. Retain
+                // the original queued frame and retry under a later poll's
+                // ordinary clock and budget; never clear live sent history.
+                Err(OpenError::Network(
+                    error @ (Error::SentHistoryFull | Error::BudgetExhausted),
+                )) => {
+                    if self.tx_waiting != Some(error) {
+                        machine::print(format_args!(
+                            "EXTERNAL_NETWORK_TX_WAIT ticks={} reason={:?} tx={}\n",
+                            runtime.now(),
+                            error,
+                            self.tx
+                        ));
+                    }
+                    self.tx_waiting = Some(error);
+                    break;
+                }
                 Ok(Transmit::Wait { .. } | Transmit::Backpressured { .. })
                 | Err(OpenError::Network(Error::WouldBlock)) => break,
                 other => panic!("EXTERNAL_NETWORK_TX {other:?}"),

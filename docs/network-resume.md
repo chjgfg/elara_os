@@ -1,5 +1,33 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-03：背压第四轮完整验收通过，进入9文件里程碑交付
+
+session74611 已终态 exit0，输出 BACKPRESSURE_INTEGRATION_OK shared=993 successful_boots=3 failure_boots=1 windows_network_changes=0。正式 docs/network-backpressure-acceptance-2026-12-03.json 已生成；原CLI/NSS 79场景及11反例、selected81/4、EDNS60/33、原布局16392字节容量拒绝、993共享、no_std、严格Clippy全部完成。四次新执行明确为背压指定失败1次与完整成功3次；慢响应按原期限返回28且零部分正文，不称公网或成功下载。正在另起进程独立复验，随后对9文件做精确补丁/ZIP往返与中文提交、main快进及双远端核对；这些Git动作尚未完成前不提前认领。
+
+空间审计已完成24个worktree，逻辑体积155.67GiB；shell-improvements与timekeeping是首批候选19.48GiB。尚未获该清单的删除确认，删除数0；不会清掉未提交网络成果。用户要求优先把可交付里程碑合main双推；续租17文件包已由root独立重放及SHA核对通过，ping主线聚合入口正在target准备。完整七项及用户态NET目标active，Windows网络配置修改0。
+
+## 2026-12-03：背压第三轮四来宾完成，聚合构建元数据门修正后重跑
+
+session79595 已终态 exit1，不再轮询。全部993共享、no_std/Clippy、CLI/selected/EDNS及容量反例实际完成；背压摘门exit35、正例exit33（57次Wait/57次Resumed、status28、零部分正文），selected两次完整exit33。聚合最终读反例build元数据的features字段发生KeyError，未生成正式成功回执。实际反例元数据含原build/Clippy完整命令；现逐条核对唯一 --features=network-shell-probe，保存的两背压来宾回放通过且四种实际feature篡改均拒绝，回放仅允许校验器一项源差异且新启动0。Python编译证据及审计位于target/network-backpressure-audit-fix-r1。第四轮使用target/network-backpressure-mainline-r4及r1/cargo缓存，仍完整执行后再认领；生产代码和原门未变。
+
+## 2026-12-03：背压第二轮通过 CLI/selected 容量与原生，EDNS 反例定位待新源重验
+
+session59940 已终态 exit1，不再轮询。CLI 63+16 场景、11指定反例和原容量门通过，完整 net-cli 为16384；selected81/4通过、ELF16208；换回原NSS存储布局实际严格编译16392并被原16KiB门拒绝。EDNS60/1269正例通过，四个先行反例已为指定业务失败，随后旧位置初始化串定位失效，未编译 dispatch 反例，0来宾，不算通过。已改为直接定位 `.resolve=nss_edns_resolve_for`，摘同一分派、不改OPT业务断言。下一正式命令改用 target/network-backpressure-mainline-r3，Cargo沿用r1/cargo缓存；所有源码再次冻结。
+
+## 2026-12-03：背压首轮受原 ELF 容量门拒绝，修正 NSS 内部存储后准备第二轮
+
+session81091 已终态 exit1，不再轮询。该轮 993/993 共享、no_std、all-target Clippy 实际 exit0；随后完整固定 NSS CLI 为 16392 字节，原 16KiB 门拒绝，0 次来宾，不生成正式成功回执。失败产物保留 `target/network-backpressure-mainline-r1/` 及原 COMMAND_FAILURE_EVIDENCE。
+
+独立 target 候选仅将 NSS 内部 resolver 的 EDNS/selected 参数改为联合存储，原严格编译链接成功并过完整 ELF 审计，字节数16384；现已应用同一修正。新聚合门增加原 CLI/NSS、selected81/4和EDNS原生回归、原 NSS 布局严格编译后超过原容量的指定失败对照。下一命令以 `--output-dir target/network-backpressure-mainline-r2 --cargo-cache target/network-backpressure-mainline-r1/cargo` 重跑同源完整链；复用 Cargo 编译缓存，不能复用旧成功结论。共享及两背压/两 selected 来宾均需新实际输出，源码再次冻结至终态。Windows 网络配置修改0，完整目标 active。
+
+## 2026-12-03：selected NSS 已双推，进入发送背压主线集成
+
+selected NSS 已提交 `aafa1730a7bd3a39ddd0d764049ccdf7946a7388` 并快进 main，Gitee/GitHub 的实际 push 和两次 `git ls-remote` 均完全同值，交付输出位于 `target/network-nss-selected-final-review-r1/delivery.json`；主工作区其他会话 11 个 Shell dirty 文件字节保持。原六启动正式回执属于该冻结源，不借给下一源码。
+
+当前 `codex/network-backpressure-integrated` 干净接入 external 背压三文件包，并新增同源聚合入口及本账本；原包只读复验 exit0，旧分支保持不动。修正原 runner 尾部空白后，以当前源重新验收，入口 `python -X utf8 -B -u tools/network/backpressure_integration.py`。范围为历史满/本轮预算耗尽的保帧等待，不改变容量、期限或收费。全量共享、严格构建、实际摘门与慢响应、两次 selected DHCP 回归、独立回执验证和双推前均不认领交付。
+
+TCP4 RX 冻结包已由 root 独立 verify exit0，等待较新主线集成；UDP6 RX 与 netd 真实续租继续开发。DHCP NAK/expiry 的生产诊断已确认旧 TCP 普通 send 仍接收缓冲、实际出线被 Source 门阻断且同址重获被 `TransportInUse` 拒绝；这是尚未修复的退休/恢复缺口，不称旧连接已复活出线。TCP agent 正在独立树做保留 IPv6 的家族级退休根修。完整七项及用户态 NET 目标保持 active，Windows 网络配置修改0。
+
 ## 2026-12-03：selected NSS 六启动及独立回执复验通过，进入里程碑交付
 
 `python -X utf8 -B -u tools/network/nss_selected_integration.py` 已实际 exit0，输出 `NSS_SELECTED_INTEGRATION_OK shared=993 selected=81 controls=4 boots=6 windows_network_changes=0`；正式回执为 `docs/network-nss-selected-acceptance-2026-12-03.json`，状态 `milestone_passed`，829 项执行源身份保持，16 类回执篡改均被拒绝。六次启动为原固定 NSS 允许/拒权各初启及重启四次、selected 两次新盘完整来宾；后两次证明真实 DHCP DORA、租约 DNS 查询及 Stop 后零发送，不冒充公网源站或持久卷重启。另起进程的 `--verify-receipt` 已 exit0；14 文件逐项审查、补丁独立 index 重放和 ZIP 逐字往返均通过，源码及工具无 `__pycache__`。交付输出统一保留于 `target/network-nss-selected-final-review-r1/`，单提交、合 main 和双推仍按真实完成后登记。

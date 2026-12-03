@@ -141,12 +141,17 @@ el_net_result el_net_nss_load(const el_net_dns_config *transport,el_net_nss_conf
 }
 typedef struct nss_dns nss_dns;
 struct nss_dns {
-    el_net_dns_edns edns;
     el_net_result (*resolve)(const char *,const el_net_dns_config *,unsigned char *,el_u64,
         el_u64 *,el_net_nss_report *,const nss_dns *,el_net_dns_edns_reply *);
-    el_net_result (*selected)(void *,const char *,const el_net_dns_config *,
-        unsigned char *,el_u64,el_u64 *,el_net_nss_report *);
-    void *context;
+    /* Each resolver uses exactly one transport-specific argument variant. */
+    union {
+        el_net_dns_edns edns;
+        struct {
+            el_net_result (*callback)(void *,const char *,const el_net_dns_config *,
+                unsigned char *,el_u64,el_u64 *,el_net_nss_report *);
+            void *context;
+        } selected;
+    } args;
 };
 static el_net_result nss_legacy_resolve_for(const char *host,const el_net_dns_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
@@ -161,7 +166,7 @@ static el_net_result nss_udp_resolve_for(const char *host,const el_net_dns_confi
 static el_net_result nss_edns_resolve_for(const char *host,const el_net_dns_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
     const nss_dns *dns,el_net_dns_edns_reply *reply){
-    const el_net_dns_edns_config config={*c,dns->edns};
+    const el_net_dns_edns_config config={*c,dns->args.edns};
     el_net_dns_edns_report report;
     el_net_result result=el_net_resolve_edns_config(host,&config,p,cap,ip,&report);
     r->dns=report.transport;*reply=report.edns;return result;
@@ -190,14 +195,14 @@ static el_net_result resolve_for(const char *host,const el_net_nss_config *c,
 }
 el_net_result el_net_nss_resolve(const char *host,const el_net_nss_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
-    const nss_dns dns={{0,0},nss_legacy_resolve_for,0,0};el_net_dns_edns_reply ignored={0};
+    const nss_dns dns={.resolve=nss_legacy_resolve_for};el_net_dns_edns_reply ignored={0};
     return resolve_for(host,c,p,cap,ip,r,&dns,&ignored);
 }
 el_net_result el_net_nss_resolve_udp_only(const char *host,const el_net_nss_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
     if(!r)return EL_NET_INVALID;*r=(el_net_nss_report){0};
     if(!c||c->dns.fallback!=EL_NET_DNS_UDP_ONLY)return EL_NET_INVALID;
-    const nss_dns dns={{0,0},nss_udp_resolve_for,0,0};el_net_dns_edns_reply ignored={0};
+    const nss_dns dns={.resolve=nss_udp_resolve_for};el_net_dns_edns_reply ignored={0};
     return resolve_for(host,c,p,cap,ip,r,&dns,&ignored);
 }
 static int nss_edns_valid(const el_net_dns_edns *edns){
@@ -218,19 +223,19 @@ el_net_result el_net_nss_edns_resolve(const char *host,const el_net_nss_edns_con
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_edns_report *r){
     if(!r)return EL_NET_INVALID;*r=(el_net_nss_edns_report){0};
     if(!c||!nss_edns_valid(&c->edns))return EL_NET_INVALID;
-    const nss_dns dns={c->edns,nss_edns_resolve_for,0,0};
+    const nss_dns dns={.resolve=nss_edns_resolve_for,.args.edns=c->edns};
     return resolve_for(host,&c->sources,p,cap,ip,&r->transport,&dns,&r->edns);
 }
 static el_net_result nss_selected_resolve_for(const char *host,const el_net_dns_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
     const nss_dns *dns,el_net_dns_edns_reply *reply){
-    (void)reply;return dns->selected(dns->context,host,c,p,cap,ip,r);
+    (void)reply;return dns->args.selected.callback(dns->args.selected.context,host,c,p,cap,ip,r);
 }
 el_net_result el_net_nss_resolve_custom(const char *host,const el_net_nss_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
     el_net_result (*callback)(void *,const char *,const el_net_dns_config *,
         unsigned char *,el_u64,el_u64 *,el_net_nss_report *),void *context){
     if(!callback)return EL_NET_INVALID;
-    const nss_dns dns={{0,0},nss_selected_resolve_for,callback,context};
+    const nss_dns dns={.resolve=nss_selected_resolve_for,.args.selected={callback,context}};
     el_net_dns_edns_reply ignored={0};return resolve_for(host,c,p,cap,ip,r,&dns,&ignored);
 }

@@ -96,8 +96,8 @@ def control_cases():
          "reset(NORMAL);input.transport.server=0x08080808;"
          "CHECK(load()==EL_NET_INVALID&&!open_calls);",
          "load()==EL_NET_INVALID&&!open_calls"),
-        ("explicit-edns-dispatch", "c->edns,nss_edns_resolve_for",
-         "c->edns,((void)nss_edns_resolve_for,nss_legacy_resolve_for)",
+        ("explicit-edns-dispatch", ".resolve=nss_edns_resolve_for",
+         ".resolve=((void)nss_edns_resolve_for,nss_legacy_resolve_for)",
          "reset(NORMAL);CHECK(load()==EL_NET_OK);"
          "CHECK(lookup(\"www.baidu.com\")==EL_NET_OK);",
          "size==used+(plain_query?0:11)&&be16(p+10)==(plain_query?0:1)"),
