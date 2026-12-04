@@ -1,6 +1,7 @@
 """Explicit bounded Elara NSS config through original VFS and network grants."""
 from __future__ import annotations
 import argparse
+import ast
 import hashlib
 import io
 import json
@@ -9,11 +10,110 @@ import re
 import sys
 import tarfile
 sys.dont_write_bytecode=True
+import build_cache
 import user_dns_acceptance as prior
 import user_dns_records as records
 n,s,u,ROOT=prior.n,prior.s,prior.u,prior.ROOT
 OUT=ROOT/'target/network-user-nss'
 NET=ROOT/'src/user_runtime/sdk/net'
+SCHEMA='elara.network-user-nss.v2'
+CACHE_KEYS=('CARGO_TARGET_DIR','CARGO_INCREMENTAL','TEMP','TMP','TMPDIR',
+            'ZIG_GLOBAL_CACHE_DIR','ZIG_LOCAL_CACHE_DIR')
+CONTROL_CASES=[
+        ('validate-before-root-dot','nss','el_net_result result=el_net_dns_query(out,0,query,sizeof(query),&used);',
+         "if(out[s.n-1]=='.')out[s.n-1]=0;el_net_result result=el_net_dns_query(out,0,query,sizeof(query),&used);",
+         'NSS_ASSERT lookup("LOCAL.ELARA..",&ip)==EL_NET_INVALID&&!dns_calls'),
+        ('unusable-partial-config','nss', '!c->ready||','', 'NSS_ASSERT lookup("local.elara",&ip)==EL_NET_INVALID&&!dns_calls'),
+        ('permission-must-stop-nss','nss','if(result!=EL_NET_NO_ADDRESS)return result;',
+         'if(result==EL_NET_OK)return result;', 'NSS_ASSERT lookup("local.elara",&ip)==EL_NET_PERMISSION'),
+        ('hosts-bound-must-not-silently-truncate','nss','if(c->names==EL_NET_NSS_NAMES)return EL_NET_TOO_BIG;',
+         'if(c->names==EL_NET_NSS_NAMES)return EL_NET_OK;', 'NSS_ASSERT load(1000)==EL_NET_TOO_BIG&&!config.ready'),
+        ('original-vfs-read-bound','nss','if(count>256)count=256;',
+         '', 'NSS_ASSERT c<=256'),
+        ('tc-question-identity','resolver','el_net_result identity=truncated_for(host,c->nonce,wire,p,(el_u64)count);',
+         'el_net_result identity=((void)truncated_for,EL_NET_OK);', 'DNS_RESOLVER_ASSERT resolve(WRONG_QUESTION'),
+        ('tcp-body-capacity','resolver','if(size>cap)return closed(fd,EL_NET_TOO_BIG,r);',
+         'if(size>65535)return closed(fd,EL_NET_TOO_BIG,r);','DNS_RESOLVER_ASSERT resolve(LARGE_LENGTH'),
+        ('typed-tcp-permission','resolver','return error==-13?EL_NET_PERMISSION:EL_NET_IO;',
+         'return EL_NET_IO;','DNS_RESOLVER_ASSERT resolve(DENY_TCP'),
+    ]
+
+
+def environment(cache_root=build_cache.CACHE_ROOT):
+    return records.environment(cache_root)
+
+
+def cache_contract(cache_root=build_cache.CACHE_ROOT):
+    actual=environment(cache_root)
+    return dict(root=str(build_cache.checked_cache(cache_root)),
+                compiler_environment={key:actual[key] for key in CACHE_KEYS})
+
+
+def execution_context(output,zig,qemu,mode,cache_root):
+    return dict(root=str(ROOT.resolve()),output_dir=str(Path(output).resolve()),
+                zig=str(Path(zig).resolve()),qemu=str(Path(qemu).resolve()),
+                python=str(Path(sys.executable).resolve()),mode=mode,
+                cache_root=str(build_cache.checked_cache(cache_root)))
+
+
+def validate_context(context,cache):
+    expected=execution_context(context['output_dir'],context['zig'],context['qemu'],
+                               context['mode'],context['cache_root'])
+    output=Path(context['output_dir'])
+    n.require(context==expected and context['cache_root']==cache['root']
+              and ROOT.resolve()/'target' in output.parents and context['mode'] in ['intx','msix']
+              and Path(context['zig']).is_file(),
+              '[execution-context] canonical current root, selected compiler and output under original target')
+    return output
+
+
+def assertion_marker(program,guard):
+    prefix,unused=guard.split(' ',1)
+    candidates=[]
+    for match in re.finditer(r'\b(?:CHECK|CASE)\(',program):
+        begin=program.rfind('\n',0,match.start())+1
+        if program[begin:match.start()].lstrip().startswith('#'):continue
+        start=match.end();depth=1;quote=None;escaped=False
+        for end in range(start,len(program)):
+            char=program[end]
+            if quote:
+                if escaped:escaped=False
+                elif char==chr(92):escaped=True
+                elif char==quote:quote=None
+            elif char in [chr(34),chr(39)]:quote=char
+            elif char=='(':depth+=1
+            elif char==')':
+                depth-=1
+                if not depth:break
+        n.require(depth==0,'bounded designated C assertion expression')
+        expression=' '.join(program[start:end].split())
+        marker=prefix+' '+expression
+        if marker.startswith(guard):
+            candidates.append(marker+' line='+str(program.count('\n',0,match.start())+1))
+    n.require(len(candidates)==1,'[exact-marker] one current generated-source assertion for '+guard)
+    return candidates[0]
+
+
+def control_program(case):
+    name,kind,old,new,guard=case
+    source=(NET/kind/'mod.c').read_text(encoding='utf-8')
+    n.require(source.count(old)==1,'unique unchanged original code guard: '+name)
+    override={'src/user_runtime/sdk/net/'+kind+'/mod.c':source.replace(old,new,1)}
+    return native_source(override) if kind=='nss' else prior.native_source(override)
+
+
+def scenarios():
+    tree=ast.parse((ROOT/'tools/user_runtime/acceptance.py').read_text(encoding='utf-8'))
+    assignments=[node for node in tree.body if isinstance(node,ast.Assign)
+                 and any(isinstance(target,ast.Name) and target.id=='SCENARIOS' for target in node.targets)]
+    n.require(len(assignments)==1,'one literal original SCENARIOS assignment without importing guest tools')
+    values=ast.literal_eval(assignments[0].value)
+    anchor='smp_ring3_preemption_migration_reclaim'
+    n.require(isinstance(values,list) and len(values)==19
+              and all(isinstance(item,str) for item in values) and len(set(values))==19
+              and values.count(anchor)==1,'original 19 unique scenarios and exact async insertion anchor')
+    values.insert(values.index(anchor)+1,u.ASYNC)
+    return values
 
 
 def native_source(overrides=None):
@@ -30,57 +130,50 @@ def native_source(overrides=None):
     return prior.old.native_source(overrides)
 
 
-def native(zig):
-    exe=OUT/'native-tests.exe'
-    build=n.run([zig,'cc','-std=c11','-Wall','-Wextra','-Werror','-O1','-x','c','-','-o',exe],
-                source=native_source(),env=n.environment())
-    tests=n.run([exe],env=n.environment())
-    count=re.findall(r'USER_NSS_NATIVE_OK cases=(\d+) transport=modeled_only',tests['output'])
-    n.require(count==['42'],'exact new NSS boundary cases')
-    return dict(build=build,tests=tests,cases=int(count[0]))
+def native(zig,env=None):
+    actual=environment() if env is None else dict(env)
+    program=native_source();exe=OUT/'native-tests.exe'
+    build=records.compile_native(zig,exe,program,actual)
+    tests=n.run([str(exe.resolve())],env=actual)
+    marker='USER_NSS_NATIVE_OK cases=42 transport=modeled_only'
+    records.exact_marker(tests['output'],marker)
+    return dict(build=build,tests=tests,cases=42,source_sha256=records.source_identity(program)['sha256'],
+                expected_marker=marker)
 
 
-def controls(zig):
-    nss=(NET/'nss/mod.c').read_text(encoding='utf-8')
-    resolver=(NET/'resolver/mod.c').read_text(encoding='utf-8')
-    cases=[
-        ('validate-before-root-dot','nss','el_net_result result=el_net_dns_query(out,0,query,sizeof(query),&used);',
-         "if(out[s.n-1]=='.')out[s.n-1]=0;el_net_result result=el_net_dns_query(out,0,query,sizeof(query),&used);",
-         'NSS_ASSERT lookup("LOCAL.ELARA..",&ip)==EL_NET_INVALID&&!dns_calls'),
-        ('unusable-partial-config','nss', '!c->ready||','', 'NSS_ASSERT lookup("local.elara",&ip)==EL_NET_INVALID&&!dns_calls'),
-        ('permission-must-stop-nss','nss','if(result!=EL_NET_NO_ADDRESS)return result;',
-         'if(result==EL_NET_OK)return result;', 'NSS_ASSERT lookup("local.elara",&ip)==EL_NET_PERMISSION'),
-        ('hosts-bound-must-not-silently-truncate','nss','if(c->names==EL_NET_NSS_NAMES)return EL_NET_TOO_BIG;',
-         'if(c->names==EL_NET_NSS_NAMES)return EL_NET_OK;', 'NSS_ASSERT load(1000)==EL_NET_TOO_BIG'),
-        ('original-vfs-read-bound','nss','if(count>256)count=256;',
-         '', 'NSS_ASSERT c<=256'),
-        ('tc-question-identity','resolver','el_net_result identity=truncated_for(host,c->nonce,wire,p,(el_u64)count);',
-         'el_net_result identity=((void)truncated_for,EL_NET_OK);', 'DNS_RESOLVER_ASSERT resolve(WRONG_QUESTION'),
-        ('tcp-body-capacity','resolver','if(size>cap)return closed(fd,EL_NET_TOO_BIG,r);',
-         'if(size>65535)return closed(fd,EL_NET_TOO_BIG,r);','DNS_RESOLVER_ASSERT resolve(LARGE_LENGTH'),
-        ('typed-tcp-permission','resolver','return error==-13?EL_NET_PERMISSION:EL_NET_IO;',
-         'return EL_NET_IO;','DNS_RESOLVER_ASSERT resolve(DENY_TCP'),
-    ]
+def controls(zig,env=None):
+    actual=environment() if env is None else dict(env)
     results=[]
-    for name,kind,old,new,guard in cases:
-        source=nss if kind=='nss' else resolver;n.require(source.count(old)==1,'unique original code guard: '+name)
-        path='src/user_runtime/sdk/net/'+kind+'/mod.c';overrides={path:source.replace(old,new,1)}
-        program=native_source(overrides) if kind=='nss' else prior.native_source(overrides)
+    for case in CONTROL_CASES:
+        name,kind,old,new,guard=case
+        program=control_program(case);marker=assertion_marker(program,guard)
         exe=OUT/('control-'+name+'.exe')
-        build=n.run([zig,'cc','-std=c11','-Wall','-Wextra','-Werror','-O1','-x','c','-','-o',exe],
-                    source=program,env=n.environment())
-        tests=n.run([exe],expected=1,env=n.environment())
-        n.require(guard in tests['output'],'compiled required failing assertion: '+name)
-        results.append(dict(name=name,guard=guard,build=build,tests=tests))
+        build=records.compile_native(zig,exe,program,actual)
+        tests=n.run([str(exe.resolve())],expected=1,env=actual)
+        records.exact_marker(tests['output'],marker)
+        results.append(dict(name=name,guard=marker,build=build,tests=tests,expected_marker=marker,
+                            source_sha256=records.source_identity(program)['sha256']))
     return results
 
 
-def users(qemu,zig,denied):
+def users(qemu,zig,denied,cache_root=build_cache.CACHE_ROOT):
     a=prior.users(qemu,zig);original=a.build_users
+    a.compiler_commands=[]
+    def capture(command,*,env=None,expected=0,timeout=1800):
+        actual=environment(cache_root)
+        if env:actual.update(env)
+        fixed=environment(cache_root)
+        for key in CACHE_KEYS:actual[key]=fixed[key]
+        result=n.run(command,env=actual,expected=expected,timeout=timeout)
+        a.compiler_commands.append(dict(command=result['command'],
+                                       compiler_environment={key:actual[key] for key in CACHE_KEYS}))
+        return dict(command=result['command'],exit_code=result['exit'],stdout=result['output'],seconds=result['seconds'])
+    a.capture=capture
     def build_users(root,output):
         original(root,output);sdk=root/'src/user_runtime/sdk'
         flags=[zig,'cc','-target','x86_64-linux-musl','-nostdlib','-ffreestanding',
-               '-fno-stack-protector','-fno-unwind-tables','-fno-asynchronous-unwind-tables','-mno-red-zone',
+               # Omit frame pointers in this no-unwind freestanding probe to retain the original 16 KiB image gate.
+               '-fomit-frame-pointer','-fno-stack-protector','-fno-unwind-tables','-fno-asynchronous-unwind-tables','-mno-red-zone',
                # Keep the original 16 KiB loader gate: vectorized byte-memory
                # loops cost more code than scalar loops in this bounded probe.
                '-Oz','-fno-vectorize','-fno-slp-vectorize','-g0','-Werror','-Wall','-Wextra','-fPIC','-ffunction-sections','-fdata-sections',
@@ -91,7 +184,7 @@ def users(qemu,zig,denied):
                    sdk/'net/dns/mod.c',sdk/'net/resolver/mod.c',sdk/'net/nss/mod.c',
                    root/'src/user_runtime/apps/net_dns/mod.c','-o',output/'users/network'])
         n.require((output/'users/network').stat().st_size<=16*1024,'unchanged original Ring3 ELF capacity')
-    a.build_users=build_users;return a
+    a.build_users=build_users;return build_cache.wrap_guest_capture(a,cache_root)
 
 
 def config_disk(a,output,denied):
@@ -141,32 +234,66 @@ def guests(a,binary,output,mode,denied):
 
 
 def build(args,denied):
-    a=users(args.qemu,args.zig,denied);output=OUT/args.mode/('permission-denied' if denied else 'configured')
+    a=users(args.qemu,args.zig,denied,args.cache_root);output=OUT/args.mode/('permission-denied' if denied else 'configured')
     features=['network-user-dns-probe']+(['network-msix-probe'] if args.mode=='msix' else [])
     binary=a.build_kernel(output=output,features=features)
     return dict(denied=denied,mode=args.mode,build=json.loads((output/'kernel-build.json').read_text(encoding='utf-8')),
-                boots=guests(a,binary,output,args.mode,denied))
+                boots=guests(a,binary,output,args.mode,denied),compiler_commands=a.compiler_commands)
+
+
+def validate(value,*,require_guests=False):
+    n.require(value['schema']==SCHEMA and value['status']=='development_passed','strict new NSS execution schema')
+    n.require(value['source']==u.snapshot(),'same complete current source freeze')
+    n.require(value['cache']==cache_contract(value['cache']['root']),'original D cache and compiler temporary contract')
+    context=value['execution'];output=validate_context(context,value['cache']);zig=context['zig']
+    e=value['evidence'];native=e['native']
+    n.require(native['cases']==42,'42 actual same-source NSS native boundary cases')
+    records.validate_native(native,zig=zig,exe=output/'native-tests.exe',source=native_source(),
+                            marker='USER_NSS_NATIVE_OK cases=42 transport=modeled_only',expected=0)
+    checks=e['controls']
+    n.require(len(checks)==len(CONTROL_CASES)==8
+              and [item['name'] for item in checks]==[item[0] for item in CONTROL_CASES],
+              'exact eight ordered original necessary code-guard controls')
+    for item,case in zip(checks,CONTROL_CASES):
+        program=control_program(case);marker=assertion_marker(program,case[4])
+        n.require(item['guard']==marker,'[exact-marker] complete designated original business assertion')
+        records.validate_native(item,zig=zig,exe=output/('control-'+case[0]+'.exe'),
+                                source=program,marker=marker,expected=1)
+    records.validate(e['records'],zig=zig,output=output/'records')
+    batches=e.get('guests',[])
+    n.require(len(batches)==(2 if require_guests else len(batches)) and len(batches) in [0,2],
+              'zero native-only images or two complete guest images')
+    if batches:n.require([item['denied'] for item in batches]==[False,True],'configured and denied image order')
+    boots=0
+    for item in batches:
+        audit=item['compiler_commands']
+        n.require(audit and all(command['compiler_environment']==value['cache']['compiler_environment'] for command in audit),
+                  'all recorded compiler commands use original D cache and temporary paths')
+        components=set()
+        for command in audit:
+            args=command['command']
+            if args and args[0]=='cargo':
+                n.require(args.count('--target-dir')==1,'explicit single original guest component target')
+                destination=Path(args[args.index('--target-dir')+1]).resolve()
+                n.require(destination.parent==build_cache.checked_cache(value['cache']['root'])
+                          and destination.name in build_cache.FINAL_NAMES,'guest Cargo target inside original D cache')
+                components.add(destination.name)
+        n.require(components==set(build_cache.FINAL_NAMES),'all three original Cargo components use original D cache')
+        n.require(len(item['boots']['runs'])==2,'fresh and persistent reboot on each image')
+        for index,run in enumerate(item['boots']['runs']):
+            n.require(run['exit_code']==33 and nss_wire(run['stdout'],item['denied'])==run['independent_wire']['nss'],
+                      'independent recorded original guest DNS wire')
+            n.require(('DATA_CREATED' if index==0 else 'DATA_RETAINED') in run['stdout'],
+                      'original cold boot and same-disk persistent reboot')
+            boots+=1
+    n.require(boots==(4 if require_guests else boots) and boots in [0,4],'exact original complete boot count')
+    n.require(value['host_network_configuration_changes'] is False and value['new_public_connections']==0,
+              'private fixture execution changes no Windows configuration or public connection')
+    return boots
 
 
 def verify(path):
-    value=json.loads(path.read_text(encoding='utf-8'));n.require(value['source']==u.snapshot(),'same full source freeze')
-    n.require(value['evidence']['native']['cases']==42,'exact recorded native cases')
-    checks=value['evidence']['controls'];n.require(len(checks)==8,'eight necessary code-guard counterexamples')
-    for c in checks:
-        n.require(c['build']['exit']==0 and c['tests']['exit']==1 and c['guard'] in c['tests']['output'],
-                  'compiled required assertion: '+c['name'])
-    record=value['evidence']['records']
-    n.require(record['cases']==9 and record['controls']==1,'nine bounded-record cases and original negative control')
-    for index,item in enumerate(record['runs']):
-        n.require(item['build']['exit']==0 and item['tests']['exit']==index
-                  and item['expected_marker'] in item['tests']['output'],'actual compiled diagnostic record guard')
-    boots=0
-    for item in value['evidence'].get('guests',[]):
-        for run in item['boots']['runs']:
-            n.require(run['exit_code']==33 and nss_wire(run['stdout'],item['denied'])==run['independent_wire']['nss'],
-                      'independent recorded original guest wire')
-            boots+=1
-    n.require(boots in [0,4],'bounded exact boot count')
+    value=json.loads(path.read_text(encoding='utf-8'));boots=validate(value)
     print('USER_NSS_RECEIPT_OK recorded_boots='+str(boots)+' fresh_boots=0 sha256='+hashlib.sha256(path.read_bytes()).hexdigest(),flush=True)
 
 
@@ -180,21 +307,26 @@ def main():
     p.add_argument('--mode',choices=['intx','msix'],default='intx')
     p.add_argument('--verify-receipt',type=Path)
     p.add_argument('--output-dir',type=Path,default=OUT)
+    p.add_argument('--cache-root',type=Path,default=build_cache.CACHE_ROOT)
     args=p.parse_args()
     OUT=args.output_dir.resolve()
     if args.verify_receipt:verify(args.verify_receipt);return
     n.require(args.zig.is_file(),'existing verified Zig')
+    actual=environment(args.cache_root);cache=cache_contract(args.cache_root)
+    context=execution_context(OUT,args.zig,args.qemu,args.mode,args.cache_root)
     OUT.mkdir(parents=True,exist_ok=True);before=u.snapshot()
-    evidence=dict(native=native(args.zig),controls=controls(args.zig),records=records.native(args.zig,OUT/'records'))
+    evidence=dict(native=native(args.zig,actual),controls=controls(args.zig,actual),
+                  records=records.native(args.zig,OUT/'records',env=actual))
     if not args.native_only:
         n.require(args.qemu.is_file(),'existing verified QEMU')
         evidence['guests']=[build(args,denied) for denied in [False,True]]
     n.require(before==u.snapshot(),'unchanged complete source')
-    value=dict(schema='elara.network-user-nss.v1',status='development_passed',source=before,evidence=evidence,
+    value=dict(schema=SCHEMA,status='development_passed',source=before,evidence=evidence,cache=cache,execution=context,
                host_network_configuration_changes=False,new_public_connections=0)
+    validate(value,require_guests=not args.native_only)
     path=OUT/('native.json' if args.native_only else args.mode+'.json');path.write_text(json.dumps(value,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     n.require(json.loads(path.read_text(encoding='utf-8'))==value,'complete JSON roundtrip')
-    print('USER_NSS_ACCEPTANCE_OK native='+str(evidence['native']['cases'])+' controls='+str(len(evidence['controls']))+' boots='+str(0 if args.native_only else 4),flush=True)
+    print('USER_NSS_ACCEPTANCE_OK native=42 controls=8 records=9 record_controls=1 entry=4 entry_controls=1 boots='+str(0 if args.native_only else 4),flush=True)
 
 
 if __name__=='__main__':main()

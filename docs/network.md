@@ -1,5 +1,38 @@
 # 网络子系统能力与验收账本
 
+## DNS 生产入口完整输出与 status242 旧候选收口（2026-12-04，正式验收门）
+
+继续收取旧 network-user-dns / 3f0c10a 中实际 el_main 的四项输出状态场景。
+当前生产入口已有 return output_failed||record_size?242:status;，本批不改生产C，
+只补可独立复验的同源必要性证据：完整记录保留80，未终止记录、短写和溢出返回242。
+四场景直接调用当前生产el_main，摘掉唯一status242门后必须先严格编译成功，
+再仅由指定DNS_ENTRY_ASSERT业务断言退出1；不是在Ring3注入stdout故障。
+
+正式入口 [user_nss_integration.py](../tools/network/user_nss_integration.py) 的 --full
+使用fresh target/network-nss-status242-r4与新的
+network-user-nss-status242-acceptance-2026-12-04.json，不覆盖历史DNS/NSS正式回执。
+必须保留原NSS42项／8控制、完整记录9项／1控制，并新增入口4项／1控制；
+v3回执强制两record和两entry运行，独立重建源码、严格命令、指定输出、身份与退出码，
+不能用空runs、错误编译器参数、替换exe或无关输出通过。完整源码前后冻结无漂移。
+
+真实集成仍须configured／permission-denied各冷启及同盘再启，共四次完整Ring3启动，
+保留所有原内核场景、INTx原始IRQ、精确DNS UDP/TCP wire、原VFS权限、持久化与16KiB
+ELF容量门。新增入口异常为native模型，不能借这四启动夸大为wire故障注入。
+独立复验只读当前源码与实际证据，不构建、不启动VM、不建编译目录；旧782共享数字
+不计作新执行，本批shared_tests_rerun=0。编译缓存及编译临时目录仅复用既有D盘网络缓存，
+验收exe、镜像与回执保留在当前worktree的target；私有QEMU hubport无公网验收连接，
+不修改Windows网络配置。原两历史JSON字节保持。
+单尾根点及raw254全getent/curl链属于下一批，不以本批回执认领；完整网络仍in_progress。
+
+开发修订：r1在首次来宾构建时被原16384字节门拒绝，NSS探针实为16400字节；
+该轮未启动VM，也未生成正式通过回执。仅对既有no-unwind探针追加-fomit-frame-pointer的
+独立严格编译诊断得到16192字节，未删除功能、改变生产C或提高容量门。r1失败产物
+保留，诊断尺寸不冒充正式集成通过。r2原生与四启动已实际通过，子入口退出0；
+汇总因16份旧历史摘要对应LF、当前Git检出CRLF而拒绝，正式回执未生成，不能交付。
+保留原历史摘要及文件字节，另记实际工作区摘要和明确的LF到CRLF检出身份；只能
+精确重建转换，不忽略正文变化。r3因冻结启动与最终停笔同秒发生，已主动停止，
+不计正式通过；r4在最终文件停笔后重新冻结，须完整重跑所有原生、控制及四启动。
+
 ## TCP Pool 挂接生命周期旧候选收口（2026-12-04，正式验收门）
 
 从已交付的 d4624ea 继续迁移旧 network-ra / d050ba2 的独有测试，不回移旧生产

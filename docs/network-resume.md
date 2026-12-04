@@ -1,5 +1,39 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-04：DNS生产入口四种输出状态同源验收通过
+
+从旧network-user-dns / 3f0c10abd2bbf913dfa89567af9d0edf16d4b238收取实际el_main输出场景，
+生产C保持不变；完整记录返回80，未终止、短写和溢出返回242。四场景与唯一status242
+摘门均直接拼接当前生产入口，故障注入范围为native client stub，不认领Ring3 stdout注故障。
+
+正式回执为 [network-user-nss-status242-acceptance-2026-12-04.json](network-user-nss-status242-acceptance-2026-12-04.json)，
+SHA256 d731cfd08976da2fbcc7c3795c3b33bbc2a226cf17d8cb4dc451d668cb6a3470。
+fresh target/network-nss-status242-r4的完整--full命令实际退出0，随后另进程--receipt
+独立复验亦退出0，输出 USER_NSS_INTEGRATION_RECEIPT_OK native=42 records=9 entry=4
+controls=8+1+1 recorded_boots=4 fresh_boots=0。原NSS42/8、完整记录9/1保留，新增入口4/1；
+十项必要性控制均先严格编译0，再在指定业务断言退出1。20项内存回执破坏被指定门拒绝。
+
+configured及permission-denied各冷启和同盘再启，共四次完整Ring3启动均退出33；
+原完整内核场景、INTx原始IRQ、精确DNS UDP/TCP、VFS权限、持久化与资源回收门保持。
+两ELF实为16192和15888字节，未提高原16384门；仅给既有no-unwind探针添加
+-fomit-frame-pointer。源码冻结941项，SHA256 08702f219356514d46088592837221cdedf22a57c7dc25c8c3fec1a19dc681c1，
+前后漂移0。原始子回执target/network-nss-status242-r4/intx.json的SHA256
+e75245a688ce03e4ce6739869f7f81545b870e649c3e6d5cecd122ababfa233f。
+
+r1真实容量失败、r2四启动通过但历史CRLF身份聚合拒绝，以及r3冻结竞争主动停止均保留，
+不算正式交付；本轮唯一正式结果为r4。v3预检保留34项旧历史摘要和两主JSON固定raw摘要，
+36份身份中20份原字节一致、16份仅严格可逆Git CRLF检出表示，正文及混合换行不能放过。
+独立复验重建源码/stdin/编译argv/真实exe/完整marker和UART唯一loopback端口例外。
+
+编译缓存和临时目录只复用既有D盘network-guest-build-cache；exe、镜像与证据保留在
+当前worktree的target。四启动只用私有QEMU hubport，公网验收连接0、Windows网络配置
+修改0；shared_tests_rerun=0，不把历史1069或782当本批新跑。完整网络目标继续active。
+
+本批继续复用network-nss-mainline与codex/network-tcp-attachment-controls-integrated，
+没有新建分支或worktree。前批TCP attachment已以c67437a88d90ddb6f766a2b0b5c5c3bcce15ef91
+快进main并实核双远端。本批六文件交付及Git终态按实际执行另行登记；主工作区11份Shell
+文件保持原SHA，旧树/marker/既有pycache均保留。下一批继续收单尾根点，再接raw254全链。
+
 ## 2026-12-04：旧 TCP attachment 四项生命周期测试同源验收通过
 
 从 network-ra / d050ba29488306b8cacf681a8ab58c3e91b435ec 仅收取四项独有测试，
