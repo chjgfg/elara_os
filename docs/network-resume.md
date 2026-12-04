@@ -1,5 +1,52 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-04：DHCP applied DNS 的真实 Shell NSS 同源验收通过
+
+正式回执为 [network-dhcp-shell-nss-mainline-acceptance-2026-12-04.json](network-dhcp-shell-nss-mainline-acceptance-2026-12-04.json)，SHA256 e7c254b009c1f9e264a37785854e5a12dfb5534ccab3dc4971c71c93e8fd8d63。正式汇总和另起进程独立复验均实际退出0，复验输出 DHCP_SHELL_NSS_MAINLINE_RECEIPT_OK guest_boots=8 fresh_boots=0 status=milestone_passed。
+
+冻结源码941项，SHA256 12e00bc87f374d6983fdbef31191d83a5956c72715741c5d67599a7f2dec226f；保留1065个共享测试身份、3个no_std、7组C原生、8项先严格编译后指定业务失败的机制对照、严格Clippy和11项native回执篡改拒绝。
+fixed两启动与DHCP六启动全部完成：T1/T2/NAK/expiry四正例；selector摘门精确209/内核33/零DNS；宽HTTP profile精确Permission10、217/内核33、3DNS且零TCP/HTTP交换。fixed缺selector指定内核35，其余七次完整内核33；两项DHCP反例均通过严格磁盘门、7个内存破坏反例及启动前整盘SHA重建。
+
+原始证据为 target/network-dhcp-shell-nss-native-r7/native.json（b32b3715377b22f7181f3af9ab205a5d7793265be3dee6f3996c894388059a9e）、target/network-dhcp-shell-nss-fixed-r7/acceptance.json（baa3dfaaf7e03639e5f5f8d12e70a2c7dfb441d2ff6008cb95473117f4bbc84f）、target/network-dhcp-shell-nss-r7/acceptance.json（dfdd203a910b724d6ffa7d6c5bd56b1360ffb09e905966c71e3b1f6101b7b28b）；各自另进程复验及汇总再次重放均退出0。
+新构建仅用既有D盘网络缓存；八次来宾仅127.0.0.1私有Ethernet夹具，不是百度或YouTube公网验收，Windows网络配置修改0、验收公网连接0。TLS/HTTPS、DNSSEC、NSS自动文件发布、长期监督和租约持久化等仍未由本批交付，完整网络目标继续active。
+
+本批从b9d879f基线在codex/network-dhcp-shell-nss-integrated开发；逐文件清单、Git提交、main与双远端实核结果另记 target/network-dhcp-shell-nss-native-r7/delivery.json，以其实际终态为准，不以本段预先认领Git动作。主工作区11份Shell改动及全部旧网络工作树保留；下批优先收口旧TCP attachment四测试，再补DNS status242及单尾点/raw254候选。
+
+## 2026-12-04：旧网络子agent候选逐文件审计，优先收口现有代码
+
+以已交付主线 `b9d879f4222291ec0696dab3e803946b0a64b36c` 为比较基线，
+只读检查18个network目录中的12棵源码树；两轮比较436项提交及工作区候选文件，
+不以ahead/behind、HEAD祖先关系或untracked数量推断已交付。未修改、构建或删除旧树。
+4个marker-only和2个空目录也保留；其他模块源码与11份Shell改动不在网络提交范围内。
+
+必须继续处理的独有候选：
+
+- `network-ra` 已提交 `d050ba29488306b8cacf681a8ab58c3e91b435ec`：
+  `tcp_attachment/tests.rs` 的4项typed attachment/deferred/suspended生命周期测试、
+  helper、12项摘门验收器及README。主线生产门已经更强，不回移旧生产模块；
+  主线原验收器的pool-identity锚点已与interface_identity调用漂移，须精确修正。
+  旧验收器还会创建本地缓存，移植时必须改用既有D盘共享缓存。尚未在新主线验收。
+- `network-user-dns` 已提交 `3f0c10abd2bbf913dfa89567af9d0edf16d4b238`：
+  `user_dns_records.py` 的4项实际el_main记录输出场景和status242摘门。生产门
+  已在主线，应补行为测试及回执字段，不重写生产入口。尚未在新主线验收。
+- 同一 `3f0c10a` 的单尾点域名与254字节原始输入支持：涉及arguments缓冲、
+  NSS名称容量及14参数/5链路/3摘门。移植必须贯穿当前dispatcher、DHCP和HTTP
+  worker及Host字节，保留新HTTP1.1、端口、权限与绝对期限，不能覆盖旧整套CLI。
+  当前主线仍拒单尾点，此项尚未交付。
+- `network-nss-cli` 的10条独有untracked路径是当前DHCP Shell NSS批的来源；
+  当前整合使用分体dispatcher/DHCP/result与固定可信HTTP profile，并非逐文件照搬。
+  旧固定seed和单次HTTP内核探针不应覆盖已交付熵与多端口接线。
+
+其余DHCP、RA/SLAAC、Echo、熵、HTTP/TCP端口、selected NSS和EDNS主体
+已在主线包含或被较新实现替代；旧宽容FIN/RST oracle与等待客户端D才关闭的
+fixture不能接回当前严格优雅关闭链。该审计只定位源码差异，不是新功能验收。
+
+该轮审计时，DHCP整合位于network-nss-mainline源码树的
+`codex/network-dhcp-shell-nss-integrated`，审计时HEAD为上述基线。r3的端口范围权限
+失败及r4的输入门审查记录见唯一权威[网络账本](network.md)顶部；native通过
+不能代替完整正式门。待本批同源native、fixed2与DHCP6启动及独立复验全部通过后，
+再单提交、合入main、分别推送和ls-remote核对；旧树一律保留，清理须另交精确清单。
+
 ## 2026-12-04：HTTP/1.1 与有界 TCP 源端口同源集成验收通过
 
 当前正式回执为 [network-http-tcp-ports-mainline-acceptance-2026-12-04-r2.json](network-http-tcp-ports-mainline-acceptance-2026-12-04-r2.json)，SHA256 `b7f562c39ac0b2fad9305bd5ff6538d345478d08c23303469f69d73415f1cfb6`。入口 `python -X utf8 -B -u tools/network/http_tcp_ports_mainline.py --verify-receipt docs/network-http-tcp-ports-mainline-acceptance-2026-12-04-r2.json` 已另起进程退出0，输出 `HTTP_TCP_PORTS_MAINLINE_OK shared=1050 retained=1027 shared_controls=16 no_std=3 http_controls=24 http_guest_boots=8 ports_guest_boots=3 same_boot_requests=3 fresh_boots=0 windows_network_changes=0 public_connections=0`。五层回执分别独立重放通过；全部11次完整来宾启动绑定同一冻结源码，同次启动的3次连续请求通过。

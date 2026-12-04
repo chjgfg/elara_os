@@ -28,6 +28,15 @@ PRIOR = 'docs/network-fair-process-acceptance-2026-12-02.json'
 CHANGED = {'src/user_runtime/baremetal/Cargo.toml', 'src/user_runtime/baremetal/main.rs',
            'src/user_runtime/baremetal/external/mod.rs', 'src/user_runtime/sdk/runtime.c',
            'README.md', 'docs/network.md'}
+CLI_HELPERS = {'net_cli_fixed': 'lib/net-cli-fixed',
+               'net_cli_dhcp': 'lib/net-cli-dhcp',
+               'net_cli_result': 'lib/net-cli-result',
+               'net_http': 'lib/net-http',
+               'net_http_dhcp': 'lib/net-http-dhcp'}
+FIXED_NSS = {'etc/nss-dns.conf': b'fixed\n',
+             'etc/nsswitch.conf': b'hosts: files dns\n',
+             'etc/hosts': b'203.0.113.9 local.elara\n',
+             'etc/resolv.conf': b'nameserver 10.0.2.3\n'}
 
 
 def native_source():
@@ -49,7 +58,17 @@ def users(qemu, zig):
     original = a.build_users
     def build_users(root, output):
         original(root, output)
-        compiler_memory.build(a.capture, root, output, zig)
+        builds = {}
+        def capture(command):
+            result = a.capture(command)
+            if '-o' in command:
+                name = Path(command[command.index('-o')+1]).name
+                if name in ('net_http', 'net_http_dhcp'):
+                    n.require(name not in builds, 'one strict HTTP image build')
+                    builds[name] = result
+            return result
+        a.NET_CLI_IMAGES = compiler_memory.build(capture, root, output, zig)
+        a.NET_CLI_BUILDS = builds
     a.build_users = build_users
     return a
 
@@ -71,10 +90,15 @@ def disk(a, output):
             info = tarfile.TarInfo('bin/'+name)
             info.size, info.mode, info.mtime = len(data), 0o111, 0
             archive.addfile(info, io.BytesIO(data))
-        data = (output/'users/net_http').read_bytes()
-        info = tarfile.TarInfo('lib/net-http')
-        info.size, info.mode, info.mtime = len(data), 0o111, 0
-        archive.addfile(info, io.BytesIO(data))
+        for executable, name in CLI_HELPERS.items():
+            data = (output/'users'/executable).read_bytes()
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(data), 0o111, 0
+            archive.addfile(info, io.BytesIO(data))
+        for name, data in FIXED_NSS.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(data), 0o444, 0
+            archive.addfile(info, io.BytesIO(data))
     volume = stream.getvalue()
     n.require(len(volume) <= 1024*1024, 'original one-MiB boot archive limit')
     with path.open('r+b') as f:

@@ -92,8 +92,39 @@ static void select_failures(void){
     select_reset();check(select_load()==EL_NET_OK,"deadline config loads");tick=100;
     check(select_lookup("www.baidu.com")==EL_NET_TIMEOUT&&!opens&&!config_calls,"absolute deadline preserved");
 }
+static el_net_result select_dhcp_load(const el_net_nss_selected_transport *t,el_net_nss_selected_config *c,
+    unsigned char *p,el_u64 cap,el_net_nss_selected_report *r){
+    select_cases++;return el_net_nss_selected_load_dhcp(t,c,p,cap,r);
+}
+static void select_dhcp_loader(void){
+    el_net_nss_selected_transport t={{0,53000,0,100,0x1234,EL_NET_DNS_UDP_ONLY},3,10};
+    select_reset();check(select_load()==EL_NET_OK,"generic DHCP reference loads");
+    el_net_nss_selected_config original=select_config;el_net_nss_selected_report report=select_report;
+    select_reset();check(select_dhcp_load(&t,&select_config,select_scratch,sizeof(select_scratch),&select_report)==EL_NET_OK
+        &&!memcmp(&select_config,&original,sizeof(original))&&!memcmp(&select_report,&report,sizeof(report))
+        &&select_closed==3&&!select_opened[3]&&!config_calls&&!opens,"DHCP loader shares identical source configuration and report");
+    check(select_lookup("www.baidu.com")==EL_NET_OK&&select_ip==0xcb007107,"DHCP loader reaches bound publication");
+    select_reset();select_files[0]="fixed\n";
+    check(select_dhcp_load(&t,&select_config,select_scratch,sizeof(select_scratch),&select_report)==EL_NET_INVALID
+        &&select_config.mode==EL_NET_NSS_FIXED&&!select_config.sources.ready&&select_opened[0]==1
+        &&!select_opened[1]&&!select_opened[2]&&!select_opened[3]&&select_closed==1&&!config_calls&&!opens,
+        "DHCP loader rejects fixed before all source reads");
+    select_reset();check(select_dhcp_load(0,&select_config,select_scratch,sizeof(select_scratch),&select_report)==EL_NET_INVALID&&!select_opened[0],"DHCP loader rejects null transport before VFS");
+    select_reset();check(select_dhcp_load(&t,0,select_scratch,sizeof(select_scratch),&select_report)==EL_NET_INVALID&&!select_opened[0],"DHCP loader rejects null config before VFS");
+    select_reset();check(select_dhcp_load(&t,&select_config,select_scratch,sizeof(select_scratch),0)==EL_NET_INVALID&&!select_opened[0],"DHCP loader rejects null report before VFS");
+    select_reset();check(select_dhcp_load(&t,&select_config,0,sizeof(select_scratch),&select_report)==EL_NET_INVALID&&!select_opened[0],"DHCP loader rejects null scratch before VFS");
+    for(unsigned i=0;i<2;i++){select_reset();check(select_dhcp_load(&t,&select_config,select_scratch,i?4097:511,&select_report)==EL_NET_INVALID&&!select_opened[0],"DHCP loader keeps original scratch capacity");}
+    select_reset();check(select_dhcp_load(&t,&select_config,select_scratch,512,&select_report)==EL_NET_OK&&select_config.sources.ready,"DHCP loader accepts original minimum capacity");
+    const char *bad[]={"","auto","dhcp 0 0","dhcp 1 2","dhcp 1 0 extra"};
+    for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++){select_reset();select_files[0]=bad[i];check(select_dhcp_load(&t,&select_config,select_scratch,sizeof(select_scratch),&select_report)==EL_NET_INVALID&&!select_opened[1]&&!select_config.sources.ready,"DHCP loader malformed selector remains unusable");}
+    for(unsigned i=0;i<4;i++){select_reset();if(i==0)select_denied=1;else if(i==1)select_missing=1;else if(i==2)select_read_error=1;else select_close_error=1;
+        check(select_dhcp_load(&t,&select_config,select_scratch,sizeof(select_scratch),&select_report)==(i?EL_NET_IO:EL_NET_PERMISSION)&&!select_opened[1]&&!select_config.sources.ready,"DHCP loader preserves VFS failures without fallback");}
+    select_reset();t.attempts=0;check(select_dhcp_load(&t,&select_config,select_scratch,sizeof(select_scratch),&select_report)==EL_NET_INVALID&&!select_opened[1],"DHCP loader rejects zero attempts");
+    select_reset();t.attempts=3;t.dns.fallback=EL_NET_DNS_TCP_ON_TC;t.dns.tcp_port=53001;check(select_dhcp_load(&t,&select_config,select_scratch,sizeof(select_scratch),&select_report)==EL_NET_INVALID&&!select_opened[1],"DHCP loader never downgrades TCP policy");
+    select_reset();t.dns.fallback=EL_NET_DNS_UDP_ONLY;t.dns.tcp_port=0;tick=100;check(select_dhcp_load(&t,&select_config,select_scratch,sizeof(select_scratch),&select_report)==EL_NET_TIMEOUT&&!select_opened[0],"DHCP loader keeps original absolute deadline");
+}
 int main(void){
     char *argv[]={"adapter",0};adapter_regression_main(1,argv);
-    select_configuration();select_failures();
+    select_configuration();select_failures();select_dhcp_loader();
     printf("NSS_SELECTED_NATIVE_OK cases=%u checks=%u transport=modeled_only\n",select_cases,checks);return 0;
 }

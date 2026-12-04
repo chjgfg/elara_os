@@ -1,4 +1,7 @@
 #include "../../sdk/net/net.h"
+#ifndef EL_NET_HTTP_EXECUTABLE
+#define EL_NET_HTTP_EXECUTABLE "/lib/net-http"
+#endif
 #ifndef EL_NET_HTTP_TCP_PORT_FIRST
 #define EL_NET_HTTP_TCP_PORT_FIRST 54000
 #endif
@@ -30,7 +33,7 @@ static int emit(el_u64 fd,const void *p,el_u64 n){return el_write_all(fd,p,n)==(
 int el_main(el_u64 argc,char **argv,char **env){
     el_u64 ip=0,deadline=0,output=0,error_output=0;unsigned out_count=0,err_count=0;
     if(argc!=7||!argv)return 2;for(unsigned i=0;i<7;i++)if(!argv[i])return 2;
-    if(!equal(argv[0],"/lib/net-http")||(!equal(argv[6],"0")&&!equal(argv[6],"1"))||!target(argv[1],argv[2])
+    if(!equal(argv[0],EL_NET_HTTP_EXECUTABLE)||(!equal(argv[6],"0")&&!equal(argv[6],"1"))||!target(argv[1],argv[2])
        ||!decimal(argv[3],&ip)||!ip||ip>0xffffffffUL||!decimal(argv[4],&deadline)||!deadline
        ||(!equal(argv[5],"0")&&!equal(argv[5],"1")))return 2;
     for(;env&&*env;env++){

@@ -181,36 +181,48 @@ impl Probe {
                 )
                 .unwrap();
             #[cfg(feature = "network-netd-renewal-probe")]
-            self.service
-                .authorize(
-                    runtime,
-                    pid,
-                    Policy::udp(
-                        self.interface,
-                        [53000, 53001],
-                        Ipv4([10, 0, 2, 0]),
-                        24,
-                        [53; 2],
-                        [true; 2],
-                    )
-                    .unwrap(),
-                )
-                .unwrap();
+            let udp = Policy::udp(
+                self.interface,
+                [53000, 53001],
+                Ipv4([10, 0, 2, 0]),
+                24,
+                [53; 2],
+                [true; 2],
+            )
+            .unwrap();
             #[cfg(feature = "network-netd-tcp-recovery-probe")]
+            let tcp = Policy::tcp(
+                self.interface,
+                crate::network_runtime::sockets::DHCP_CLI_TCP_PORTS,
+                Ipv4([10, 0, 2, 80]),
+                32,
+                [80; 2],
+                [true; 2],
+            )
+            .unwrap();
+            // A socket domain is assigned once: keep the original independent
+            // transport bounds instead of trying to expand an existing grant.
+            #[cfg(all(
+                feature = "network-netd-renewal-probe",
+                feature = "network-netd-tcp-recovery-probe"
+            ))]
+            let policies = PolicySet::pair(udp, tcp).unwrap();
+            #[cfg(all(
+                feature = "network-netd-renewal-probe",
+                not(feature = "network-netd-tcp-recovery-probe")
+            ))]
+            let policies = PolicySet::single(udp);
+            #[cfg(all(
+                feature = "network-netd-tcp-recovery-probe",
+                not(feature = "network-netd-renewal-probe")
+            ))]
+            let policies = PolicySet::single(tcp);
+            #[cfg(any(
+                feature = "network-netd-renewal-probe",
+                feature = "network-netd-tcp-recovery-probe"
+            ))]
             self.service
-                .authorize(
-                    runtime,
-                    pid,
-                    Policy::tcp(
-                        self.interface,
-                        [54000, 54001],
-                        Ipv4([10, 0, 2, 80]),
-                        32,
-                        [80; 2],
-                        [true; 2],
-                    )
-                    .unwrap(),
-                )
+                .authorize_policies(runtime, pid, policies)
                 .unwrap();
             self.owner = Some(runtime.io_owner(pid).unwrap());
             self.started = runtime.now();

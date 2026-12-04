@@ -6,6 +6,10 @@ use crate::network::tcp::channels::PortSelectionError;
 /// The image builder reads this declaration; arguments grant no authority.
 pub const CLI_TCP_PORTS: [u16; 2] = [54000, 54015];
 
+/// Original bounded interval of the DHCP configuration Shell TCP grant.
+/// Its HTTP image requests these same two ports without expanding authority.
+pub const DHCP_CLI_TCP_PORTS: [u16; 2] = [54000, 54001];
+
 pub(super) struct Prepared {
     policy: Policy,
     description: usize,

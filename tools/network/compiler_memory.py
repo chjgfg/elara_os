@@ -45,22 +45,64 @@ def cli_sources(root, runtime=None):
             root/'src/user_runtime/apps/net_cli/mod.c']
 
 
+def dhcp_cli_sources(root):
+    sdk = root/'src/user_runtime/sdk'
+    return [sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
+            sdk/'net/dns/mod.c', sdk/'net/http/mod.c', sdk/'net/client/mod.c',
+            sdk/'net/resolver/mod.c', sdk/'net/nss/mod.c',
+            sdk/'net/dns_config/mod.c', sdk/'net/dns_config/binding.c',
+            sdk/'net/dns_config/resolver/mod.c', sdk/'net/nss/selected/mod.c',
+            root/'src/user_runtime/apps/net_cli/dhcp.c']
+
+
+def http_command(root, output, zig, dhcp=False):
+    """Use the same strict command for production build and receipt binding."""
+    import tcp_port_profile
+    sdk = root/'src/user_runtime/sdk'
+    profile = tcp_port_profile.dhcp_profile() if dhcp else tcp_port_profile.profile()
+    executable = ['-DEL_NET_HTTP_EXECUTABLE="/lib/net-http-dhcp"'] if dhcp else []
+    name = 'net_http_dhcp' if dhcp else 'net_http'
+    return [*flags(zig), *profile['compiler_flags'], *executable,
+            sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
+            sdk/'net/http/mod.c', sdk/'net/client/mod.c',
+            root/'src/user_runtime/apps/net_http/mod.c', '-o', output/'users'/name]
+
+
 def build(capture, root, output, zig):
     sdk = root/'src/user_runtime/sdk'
     common = flags(zig)
     import tcp_port_profile
     tcp_profile = tcp_port_profile.profile()
-    capture([*common, *cli_sources(root), '-o', output/'users/net_cli'])
-    capture([*common, *tcp_profile['compiler_flags'], sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
-             sdk/'net/http/mod.c', sdk/'net/client/mod.c',
-             root/'src/user_runtime/apps/net_http/mod.c', '-o', output/'users/net_http'])
+    dhcp_tcp_profile = tcp_port_profile.dhcp_profile()
+    capture([*common, sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
+             root/'src/user_runtime/apps/net_cli/arguments.c',
+             root/'src/user_runtime/apps/net_cli/dispatch.c', '-o', output/'users/net_cli'])
+    capture([*common, *cli_sources(root), '-o', output/'users/net_cli_fixed'])
+    # Keep large bound-state workers out of line while inlining their ABI
+    # wrappers. This no-unwind freestanding image does not retain frame chains;
+    # every input/error gate remains present under the original 16-KiB loader.
+    dhcp_objects=[]
+    for index, source in enumerate(dhcp_cli_sources(root)):
+        obj=output/'users'/('net-cli-dhcp-'+str(index)+'.o')
+        compile_flags=[value for value in common if value not in ['-shared'] and not str(value).startswith('-Wl,')]
+        compile_flags.append('-fomit-frame-pointer')
+        if 'net/dns_config/' in source.as_posix():
+            compile_flags.extend(['-fno-inline-functions', '-finline-hint-functions'])
+        capture([*compile_flags, '-c', source, '-o', obj])
+        dhcp_objects.append(obj)
+    capture([*common, '-Wl,--version-script='+str(root/'src/script/contract/shell-exports.ld'),
+             *dhcp_objects, '-o', output/'users/net_cli_dhcp'])
+    capture([*common, sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
+             sdk/'net/dns/mod.c', root/'src/user_runtime/apps/net_cli/result.c', '-o', output/'users/net_cli_result'])
+    capture(http_command(root, output, zig))
+    capture(http_command(root, output, zig, dhcp=True))
     capture([*common, sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
              root/'src/user_runtime/apps/compiler_memory/mod.c', '-o', output/'users/compiler_memory'])
     capture([*common, sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
              root/'src/user_runtime/apps/compiler_memory/mod.c', root/'src/script/contract/abi.c',
              '-o', output/'users/compiler_memory_override'])
     images = {}
-    for name in ['net_cli', 'net_http', 'compiler_memory', 'compiler_memory_override']:
+    for name in ['net_cli', 'net_cli_fixed', 'net_cli_dhcp', 'net_cli_result', 'net_http', 'net_http_dhcp', 'compiler_memory', 'compiler_memory_override']:
         path = output/'users'/name
         dynamic = symbols(path)
         n.require(path.stat().st_size <= 16*1024, 'original 16-KiB user ELF limit: '+name)
@@ -69,6 +111,7 @@ def build(capture, root, output, zig):
         images[name] = {'bytes': path.stat().st_size, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
                         'dynamic_symbols': dynamic}
         if name == 'net_http': images[name]['tcp_port_profile'] = tcp_profile
+        if name == 'net_http_dhcp': images[name]['tcp_port_profile'] = dhcp_tcp_profile
     return images
 
 

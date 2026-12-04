@@ -48,16 +48,21 @@ static int http_exec(const el_net_arguments *args,el_u64 ip,el_u64 deadline){
 }
 int el_main(el_u64 argc,char **argv,char **env){
     output=error_output=0;
+    el_u64 inherited_deadline=0;unsigned deadline_count=0;
     for(;env&&*env;env++){
         if(prefix(*env,"ELARA_STDOUT="))output=decimal_value(*env+13);
         if(prefix(*env,"ELARA_STDERR="))error_output=decimal_value(*env+13);
+        if(prefix(*env,"ELARA_NET_DEADLINE=")){inherited_deadline=decimal_value(*env+19);deadline_count++;if(!inherited_deadline)return 2;}
     }
     if(!output)return 1;if(!error_output)error_output=output;
     el_net_arguments args;
     if(!el_net_cli_arguments(argc,argv,&args)){
         emit(error_output,"usage: /bin/getent hosts NAME | /bin/curl [--http1.1] [-i] http://NAME/PATH\nHTTP only; HTTPS/TLS is unavailable.\n");return 2;
     }
-    el_u64 deadline=el_ticks()+8000,ip=0;
+    el_u64 now=el_ticks();
+    if(deadline_count>1)return 2;
+    el_u64 deadline=inherited_deadline?inherited_deadline:now+8000,ip=0;
+    if(deadline<=now||deadline-now>8000)return 28;
     const el_net_dns_config transport={0,53000,0,deadline,
         (unsigned)((el_ticks()^el_getpid())&65535),EL_NET_DNS_UDP_ONLY};
     el_net_nss_report report;

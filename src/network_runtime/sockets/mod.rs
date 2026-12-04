@@ -18,7 +18,7 @@ mod tcp_lifecycle;
 mod tcp_ports;
 mod tcp_rx;
 pub use tcp_lifecycle::TcpLifecycleError;
-pub use tcp_ports::CLI_TCP_PORTS;
+pub use tcp_ports::{CLI_TCP_PORTS, DHCP_CLI_TCP_PORTS};
 pub(crate) use tcp_rx::TcpRxControl;
 #[cfg(test)]
 #[path = "tcp_lifecycle/tests.rs"]

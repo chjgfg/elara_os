@@ -1,8 +1,9 @@
 # 用户态有限 NSS 与固定配置
 
 显式选择固定 DNS 或 DHCP DNS 的新入口及证据边界见 [selected 子模块](selected/README.md)。
-原固定配置、普通/UDP-only/EDNS API 保持独立；selected 的专用 DHCP worker 来宾证据
-不能外推为混合模式 getent/curl、HTTPS 或公网源站连接已完成。
+原固定配置、普通/UDP-only/EDNS API 保持独立；selected 的历史专用 DHCP worker 来宾证据
+不能外推为交互 getent/curl。新的 dispatcher/helper 接线以网络账本顶部的
+DHCP Shell NSS 同源聚合门为准，不证明 HTTPS 或公网源站连接。
 
 入口为 `el_net_nss_load` 和 `el_net_nss_resolve`，类型声明集中在上级 `net.h`。实现不分配内存，不读取宿主 Windows 配置，不修改主机网络。
 

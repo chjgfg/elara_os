@@ -1,0 +1,222 @@
+"""Independent wire oracle for real getent across DHCP lease transitions.
+
+Imports only the established byte-level UDP/DHCP/DNS parser. No production
+NSS implementation, coordinator, socket or QEMU runner is trusted here.
+"""
+from __future__ import annotations
+import copy
+import hashlib
+import re
+import struct
+import netd_renewal_wire as raw
+import tcp_dhcp_recovery_wire as tcp
+import tcp_port_profile
+import user_http11_ring3_acceptance as http
+
+require = raw.require
+PHASE = re.compile(r'^DHCP_SHELL_NSS_BEGIN phase=(initial|withdrawn|recovered|http) host=(www\.baidu\.com|www\.youtube\.com)$', re.M)
+END = re.compile(r'^DHCP_SHELL_NSS_END phase=(initial|withdrawn|recovered|http) status=([0-9]+) child=([0-9]+)$', re.M)
+
+
+def segments(out, scenario, permission_control=False):
+    beginnings, ends = list(PHASE.finditer(out)), list(END.finditer(out))
+    phases = ['initial', 'withdrawn', 'recovered','http'] if scenario in ('nak', 'expiry') else ['initial', 'recovered','http']
+    require([m[1] for m in beginnings] == [m[1] for m in ends] == phases, 'actual getent execution at every required lease phase')
+    values = {}
+    for begin, end in zip(beginnings, ends):
+        require(begin.end() < end.start() and int(end[3]) > 0, 'one completed real child per phase')
+        phase = begin[1]
+        require(int(end[2]) == (1 if phase == 'withdrawn' or
+                (permission_control and phase=='http') else 0),
+                'actual getent status tracks applied publication availability')
+        expected_host = 'www.youtube.com' if phase in ('recovered','http') else 'www.baidu.com'
+        require(begin[2] == expected_host, 'phase query host is explicit')
+        part = out[begin.end():end.start()]
+        windows=re.findall(r'^DHCP_SHELL_NSS_WINDOW phase='+phase+r' service_before=([0-9]+) service_after=([0-9]+) state_before=([0-9]+) state_after=([0-9]+)$',out,re.M)
+        require(len(windows)==1,'one observed publication window for real child: '+phase)
+        service_before,service_after,state_before,state_after=map(int,windows[0])
+        require(service_after>=service_before and state_before==state_after==(2 if phase=='withdrawn' else 1),'same actual publication availability before and after child: '+phase)
+        if phase == 'withdrawn':
+            require('net: dns error=8\n' in part and '10.0.2.80 ' not in part, 'withdrawn getent exposes IO failure without fabricated answer')
+        elif phase!='http':
+            require(part.count('10.0.2.80 ' + expected_host + '\n') == 1 and 'net: dns error=' not in part, 'actual command prints exact private fixture address')
+        values[phase] = dict(begin=begin.end(), end=end.start(), host=expected_host, child=int(end[3]), status=int(end[2]),service_before=service_before,service_after=service_after)
+    require(len({x['child'] for x in values.values()}) == len(values), 'each getent is a distinct production process')
+    return values
+
+
+def verify(out, scenario, backend,http_rows,permission_control=False):
+    require(scenario in ('t1', 't2', 'nak', 'expiry'), 'known DHCP scenario')
+    if permission_control:
+        require(scenario=='t1' and re.fullmatch(
+            r'DHCP_SHELL_NSS_ERROR code=217 tick=[0-9]+',
+            '\n'.join(re.findall(r'^DHCP_SHELL_NSS_ERROR.*$',out,re.M)))
+            is not None and 'DHCP_SHELL_NSS_ACCEPTANCE_OK' not in out,
+            'wide HTTP profile fails only at the actual curl coordinator gate')
+    else:
+        require(out.count('DHCP_SHELL_NSS_ACCEPTANCE_OK scenario=' + scenario) == 1 and 'DHCP_SHELL_NSS_ERROR' not in out, 'coordinator completed the exact lifecycle')
+    phases = segments(out, scenario,permission_control)
+    initial = re.findall(r'^DHCP_SHELL_NSS_INITIAL generation=([0-9]+) obtained=([0-9]+) renew=([0-9]+) rebind=([0-9]+) expires=([0-9]+)$', out, re.M)
+    replacement = re.findall(r'^DHCP_SHELL_NSS_REPLACED generation=([0-9]+) obtained=([0-9]+) old_identity=stale$', out, re.M)
+    require(len(initial) == len(replacement) == 1, 'one original and replacement applied publication')
+    generation, obtained, renew, rebind, expires = map(int, initial[0])
+    newer, replaced_at = map(int, replacement[0])
+    require((renew-obtained, rebind-obtained, expires-obtained) == (3000, 6000, 10000), 'unscaled wire lease deadlines')
+    require(newer > generation and replaced_at >= renew, 'replacement has fresh generation after T1')
+    records = [(mode, *map(int, values)) for mode, *values in raw.RECORD.findall(out)]
+    require(len(records) >= 5 and records[0][0] == 'disabled' and records[-1][0] == 'stopped', 'one production netd lifespan')
+    require(out.count('netd state=') == len(records), 'all netd records complete')
+    start = records[0][-1]
+    require(all(r[-1] == start and r[1] >= start for r in records), 'one netd tick origin')
+    require(all(a[1] <= b[1] and a[2] <= b[2] for a,b in zip(records,records[1:])), 'tick and service clocks monotonic')
+    require(all(r[1] < start+2300 for r in records[:-1]) and records[-1][1] >= start+2300, 'unchanged 2300-tick netd duration')
+    require(all(r[0] in ('disabled','selecting','requesting','probing','bound','renewing','rebinding','backoff','budget-wait','stopped') for r in records), 'no hidden netd error or apply-blocked branch')
+    require(any(r[0] == 'renewing' and r[2] >= renew for r in records), 'real production T1')
+    if scenario in ('t2','expiry'):
+        require(any(r[0] == 'rebinding' and r[2] >= rebind for r in records), 'real production T2')
+    losses = re.findall(r'^DHCP_SHELL_NSS_WITHDRAWN detail=([0-9]+) tick=([0-9]+)$',out,re.M)
+    require(len(losses) == (1 if scenario in ('nak','expiry') else 0), 'required loss phase only')
+    if losses:
+        require(int(losses[0][0]) == (0x202 if scenario == 'nak' else 0x201), 'typed NAK or expiry withdrawal')
+        require(any(r[0] == 'backoff' for r in records), 'original loss backoff')
+        if scenario == 'expiry': require(replaced_at >= expires+4000, 'expiry retains four-second retry')
+    frames = list(raw.FRAME.finditer(out))
+    require(len(frames) == out.count('EXTERNAL_NIC_TX hex=')+out.count('EXTERNAL_NIC_RX hex='), 'all raw NIC frames complete')
+    require([v['ordinal'] for v in backend] == list(range(len(backend))) and all(a['elapsed_ns'] <= b['elapsed_ns'] for a,b in zip(backend,backend[1:])), 'complete backend causal order')
+    for direction in ('TX','RX'):
+        require([m[2] for m in frames if m[1] == direction] == [v['hex'] for v in backend if v['direction'] == direction], 'UART bytes equal independent backend: '+direction)
+    ordinals = {d:iter([v['ordinal'] for v in backend if v['direction'] == d]) for d in ('TX','RX')}
+    messages, queries, replies, tcp_frames = [], [], [], []
+    for match in frames:
+        direction, encoded = match.groups(); data=bytes.fromhex(encoded); ordinal=next(ordinals[direction])
+        require(data[6:12] == raw.MAC if direction == 'TX' else data[:6] in (raw.MAC,bytes((255,))*6), 'Ethernet endpoint identity')
+        stream=tcp.packet(data)
+        if stream is not None:
+            stream.update(direction=direction,ordinal=ordinal,offset=match.start());tcp_frames.append(stream);continue
+        packet=raw.packet(data)
+        if packet is None: continue
+        if (packet['first'],packet['second']) in ((68,67),(67,68)):
+            require((packet['first'] == 68) == (direction == 'TX'), 'DHCP port direction')
+            item=raw.dhcp(packet['payload'],direction); item.update(packet); item.update(direction=direction,ordinal=ordinal); messages.append(item)
+        else:
+            require((packet['first'],packet['second']) == ((53000,53) if direction == 'TX' else (53,53000)), 'only production command DNS port; no stale or fixed fallback tuple')
+            item=raw.dns(packet['payload']); item.update(packet); item.update(offset=match.start(),ordinal=ordinal)
+            (queries if direction == 'TX' else replies).append(item)
+    require(len(queries) == len(replies) == 3, 'two real getent DNS exchanges plus real curl DNS')
+    require([q['host'] for q in queries] == ['www.baidu.com','www.youtube.com','www.youtube.com'], 'DNS originates in two getent requests and production curl')
+    require([(q['host'],q['nonce']) for q in queries] == [(q['host'],q['nonce']) for q in replies], 'exact transaction and question matched replies')
+    require(len({q['nonce'] for q in queries}) == 3, 'separate real command transaction identities')
+    require(queries[0]['target'] == raw.DNS1 and all(q['target']==(raw.DNS2 if scenario == 't2' else raw.DNS1) for q in queries[1:]), 'both getent and curl follow current DHCP DNS without static fallback')
+    for phase,query,reply in zip(('initial','recovered','http'),queries,replies):
+        segment=phases[phase]
+        require(segment['begin'] < query['offset'] < reply['offset'] < segment['end'], 'actual query and answer occur inside getent execution: '+phase)
+        require(query['flags'] == 0x0100 and reply['flags'] == 0x8180 and query['source'] == reply['target'] == raw.ADDRESS and reply['source'] == query['target'] and query['ordinal'] < reply['ordinal'], 'causal DNS request/reply peers: '+phase)
+    if 'withdrawn' in phases:
+        segment=phases['withdrawn']
+        require(not any(segment['begin'] < q['offset'] < segment['end'] for q in queries+replies), 'withdrawn getent sends and receives zero DNS datagrams')
+    first=messages[:4]
+    require([(v['direction'],v['kind']) for v in first] == [('TX',1),('RX',2),('TX',3),('RX',5)], 'initial wire DORA')
+    xid=first[0]['xid']; require(all(v['xid'] == xid for v in first) and all(a['ordinal'] < b['ordinal'] for a,b in zip(first,first[1:])), 'initial transaction and causal order')
+    require(first[1]['source'] == first[1]['options'].get(54) == raw.SERVER1 and first[2]['options'].get(54) == raw.SERVER1 and first[2]['options'].get(50) == raw.ADDRESS, 'initial selected server and address')
+    acks=[v for v in messages if v['direction'] == 'RX' and v['kind'] == 5]
+    require(len(acks) == 2 and all(v['yiaddr'] == raw.ADDRESS for v in acks), 'two applied ACKs')
+    for i,ack in enumerate(acks):
+        require(tuple(int.from_bytes(ack['options'][key],'big') for key in (51,58,59)) == ((10,3,6) if i == 0 else (40,25,35)), 'actual lease/T1/T2 options')
+        server=raw.SERVER2 if i == 1 and scenario == 't2' else raw.SERVER1
+        require(ack['source'] == ack['options'].get(54) == server and ack['options'].get(6) == (raw.DNS2 if i == 1 and scenario == 't2' else raw.DNS1), 'ACK publisher and DNS option')
+    renewals=[v for v in messages if v['direction'] == 'TX' and v['kind'] == 3 and 50 not in v['options']]
+    require(renewals and all(v['source'] == v['ciaddr'] == raw.ADDRESS and v['xid'] == xid+1 for v in renewals), 'bound address renewal transaction')
+    require(renewals[0]['target'] == raw.SERVER1 and acks[0]['ordinal'] < queries[0]['ordinal'] < renewals[0]['ordinal'] and acks[1]['ordinal'] < queries[1]['ordinal'], 'getent queries bracket real lease replacement')
+    if scenario in ('t1','t2'):
+        require(acks[1]['xid'] == xid+1 and any(v['target'] == (raw.SERVER1 if scenario == 't1' else raw.BROADCAST) and v['ordinal'] < acks[1]['ordinal'] for v in renewals), 'ACK follows matching renewal or rebind')
+    if scenario in ('t2','expiry'): require(any(v['target'] == raw.BROADCAST for v in renewals), 'real T2 broadcast')
+    naks=[v for v in messages if v['direction'] == 'RX' and v['kind'] == 6]
+    require(len(naks) == (1 if scenario == 'nak' else 0), 'NAK appears only in NAK scenario')
+    if scenario in ('nak','expiry'):
+        recovery=[v for v in messages if v['xid'] == xid+2]
+        require([(v['direction'],v['kind']) for v in recovery] == [('TX',1),('RX',2),('TX',3),('RX',5)] and all(a['ordinal'] < b['ordinal'] for a,b in zip(recovery,recovery[1:])), 'loss recovery uses a fresh complete DORA')
+        require(acks[-1]['xid'] == xid+2, 'recovery does not revive old transaction')
+        if scenario == 'nak':
+            require(naks[0]['xid'] == xid+1 and naks[0]['source'] == naks[0]['options'].get(54) == raw.SERVER1 and renewals[0]['ordinal'] < naks[0]['ordinal'] < recovery[0]['ordinal'], 'NAK belongs to selected server and renewal')
+    if permission_control:
+        part=out[phases['http']['begin']:phases['http']['end']]
+        require(re.findall(r'^net: .*$',part,re.M)==['net: http error=10']
+                and http.BODY.decode() not in part,
+                'real overbroad HTTP profile returns only typed Permission')
+        require(not tcp_frames and not http_rows,
+                'overbroad HTTP profile emits zero TCP and no HTTP exchange')
+        http_result=dict(permission_error=10,tcp_frames=0,http_requests=0)
+    else:
+        require(tcp_frames and all(p['ordinal']>replies[2]['ordinal'] for p in tcp_frames),'actual curl DNS answer causally precedes every HTTP TCP frame')
+        http_result=http_verify(out,phases['http'],http_rows,tcp_frames)
+    totals={direction:sum(len(bytes.fromhex(m[2])) for m in frames if m[1]==direction) for direction in ('TX','RX')}
+    lifecycle=re.findall(r'^EXTERNAL_NETWORK_LIFECYCLE actors=0 sockets=0 references=0 tx=([0-9]+) rx=([0-9]+) dropped=([0-9]+) irq=([0-9]+)$',out,re.M)
+    require(len(lifecycle)==1 and list(map(int,lifecycle[0][:2]))==[totals['TX'],totals['RX']] and int(lifecycle[0][3])>0,'complete original zero-resource IRQ lifecycle and exact mixed wire byte accounting')
+    return dict(scenario=scenario,frames=len(frames),dns_queries=3,withdrawn_getent=('withdrawn' in phases),withdrawn_dns_datagrams=0,original_generation=generation,replacement_generation=newer,dns_transactions=[q['nonce'] for q in queries],command_children=[v['child'] for v in phases.values()],http=http_result,wire_sha256=hashlib.sha256(''.join(m[2] for m in frames).encode()).hexdigest())
+
+
+def controls(out,scenario,backend,http_rows):
+    verify(out,scenario,backend,http_rows)
+    candidates={
+        'missing-getent-phase':(out.replace('DHCP_SHELL_NSS_BEGIN phase=initial','BROKEN_BEGIN phase=initial',1),backend),
+        'failed-getent-claimed-success':(out.replace('DHCP_SHELL_NSS_END phase=initial status=0','DHCP_SHELL_NSS_END phase=initial status=1',1),backend),
+        'reused-publication':(re.sub(r'(DHCP_SHELL_NSS_REPLACED generation=)[0-9]+',lambda m:m[1]+re.search(r'DHCP_SHELL_NSS_INITIAL generation=([0-9]+)',out)[1],out),backend),
+        'missing-real-curl':(out.replace('DHCP_SHELL_NSS_BEGIN phase=http','MISSING_CURL_BEGIN phase=http',1),backend),
+        'wrong-real-http-body':(out.replace(http.BODY.decode(),'WRONG_HTTP_BODY\n',1),backend),
+    }
+    if scenario in ('nak','expiry'):
+        candidates['missing-withdrawn-query']=(re.sub(r'^DHCP_SHELL_NSS_(BEGIN|END) phase=withdrawn[^\n]*\n','',out,flags=re.M),backend)
+    if scenario == 't2':
+        candidates['static-dns-after-t2']=mutate_query_peer(out,backend,raw.DNS1)
+    rejected=[]
+    for name,(text,events) in candidates.items():
+        try: verify(text,scenario,events,http_rows)
+        except (AssertionError,KeyError,ValueError): rejected.append(name)
+        else: raise AssertionError('accepted damaged DHCP Shell NSS evidence: '+name)
+    phase=segments(out,scenario)['http'];part=out[phase['begin']:phase['end']]
+    rejected.extend('http-closing-wire:'+name for name in http.closing_wire_controls(part,lambda value:http_verify(value,dict(begin=0,end=len(value)),http_rows,None),local_port=http_rows[0]['source_port']))
+    return rejected
+
+
+def http_verify(out,phase,rows,all_packets):
+    """Reuse delivered stream, checksum and full FIN/ACK oracles for real curl."""
+    part=out[phase['begin']:phase['end']]
+    parsed=[]
+    for match in raw.FRAME.finditer(part):
+        value=tcp.packet(bytes.fromhex(match[2]))
+        if value is not None:value['direction']=match[1];parsed.append(value)
+    require(parsed,'actual curl emits TCP on the same private NIC')
+    if all_packets is not None:
+        require(len(parsed)==len(all_packets) and all(phase['begin']<p['offset']<phase['end'] for p in all_packets),'all TCP traffic belongs to actual curl child window')
+    profile=tcp_port_profile.profile();ports={p['first'] if p['direction']=='TX' else p['second'] for p in parsed}
+    require(len(ports)==1 and profile['first']<=next(iter(ports))<=min(profile['last'],54001),'one existing explicitly granted bounded CLI TCP source port')
+    port=next(iter(ports));require(len(rows)==1,'one independently observed HTTP server exchange')
+    require(rows[0]['source_port']==port and rows[0]['sent'] is True,'backend row identifies the exact completed TCP stream')
+    for p in parsed:
+        require((p['source'],p['target'],p['first'],p['second'])==((raw.ADDRESS,bytes((10,0,2,80)),port,80) if p['direction']=='TX' else (bytes((10,0,2,80)),raw.ADDRESS,80,port)),'TCP uses actual DNS answer and unchanged explicit peer grant')
+    packets=[(p['direction'],dict(seq=p['seq'],ack=p['ack'],flags=p['flags'],data=p['payload'])) for p in parsed]
+    bases={}
+    for direction,p in packets:
+        if p['flags']&2:bases[direction]=(p['seq']+1)&0xffffffff
+    require(set(bases)=={'TX','RX'} and any(d=='RX' and p['flags']&18==18 and p['ack']==bases['TX'] for d,p in packets),'real curl SYN/SYNACK and acknowledgement')
+    streams={direction:http.join_stream([(p['seq'],p['data']) for d,p in packets if d==direction and p['data']],bases[direction]) for direction in ('TX','RX')}
+    request=b'GET /chunked HTTP/1.1\r\nHost: www.youtube.com\r\nConnection: close\r\nAccept: */*\r\n\r\n'
+    require(streams['TX']==request and rows[0]['request_hex']==request.hex() and rows[0]['path']=='/chunked','production dispatcher and result helper preserve HTTP1.1 host/path/flags on real wire')
+    require(streams['RX']==http.REPLIES['/chunked']==bytes.fromhex(rows[0]['response_hex']),'same complete delivered private chunked HTTP fixture response')
+    close=http.graceful_close(packets,bases,streams)
+    clean=re.sub(r'EXTERNAL_NIC_(?:TX|RX) hex=[0-9a-f]+\n','',part)
+    require(http.BODY.decode() in clean and 'HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\n' in clean and '6\nELARA_' not in clean and 'net: http error=' not in clean and 'net: dns error=' not in clean,'real curl -i stdout includes headers and decoded complete chunked body')
+    return dict(source_port=port,request_sha256=hashlib.sha256(streams['TX']).hexdigest(),response_sha256=hashlib.sha256(streams['RX']).hexdigest(),close=close,close_controls=http.close_controls(packets,bases,streams))
+
+
+def mutate_query_peer(out,backend,peer):
+    """Change both records and recompute valid IP/UDP checksums."""
+    matches=[m for m in raw.FRAME.finditer(out) if m[1] == 'TX' and (data:=bytes.fromhex(m[2]))[12:14]==bytes.fromhex('0800') and data[23]==17 and (p:=raw.packet(data)) is not None and p['first'] == 53000]
+    match=matches[-1]; data=bytearray.fromhex(match[2]); data[30:34]=peer
+    data[24:26]=bytes(2);data[24:26]=raw.checksum(bytes(data[14:34])).to_bytes(2,'big')
+    length=int.from_bytes(data[38:40],'big');data[40:42]=bytes(2)
+    check=raw.checksum(bytes(data[26:34])+struct.pack('!BBH',0,17,length)+bytes(data[34:34+length])) or 65535
+    data[40:42]=check.to_bytes(2,'big');encoded=data.hex()
+    events=copy.deepcopy(backend); tx_before=sum(1 for m in raw.FRAME.finditer(out[:match.start()]) if m[1] == 'TX')
+    item=[v for v in events if v['direction'] == 'TX'][tx_before];item['hex']=encoded
+    return out[:match.start(2)]+encoded+out[match.end(2):],events

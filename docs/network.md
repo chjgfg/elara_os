@@ -1,5 +1,105 @@
 # 网络子系统能力与验收账本
 
+## DHCP applied DNS 接入交互 Shell NSS（2026-12-04，正式验收门）
+
+本批将真实 `/bin/getent`、`/bin/curl` 接入显式只读 selector：`/etc/nss-dns.conf`
+只能选择 `fixed` 或 `dhcp IF SLOT`。dispatcher、固定 NSS、DHCP NSS、结果输出及
+HTTP 助手分别装载，在同一任务、原 Runtime、原授权和最初 tick+8000 的绝对期限内
+exec 接力，保持原 16 KiB ELF、W^X 和无未定义符号门。公共启动卷安装完整 helper
+及明确 fixed 配置；历史固定 ELF 构建 API 保持独立，不能用旧 ELF 绕过 dispatcher
+回归。输入、环境、selector 及 deadline 在网络副作用前校验，临时 exec AGAIN
+沿原期限等待，DNS 失败直接输出原错误而不依赖另一次错误处理 exec。
+
+DHCP-only helper 复用原 NSS 配置读取和 sources 遍历，在实际 DNS source 调用
+原 `el_dns_lookup_applied`，每次命令重新取得 applied publication。固定模式仍由
+原 resolv.conf 选服务器；DHCP 模式完全不读该文件，也不在失效、权限或查询失败时
+退回固定 DNS。新DHCP命令明确使用3次尝试、每次10tick重试窗口，共用原8000tick
+绝对期限；旧未交付候选为100tick，不能声称两者重试策略逐项相同。只读 selector
+并非 NSS 文件自动发布或配置写入服务。
+
+正式聚合入口为 [dhcp_shell_nss_mainline.py](../tools/network/dhcp_shell_nss_mainline.py)。
+只有同一完整源码与契约下的共享/native、真实 fixed dispatcher 和 DHCP 四正两反
+来宾全部通过，且正式回执 `network-dhcp-shell-nss-mainline-acceptance-2026-12-04.json`
+实际存在、状态为 milestone_passed 并另起进程独立复验通过，才认领本批验收。
+native 要求保留 b9d879f 已交付的 1065 个共享测试身份、三个严格 no_std、
+严格 Clippy、原固定/selected SDK 回归和先编译后命中指定业务断言的机制摘门。
+开发编译、native_development_passed、单场景启动或历史回执都不代替该门。
+
+首轮 native r1 和独立复验通过，但 fixed r1 正例在实际命令成功、完整内核退出33后，
+因验收器方向序号生成器的晚绑定错误退出1，未生成正式回执。修正为逐方向立即
+保存序号列表，保留原严格请求早于响应判据；CLI README 的旧2322断言数同步纠正
+为当前2236。该轮只作诊断，最终交付重新冻结并完整运行 native、fixed 和 DHCP 门，
+不得借用 r1 为修正后的完整源码与契约认领通过。
+
+r2 的 native 与 fixed 两启动及各自独立复验通过，但 DHCP 首次 T1 启动在
+进入 Shell 前于 `external/mod.rs` 的第二次 socket authorize 返回 Busy 并 panic，
+内核退出35，DHCP 0/5，无正式聚合回执。原因是同时启用 renewal 与 TCP recovery
+feature 时，初始化分两次安装同一任务的 socket policy；原 Service 正确拒绝再次
+扩权。修复须一次原子安装原精确 UDP/TCP PolicySet，保留 query/DHCP 授权和
+Service 的 Busy 门，不扩大授权。r2 只作诊断，修复后重新冻结并完整重跑
+native、fixed 与 DHCP，不能借用旧源码回执或重试碰绿。
+
+r3 的 native 与 fixed 两启动及独立复验通过，DHCP 首次 T1 已完成租约、
+续租、两次 getent 和 curl 的 DNS，但 HTTP 精确返回 Permission10，协调程序
+退出217；17个实际网卡/backend帧中没有TCP，完整内核仍退出33。原公共HTTP
+镜像请求54000..54015，而DHCP原授权仅54000..54001；Service在开流前正确
+拒绝越界候选范围。r3 DHCP 0/5，无正式聚合回执。修复为同源固定可信镜像：
+`/lib/net-http` 保留原16端口，`/lib/net-http-dhcp` 仅请求原2端口；DHCP结果
+helper只执行后者，不扩大授权，不在Permission后重试较窄范围。新增真实启动
+只把窄镜像的编译候选恢复为原16端口，保留其路径、argv门和其他所有编译选项；
+须先严格编译成功，再精确得到HTTP Permission10、协调退出217、零TCP和
+完整内核退出33。修复后重新冻结并完整重跑，r3证据只保留为历史诊断。
+
+r4 native及另进程独立复验通过（1065共享、3个no_std、7组C原生、7项
+机制对照、严格Clippy），但正式来宾尚未启动时，独立审查发现公共dispatcher
+把显式无效的STDERR句柄静默回落到stdout。修复须在读取selector或exec前拒绝
+空值、零、非数字及u64溢出，并保留未提供stderr时原回落约定；增加四项拒绝
+和一项缺省兼容入口场景，实测73场景、33162断言。r4不作为新快照交付证据，
+修复后重新冻结并完整运行全套验收。
+
+r5 native及独立复验通过（1065共享、3个no_std、7组C原生、8项机制对照），
+fixed两启动及独立复验也通过；但DHCP首次T1在进入Shell前触发原BootArchive的
+TooManyFiles，内核退出35。实盘为33个唯一普通文件，原固定32槽正确拒绝；
+没有遗留net_renewal可删。正式聚合回执未产生，r5不得作为本批交付。
+修复仅调整DHCP专用验收盘：不安装从未执行的宽版/lib/net-http，仍保留其
+严格构建、ELF审计及profile/hash证据，由fixed盘真实curl验证宽版；DHCP盘
+保留全部原16项内核fixture、窄版HTTP及其余应用/配置，共32项，并显式区分
+构建和安装清单。写盘/启动前及独立复验均检查原容量，恢复宽版为33项必须
+精确在容量门失败。原BootArchive及16KiB/权限门不变。另将HTTP profile
+对照的观测改为finally单次保存，避免独占创建回执路径被重复写入；失败仍留
+原始观测。修复后重新冻结r6并完整重跑native、fixed和DHCP，不能拼接r5证据。
+
+r6 native及独立复验、fixed两启动及独立复验通过；DHCP的T1/T2/NAK/expiry
+四个正例均完成真实getent/curl、chunked和FIN/ACK，内核退出33。第五个selector
+必要性启动也获得预期Permission10、协调退出209、零DNS和完整内核退出33，
+但验收器错误地要求启动后的磁盘prefix逐字节等于原盘，因而退出1；第六启动
+未执行，DHCP和正式聚合回执均未生成，r6仍不构成交付。独立核对全部差异只在
+原16槽swap窗口sector[16,160)、唯一dispatcher归档替换及原journal双bank
+窗口[4096,4242)内；swap页和头校验有效，journal payload不变而序列合法推进。
+原盘加唯一归档替换仍精确重建记录的启动前整盘SHA，应保留该门。修复须共用
+精确源码布局、swap/journal格式与校验、窗口外全字节等值及内存破坏对照，不能
+简单忽略整个prefix或持久化区域；修复后重新冻结并完整运行所有同源正式门。
+
+
+fixed 回归须从公共卷执行真正的 dispatcher：files/literal 命中零发包，
+getent 实际固定 DNS 查询，curl 实际解析后执行 HTTP/1.1 chunked；另一启动
+删除 selector，原命令必须失败且零网卡帧，并精确命中同一内核原有的晚期真实流量
+断言、退出35；该启动是指定失败对照，不计作完整成功启动。DHCP 门的四次完整新启动分别覆盖
+T1、T2 换 DNS、NAK 和到期，独立 netd 推进租约，测试协调程序只启动真实命令，
+不自己调用 DNS resolver。失效窗口的 getent 必须失败且零 DNS 报文，恢复后的
+getent/curl 必须使用当次发布的 DNS；HTTP 验证完整响应、stdout/status、双向 FIN
+和最终 ACK。第五次只在 target 编译 dispatcher 摘门副本，须先严格编译成功，
+再由实际 getent 失败，不能把编译失败或内核崩溃算作必要性证据。第六次为
+上述HTTP可信范围必要性启动。合计fixed两次及DHCP六次，共八次：七次完整
+内核退出33（含两个指定应用失败），一次缺selector的指定内核退出35。
+
+本批正式门的八次启动均仅允许使用 QEMU 私有 Ethernet 夹具，宿主监听只绑定 127.0.0.1；
+www.baidu.com 和 www.youtube.com 被夹具回答为 10.0.2.80，不是公网验收。
+新构建只复用既有 D:/develop/workspace/rust_workspace/elara_os/target/network-guest-build-cache；
+Windows 网络配置修改0，网络验收新增公网连接0。TLS/HTTPS、DNSSEC、DNS 的可信随机接线、
+DHCP 模式 EDNS/TCP 回退、长期 netd 监督、租约持久化、接口事件、NSS 文件发布、
+手工配置和统一回滚仍未由本批交付；完整网络总目标继续 active。
+
 ## 用户态 EDNS Ring3 resolver 与流水线真实 wire（2026-12-04，正式验收通过）
 
 用户态 EDNS 增量在 QEMU 双 VirtIO 私有 hub 上完成 resolver 与持久 TCP pipeline 两套真实 Ring3 wire 验收。正式门为[验收脚本](../tools/network/user_edns_ring3_acceptance.py)，分别使用 resolver 与 pipeline 两种模式；每种 API 完成 4 次完整新启动，包含未授权零发包控制及允许场景。Resolver 实际发送带 OPT 的 DNS UDP 查询，并在 TC 响应后通过 TCP/53 完整读取大于 512 字节的 EDNS 响应；pipeline 在同一条 TCP 连接上验证五个连续查询、响应流以及连接复用。主机只用绑定 127.0.0.1 的私有 fixture，QEMU 使用 -nic none 与 hubport 互连；请求中的 www.baidu.com、www.youtube.com 由 fixture 回答，不构成公网 DNS 验收。
@@ -1112,14 +1212,14 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，established TCP4数据/纯ACK及未分片connected UDP6 RX收费已交付；TCP6、TCP其他状态/Echo/分片、优先级及SMP待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
-| DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8/netcfg和netd基础按顶部回执验收；受控真实T1/T2/NAK/到期及applied-DNS UDP旧绑定撤销恢复已通过当前同源五启动回执；长时间常驻运行、租约持久化与文件NSS自动装入待接 | 部分实现 |
+| DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8/netcfg和netd基础按顶部回执验收；受控真实T1/T2/NAK/到期及applied-DNS UDP旧绑定撤销恢复已有正式五启动回执；真实getent/curl通过显式selector逐命令读取applied DNS的本批正式门见顶部，未获回执前不认领；长时间常驻运行、租约持久化与NSS文件自动发布待接 | 部分实现 |
 | 网络配置服务 | 已有独立受权op7只读查询/ip及op8 DHCP管理/netcfg；真实Shell同源执行以顶部正式配置回执为准。netd基础已接；独立服务监督、接口事件、NSS自动发布、手工配置及统一回滚未完成 | 部分实现 |
-| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已有显式native入口；resolver与持久pipeline的真实Ring3 wire已通过顶部同源正式回执，NSS接线与DNSSEC验签仍待验收；固定配置交互NSS已接；applied DHCP DNS绑定UDP见顶部，自动装入/更新NSS、DNSSEC、系统熵/完整配置权限待接 | 部分实现 |
+| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已有显式native入口；resolver与持久pipeline的真实Ring3 wire已通过顶部同源正式回执，EDNS NSS接线与DNSSEC验签仍待验收；固定配置交互NSS已接；applied DHCP DNS绑定UDP已有正式验收，交互命令显式选择applied DNS的本批门见顶部；NSS文件自动发布/更新、DNSSEC、DNS可信随机接线及完整配置权限待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |
 | HTTP 等应用协议 | 原Ring3 TCP4有界HTTP/1.0 GET、Content-Length/EOF及指定站点出网已接；HTTP/1.1 chunked、成功FIN/EOF/ACK及同次启动有界连续请求按顶部新同源正式门交付，开发回执不计完成；TLS、重定向、keep-alive及长期端口安全重用待补 | 部分实现 |
-| Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl、受权ip link/ip -4 addr/ip -4 route和netcfg dhcp已接入；命令固定NSS已接；ping、ss与受权抓包待补 | 部分实现，正式交付以顶部Shell和配置回执为准 |
+| Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl、受权ip link/ip -4 addr/ip -4 route和netcfg dhcp已接入；命令固定NSS及有限IPv4静态私有网关ping已有正式回执；交互命令显式DHCP NSS的本批门见顶部；IPv6/public ping、ss与受权抓包待补 | 部分实现，正式交付以顶部Shell和配置回执为准 |
 
 ## 后续连续接入顺序
 

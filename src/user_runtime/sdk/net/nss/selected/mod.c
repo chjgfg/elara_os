@@ -3,20 +3,19 @@
 el_net_result el_net_nss_read_selection(unsigned char *,el_u64 *,el_u64,el_net_nss_report *);
 el_net_result el_net_nss_load_sources(const el_net_dns_config *,el_net_nss_config *,
     unsigned char *,el_u64,el_net_nss_report *,int);
+el_net_result el_net_nss_load_dhcp_sources(const el_net_dns_config *,el_net_nss_config *,
+    unsigned char *,el_u64,el_net_nss_report *);
 el_net_result el_net_nss_resolve_custom(const char *,const el_net_nss_config *,
     unsigned char *,el_u64,el_u64 *,el_net_nss_report *,
     el_net_result (*)(void *,const char *,const el_net_dns_config *,
         unsigned char *,el_u64,el_u64 *,el_net_nss_report *),void *);
 static int selected_space(unsigned char c){return c==' '||c=='\t';}
-static int selected_equal(const unsigned char *p,const char *s,el_u64 n){
-    for(el_u64 i=0;i<n;i++)if(p[i]!=(unsigned char)s[i])return 0;return 1;
-}
 static int selection(const unsigned char *p,el_u64 n,el_net_nss_selected_config *c){
     if(n&&p[n-1]=='\n'){n--;if(n&&p[n-1]=='\r')n--;}
     while(n&&selected_space(*p)){p++;n--;}
     while(n&&selected_space(p[n-1]))n--;
-    if(n==5&&selected_equal(p,"fixed",5)){c->mode=EL_NET_NSS_FIXED;return 1;}
-    if(n<8||!selected_equal(p,"dhcp",4)||!selected_space(p[4]))return 0;
+    if(n==5&&!el_memcmp(p,"fixed",5)){c->mode=EL_NET_NSS_FIXED;return 1;}
+    if(n<8||el_memcmp(p,"dhcp",4)||!selected_space(p[4]))return 0;
     el_u64 at=4;while(at<n&&selected_space(p[at]))at++;
     if(at==n||p[at]<'1'||p[at]>'4')return 0;c->interface_index=p[at++]-'0';
     if(at==n||!selected_space(p[at]))return 0;
@@ -24,8 +23,8 @@ static int selection(const unsigned char *p,el_u64 n,el_net_nss_selected_config 
     if(at==n||p[at]<'0'||p[at]>'1')return 0;c->dns_slot=p[at++]-'0';
     if(at!=n)return 0;c->mode=EL_NET_NSS_DHCP;return 1;
 }
-el_net_result el_net_nss_selected_load(const el_net_nss_selected_transport *transport,
-    el_net_nss_selected_config *c,unsigned char *p,el_u64 cap,el_net_nss_selected_report *r){
+static __attribute__((always_inline)) inline el_net_result selected_load(const el_net_nss_selected_transport *transport,
+    el_net_nss_selected_config *c,unsigned char *p,el_u64 cap,el_net_nss_selected_report *r,int dhcp_only){
     if(!r)return EL_NET_INVALID;*r=(el_net_nss_selected_report){0};
     if(!c)return EL_NET_INVALID;el_memset(c,0,sizeof(*c));
     if(!transport||!p||cap<512||cap>4096||transport->dns.server
@@ -35,13 +34,23 @@ el_net_result el_net_nss_selected_load(const el_net_nss_selected_transport *tran
     el_u64 size=0;el_net_result result=el_net_nss_read_selection(p,&size,transport->dns.deadline,&r->sources);
     if(result!=EL_NET_OK)return result;
     if(!selection(p,size,c))return EL_NET_INVALID;r->mode=c->mode;
+    if(dhcp_only&&c->mode!=EL_NET_NSS_DHCP)return EL_NET_INVALID;
     if(c->mode==EL_NET_NSS_DHCP&&(!transport->attempts||transport->attempts>8||!transport->retry_ticks
        ||transport->dns.fallback!=EL_NET_DNS_UDP_ONLY))return EL_NET_INVALID;
     unsigned opened=r->sources.files_opened;
-    result=el_net_nss_load_sources(&transport->dns,&c->sources,p,cap,&r->sources,c->mode==EL_NET_NSS_FIXED);
+    result=dhcp_only?el_net_nss_load_dhcp_sources(&transport->dns,&c->sources,p,cap,&r->sources)
+        :el_net_nss_load_sources(&transport->dns,&c->sources,p,cap,&r->sources,c->mode==EL_NET_NSS_FIXED);
     r->sources.files_opened+=opened;
     if(result!=EL_NET_OK)return result;
     c->attempts=transport->attempts;c->retry_ticks=transport->retry_ticks;return EL_NET_OK;
+}
+el_net_result el_net_nss_selected_load(const el_net_nss_selected_transport *transport,
+    el_net_nss_selected_config *c,unsigned char *p,el_u64 cap,el_net_nss_selected_report *r){
+    return selected_load(transport,c,p,cap,r,0);
+}
+el_net_result el_net_nss_selected_load_dhcp(const el_net_nss_selected_transport *transport,
+    el_net_nss_selected_config *c,unsigned char *p,el_u64 cap,el_net_nss_selected_report *r){
+    return selected_load(transport,c,p,cap,r,1);
 }
 typedef struct { const el_net_nss_selected_config *config;el_net_nss_selected_report *report; } selected_context;
 static el_net_result selected_dns(void *opaque,const char *host,const el_net_dns_config *dns,

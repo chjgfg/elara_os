@@ -25,12 +25,19 @@ VFS 256 字节分片和绝对 deadline 约束。fixed 读取原 resolv.conf；dh
 该文件，只在实际走到 DNS source 时调用原 `el_dns_lookup_applied`。调用者显式给出
 重试次数 1..8 和非零 retry_ticks；DHCP 只接受 UDP_ONLY，不能默默丢弃 TCP 策略。
 
+`el_net_nss_selected_load_dhcp` 是同一配置装载核心的 DHCP-only 入口；
+完整校验 selector 后，若模式不是 DHCP，在读取 sources 前返回 INVALID。
+它继续加载 nsswitch.conf 和所需 hosts，但不读取 resolv.conf，也不把固定 DNS
+解析器链接进 DHCP-only helper。通用 load 的 fixed/DHCP 行为和权限门保持。
+
 `el_net_nss_selected_resolve` 保留固定模式普通 DNS 能力；
 `el_net_nss_selected_resolve_udp_only` 明确拒绝 TCP policy。
 `el_net_nss_selected_resolve_dhcp` 是受原 16 KiB 装载约束的 DHCP worker 入口，
 明确拒绝 fixed。共享 source worker 和 DNS callback，不复制解析或遍历代码。
 混合 fixed/DHCP 单 ELF 首轮实际超限；专用 DHCP worker 通过，不意味着混合 CLI
-也已通过。后续 CLI 可以在同 Runtime/权限/绝对 deadline 下拆分 helper，不能扩大装载门。
+也已通过。交互 CLI 采用同 Runtime/权限/绝对 deadline 下的 dispatcher 和分离 helper；
+其正式交付须通过 `tools/network/dhcp_shell_nss_mainline.py` 的同源 native、
+fixed dispatcher 和 DHCP 租约来宾聚合门，不能由本节历史专用 probe 代替。
 
 报告内嵌完整原 `el_net_nss_report` 和 `el_dns_lookup_result`，保留 cause、stage、
 retirement、绑定状态、原 errno、operation/close 返回值、完整 identity 和调用计数。

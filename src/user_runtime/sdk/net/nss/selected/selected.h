@@ -24,6 +24,9 @@ typedef struct {
  * lookup result. literal/files open no DNS handle and mint no ticket. */
 el_net_result el_net_nss_selected_load(const el_net_nss_selected_transport *,
     el_net_nss_selected_config *,unsigned char *,el_u64,el_net_nss_selected_report *);
+/* DHCP-only image keeps the shared loader but rejects fixed before sources. */
+el_net_result el_net_nss_selected_load_dhcp(const el_net_nss_selected_transport *,
+    el_net_nss_selected_config *,unsigned char *,el_u64,el_net_nss_selected_report *);
 el_net_result el_net_nss_selected_resolve(const char *,const el_net_nss_selected_config *,
     unsigned char *,el_u64,el_u64 *,el_net_nss_selected_report *);
 /* Small executable entry: rejects TCP policy instead of silently downgrading. */

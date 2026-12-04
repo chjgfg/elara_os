@@ -115,8 +115,9 @@ el_net_result el_net_nss_read_selection(unsigned char *p,el_u64 *used,
     el_u64 deadline,el_net_nss_report *r){
     return read_file("/etc/nss-dns.conf",EL_NET_NSS_SELECT_FILE,p,64,used,deadline,r);
 }
-el_net_result el_net_nss_load_sources(const el_net_dns_config *transport,el_net_nss_config *c,
-    unsigned char *p,el_u64 cap,el_net_nss_report *r,int read_resolvers){
+static __attribute__((always_inline)) inline el_net_result load_sources(const el_net_dns_config *transport,el_net_nss_config *c,
+    unsigned char *p,el_u64 cap,el_net_nss_report *r,
+    el_net_result (*resolv)(const unsigned char *,el_u64,el_net_nss_config *)){
     if(!r)return EL_NET_INVALID;*r=(el_net_nss_report){0};
     if(!c)return EL_NET_INVALID;el_memset(c,0,sizeof(*c));
     if(!transport||!p||cap<512||cap>4096||transport->server||!transport->udp_port||transport->udp_port>65535
@@ -127,13 +128,21 @@ el_net_result el_net_nss_load_sources(const el_net_dns_config *transport,el_net_
     if(result==EL_NET_OK)result=switches(p,size,c);if(result!=EL_NET_OK)return result;
     for(unsigned i=0;i<c->sources;i++){
         int files=c->order[i]==EL_NET_NSS_FILES;
-        if(!files&&!read_resolvers)continue;
+        if(!files&&!resolv)continue;
         result=read_file(files?"/etc/hosts":"/etc/resolv.conf",files?EL_NET_NSS_HOSTS_FILE:EL_NET_NSS_RESOLV_FILE,
                          p,cap,&size,transport->deadline,r);
-        if(result==EL_NET_OK)result=files?hosts(p,size,c):resolvers(p,size,c);
+        if(result==EL_NET_OK)result=files?hosts(p,size,c):resolv(p,size,c);
         if(result!=EL_NET_OK)return result;
     }
     c->ready=1;r->config_file=EL_NET_NSS_NO_FILE;return EL_NET_OK;
+}
+el_net_result el_net_nss_load_sources(const el_net_dns_config *transport,el_net_nss_config *c,
+    unsigned char *p,el_u64 cap,el_net_nss_report *r,int read_resolvers){
+    return load_sources(transport,c,p,cap,r,read_resolvers?resolvers:0);
+}
+el_net_result el_net_nss_load_dhcp_sources(const el_net_dns_config *transport,el_net_nss_config *c,
+    unsigned char *p,el_u64 cap,el_net_nss_report *r){
+    return load_sources(transport,c,p,cap,r,0);
 }
 el_net_result el_net_nss_load(const el_net_dns_config *transport,el_net_nss_config *c,
     unsigned char *p,el_u64 cap,el_net_nss_report *r){
