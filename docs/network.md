@@ -1,5 +1,29 @@
 # 网络子系统能力与验收账本
 
+## TCP Pool 挂接生命周期旧候选收口（2026-12-04，正式验收门）
+
+从已交付的 d4624ea 继续迁移旧 network-ra / d050ba2 的独有测试，不回移旧生产
+模块或可见性改动。保留原九项 typed attachment 测试，新增 deferred/suspended
+队列与授权、同址恢复后的旧 channel/listener/wire epoch 拒绝、superseded
+suspended epoch 原池回收、foreign 拒绝后的合法 retry 四项。测试继续使用原
+Service、Runtime、Pool、缓冲与共同预算，不能以重建对象使状态恢复。
+其中旧channel/listener在suspend前已release/close，本批不证明活连接迁移。
+
+正式入口为 [tcp_attachment_acceptance.py](../tools/network/tcp_attachment_acceptance.py)。
+只有当前完整源码与模块契约冻结、1065个已提交测试身份逐项保留并精确新增4项
+（完整1069项、attachment专项13项）、12个机制对照全部先严格编译成功再在指定
+exact单测试和业务断言退出101、三项no_std、三个root-library前缀回归、严格
+Clippy及格式检查均通过，并实际生成 network-tcp-attachment-mainline-acceptance-2026-12-04.json
+且另进程只读复验通过，才认领本批。独立复验须重新生成完整和变异harness摘要、
+核对真实Cargo依赖及D盘缓存、完整roster和精确失败门，并拒绝缺项、错误摘要、
+编译失败、无关panic及夸大范围等回执篡改。开发quick模式不产生正式回执。
+
+本批只证明 native_tcp_attachment_lifecycle_only，不启动新VM，不借历史netd的
+四次启动认领新控制已在Ring3执行。下文旧9项/7对照/861共享数字及其回执保持
+原冻结源的历史意义；不机械改写旧集成器的数字或放松原门。本批公网连接0、
+Windows网络配置修改0；编译和临时缓存仅复用既有D盘network-guest-build-cache。
+TCP6真实接收归属、多队列/SMP网络分工、TLS和完整网络目标仍未由本批完成。
+
 ## DHCP applied DNS 接入交互 Shell NSS（2026-12-04，正式验收门）
 
 本批将真实 `/bin/getent`、`/bin/curl` 接入显式只读 selector：`/etc/nss-dns.conf`

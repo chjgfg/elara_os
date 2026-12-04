@@ -1,11 +1,17 @@
 use super::*;
 use crate::memory::*;
 use crate::network::{
-    tcp::{channels::Buffers, Read, Retirement as TransportRetirement, SocketStorage, State},
+    egress::{TcpOrigin, Tuple},
+    tcp::{
+        channels::{Attachment, Buffers, Lifecycle},
+        Read, Retirement as TransportRetirement, SocketStorage, State,
+    },
     InterfaceConfig,
 };
 use crate::task_runtime::policy::Bandwidth;
 use crate::user_runtime::{Boot, Spawn, USER_BASE};
+use crate::user_runtime::{ServiceIo, SocketAddress};
+use core::{assert_ne, matches};
 use std::{boxed::Box, collections::BTreeMap, vec, vec::Vec};
 
 struct Ram {
@@ -132,13 +138,24 @@ fn test_pool<const N: usize>(service: &mut Service<'static>, id: InterfaceId) ->
     });
     Pool::open(&mut service.network, id, storage, &mut buffers, 0, 17, 5000).unwrap()
 }
+fn deferred_pool(service: &Service<'static>, id: InterfaceId) -> Pool<'static> {
+    let storage = Box::leak(Box::new([SocketStorage::EMPTY; 2]));
+    let mut buffers = core::array::from_fn::<_, 2, _>(|_| {
+        Some(Buffers::new(Box::leak(Box::new([0; 64])), Box::leak(Box::new([0; 64]))).unwrap())
+    });
+    Pool::deferred(&service.network, id, storage, &mut buffers, 0, 17, 5000).unwrap()
+}
 fn rejected<'a>(outcome: TcpAttachment<'a>, expected: TcpAttachError, assertion: &str) -> Pool<'a> {
+    assert!(
+        matches!(&outcome, TcpAttachment::Rejected { .. }),
+        "assertion failed: {assertion}: unexpectedly attached"
+    );
     match outcome {
         TcpAttachment::Rejected { pool, reason } => {
             assert_eq!(reason, expected, "{assertion}");
             pool
         }
-        TcpAttachment::Attached => panic!("{assertion}: unexpectedly attached"),
+        TcpAttachment::Attached => unreachable!("validated rejection above"),
     }
 }
 fn attached(outcome: TcpAttachment<'_>) {
@@ -605,5 +622,300 @@ fn tcp_attachment_legacy_api_preserves_success_and_error_mappings() {
             TcpAttachError::AlreadyAttached { interface: id }.errno(),
             Errno::Invalid
         );
+    });
+}
+
+#[test]
+fn tcp_attachment_deferred_and_suspended_preserve_queue_grant_and_original_runtime() {
+    on_stack(|| {
+        for deferred in [true, false] {
+            let (mut service, id) = service();
+            let mut runtime = runtime(1000);
+            let process = spawn(&mut runtime, 1000);
+            let owner = runtime.io_owner(process.pid).unwrap();
+            service
+                .authorize(
+                    &mut runtime,
+                    process.pid,
+                    Policy::tcp(id, [1000, 1099], Ipv4::LOOPBACK, 32, [80, 80], [true; 2]).unwrap(),
+                )
+                .unwrap();
+            assert!(matches!(
+                runtime.service_io(owner, 73, || ((), 73)),
+                ServiceIo::Complete { .. }
+            ));
+            let mut pool = if deferred {
+                deferred_pool(&service, id)
+            } else {
+                test_pool::<2>(&mut service, id)
+            };
+            let epoch = if deferred { 0 } else { 1 };
+            if !deferred {
+                assert_eq!(
+                    pool.suspend(&mut service.network),
+                    Ok(Lifecycle::Suspended { epoch })
+                );
+            }
+            let socket = service.network.bind_udp(id, 2000).unwrap();
+            service
+                .network
+                .send_udp(
+                    socket,
+                    Endpoint {
+                        address: Ipv4::LOOPBACK,
+                        port: 2000,
+                    },
+                    b"same-queued-bytes",
+                    0,
+                )
+                .unwrap();
+            let candidate = service.network.peek_egress(id, &credit()).unwrap();
+            let mut expected_packet = Vec::new();
+            assert_eq!(
+                service.network.transmit_with(id, &mut credit(), |bytes| {
+                    expected_packet.extend_from_slice(bytes);
+                    TransmitStatus::<()>::Backpressured
+                }),
+                Ok(TransmitStatus::Backpressured)
+            );
+            let stats = service.stats();
+            let pool_stats = pool.stats();
+            let totals = runtime.io_totals();
+            let policy = service
+                .domains
+                .iter()
+                .flatten()
+                .next()
+                .unwrap()
+                .policies
+                .unwrap()
+                .iter()
+                .next()
+                .unwrap();
+            let key = &service.key as *const ServiceKey;
+            let snapshot = service.network.interface_snapshot(id).unwrap();
+            assert_eq!(
+                pool.interface_id(&service.network),
+                Err(TcpFailure::InvalidState)
+            );
+            assert!(
+                matches!(
+                    service.try_attach_tcp_pool(id, pool),
+                    TcpAttachment::Attached
+                ),
+                "assertion failed: typed attachment must accept original deferred or suspended storage"
+            );
+            assert_eq!(
+                service.tcp_pool_attachment(id),
+                Ok(Attachment::Suspended { epoch })
+            );
+            assert_eq!(service.stats(), stats);
+            assert_eq!(service.network.interface_snapshot(id).unwrap(), snapshot);
+            assert_eq!(
+                service.network.peek_egress(id, &credit()).unwrap(),
+                candidate
+            );
+            assert_eq!(
+                service.resume_tcp_pool(id),
+                Ok(Lifecycle::Attached { epoch: epoch + 1 })
+            );
+            assert_eq!(service.tcp_pools[0].as_ref().unwrap().1.stats(), pool_stats);
+            assert_eq!(service.network.config(id).unwrap().address, Ipv4::LOOPBACK);
+            assert_eq!(
+                service
+                    .domains
+                    .iter()
+                    .flatten()
+                    .next()
+                    .unwrap()
+                    .policies
+                    .unwrap()
+                    .iter()
+                    .next()
+                    .unwrap(),
+                policy
+            );
+            assert_eq!(runtime.io_owner(process.pid).unwrap(), owner);
+            assert_eq!(runtime.io_totals(), totals);
+            assert!(core::ptr::eq(key, &service.key));
+            assert_eq!(
+                service.network.peek_egress(id, &credit()).unwrap(),
+                candidate
+            );
+            let packet = service.network.take_transmit(id, &mut credit()).unwrap();
+            assert_eq!(
+                packet.as_bytes(),
+                expected_packet.as_slice(),
+                "typed attachment and resume preserve exact queued UDP bytes"
+            );
+            let request = TcpOpen {
+                local_port: 1000,
+                peer: Some(SocketAddress {
+                    ipv4: Ipv4::LOOPBACK.0,
+                    port: 80,
+                }),
+                read: true,
+                write: true,
+            };
+            let denied = TcpOpen {
+                local_port: 1100,
+                ..request
+            };
+            assert_eq!(
+                service.open_tcp(process.pid, denied),
+                Err(Errno::Permission)
+            );
+            assert!(
+                service.open_tcp(process.pid, request).is_ok(),
+                "typed attachment retains the original explicit grant"
+            );
+            assert!(matches!(
+                runtime.service_io(owner, 927, || ((), 0)),
+                ServiceIo::Complete { .. }
+            ));
+            assert!(
+                matches!(
+                    runtime.service_io(owner, 1, || ((), 0)),
+                    ServiceIo::Wait { .. }
+                ),
+                "typed attachment cannot reset the original cumulative budget"
+            );
+        }
+    });
+}
+
+#[test]
+fn tcp_attachment_same_address_resume_rejects_old_channel_listener_and_wire_epoch() {
+    on_stack(|| {
+        let (mut service, id) = service();
+        let mut pool = test_pool::<2>(&mut service, id);
+        let channel = pool.listen(&service.network, 80).unwrap();
+        pool.release(&mut service.network, channel, TcpRemove::AbortUnconfirmed)
+            .unwrap();
+        let listener = pool.bind_listener(&mut service.network, 81, 1).unwrap();
+        pool.close_listener(&mut service.network, listener).unwrap();
+        let origin = TcpOrigin {
+            interface: id,
+            epoch: 1,
+            tuple: Tuple::V4 {
+                local: Endpoint {
+                    address: Ipv4::LOOPBACK,
+                    port: 80,
+                },
+                peer: peer(),
+            },
+        };
+        assert_eq!(
+            pool.suspend(&mut service.network),
+            Ok(Lifecycle::Suspended { epoch: 1 })
+        );
+        let before = pool.stats();
+        attached(service.try_attach_tcp_pool(id, pool));
+        assert_eq!(
+            service.resume_tcp_pool(id),
+            Ok(Lifecycle::Attached { epoch: 2 }),
+            "typed same-address resume must acquire a fresh epoch"
+        );
+        let pool = &mut service.tcp_pools[0].as_mut().unwrap().1;
+        assert_eq!(pool.stats(), before);
+        assert_eq!(
+            pool.state(&service.network, channel),
+            Err(TcpFailure::StaleSocket)
+        );
+        assert_eq!(
+            pool.listener_stats(&service.network, listener),
+            Err(TcpFailure::StaleSocket)
+        );
+        assert_eq!(
+            pool.wire_binding(&service.network, origin),
+            Err(TcpFailure::StaleSocket),
+            "typed attachment cannot revive old wire epochs at the same address"
+        );
+        assert_eq!(pool.listen(&service.network, 80), Err(TcpFailure::PortUsed));
+        let fresh = pool.listen(&service.network, 82).unwrap();
+        assert_ne!(fresh, channel);
+        assert_eq!(pool.state(&service.network, fresh), Ok(State::Listen));
+    });
+}
+
+#[test]
+fn tcp_attachment_superseded_suspended_epoch_cannot_be_revived_by_same_address() {
+    on_stack(|| {
+        let (mut service, id) = service();
+        let mut old = test_pool::<1>(&mut service, id);
+        assert_eq!(
+            old.suspend(&mut service.network),
+            Ok(Lifecycle::Suspended { epoch: 1 })
+        );
+        let before = old.stats();
+        let mut current = test_pool::<1>(&mut service, id);
+        assert_eq!(
+            current.suspend(&mut service.network),
+            Ok(Lifecycle::Suspended { epoch: 2 })
+        );
+        let snapshot = service.network.interface_snapshot(id).unwrap();
+        let old = rejected(
+            service.try_attach_tcp_pool(id, old),
+            TcpAttachError::Pool(TcpFailure::Core(Error::StaleTransport)),
+            "typed attachment must reject superseded suspended epochs even at the same address",
+        );
+        assert_eq!(old.stats(), before);
+        assert_eq!(
+            old.interface_identity(&service.network),
+            Err(TcpFailure::Core(Error::StaleTransport))
+        );
+        assert_eq!(service.network.interface_snapshot(id).unwrap(), snapshot);
+        assert_eq!(service.tcp_pools.iter().flatten().count(), 0);
+        attached(service.try_attach_tcp_pool(id, current));
+        assert_eq!(
+            service.resume_tcp_pool(id),
+            Ok(Lifecycle::Attached { epoch: 3 })
+        );
+        let _old = rejected(
+            service.try_attach_tcp_pool(id, old),
+            TcpAttachError::Pool(TcpFailure::Core(Error::StaleTransport)),
+            "a new active epoch must not revive a rejected suspended pool",
+        );
+        assert_eq!(
+            service.tcp_pool_attachment(id),
+            Ok(Attachment::Attached { epoch: 3 })
+        );
+    });
+}
+
+#[test]
+fn tcp_attachment_foreign_suspended_rejection_returns_original_for_legal_retry() {
+    on_stack(|| {
+        let (mut original, id) = service();
+        let (mut foreign, foreign_id) = service();
+        let mut pool = test_pool::<1>(&mut original, id);
+        pool.suspend(&mut original.network).unwrap();
+        let before = pool.stats();
+        let pool = rejected(
+            foreign.try_attach_tcp_pool(foreign_id, pool),
+            TcpAttachError::Pool(TcpFailure::Core(Error::StaleInterface)),
+            "foreign suspended storage must return to its original Network",
+        );
+        let invalid = InterfaceId {
+            slot: usize::MAX,
+            ..id
+        };
+        let pool = rejected(
+            original.try_attach_tcp_pool(invalid, pool),
+            TcpAttachError::Interface(Error::StaleInterface),
+            "invalid requested interface must also return the original suspended pool",
+        );
+        assert_eq!(
+            pool.attachment(&original.network),
+            Ok(Attachment::Suspended { epoch: 1 }),
+            "rejection must preserve the original suspended transport for retry"
+        );
+        assert_eq!(pool.stats(), before);
+        attached(original.try_attach_tcp_pool(id, pool));
+        assert_eq!(
+            original.resume_tcp_pool(id),
+            Ok(Lifecycle::Attached { epoch: 2 })
+        );
+        assert_eq!(foreign.tcp_pools.iter().flatten().count(), 0);
     });
 }

@@ -1,5 +1,36 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-04：旧 TCP attachment 四项生命周期测试同源验收通过
+
+从 network-ra / d050ba29488306b8cacf681a8ab58c3e91b435ec 仅收取四项独有测试，
+保留原九项测试体，生产 Rust 模块不变；未回移旧生产门、可见性或缓存接线。
+正式回执为 [network-tcp-attachment-mainline-acceptance-2026-12-04.json](network-tcp-attachment-mainline-acceptance-2026-12-04.json)，
+SHA256 a7df4e88eeeb8e245c6007a4beb186a2ebbf00c72cebca967dcec7f9ef386631。
+
+正式命令 tcp_attachment_acceptance.py --out-dir target/network-tcp-attachment-integrated-r1
+--write-receipt docs/network-tcp-attachment-mainline-acceptance-2026-12-04.json 实际退出0；
+随后另起进程 --verify-receipt 同一回执亦退出0，输出
+TCP_ATTACHMENT_RECEIPT_OK shared=1069 attachment=13 controls=12 fresh_builds=0 guest_boots=0。
+完整1069个共享身份中保留已提交1065个并精确新增4个；专项13项，12个机制对照均严格
+编译成功后仅在指定exact业务断言退出101。三项no_std、Cargo lib的network::455项／
+network_runtime::172项／user_runtime::268项、rustfmt、全目标Clippy -D warnings及差异检查通过。
+只读复验重建完整及十二个变异harness，核对真实D盘Cargo依赖、产物摘要、命令与身份，
+并精确拒绝21种回执破坏；冻结941项源码SHA256
+4b4b3849ce1494b2c0b45fc7bbb6df72e7246564f53510621ed740ff71ba18d6，漂移0。
+
+范围只为 native_tcp_attachment_lifecycle_only；旧channel/listener在suspend前已经
+release/close，不能称活连接迁移。新VM0、公网连接0、Windows网络配置修改0；
+编译及临时缓存只用既有D盘network-guest-build-cache。完整网络目标继续active。
+
+前批DHCP Shell NSS已以 d4624ea11b33727ec7a830534b08bd25e2075ade 快进main并实核双远端，
+交付记录 target/network-dhcp-shell-nss-native-r7/delivery.json 已JSON往返验证，SHA256
+6184ac38cee02073a28f3e91580f753e1ac590093bcb672433582ccb4a242ee2。
+本批继续复用network-nss-mainline及codex/network-tcp-attachment-controls-integrated，
+后续旧候选也使用这条整合分支，不再按小项新建分支或工作树。主工作区11份Shell文件
+原SHA保持；全部旧树、marker和既有pycache保留，清理仍须精确清单获准。
+下一项为旧network-user-dns的实际el_main status242四场景，再接单尾点/raw254全链。
+各批Git提交、main及双远端交付以实际Git终态和独立核对为准，不以前置文档认领。
+
 ## 2026-12-04：DHCP applied DNS 的真实 Shell NSS 同源验收通过
 
 正式回执为 [network-dhcp-shell-nss-mainline-acceptance-2026-12-04.json](network-dhcp-shell-nss-mainline-acceptance-2026-12-04.json)，SHA256 e7c254b009c1f9e264a37785854e5a12dfb5534ccab3dc4971c71c93e8fd8d63。正式汇总和另起进程独立复验均实际退出0，复验输出 DHCP_SHELL_NSS_MAINLINE_RECEIPT_OK guest_boots=8 fresh_boots=0 status=milestone_passed。
