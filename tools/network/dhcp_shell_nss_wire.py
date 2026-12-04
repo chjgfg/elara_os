@@ -14,14 +14,134 @@ import tcp_port_profile
 import user_http11_ring3_acceptance as http
 
 require = raw.require
-PHASE = re.compile(r'^DHCP_SHELL_NSS_BEGIN phase=(initial|withdrawn|recovered|http) host=(www\.baidu\.com|www\.youtube\.com)$', re.M)
+PHASE = re.compile(r'^DHCP_SHELL_NSS_BEGIN phase=(initial|withdrawn|recovered|http) host=([A-Za-z0-9.]+)$', re.M)
 END = re.compile(r'^DHCP_SHELL_NSS_END phase=(initial|withdrawn|recovered|http) status=([0-9]+) child=([0-9]+)$', re.M)
 
 
-def segments(out, scenario, permission_control=False):
+
+DOMAIN_PROFILES=('default','rootdot253')
+ROOTDOT_HOST='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*60+'.'
+RAW254_HOST='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*61+'.'
+INVALID_CASES=(('GETENT_DOUBLE','WWW.BAIDU.COM..'),('CURL_DOUBLE','WWW.BAIDU.COM..'),
+               ('GETENT_RAW254',RAW254_HOST),('CURL_RAW254',RAW254_HOST))
+USAGE='usage: /bin/getent hosts NAME | /bin/curl [--http1.1] [-i] http://NAME/PATH\nHTTP only; HTTPS/TLS is unavailable.\n'
+
+
+def domain_manifest(profile):
+    require(profile in DOMAIN_PROFILES,'known explicit domain profile')
+    rooted=profile=='rootdot253'
+    return dict(schema='elara.net-cli-domain-manifest.v1',profile=profile,
+                fixed=dict(local='LOCAL.ELARA.' if rooted else 'local.elara',
+                           dns=ROOTDOT_HOST if rooted else 'www.baidu.com',
+                           http=ROOTDOT_HOST if rooted else 'www.youtube.com'),
+                dhcp_t2=dict(initial='WWW.BAIDU.COM.' if rooted else 'www.baidu.com',
+                             recovered=ROOTDOT_HOST if rooted else 'www.youtube.com',
+                             http=ROOTDOT_HOST if rooted else 'www.youtube.com'),
+                invalid=[dict(kind=kind,host=host,status=2) for kind,host in INVALID_CASES] if rooted else [],
+                boundary=dict(raw=ROOTDOT_HOST,raw_bytes=253,canonical_bytes=252,
+                              qname_bytes=254,question_bytes=270,invalid_raw=RAW254_HOST,invalid_raw_bytes=254) if rooted else None)
+
+
+def phase_host(profile,scenario,phase):
+    manifest=domain_manifest(profile)
+    if scenario=='t2' and phase in manifest['dhcp_t2']:return manifest['dhcp_t2'][phase]
+    return 'www.youtube.com' if phase in ('recovered','http') else 'www.baidu.com'
+
+
+def dns_question(host,nonce):
+    # Independent byte oracle: exactly one optional root is removed; labels
+    # are encoded explicitly rather than trusting the decoded host string.
+    canonical=(host[:-1] if host.endswith('.') else host).lower()
+    labels=canonical.encode('ascii').split(b'.')
+    require(labels and all(0<len(label)<=63 for label in labels),'independent expected nonempty DNS labels')
+    qname=b''.join(bytes((len(label),))+label for label in labels)+b'\0'
+    return struct.pack('!HHHHHH',nonce,0x100,1,0,0,0)+qname+b'\0\1\0\1'
+
+
+def dns_question_guard(query,host):
+    expected=dns_question(host,query['nonce'])
+    require(query['payload']==expected,'exact original DNS label and complete question bytes')
+    if host==ROOTDOT_HOST:
+        require(len(expected)==270 and len(expected[12:-4])==254,'raw253 rootdot question retains exact 270-byte boundary')
+
+
+def dns_question_controls(query,host):
+    dns_question_guard(query,host);rejected=[]
+    expected=query['payload']
+    for name,payload in (('uppercase-wire-label',expected[:13]+expected[13:14].upper()+expected[14:]),
+                         ('double-wire-root',expected[:-4]+b'\0'+expected[-4:]),
+                         ('truncated-wire-question',expected[:-1])):
+        require(payload!=expected,'DNS byte mutation changes the actual question: '+name)
+        changed=dict(query,payload=payload)
+        try:dns_question_guard(changed,host)
+        except AssertionError as error:
+            require(str(error)=='exact original DNS label and complete question bytes','DNS byte control reaches exact raw-question predicate')
+            rejected.append('domain-question:'+name)
+        else:raise AssertionError('accepted altered domain question: '+name)
+    return rejected
+
+
+def invalid_output_guard(part):
+    clean=re.sub(r'^EXTERNAL_NIC_(?:TX|RX) hex=[0-9a-f]+\n','',part,flags=re.M)
+    require(clean.count(USAGE)==1 and not re.search(r'^net: |^10\.0\.2\.80 ',clean,re.M),
+            'invalid dispatcher prints exact usage without resolver/HTTP output')
+    for match in raw.FRAME.finditer(part):
+        data=bytes.fromhex(match[2]);require(tcp.packet(data) is None,'invalid command emits zero TCP frames')
+        packet=raw.packet(data)
+        require(packet is None or (packet['first'],packet['second']) in ((68,67),(67,68)),
+                'invalid command emits zero DNS datagrams; background DHCP alone is allowed')
+
+
+def invalid_windows(out,profile,scenario=None,children=()):
+    domain_manifest(profile)
+    required=profile=='rootdot253' and (scenario is None or scenario=='t2')
+    begin=list(re.finditer(r'^DHCP_SHELL_NSS_INVALID_BEGIN kind=([A-Z0-9_]+) host=([A-Za-z0-9.]+)$',out,re.M))
+    end=list(re.finditer(r'^DHCP_SHELL_NSS_INVALID_END kind=([A-Z0-9_]+) status=([0-9]+) child=([0-9]+)$',out,re.M))
+    expected=list(INVALID_CASES) if required else []
+    require([(m[1],m[2]) for m in begin]==expected and [m[1] for m in end]==[v[0] for v in expected]
+            and out.count('DHCP_SHELL_NSS_INVALID_BEGIN')==len(expected) and out.count('DHCP_SHELL_NSS_INVALID_END')==len(expected),
+            'exact profile-specific invalid command roster and original raw hosts')
+    used=list(children);windows=[]
+    for left,right in zip(begin,end):
+        require(left.end()<right.start() and int(right[2])==2 and int(right[3])>0,
+                'invalid domain rejects with dispatcher status2 before selector access')
+        require(not windows or windows[-1]['end']<left.start(),'invalid command windows do not overlap')
+        used.append(int(right[3]));part=out[left.end():right.start()]
+        invalid_output_guard(part)
+        windows.append(dict(kind=left[1],begin=left.end(),end=right.start(),child=int(right[3]),status=2))
+    require(len(set(used))==len(used),'invalid and valid commands are distinct production children')
+    return windows
+
+
+def invalid_controls(out,profile,scenario=None,children=()):
+    windows=invalid_windows(out,profile,scenario,children)
+    if not windows:return []
+    rejected=[];first=windows[0]
+    wrong=out.replace('DHCP_SHELL_NSS_INVALID_END kind=GETENT_DOUBLE status=2','DHCP_SHELL_NSS_INVALID_END kind=GETENT_DOUBLE status=0',1)
+    dns_payload=dns_question('www.baidu.com',123)
+    # Valid checksummed datagram inserted only in the rejected-command window;
+    # the semantic invalid-window gate is exercised independently of the ledger.
+    import netd_renewal_fixture as fixture
+    datagram=fixture.udp(raw.ADDRESS,raw.DNS1,53000,53,dns_payload)
+    injected=out[:first['begin']]+'\nEXTERNAL_NIC_TX hex='+datagram.hex()+'\n'+out[first['begin']:]
+    candidates=[('status2-required',wrong),('zero-dns-required',injected)]
+    stream=next((m for m in raw.FRAME.finditer(out) if tcp.packet(bytes.fromhex(m[2])) is not None),None)
+    if stream is not None:candidates.append(('zero-tcp-required',out[:first['begin']]+'\n'+stream[0]+'\n'+out[first['begin']:]))
+    for name,value in candidates:
+        try:invalid_windows(value,profile,scenario,children)
+        except AssertionError as error:
+            expected={'status2-required':'invalid domain rejects with dispatcher status2 before selector access','zero-dns-required':'invalid command emits zero DNS datagrams; background DHCP alone is allowed','zero-tcp-required':'invalid command emits zero TCP frames'}[name]
+            require(str(error)==expected,'invalid-window counterexample reaches its exact predicate')
+            rejected.append('domain-invalid:'+name)
+        else:raise AssertionError('accepted invalid-domain evidence: '+name)
+    return rejected
+
+
+def segments(out, scenario, permission_control=False,domain_profile='default'):
+
     beginnings, ends = list(PHASE.finditer(out)), list(END.finditer(out))
     phases = ['initial', 'withdrawn', 'recovered','http'] if scenario in ('nak', 'expiry') else ['initial', 'recovered','http']
-    require([m[1] for m in beginnings] == [m[1] for m in ends] == phases, 'actual getent execution at every required lease phase')
+    require([m[1] for m in beginnings] == [m[1] for m in ends] == phases and out.count('DHCP_SHELL_NSS_BEGIN')==out.count('DHCP_SHELL_NSS_END')==len(phases), 'actual getent execution at every required lease phase')
     values = {}
     for begin, end in zip(beginnings, ends):
         require(begin.end() < end.start() and int(end[3]) > 0, 'one completed real child per phase')
@@ -29,7 +149,7 @@ def segments(out, scenario, permission_control=False):
         require(int(end[2]) == (1 if phase == 'withdrawn' or
                 (permission_control and phase=='http') else 0),
                 'actual getent status tracks applied publication availability')
-        expected_host = 'www.youtube.com' if phase in ('recovered','http') else 'www.baidu.com'
+        expected_host = phase_host(domain_profile,scenario,phase)
         require(begin[2] == expected_host, 'phase query host is explicit')
         part = out[begin.end():end.start()]
         windows=re.findall(r'^DHCP_SHELL_NSS_WINDOW phase='+phase+r' service_before=([0-9]+) service_after=([0-9]+) state_before=([0-9]+) state_after=([0-9]+)$',out,re.M)
@@ -45,7 +165,8 @@ def segments(out, scenario, permission_control=False):
     return values
 
 
-def verify(out, scenario, backend,http_rows,permission_control=False):
+def verify(out, scenario, backend,http_rows,permission_control=False,domain_profile='default'):
+    domain_manifest(domain_profile)
     require(scenario in ('t1', 't2', 'nak', 'expiry'), 'known DHCP scenario')
     if permission_control:
         require(scenario=='t1' and re.fullmatch(
@@ -55,7 +176,9 @@ def verify(out, scenario, backend,http_rows,permission_control=False):
             'wide HTTP profile fails only at the actual curl coordinator gate')
     else:
         require(out.count('DHCP_SHELL_NSS_ACCEPTANCE_OK scenario=' + scenario) == 1 and 'DHCP_SHELL_NSS_ERROR' not in out, 'coordinator completed the exact lifecycle')
-    phases = segments(out, scenario,permission_control)
+    phases = segments(out, scenario,permission_control,domain_profile)
+    invalid=invalid_windows(out,domain_profile,scenario,[v['child'] for v in phases.values()])
+    require(all(phases['initial']['end']<v['begin']<v['end']<phases['recovered']['begin'] for v in invalid),'invalid commands remain independent between initial and recovered getent')
     initial = re.findall(r'^DHCP_SHELL_NSS_INITIAL generation=([0-9]+) obtained=([0-9]+) renew=([0-9]+) rebind=([0-9]+) expires=([0-9]+)$', out, re.M)
     replacement = re.findall(r'^DHCP_SHELL_NSS_REPLACED generation=([0-9]+) obtained=([0-9]+) old_identity=stale$', out, re.M)
     require(len(initial) == len(replacement) == 1, 'one original and replacement applied publication')
@@ -103,12 +226,14 @@ def verify(out, scenario, backend,http_rows,permission_control=False):
             item=raw.dns(packet['payload']); item.update(packet); item.update(offset=match.start(),ordinal=ordinal)
             (queries if direction == 'TX' else replies).append(item)
     require(len(queries) == len(replies) == 3, 'two real getent DNS exchanges plus real curl DNS')
-    require([q['host'] for q in queries] == ['www.baidu.com','www.youtube.com','www.youtube.com'], 'DNS originates in two getent requests and production curl')
+    require([q['host'] for q in queries] == [phase_host(domain_profile,scenario,p).rstrip('.').lower() for p in ('initial','recovered','http')], 'DNS originates in two getent requests and production curl')
     require([(q['host'],q['nonce']) for q in queries] == [(q['host'],q['nonce']) for q in replies], 'exact transaction and question matched replies')
     require(len({q['nonce'] for q in queries}) == 3, 'separate real command transaction identities')
     require(queries[0]['target'] == raw.DNS1 and all(q['target']==(raw.DNS2 if scenario == 't2' else raw.DNS1) for q in queries[1:]), 'both getent and curl follow current DHCP DNS without static fallback')
     for phase,query,reply in zip(('initial','recovered','http'),queries,replies):
         segment=phases[phase]
+        dns_question_guard(query,segment['host'])
+        require(reply['payload'][12:len(query['payload'])]==query['payload'][12:],'reply preserves exact complete original question bytes')
         require(segment['begin'] < query['offset'] < reply['offset'] < segment['end'], 'actual query and answer occur inside getent execution: '+phase)
         require(query['flags'] == 0x0100 and reply['flags'] == 0x8180 and query['source'] == reply['target'] == raw.ADDRESS and reply['source'] == query['target'] and query['ordinal'] < reply['ordinal'], 'causal DNS request/reply peers: '+phase)
     if 'withdrawn' in phases:
@@ -148,15 +273,15 @@ def verify(out, scenario, backend,http_rows,permission_control=False):
         http_result=dict(permission_error=10,tcp_frames=0,http_requests=0)
     else:
         require(tcp_frames and all(p['ordinal']>replies[2]['ordinal'] for p in tcp_frames),'actual curl DNS answer causally precedes every HTTP TCP frame')
-        http_result=http_verify(out,phases['http'],http_rows,tcp_frames)
+        http_result=http_verify(out,phases['http'],http_rows,tcp_frames,phases['http']['host'])
     totals={direction:sum(len(bytes.fromhex(m[2])) for m in frames if m[1]==direction) for direction in ('TX','RX')}
     lifecycle=re.findall(r'^EXTERNAL_NETWORK_LIFECYCLE actors=0 sockets=0 references=0 tx=([0-9]+) rx=([0-9]+) dropped=([0-9]+) irq=([0-9]+)$',out,re.M)
     require(len(lifecycle)==1 and list(map(int,lifecycle[0][:2]))==[totals['TX'],totals['RX']] and int(lifecycle[0][3])>0,'complete original zero-resource IRQ lifecycle and exact mixed wire byte accounting')
-    return dict(scenario=scenario,frames=len(frames),dns_queries=3,withdrawn_getent=('withdrawn' in phases),withdrawn_dns_datagrams=0,original_generation=generation,replacement_generation=newer,dns_transactions=[q['nonce'] for q in queries],command_children=[v['child'] for v in phases.values()],http=http_result,wire_sha256=hashlib.sha256(''.join(m[2] for m in frames).encode()).hexdigest())
+    return dict(domain_profile=domain_profile,domain_manifest=domain_manifest(domain_profile),invalid_commands=len(invalid),invalid_dns_datagrams=0,invalid_tcp_frames=0,scenario=scenario,frames=len(frames),dns_queries=3,withdrawn_getent=('withdrawn' in phases),withdrawn_dns_datagrams=0,original_generation=generation,replacement_generation=newer,dns_transactions=[q['nonce'] for q in queries],command_children=[v['child'] for v in phases.values()],http=http_result,wire_sha256=hashlib.sha256(''.join(m[2] for m in frames).encode()).hexdigest())
 
 
-def controls(out,scenario,backend,http_rows):
-    verify(out,scenario,backend,http_rows)
+def controls(out,scenario,backend,http_rows,domain_profile='default'):
+    verify(out,scenario,backend,http_rows,domain_profile=domain_profile)
     candidates={
         'missing-getent-phase':(out.replace('DHCP_SHELL_NSS_BEGIN phase=initial','BROKEN_BEGIN phase=initial',1),backend),
         'failed-getent-claimed-success':(out.replace('DHCP_SHELL_NSS_END phase=initial status=0','DHCP_SHELL_NSS_END phase=initial status=1',1),backend),
@@ -170,15 +295,31 @@ def controls(out,scenario,backend,http_rows):
         candidates['static-dns-after-t2']=mutate_query_peer(out,backend,raw.DNS1)
     rejected=[]
     for name,(text,events) in candidates.items():
-        try: verify(text,scenario,events,http_rows)
+        try: verify(text,scenario,events,http_rows,domain_profile=domain_profile)
         except (AssertionError,KeyError,ValueError): rejected.append(name)
         else: raise AssertionError('accepted damaged DHCP Shell NSS evidence: '+name)
-    phase=segments(out,scenario)['http'];part=out[phase['begin']:phase['end']]
-    rejected.extend('http-closing-wire:'+name for name in http.closing_wire_controls(part,lambda value:http_verify(value,dict(begin=0,end=len(value)),http_rows,None),local_port=http_rows[0]['source_port']))
+    phase=segments(out,scenario,domain_profile=domain_profile)['http'];part=out[phase['begin']:phase['end']]
+    rejected.extend(invalid_controls(out,domain_profile,scenario,[v['child'] for v in segments(out,scenario,domain_profile=domain_profile).values()]))
+    if domain_profile=='rootdot253' and scenario=='t2':
+        for match in raw.FRAME.finditer(out):
+            if match[1]=='TX' and (packet:=raw.packet(bytes.fromhex(match[2]))) is not None and packet['first']==53000:
+                query=raw.dns(packet['payload']);query.update(packet)
+                if query['host']==ROOTDOT_HOST[:-1].lower():rejected.extend(dns_question_controls(query,ROOTDOT_HOST));break
+        for name,changed,selected in (('raw-root-required',out.replace('host='+ROOTDOT_HOST,'host='+ROOTDOT_HOST[:-1],1),domain_profile),('profile-required',out,'default')):
+            try:segments(changed,scenario,domain_profile=selected)
+            except AssertionError:rejected.append('domain-profile:'+name)
+            else:raise AssertionError('accepted wrong raw domain/profile: '+name)
+    if domain_profile=='rootdot253' and scenario=='t2':
+        try:http_verify(out,phase,http_rows,None,phase['host'][:-1])
+        except AssertionError as error:
+            require(str(error)=='production dispatcher and result helper preserve HTTP1.1 host/path/flags on real wire','DHCP root Host control reaches exact request bytes')
+            rejected.append('domain-http:raw-root-required')
+        else:raise AssertionError('accepted DHCP HTTP Host without original root')
+    rejected.extend('http-closing-wire:'+name for name in http.closing_wire_controls(part,lambda value:http_verify(value,dict(begin=0,end=len(value)),http_rows,None,phase['host']),local_port=http_rows[0]['source_port']))
     return rejected
 
 
-def http_verify(out,phase,rows,all_packets):
+def http_verify(out,phase,rows,all_packets,host='www.youtube.com'):
     """Reuse delivered stream, checksum and full FIN/ACK oracles for real curl."""
     part=out[phase['begin']:phase['end']]
     parsed=[]
@@ -200,7 +341,7 @@ def http_verify(out,phase,rows,all_packets):
         if p['flags']&2:bases[direction]=(p['seq']+1)&0xffffffff
     require(set(bases)=={'TX','RX'} and any(d=='RX' and p['flags']&18==18 and p['ack']==bases['TX'] for d,p in packets),'real curl SYN/SYNACK and acknowledgement')
     streams={direction:http.join_stream([(p['seq'],p['data']) for d,p in packets if d==direction and p['data']],bases[direction]) for direction in ('TX','RX')}
-    request=b'GET /chunked HTTP/1.1\r\nHost: www.youtube.com\r\nConnection: close\r\nAccept: */*\r\n\r\n'
+    request=b'GET /chunked HTTP/1.1\r\nHost: '+host.encode('ascii')+b'\r\nConnection: close\r\nAccept: */*\r\n\r\n'
     require(streams['TX']==request and rows[0]['request_hex']==request.hex() and rows[0]['path']=='/chunked','production dispatcher and result helper preserve HTTP1.1 host/path/flags on real wire')
     require(streams['RX']==http.REPLIES['/chunked']==bytes.fromhex(rows[0]['response_hex']),'same complete delivered private chunked HTTP fixture response')
     close=http.graceful_close(packets,bases,streams)

@@ -3,6 +3,7 @@ static int equal(const char *a,const char *b){while(*a&&*a==*b){a++;b++;}return 
 static const char *base(const char *name){const char *last=name;for(;*name;name++)if(*name=='/')last=name+1;return last;}
 static int hostname(const char *s,unsigned long n,char out[254]){
     if(!n||n>253)return 0;
+    unsigned long length=n;if(s[n-1]=='.')n--;if(!n)return 0;
     unsigned long label=0;
     for(unsigned long i=0;i<n;i++){
         unsigned char c=(unsigned char)s[i];
@@ -10,7 +11,7 @@ static int hostname(const char *s,unsigned long n,char out[254]){
         else{if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||(c=='-'&&label)))return 0;label++;}
         out[i]=(char)c;
     }
-    if(!label||label>63||s[n-1]=='-')return 0;out[n]=0;return 1;
+    if(!label||label>63||s[n-1]=='-')return 0;if(length>n)out[n]='.';out[length]=0;return 1;
 }
 int el_net_cli_arguments(unsigned long argc,char **argv,el_net_arguments *out){
     if(!out)return 0;*out=(el_net_arguments){EL_NET_COMMAND_INVALID,0,0,{0},0};

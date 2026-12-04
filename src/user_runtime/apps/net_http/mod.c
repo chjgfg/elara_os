@@ -24,7 +24,7 @@ static int decimal(const char *p,el_u64 *out){
 static int target(const char *host,const char *path){
     el_u64 label=0,n=0;if(!host||!path||*path!='/')return 0;
     for(;host[n];n++){unsigned c=(unsigned char)host[n];if(n==253)return 0;
-        if(c=='.'){if(!label||label>63||host[n-1]=='-')return 0;label=0;}
+        if(c=='.'){if(!label||label>63||host[n-1]=='-')return 0;if(!host[n+1])break;label=0;}
         else{if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||(c=='-'&&label)))return 0;label++;}}
     if(!label||label>63||host[n-1]=='-')return 0;
     for(n=0;path[n];n++){unsigned c=(unsigned char)path[n];if(n==1024||c<=32||c>=127||c=='#')return 0;}return 1;

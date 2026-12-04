@@ -25,8 +25,8 @@ OUT = ROOT / "target/network-user-cli-nss"
 COMPILER_CACHE = Path("D:/develop/workspace/rust_workspace/elara_os/target/network-guest-build-cache/native")
 CACHE = COMPILER_CACHE
 SCHEMA = "elara.network-user-cli-nss.v1"
-BOUNDARY = "NET_CLI_NATIVE_OK cases=27 transport=modeled_only nss_config=1"
-CHAIN = ("NET_CLI_NSS_CHAIN_OK cases=36 checks=2236 "
+BOUNDARY = "NET_CLI_NATIVE_OK cases=142 transport=modeled_only nss_config=1"
+CHAIN = ("NET_CLI_NSS_CHAIN_OK cases=79 checks=4739 "
          "transport=modeled_only edns_default=0")
 BASE = "77e2ff8d37109f65b4a0b652bad9458c02bd6404"
 IMPORTED = "8ea66fb62bc92d4e6a00103fcf7fdd0cdb503605"
@@ -408,15 +408,15 @@ def verify_value(value):
               and value["provenance"] == provenance(),
               "exact source, baseline import and native grade")
     e = value["evidence"]
-    for key, marker, cases in [("boundary", BOUNDARY, 27),
-                               ("chain", CHAIN, 36)]:
+    for key, marker, cases in [("boundary", BOUNDARY, 142),
+                               ("chain", CHAIN, 79)]:
         item = e[key]
         n.require(item["build"]["exit"] == item["tests"]["exit"] == 0
                   and marker in item["tests"]["output"]
                   and item["cases"] == cases and item["fresh_boots"] == 0,
                   "exact observed native command census: " + key)
         verify_artifact(item)
-    n.require(e["chain"]["checks"] == 2236, "complete chain assertions")
+    n.require(e["chain"]["checks"] == 4739, "complete chain assertions")
     restricted = e["udp_restrictions"]
     n.require(restricted["build"]["exit"] == restricted["tests"]["exit"] == 0
               and "UDP_ONLY_RESTRICTION_OK cases=16 transport=modeled_only"
@@ -537,7 +537,7 @@ def verify(path):
     """Read-only replay an existing durable receipt."""
     value = json.loads(path.read_text(encoding="utf-8"))
     verify_value(value)
-    print("USER_NET_CLI_NSS_RECEIPT_OK cases=63 udp_only=16 controls=11 fresh_boots=0 "
+    print("USER_NET_CLI_NSS_RECEIPT_OK cases=221 udp_only=16 controls=11 fresh_boots=0 "
           + "sha256=" + digest(path.read_bytes()), flush=True)
 
 
@@ -572,9 +572,9 @@ def main():
     before = source_identity()
     origin = provenance()
     boundary = execute(args.zig, "boundary", native_source(boundary=True))
-    boundary.update(cases=27, fresh_boots=0)
+    boundary.update(cases=142, fresh_boots=0)
     chain = execute(args.zig, "chain", native_source())
-    chain.update(cases=36, checks=2236, fresh_boots=0)
+    chain.update(cases=79, checks=4739, fresh_boots=0)
     restricted = execute(args.zig, "udp-only", native_source(restrictions=True))
     restricted.update(cases=16, fresh_boots=0)
     evidence = dict(boundary=boundary, chain=chain,
@@ -605,7 +605,7 @@ def main():
     n.require(json.loads(path.read_text(encoding="utf-8")) == value,
               "complete durable evidence JSON roundtrip")
     verify(path)
-    print("USER_NET_CLI_NSS_ACCEPTANCE_OK cases=63 checks=2236 "
+    print("USER_NET_CLI_NSS_ACCEPTANCE_OK cases=221 checks=4739 "
           "udp_only=16 controls=11 boots=0", flush=True)
 
 

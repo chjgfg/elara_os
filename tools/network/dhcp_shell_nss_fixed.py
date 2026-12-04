@@ -44,10 +44,25 @@ LIMITS=dict(successful_guest_boots=1,necessary_failure_boots=1,negative_kernel_e
             dhcp_lifecycle_verified=False,tls_verified=False)
 
 
-def command_list():
+def cases(domain_profile='default'):
+    manifest=wire.domain_manifest(domain_profile)
+    if domain_profile=='default':return CASES
+    names=manifest['fixed'];values=[]
+    for name,command,expected in CASES:
+        if name=='LOCAL':command='/bin/getent hosts '+names['local'];expected='203.0.113.9 '+names['local']+'\n'
+        elif name=='DNS':command='/bin/getent hosts '+names['dns'];expected='10.0.2.80 '+names['dns']+'\n'
+        elif name=='HTTP':command='/bin/curl -i --http1.1 http://'+names['http']+'/chunked'
+        values.append((name,command,expected))
+    for item in manifest['invalid']:
+        command='/bin/getent hosts '+item['host'] if item['kind'].startswith('GETENT') else '/bin/curl -i --http1.1 http://'+item['host']+'/chunked'
+        values.append((item['kind'],command,wire.USAGE))
+    return tuple(values)
+
+
+def command_list(domain_profile='default'):
     values=['echo NET_SHELL_MEMORY_BEGIN','/bin/compiler_memory','status','echo NET_SHELL_MEMORY_END',
             'echo NET_SHELL_MEMORY_OVERRIDE_BEGIN','/bin/compiler_memory_override','status','echo NET_SHELL_MEMORY_OVERRIDE_END']
-    for name,command,_ in CASES:values+=['echo FIXED_NSS_'+name+'_BEGIN',command,'status','echo FIXED_NSS_'+name+'_END']
+    for name,command,_ in cases(domain_profile):values+=['echo FIXED_NSS_'+name+'_BEGIN',command,'status','echo FIXED_NSS_'+name+'_END']
     return values
 
 
@@ -187,15 +202,23 @@ def kernel_controls(run,missing):
     return rejected
 
 
-def verify_wire(out,backend,rows,missing):
+def verify_wire(out,backend,rows,missing,domain_profile='default'):
+    manifest=wire.domain_manifest(domain_profile)
     frames=list(raw.FRAME.finditer(out))
     require(len(frames)==out.count('EXTERNAL_NIC_TX hex=')+out.count('EXTERNAL_NIC_RX hex='),'every original NIC record complete')
     require([v['ordinal'] for v in backend]==list(range(len(backend))) and all(a['elapsed_ns']<=b['elapsed_ns'] for a,b in zip(backend,backend[1:])),'complete independent backend causal ordering')
     for direction in ('TX','RX'):require([m[2] for m in frames if m[1]==direction]==[v['hex'] for v in backend if v['direction']==direction],'exact backend and original NIC bytes: '+direction)
     windows={}
-    for name,_,expected in CASES:
+    expected_roster=[name for name,_,_ in cases(domain_profile)]
+    require(re.findall(r'^FIXED_NSS_([A-Z0-9_]+)_BEGIN$',out,re.M)==re.findall(r'^FIXED_NSS_([A-Z0-9_]+)_END$',out,re.M)==expected_roster,'exact profile-specific actual fixed command roster')
+    for name,_,expected in cases(domain_profile):
         part,window=segment(out,name);windows[name]=window
-        require(re.findall(r'^[0-9]+$',part,re.M)==['1' if missing else '0'],'exact actual command status: '+name)
+        invalid=name not in ('LOCAL','LITERAL','DNS','HTTP')
+        require(re.findall(r'^[0-9]+$',part,re.M)==['2' if invalid else '1' if missing else '0'],'exact actual command status: '+name)
+        if invalid:
+            wire.invalid_output_guard(part)
+            require(not list(raw.FRAME.finditer(part)),'invalid fixed command emits zero NIC frames: '+name)
+            continue
         if missing:
             require(re.findall(r'^net: dns error=([0-9]+)$',part,re.M)==['8'] and 'net: exec error=' not in part,'missing selector fails in real dispatcher before helper/network: '+name)
             require(not re.search(r'^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ ',part,re.M) and http.BODY.decode() not in part,'failed command fabricates no answer or body')
@@ -204,7 +227,7 @@ def verify_wire(out,backend,rows,missing):
         if missing or name in ('LOCAL','LITERAL'):require(not list(raw.FRAME.finditer(part)),'local/literal or rejected command emits zero frames: '+name)
     if missing:
         require(not frames and not backend and not rows,'missing selector boot produces zero NIC/backend traffic and HTTP requests')
-        return dict(commands=4,dns_queries=0,frames=0,http_requests=0,selector_required=True)
+        return dict(domain_profile=domain_profile,domain_manifest=manifest,invalid_commands=len(manifest['invalid']),invalid_dns_datagrams=0,invalid_tcp_frames=0,commands=len(cases(domain_profile)),dns_queries=0,frames=0,http_requests=0,selector_required=True)
     # Snapshot each direction now: lazy generators would capture the final d.
     direction_ordinals={d:iter([v['ordinal'] for v in backend if v['direction']==d]) for d in ('TX','RX')}
     queries,replies,packets=[],[],[]
@@ -218,21 +241,23 @@ def verify_wire(out,backend,rows,missing):
         require((value['first'],value['second'])==((53000,53) if direction=='TX' else (53,53000)),'fixed lookup emits only declared DNS UDP, never DHCP')
         message=raw.dns(value['payload']);message.update(value);message.update(offset=match.start(),ordinal=ordinal)
         (queries if direction=='TX' else replies).append(message)
-    require(len(queries)==len(replies)==2 and [q['host'] for q in queries]==['www.baidu.com','www.youtube.com'],'real getent and curl each perform one DNS lookup')
+    require(len(queries)==len(replies)==2 and [q['host'] for q in queries]==[manifest['fixed'][name].rstrip('.').lower() for name in ('dns','http')],'real getent and curl each perform one DNS lookup')
     for name,query,reply in zip(('DNS','HTTP'),queries,replies):
         window=windows[name]
+        wire.dns_question_guard(query,manifest['fixed'][name.lower()])
+        require(reply['payload'][12:len(query['payload'])]==query['payload'][12:],'reply preserves exact original fixed DNS question bytes')
         require(window['begin']<query['offset']<reply['offset']<window['end'] and query['ordinal']<reply['ordinal'],'real DNS request/reply occurs inside command window: '+name)
         require((query['source'],query['target'],reply['source'],reply['target'])==(raw.ADDRESS,raw.DNS1,raw.DNS1,raw.ADDRESS),'fixed resolver uses only original configured DNS1')
         require(query['flags']==0x100 and reply['flags']==0x8180 and (query['host'],query['nonce'])==(reply['host'],reply['nonce']),'exact DNS transaction and question: '+name)
     require(packets and all(p['ordinal']>replies[1]['ordinal'] for p in packets),'real curl DNS answer causally precedes all HTTP TCP')
-    exchange=wire.http_verify(out,windows['HTTP'],rows,packets)
+    exchange=wire.http_verify(out,windows['HTTP'],rows,packets,manifest['fixed']['http'])
     totals={d:sum(len(bytes.fromhex(m[2])) for m in frames if m[1]==d) for d in ('TX','RX')}
     lifecycle=re.findall(r'^EXTERNAL_NETWORK_LIFECYCLE actors=0 sockets=0 references=0 tx=([0-9]+) rx=([0-9]+) dropped=([0-9]+) irq=([0-9]+)$',out,re.M)
     require(len(lifecycle)==1 and list(map(int,lifecycle[0][:2]))==[totals['TX'],totals['RX']] and int(lifecycle[0][3])>0,'successful original zero-resource IRQ lifecycle has exact complete wire byte accounting')
-    return dict(commands=4,dns_queries=2,frames=len(frames),http_requests=1,http=exchange)
+    return dict(domain_profile=domain_profile,domain_manifest=manifest,invalid_commands=len(manifest['invalid']),invalid_dns_datagrams=0,invalid_tcp_frames=0,commands=len(cases(domain_profile)),dns_queries=2,frames=len(frames),http_requests=1,http=exchange)
 
 
-def backend_causal_controls(out,events,rows):
+def backend_causal_controls(out,events,rows,domain_profile='default'):
     rejected=[]
     for name in ('DNS','HTTP'):
         part,_=segment(out,name)
@@ -245,7 +270,7 @@ def backend_causal_controls(out,events,rows):
         for index in positions:changed[index].update(ordinal=events[index]['ordinal'],elapsed_ns=events[index]['elapsed_ns'])
         for direction in ('TX','RX'):
             require([e['hex'] for e in changed if e['direction']==direction]==[e['hex'] for e in events if e['direction']==direction],'causal mutation preserves all directional bytes and checksums: '+name)
-        try:verify_wire(out,changed,rows,False)
+        try:verify_wire(out,changed,rows,False,domain_profile)
         except AssertionError as error:
             require(str(error)=='real DNS request/reply occurs inside command window: '+name,'backend mutation reaches the exact strict DNS causal gate: '+name)
             rejected.append('backend-source-causality:'+name)
@@ -253,30 +278,64 @@ def backend_causal_controls(out,events,rows):
     return rejected
 
 
-def wire_controls(out,events,rows,missing):
-    verify_wire(out,events,rows,missing);rejected=[]
+def wire_controls(out,events,rows,missing,domain_profile='default'):
+    verify_wire(out,events,rows,missing,domain_profile);rejected=[]
+    manifest=wire.domain_manifest(domain_profile)
     part,window=segment(out,'LOCAL')
     changed=re.sub(r'^1$' if missing else r'^0$','0' if missing else '1',part,count=1,flags=re.M)
     cases={'wrong-command-status':out[:window['begin']]+changed+out[window['end']:]}
     if missing:cases['wrong-error']=out.replace('net: dns error=8\n','net: dns error=10\n',1)
     else:
-        cases['wrong-local-answer']=out.replace('203.0.113.9 local.elara\n','203.0.113.8 local.elara\n',1)
+        cases['wrong-local-answer']=out.replace('203.0.113.9 '+manifest['fixed']['local']+'\n','203.0.113.8 '+manifest['fixed']['local']+'\n',1)
         cases['wrong-http-body']=out.replace(http.BODY.decode(),'WRONG_HTTP_BODY\n',1)
     for name,changed in cases.items():
         require(changed!=out,'mutation changes actual command evidence: '+name)
-        try:verify_wire(changed,events,rows,missing)
+        try:verify_wire(changed,events,rows,missing,domain_profile)
         except (AssertionError,KeyError,ValueError):rejected.append(name)
         else:raise AssertionError('accepted altered fixed dispatcher wire: '+name)
     if not missing:
-        rejected.extend(backend_causal_controls(out,events,rows))
+        rejected.extend(backend_causal_controls(out,events,rows,domain_profile))
         part,_=segment(out,'HTTP')
         # Closing mutations reach semantic FIN predicates directly; an unchanged
         # backend transcript is deliberately not an earlier rejection gate.
-        rejected.extend('http-closing-wire:'+name for name in http.closing_wire_controls(part,lambda value:wire.http_verify(value,dict(begin=0,end=len(value)),rows,None),local_port=rows[0]['source_port']))
+        rejected.extend('http-closing-wire:'+name for name in http.closing_wire_controls(part,lambda value:wire.http_verify(value,dict(begin=0,end=len(value)),rows,None,manifest['fixed']['http']),local_port=rows[0]['source_port']))
+    if domain_profile=='rootdot253':
+        part,window=segment(out,'GETENT_DOUBLE')
+        changed=re.sub(r'^2$','0',part,count=1,flags=re.M)
+        try:verify_wire(out[:window['begin']]+changed+out[window['end']:],events,rows,missing,domain_profile)
+        except AssertionError as error:
+            require(str(error)=='exact actual command status: GETENT_DOUBLE','invalid status counterexample reaches actual dispatcher status gate')
+            rejected.append('domain-invalid:status2-required')
+        else:raise AssertionError('accepted invalid fixed domain status')
+        import netd_renewal_fixture as private
+        datagram=private.udp(raw.ADDRESS,raw.DNS1,53000,53,wire.dns_question('www.baidu.com',123))
+        try:wire.invalid_output_guard(part+'EXTERNAL_NIC_TX hex='+datagram.hex()+'\n')
+        except AssertionError as error:
+            require(str(error)=='invalid command emits zero DNS datagrams; background DHCP alone is allowed','fixed invalid counterexample reaches actual zero-DNS predicate')
+            rejected.append('domain-invalid:zero-dns-required')
+        else:raise AssertionError('accepted DNS inside invalid fixed domain')
+        if not missing:
+            stream=next(m for m in raw.FRAME.finditer(out) if wire.tcp.packet(bytes.fromhex(m[2])) is not None)
+            try:wire.invalid_output_guard(part+stream[0]+'\n')
+            except AssertionError as error:
+                require(str(error)=='invalid command emits zero TCP frames','fixed invalid counterexample reaches actual zero-TCP predicate')
+                rejected.append('domain-invalid:zero-tcp-required')
+            else:raise AssertionError('accepted TCP inside invalid fixed domain')
+            for match in raw.FRAME.finditer(out):
+                if match[1]=='TX' and (packet:=raw.packet(bytes.fromhex(match[2]))) is not None and packet['first']==53000:
+                    query=raw.dns(packet['payload']);query.update(packet)
+                    rejected.extend(wire.dns_question_controls(query,manifest['fixed']['dns']));break
+            part,window=segment(out,'HTTP')
+            try:wire.http_verify(out,window,rows,None,manifest['fixed']['http'][:-1])
+            except AssertionError as error:
+                require(str(error)=='production dispatcher and result helper preserve HTTP1.1 host/path/flags on real wire','root Host control reaches exact request bytes')
+                rejected.append('domain-http:raw-root-required')
+            else:raise AssertionError('accepted HTTP Host without original root')
     return rejected
 
 
 def validate(value):
+    profile=value['domain_profile'];require(value['domain_manifest']==wire.domain_manifest(profile),'exact explicit fixed domain profile manifest')
     require(value['schema']==SCHEMA and value['status']=='milestone_passed' and value['guest_boots']==2,'exact two real fixed dispatcher boots')
     require(all(type(value[key]) is type(expected) and value[key]==expected for key,expected in LIMITS.items()),'precise successful and designated failure limits')
     require(value['source']==sh.u.snapshot() and 'tools/network/dhcp_shell_nss_fixed.py' in value['source']['entries'],'whole same-source production and acceptance closure')
@@ -300,23 +359,23 @@ def validate(value):
         volume_guard(group['volume'],value['apps'],missing)
         observed=shared.artifact(group['observation']['path']);require(sha(observed)==group['observation']['sha256'],'immutable complete actual boot observation')
         record=json.loads(observed.read_text(encoding='utf-8'))
-        require(record['schema']==SCHEMA+'.observation' and record['source']==value['source'] and record['build']==build and record['apps']==value['apps'] and record['volume']==group['volume'] and record['mode']==group['mode'] and record['execution_root']==value['execution_root'] and record['cache_environment']==value['cache_environment'] and record['http_profiles']==value['http_profiles'],'same frozen source, historical execution root, cache environment, profiles, images and prepared volume in actual observation')
+        require(record['schema']==SCHEMA+'.observation' and record['source']==value['source'] and record['build']==build and record['apps']==value['apps'] and record['volume']==group['volume'] and record['mode']==group['mode'] and record['execution_root']==value['execution_root'] and record['cache_environment']==value['cache_environment'] and record['http_profiles']==value['http_profiles'] and record['domain_profile']==profile and record['domain_manifest']==value['domain_manifest'],'same frozen source, historical execution root, cache environment, profiles, images and prepared volume in actual observation')
         require(not record['fixture_errors'] and record['host_network_configuration_changes'] is False and record['public_network_connections']==0,'actual private fixture has no protocol or transport errors')
-        run=record['run'];identity=dict(mode=group['mode'],source_sha256=value['source']['sha256'],kernel_sha256=build['artifact']['sha256'],volume_sha256=group['volume']['sha256'],initial_disk_sha256=group['volume']['initial_disk_sha256'])
+        run=record['run'];identity=dict(domain_profile=profile,domain_manifest=value['domain_manifest'],mode=group['mode'],source_sha256=value['source']['sha256'],kernel_sha256=build['artifact']['sha256'],volume_sha256=group['volume']['sha256'],initial_disk_sha256=group['volume']['initial_disk_sha256'])
         require(record['identity']==identity,'actual raw identity independently derived from prepared images')
         raw_path=shared.artifact(record['raw_observation']['path']);require(sha(raw_path)==record['raw_observation']['sha256'],'unaltered real raw UART capture')
         raw_value=json.loads(raw_path.read_text(encoding='utf-8'));raw_guard(raw_value,run,identity,expected)
         require(group['raw_controls']==raw_controls(raw_value,run,identity,expected),'every raw capture field and build identity independently protected')
         renewal.command_guard(run['command'][:-2],shared.execution_path(value['execution_root'],build['artifact']['path']),Path(run['command'][0]),record['port'],shared.execution_path(value['execution_root'],group['volume']['disk']))
-        require(run['uart_commands']==command_list()+value['original_uart_commands'],'every actual fixed command and complete original command sequence consumed')
+        require(run['uart_commands']==command_list(profile)+value['original_uart_commands'],'every actual fixed command and complete original command sequence consumed')
         kernel_guard(run,missing)
         require(group['kernel_controls']==kernel_controls(run,missing),'original full positive and exact designated failure controls replay')
-        require(group['wire']==verify_wire(run['stdout'],record['backend_events'],record['http_rows'],missing) and group['wire_controls']==wire_controls(run['stdout'],record['backend_events'],record['http_rows'],missing),'independent actual command/DNS/HTTP and closing counterexample replay')
+        require(group['wire']==verify_wire(run['stdout'],record['backend_events'],record['http_rows'],missing,profile) and group['wire_controls']==wire_controls(run['stdout'],record['backend_events'],record['http_rows'],missing,profile),'independent actual command/DNS/HTTP and closing counterexample replay')
 
 
 def tamper(value):
     rejected=[]
-    for name in ('source','grade','boot-count','failure-count','false-success','public','host-change','helper','missing-volume-selector','panic','wire','execution-root','zig-cache'):
+    for name in ('source','grade','boot-count','failure-count','false-success','public','host-change','helper','missing-volume-selector','panic','wire','execution-root','zig-cache','domain-profile','domain-manifest'):
         changed=copy.deepcopy(value)
         if name=='source':changed['source']['sha256']='0'*64
         elif name=='grade':changed['status']='development_passed'
@@ -330,7 +389,9 @@ def tamper(value):
         elif name=='panic':changed['panic_contract']['message']='OTHER_FAILURE'
         elif name=='wire':changed['groups'][0]['wire']['dns_queries']=0
         elif name=='execution-root':changed['execution_root']=str(Path(value['execution_root']).parent/'wrong-execution-root')
-        else:changed['cache_environment']['ZIG_LOCAL_CACHE_DIR']=str(ROOT/'target')
+        elif name=='zig-cache':changed['cache_environment']['ZIG_LOCAL_CACHE_DIR']=str(ROOT/'target')
+        elif name=='domain-profile':changed['domain_profile']='default' if value['domain_profile']=='rootdot253' else 'rootdot253'
+        else:changed['domain_manifest']['fixed']['dns']='wrong.example'
         try:validate(changed)
         except (AssertionError,KeyError,ValueError):rejected.append(name)
         else:raise AssertionError('accepted forged fixed dispatcher formal receipt: '+name)
@@ -347,6 +408,7 @@ def replay(path):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);platform=Path('D:/develop/workspace/rust_workspace/elara_os/target/platform-tools')
     parser.add_argument('--output-dir',type=Path);parser.add_argument('--verify-receipt',type=Path)
+    parser.add_argument('--domain-profile',choices=wire.DOMAIN_PROFILES,default='default')
     parser.add_argument('--cache-root',type=Path,default=build_cache.CACHE_ROOT)
     parser.add_argument('--zig',type=Path,default=platform/'zig-x86_64-windows-0.14.1/zig.exe')
     parser.add_argument('--qemu',type=Path,default=platform/'qemu-20260811/qemu-system-x86_64.exe')
@@ -362,25 +424,27 @@ def main():
     profiles=shared.http_profiles(app,output)
     volumes=prepare(app,output)
     if args.build_only:print('DHCP_SHELL_NSS_FIXED_BUILD_OK volumes=2 images=8',flush=True);return
-    original=list(app.UART_COMMANDS);app.UART_COMMANDS=command_list()+original;groups=[]
+    profile=args.domain_profile;manifest=wire.domain_manifest(profile)
+    original=list(app.UART_COMMANDS);app.UART_COMMANDS=command_list(profile)+original;groups=[]
     for mode in MODES:
         volume=volumes[mode];disk=shared.artifact(volume['disk']);missing=mode=='selector-missing';expected=35 if missing else 33
         require(sha(disk)==volume['initial_disk_sha256'],'both prepared images frozen before actual execution')
         with fixture.Server('t1') as server:
+            server.domain_profile=profile
             command=config.vm_command(app,kernel,disk);command[command.index('-netdev')+1]='socket,id=external,connect=127.0.0.1:'+str(server.port)
             renewal.command_guard(list(map(str,command)),kernel,args.qemu,server.port,disk)
-            identity=dict(mode=mode,source_sha256=source['sha256'],kernel_sha256=sha(kernel),volume_sha256=volume['sha256'],initial_disk_sha256=volume['initial_disk_sha256'])
+            identity=dict(domain_profile=profile,domain_manifest=manifest,mode=mode,source_sha256=source['sha256'],kernel_sha256=sha(kernel),volume_sha256=volume['sha256'],initial_disk_sha256=volume['initial_disk_sha256'])
             raw_path=args.output_dir/(mode+'-raw.json');run=capture(app,command,raw_path,identity,expected)
-        record=dict(schema=SCHEMA+'.observation',mode=mode,source=source,build=build,apps=images,volume=volume,identity=identity,run=run,port=server.port,backend_events=server.events,http_rows=server.rows,fixture_errors=server.errors,peer_closed=server.peer_closed,execution_root=str(ROOT.resolve()),cache_environment=environment,http_profiles=profiles,
+        record=dict(schema=SCHEMA+'.observation',domain_profile=profile,domain_manifest=manifest,mode=mode,source=source,build=build,apps=images,volume=volume,identity=identity,run=run,port=server.port,backend_events=server.events,http_rows=server.rows,fixture_errors=server.errors,peer_closed=server.peer_closed,execution_root=str(ROOT.resolve()),cache_environment=environment,http_profiles=profiles,
                     raw_observation=dict(path=raw_path.relative_to(ROOT).as_posix(),sha256=sha(raw_path)),host_network_configuration_changes=False,public_network_connections=0)
         path=args.output_dir/(mode+'.json');save(path,record)
         require(not server.errors,'error-free existing private DHCP-free Ethernet fixture: '+repr(server.errors))
-        kernel_guard(run,missing);derived=verify_wire(run['stdout'],server.events,server.rows,missing)
+        kernel_guard(run,missing);derived=verify_wire(run['stdout'],server.events,server.rows,missing,profile)
         raw_value=json.loads(raw_path.read_text(encoding='utf-8'))
-        groups.append(dict(mode=mode,volume=volume,wire=derived,wire_controls=wire_controls(run['stdout'],server.events,server.rows,missing),kernel_controls=kernel_controls(run,missing),raw_controls=raw_controls(raw_value,run,identity,expected),observation=dict(path=path.relative_to(ROOT).as_posix(),sha256=sha(path))))
+        groups.append(dict(mode=mode,volume=volume,wire=derived,wire_controls=wire_controls(run['stdout'],server.events,server.rows,missing,profile),kernel_controls=kernel_controls(run,missing),raw_controls=raw_controls(raw_value,run,identity,expected),observation=dict(path=path.relative_to(ROOT).as_posix(),sha256=sha(path))))
         require(source==sh.u.snapshot(),'whole source closure frozen through actual fixed dispatcher boot')
         print('DHCP_SHELL_NSS_FIXED_BOOT_OK mode='+mode+' expected_kernel_exit='+str(expected),flush=True)
-    value=dict(schema=SCHEMA,status='milestone_passed',source=source,build=build,apps=images,groups=groups,guest_boots=2,original_uart_commands=original,panic_contract=panic_contract(),build_cache=str(cache),execution_root=str(ROOT.resolve()),cache_environment=environment,http_profiles=profiles,host_network_configuration_changes=False,public_network_connections=0,**LIMITS)
+    value=dict(schema=SCHEMA,domain_profile=profile,domain_manifest=manifest,status='milestone_passed',source=source,build=build,apps=images,groups=groups,guest_boots=2,original_uart_commands=original,panic_contract=panic_contract(),build_cache=str(cache),execution_root=str(ROOT.resolve()),cache_environment=environment,http_profiles=profiles,host_network_configuration_changes=False,public_network_connections=0,**LIMITS)
     value['replay_controls']=tamper(value);receipt=args.output_dir/'acceptance.json';save(receipt,value);replay(receipt)
 
 

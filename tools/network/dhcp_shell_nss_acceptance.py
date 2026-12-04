@@ -92,12 +92,19 @@ def http_profile_guard(value):
 def cache_environment(cache_root):
     native=build_cache.checked_cache(cache_root)/'native'
     require(native.is_dir(),'reuse the existing D-drive native cache without creating another cache')
-    return dict(ZIG_GLOBAL_CACHE_DIR=str(native),ZIG_LOCAL_CACHE_DIR=str(native))
+    return dict(ZIG_GLOBAL_CACHE_DIR=str(native),ZIG_LOCAL_CACHE_DIR=str(native),
+                TEMP=str(native),TMP=str(native),TMPDIR=str(native))
 
 
 def configure_build_cache(cache_root):
     environment=cache_environment(cache_root);os.environ.update(environment)
-    require(all(os.environ.get(key)==value for key,value in environment.items()),'both actual inherited Zig cache variables use the existing D-drive native cache')
+    # The inherited capture calls n.environment before applying caller env and
+    # again for each temporary key. Do not invoke its C-tree mkdir branch.
+    def existing_cache_environment():
+        return dict(os.environ,CARGO_INCREMENTAL='0',**environment)
+    renewal.config.n.environment=existing_cache_environment
+    require(all(os.environ.get(key)==value for key,value in environment.items()),'actual inherited compiler temporary and Zig cache variables use only the existing D-drive native cache')
+    require(all(renewal.config.n.environment()[key]==value for key,value in environment.items()),'capture environment uses the same frozen existing D-drive cache without creating another directory')
     return environment
 
 
@@ -205,7 +212,7 @@ def users(args):
 
 def build_driver(args,app,root,output):
     sdk=root/'src/user_runtime/sdk';source=output/'users/dhcp_shell_nss.c'
-    source.write_text(driver.SOURCE,encoding='utf-8')
+    source.write_text(driver.source(args.domain_profile),encoding='utf-8')
     exports=output/'users/dhcp_shell_nss.exports'
     exports.write_text('{ global: _start; local: *; };',encoding='ascii')
     app.capture([*renewal.config.compiler_memory.flags(args.zig),'-I',sdk,'-Wl,--no-undefined',
@@ -252,10 +259,10 @@ def kernel_guard(run):
     require('FAIL ' not in out,'no hidden full-kernel failure')
 
 
-def basic(run,scenario,events,http_rows):
+def basic(run,scenario,events,http_rows,domain_profile='default'):
     kernel_guard(run)
     require(re.search(r'DHCP_SHELL_NSS_ACCEPTANCE_OK scenario='+scenario+r'\n(?:shell>\n|foreground=[0-9]+\n)*0\n',run['stdout']),'actual lifecycle Shell command status zero')
-    return wire.verify(run['stdout'],scenario,events,http_rows)
+    return wire.verify(run['stdout'],scenario,events,http_rows,domain_profile=domain_profile)
 
 
 def volume_guard(value):
@@ -286,6 +293,8 @@ def volume_guard(value):
 
 
 def validate(value):
+    profile=value['domain_profile'];require(value['domain_manifest']==wire.domain_manifest(profile),'exact explicit DHCP domain profile manifest')
+    require(value['necessity_domain_scope']==dict(domain_profile='default',scenario='t1',driver_domain_profile=profile,domain_manifest=value['domain_manifest']),'original two necessity boots retain explicit default-name T1 scope with same generated coordinator')
     require(value['schema']==SCHEMA and value['status']=='milestone_passed','complete saved DHCP Shell NSS formal evidence')
     require(value['guest_boots']==6 and value['necessity_guest_control_verified'] is True and value['http_profile_necessity_verified'] is True,'four positive lifetimes plus selector and narrow HTTP profile controls')
     require(set(value['apps'])==set(APP_PATHS),'all exact production dispatcher, helpers, daemon and coordinator frozen')
@@ -306,7 +315,7 @@ def validate(value):
     require(value['build']['build']['exit_code']==value['build']['clippy']['exit_code']==0,'strict original kernel build and clippy completed successfully')
     for name,item in value['apps'].items():
         image=artifact(item['path']);require(sha(image)==item['sha256'] and renewal.config.elf.elf_audit(image.read_bytes())==item['audit'],'audited frozen ELF: '+name)
-    source=artifact(value['driver_source']['path']);require(source.read_text(encoding='utf-8')==driver.SOURCE and sha(source)==value['driver_source']['sha256'],'exact acceptance-only coordinator source')
+    source=artifact(value['driver_source']['path']);require(source.read_text(encoding='utf-8')==driver.source(profile) and sha(source)==value['driver_source']['sha256'],'exact acceptance-only coordinator source')
     actual_original=renewal.config.u.users(None,None).UART_COMMANDS
     require(value['original_uart_commands']==actual_original,'complete current original Shell command sequence preserved')
     require([g['scenario'] for g in value['groups']]==list(renewal.SCENARIOS),'all four real lease lifetimes')
@@ -314,8 +323,8 @@ def validate(value):
         record_path=artifact(group['observation']['path']);require(sha(record_path)==group['observation']['sha256'],'saved immutable VM observation')
         record=json.loads(record_path.read_text(encoding='utf-8'))
         require(record['schema']==SCHEMA+'.observation' and record['scenario']==group['scenario'],'saved observation has exact group scenario identity')
-        require(record['source']==value['source'] and record['apps']==value['apps'] and record['build']==value['build'] and record['execution_root']==value['execution_root'] and record['cache_environment']==value['cache_environment'] and record['http_profiles']==value['http_profiles'] and record['built_not_installed']==value['built_not_installed'],'one frozen source, historical execution root, cache environment and all actual app, installation and profile identities')
-        require(record['identity']==dict(scenario=group['scenario'],source_sha256=value['source']['sha256'],kernel_sha256=value['build']['artifact']['sha256']),'raw identity independently derived from source, kernel and scenario')
+        require(record['source']==value['source'] and record['apps']==value['apps'] and record['build']==value['build'] and record['execution_root']==value['execution_root'] and record['cache_environment']==value['cache_environment'] and record['http_profiles']==value['http_profiles'] and record['built_not_installed']==value['built_not_installed'] and record['domain_profile']==profile and record['domain_manifest']==value['domain_manifest'],'one frozen source, historical execution root, cache environment and all actual app, installation and profile identities')
+        require(record['identity']==dict(domain_profile=profile,domain_manifest=value['domain_manifest'],scenario=group['scenario'],source_sha256=value['source']['sha256'],kernel_sha256=value['build']['artifact']['sha256']),'raw identity independently derived from source, kernel and scenario')
         require(record['host_network_configuration_changes'] is False and record['public_network_connections']==0,'individual boot carries precise private-network facts')
         require(not record['fixture_errors'],'private fixture completed without errors')
         raw_path=artifact(record['raw_observation']['path']);require(sha(raw_path)==record['raw_observation']['sha256'],'exact raw capture bytes')
@@ -323,8 +332,8 @@ def validate(value):
         renewal.config.observation_guard(raw_value,record['run'],record['identity'])
         renewal.command_guard(record['run']['command'][:-2],execution_path(value['execution_root'],value['build']['artifact']['path']),Path(record['run']['command'][0]),record['port'],execution_path(value['execution_root'],record['volume']['disk']))
         require(record['run']['uart_commands']==commands(record['scenario'])+value['original_uart_commands'],'exact Shell command orchestration')
-        derived=basic(record['run'],record['scenario'],record['backend_events'],record['http_rows'])
-        require(derived==group['wire'] and wire.controls(record['run']['stdout'],record['scenario'],record['backend_events'],record['http_rows'])==group['wire_controls'],'independent wire and mutation replay')
+        derived=basic(record['run'],record['scenario'],record['backend_events'],record['http_rows'],profile)
+        require(derived==group['wire'] and wire.controls(record['run']['stdout'],record['scenario'],record['backend_events'],record['http_rows'],profile)==group['wire_controls'],'independent wire and mutation replay')
         require(renewal.config.observation_controls(raw_value,record['run'],record['identity'])==group['observation_controls'],'raw observation controls replay')
         volume_guard(record)
     control.replay(value,sys.modules[__name__])
@@ -333,7 +342,7 @@ def validate(value):
 
 def receipt_controls(value):
     cases={}
-    for name in ('wrong-source','wrong-boot-count','missing-helper','wrong-helper','missing-lifetime','false-supervision','public-network','missing-necessity','wrong-wire','wrong-control','wrong-execution-root','wrong-zig-cache','wide-dhcp-profile','missing-profile-necessity','wrong-profile-control','wrong-built-not-installed'):
+    for name in ('wrong-source','wrong-boot-count','missing-helper','wrong-helper','missing-lifetime','false-supervision','public-network','missing-necessity','wrong-wire','wrong-control','wrong-execution-root','wrong-zig-cache','wide-dhcp-profile','missing-profile-necessity','wrong-profile-control','wrong-built-not-installed','domain-profile','domain-manifest','necessity-domain-scope'):
         changed=copy.deepcopy(value)
         if name=='wrong-source':changed['source']['sha256']='0'*64
         elif name=='wrong-boot-count':changed['guest_boots']=4
@@ -350,7 +359,10 @@ def receipt_controls(value):
         elif name=='wide-dhcp-profile':changed['http_profiles']['net_http_dhcp']['profile']=changed['http_profiles']['net_http']['profile']
         elif name=='missing-profile-necessity':changed['http_profile_necessity_verified']=False
         elif name=='wrong-built-not-installed':changed['built_not_installed']=[]
-        else:changed['http_profile_necessity']['derived']['tcp_frames']=1
+        elif name=='wrong-profile-control':changed['http_profile_necessity']['derived']['tcp_frames']=1
+        elif name=='domain-profile':changed['domain_profile']='default' if value['domain_profile']=='rootdot253' else 'rootdot253'
+        elif name=='domain-manifest':changed['domain_manifest']['dhcp_t2']['http']='wrong.example'
+        else:changed['necessity_domain_scope']['scenario']='t2'
         cases[name]=changed
     rejected=[]
     for name,changed in cases.items():
@@ -372,6 +384,7 @@ def main():
     parser.add_argument('--output-dir',type=Path)
     parser.add_argument('--verify-receipt',type=Path)
     parser.add_argument('--scenario',choices=renewal.SCENARIOS)
+    parser.add_argument('--domain-profile',choices=wire.DOMAIN_PROFILES,default='default')
     parser.add_argument('--cache-root',type=Path,default=build_cache.CACHE_ROOT)
     platform=Path('D:/develop/workspace/rust_workspace/elara_os/target/platform-tools')
     parser.add_argument('--qemu',type=Path,default=platform/'qemu-20260811/qemu-system-x86_64.exe')
@@ -380,6 +393,7 @@ def main():
     parser.add_argument('--driver-only',action='store_true')
     args=parser.parse_args()
     if args.verify_receipt:replay(args.verify_receipt);return
+    profile=args.domain_profile;manifest=wire.domain_manifest(profile)
     require(args.output_dir is not None,'explicit fresh target output required')
     args.output_dir=args.output_dir.resolve();require(args.output_dir.is_relative_to((ROOT/'target').resolve()) and not args.output_dir.exists(),'fresh products under this worktree target')
     args.cache_root=build_cache.checked_cache(args.cache_root);environment=configure_build_cache(args.cache_root);args.output_dir.mkdir(parents=True)
@@ -400,21 +414,22 @@ def main():
         volume_guard(dict(volume=volume,apps=apps,built_not_installed=BUILT_NOT_INSTALLED))
         app.UART_COMMANDS=commands(scenario)+original
         with fixture.Server(scenario) as server:
+            server.domain_profile=profile
             command=renewal.config.vm_command(app,kernel,path)
             command[command.index('-netdev')+1]='socket,id=external,connect=127.0.0.1:'+str(server.port)
             renewal.command_guard(list(map(str,command)),kernel,args.qemu,server.port)
-            identity=dict(scenario=scenario,source_sha256=before['sha256'],kernel_sha256=sha(kernel))
+            identity=dict(domain_profile=profile,domain_manifest=manifest,scenario=scenario,source_sha256=before['sha256'],kernel_sha256=sha(kernel))
             raw_path=args.output_dir/(scenario+'-raw.json')
             run=renewal.config.capture(app,command,raw_path,identity)
-        record=dict(schema=SCHEMA+'.observation',source=before,build=build,apps=apps,built_not_installed=list(BUILT_NOT_INSTALLED),scenario=scenario,port=server.port,execution_root=str(ROOT.resolve()),cache_environment=environment,
+        record=dict(schema=SCHEMA+'.observation',domain_profile=profile,domain_manifest=manifest,source=before,build=build,apps=apps,built_not_installed=list(BUILT_NOT_INSTALLED),scenario=scenario,port=server.port,execution_root=str(ROOT.resolve()),cache_environment=environment,
                     run=run,backend_events=server.events,http_rows=server.rows,fixture_errors=server.errors,peer_closed=server.peer_closed,volume=volume,http_profiles=profiles,
                     raw_observation=dict(path=raw_path.relative_to(ROOT).as_posix(),sha256=sha(raw_path)),identity=identity,
                     host_network_configuration_changes=False,public_network_connections=0)
         observed=args.output_dir/(scenario+'.json');save(observed,record)
         require(not server.errors,'private fixture without errors: '+repr(server.errors))
         renewal.config.observation_guard(json.loads(raw_path.read_text(encoding='utf-8')),run,identity)
-        derived=basic(run,scenario,server.events,server.rows)
-        group=dict(scenario=scenario,wire=derived,wire_controls=wire.controls(run['stdout'],scenario,server.events,server.rows),
+        derived=basic(run,scenario,server.events,server.rows,profile)
+        group=dict(scenario=scenario,wire=derived,wire_controls=wire.controls(run['stdout'],scenario,server.events,server.rows,profile),
                    observation_controls=renewal.config.observation_controls(json.loads(raw_path.read_text(encoding='utf-8')),run,identity),
                    observation=dict(path=observed.relative_to(ROOT).as_posix(),sha256=sha(observed)))
         groups.append(group);require(before==renewal.config.u.snapshot(),'frozen source throughout actual execution')
@@ -423,7 +438,7 @@ def main():
     if not args.scenario:
         negative=control.run(args,app,kernel,output,original,before,apps,build,sys.modules[__name__])
         profile_negative=control.profile_run(args,app,kernel,output,original,before,apps,build,sys.modules[__name__])
-        value=dict(schema=SCHEMA,status='milestone_passed',source=before,build=build,apps=apps,built_not_installed=list(BUILT_NOT_INSTALLED),driver_source=driver_source,execution_root=str(ROOT.resolve()),build_cache=str(args.cache_root),cache_environment=environment,
+        value=dict(schema=SCHEMA,domain_profile=profile,domain_manifest=manifest,necessity_domain_scope=dict(domain_profile='default',scenario='t1',driver_domain_profile=profile,domain_manifest=manifest),status='milestone_passed',source=before,build=build,apps=apps,built_not_installed=list(BUILT_NOT_INSTALLED),driver_source=driver_source,execution_root=str(ROOT.resolve()),build_cache=str(args.cache_root),cache_environment=environment,
                    groups=groups,original_uart_commands=original,guest_boots=6,host_network_configuration_changes=False,http_profiles=profiles,
                    public_network_connections=0,file_nss_publication_verified=False,independent_supervision_verified=False,
                    necessity_guest_control_verified=True,necessity=negative,dhcp_getent_verified=True,

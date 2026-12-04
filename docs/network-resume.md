@@ -1,5 +1,40 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-04：单尾根点 raw253 的 fixed 与 DHCP 全链正式验收通过
+
+从旧 network-user-dns / 3f0c10abd2bbf913dfa89567af9d0edf16d4b238 收取公共 getent/curl
+单尾根点能力，raw总长仍限253；原大小写和尾点穿过dispatcher、helper、result与HTTP worker，
+DNS完整question独立验证为小写去一个根点，HTTP Host保留原文。raw254全链仍留下一批。
+
+正式回执为 [network-rootdot253-mainline-acceptance-2026-12-04.json](network-rootdot253-mainline-acceptance-2026-12-04.json)，
+SHA256 aa45d6d40d1d05d17ced1f683773880ef2dc08c59c4dddc86888550f3189a285。
+mainline aggregate实际退出0，随后另进程verify亦退出0，输出
+DHCP_SHELL_NSS_MAINLINE_RECEIPT_OK guest_boots=8 fresh_boots=0 status=milestone_passed。
+原1069个共享身份全部保留并实跑，新增Rust测试0；3个no_std、8组C、原8加新7项机制摘门、
+严格Clippy、13项native和12项aggregate回执破坏拒绝通过。摘门均先严格编译0，再由指定
+业务断言退出1；开发native_development_passed未单独充作正式交付。
+
+fixed两启动加DHCP六启动全部完成：fixed正例与T2使用大写raw253长名、完整270字节
+question/254字节QNAME及精确HTTP Host，双尾点/raw254的getent与curl各四项均status2、
+固定usage且逐窗口零DNS/TCP。DHCP背景67/68帧允许。T1/NAK/expiry、DNS1到DNS2、
+旧identity stale、原权限/期限/FIN确认及零资源回收门保留。七次完整内核33，一次fixed
+缺selector按原EXTERNAL_NETWORK_REAL_WIRE退出35；两项T1必要性仍为default域名范围，
+精确209/217及内核33，不能称为rootdot故障注入。八ELF最大16248字节，未提高16384上限。
+
+证据均在target/network-rootdot253-mainline-r1：native/native.json SHA256
+8e20a4a13a36cf44c59fe55f7b88226e9bad5118e2e94707314eaf8f0ae6c035；fixed/acceptance.json
+86b13c4c483593805a9a2670505df1eca0dca0f6a8a75f6855a3d8c17b021d25；dhcp/acceptance.json
+08d4c6894413b8e03a209fce7e83e276b656aec7be2d01e468fc2fb14a2692be。各自独立复验、聚合
+再次回放及最终正式独立复验均0，941项冻结源码前后零漂移，SHA256
+2b6bb14e9e5c64e1de4e4d87556e0bd8f7cd591fe7de87a7712d5c9a4ea220e0。
+
+当前整合分支和network-nss-mainline复用，没有新增分支或工作树。15份源码/账本差异
+逐文件审查通过；另补本接续记录和正式回执，Git交付实际终态记录在本批target/delivery.json。
+主工作区11份Shell文件SHA保持；旧源码树、marker及pycache均保留，清理仍须精确清单获准。
+编译缓存与临时目录只用既有D盘network-guest-build-cache，修复继承capture过早创建C盘
+compiler-temp的调用根因。八启动仅127.0.0.1私有夹具，公网验收连接0、Windows网络配置
+修改0；TLS/HTTPS及网络覆盖矩阵其余未交付项不由本批认领，完整网络目标继续active。
+
 ## 2026-12-04：DNS生产入口四种输出状态同源验收通过
 
 从旧network-user-dns / 3f0c10abd2bbf913dfa89567af9d0edf16d4b238收取实际el_main输出场景，

@@ -11,6 +11,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -25,11 +26,15 @@ import user_net_cli_nss_acceptance as fixed_native
 import user_nss_acceptance as legacy_nss
 import user_nss_edns_acceptance as edns_nss
 import user_nss_selected_acceptance as selected_native
+import user_http11_acceptance as http11_native
+import dhcp_shell_nss_wire as wire
 
 ROOT = n.ROOT
-SCHEMA = 'elara.dhcp-shell-nss-mainline.v1'
-BASE = 'b9d879f4222291ec0696dab3e803946b0a64b36c'
-BASE_RECEIPT = 'docs/network-entropy-acceptance-2026-12-04-native.json'
+SCHEMA = 'elara.dhcp-shell-nss-mainline.v2'
+BASE = 'c67437a88d90ddb6f766a2b0b5c5c3bcce15ef91'
+BASE_RECEIPT = 'docs/network-tcp-attachment-mainline-acceptance-2026-12-04.json'
+BASE_SHA256 = 'a7df4e88eeeb8e245c6007a4beb186a2ebbf00c72cebca967dcec7f9ef386631'
+DOMAIN_PROFILE = 'rootdot253'
 CONTRACTS = ['src/user_runtime/apps/net_cli/README.md',
              'src/user_runtime/sdk/net/nss/README.md',
              'src/user_runtime/sdk/net/nss/selected/README.md']
@@ -45,11 +50,11 @@ REPLAYS = {
              'DHCP_SHELL_NSS_RECEIPT_OK boots=6 fresh_boots=0 status=milestone_passed'),
 }
 ADAPTER_MARKER = 'DHCP_DNS_LOOKUP_NATIVE_OK scenarios=58 checks=1076 transport=modeled_only'
-BRIDGE_COUNTS = (73, 33162)
+BRIDGE_COUNTS = (204, 34656)
 SELECTED_COUNTS = (104, 2273)
 NATIVE_TAMPERS = ['unfinished', 'source', 'contracts', 'public-claim', 'test-identity',
                   'filtered-shared', 'dependency', 'native-exit', 'control-compile',
-                  'control-unrelated-error', 'clippy']
+                  'control-unrelated-error', 'clippy', 'domain-profile', 'domain-manifest']
 CONTROL_NAMES = ['public-stderr-rejects-invalid-before-effects',
                  'selector-65-byte-bound', 'helper-target-before-dns',
                  'final-dns-absolute-deadline', 'dhcp-errors-never-fallback-or-success',
@@ -58,6 +63,50 @@ CONTROL_NAMES = ['public-stderr-rejects-invalid-before-effects',
 GUEST_COUNTS = dict(fixed_guest_boots=2, fixed_positive_boots=1, fixed_necessity_boots=1,
                     dhcp_positive_boots=4, dhcp_necessity_boots=2, total_guest_boots=8,
                     successful_kernel_boots=7, designated_kernel_failures=1)
+ROOTDOT_CONTROLS = [{'name': 'rootdot-parser-accepts-root',
+  'file': 'src/user_runtime/apps/net_cli/arguments.c',
+  'old': 'if(!n||n>253)return 0;',
+  'new': "if(!n||n>253||s[n-1]=='.')return 0;",
+  'assertion': 'NET_CLI_NATIVE_FAIL rootdot getent parser preserves exact raw spelling',
+  'suite': 'fixed-boundary'},
+ {'name': 'rootdot-helper-accepts-root',
+  'file': 'src/user_runtime/apps/net_cli/internal.h',
+  'old': "while(host[n]&&n<254)n++;if(!n||n>253||*path!='/')return 0;",
+  'new': "while(host[n]&&n<254)n++;if(!n||n>253||host[n-1]=='.'||*path!='/')return 0;",
+  'assertion': 'run(3,get)==0&&loads==1&&queries==1&&!http_calls&&!fixed_calls&&opens==closes&&!strcmp(captured,expected)',
+  'suite': 'bridge'},
+ {'name': 'rootdot-worker-accepts-root',
+  'file': 'src/user_runtime/apps/net_http/mod.c',
+  'old': 'if(n==253)return 0;',
+  'new': "if(n==253||(c=='.'&&!host[n+1]))return 0;",
+  'assertion': 'NET_CLI_NATIVE_FAIL rootdot actual fixed curl reaches the original worker',
+  'suite': 'fixed-boundary'},
+ {'name': 'rootdot-parser-preserves-raw',
+  'file': 'src/user_runtime/apps/net_cli/arguments.c',
+  'old': 'out[i]=(char)c;',
+  'new': "out[i]=(char)((c>='A'&&c<='Z')?c+32:c);",
+  'assertion': 'NET_CLI_NATIVE_FAIL rootdot getent parser preserves exact raw spelling',
+  'suite': 'fixed-boundary'},
+ {'name': 'rootdot-parser-final-label',
+  'file': 'src/user_runtime/apps/net_cli/arguments.c',
+  'old': "if(!label||label>63||s[n-1]=='-')return 0;",
+  'new': "if(!label||label>63||(length==n&&s[n-1]=='-'))return 0;",
+  'assertion': 'NET_CLI_NATIVE_FAIL rootdot invalid getent parser rejects malformed labels and '
+               'raw254',
+  'suite': 'fixed-boundary'},
+ {'name': 'rootdot-helper-dns-validation',
+  'file': 'src/user_runtime/apps/net_cli/internal.h',
+  'old': 'el_net_dns_query(host,0,query,sizeof(query),&used)!=EL_NET_OK',
+  'new': 'el_net_dns_query(host,0,query,sizeof(query),&used)==EL_NET_TOO_BIG',
+  'assertion': 'config->mode==EL_NET_NSS_DHCP&&!strcmp(host,"www.baidu.com")&&p&&cap==4096&&report',
+  'suite': 'bridge'},
+ {'name': 'rootdot-worker-inner-label',
+  'file': 'src/user_runtime/apps/net_http/mod.c',
+  'old': "if(!label||label>63||host[n-1]=='-')return 0;if(!host[n+1])break;label=0;",
+  'new': 'if(!label||label>63)return 0;if(!host[n+1])break;label=0;',
+  'assertion': 'NET_CLI_NATIVE_FAIL rootdot direct worker target rejects malformed labels and '
+               'raw254',
+  'suite': 'fixed-boundary'}]
 _DIGESTS = {}
 
 
@@ -119,8 +168,9 @@ def save(path, value):
 def environment():
     cache = build_cache.checked_cache(build_cache.CACHE_ROOT)/'native'
     check(cache.is_dir(), 'cache.existing_native')
-    env = build_cache.native_environment(n.environment(), build_cache.CACHE_ROOT)
+    env = build_cache.native_environment(os.environ, build_cache.CACHE_ROOT)
     env.update(ZIG_GLOBAL_CACHE_DIR=str(cache), ZIG_LOCAL_CACHE_DIR=str(cache),
+               TEMP=str(cache), TMP=str(cache), TMPDIR=str(cache),
                CARGO_BUILD_JOBS='2', CARGO_PROFILE_DEV_DEBUG='0')
     return env
 
@@ -129,10 +179,12 @@ def baseline():
     subprocess.run(['git', 'merge-base', '--is-ancestor', BASE, 'HEAD'], cwd=ROOT, check=True)
     blob = subprocess.check_output(['git', 'show', BASE + ':' + BASE_RECEIPT], cwd=ROOT)
     prior = json.loads(blob.decode('utf-8'))
-    names = prior['regression']['test_names']
-    check(prior['status'] == 'native_development_passed' and prior['regression']['passed'] == 1065
-          and len(names) == len(set(names)) == 1065, 'baseline.committed_identities')
-    files = {item['path']: item['sha256'] for item in prior['source']['code']['files']}
+    names = prior['identities']
+    check(hashlib.sha256(blob).hexdigest() == BASE_SHA256
+          and prior['schema'] == 'elara.network-tcp-attachment.v2'
+          and prior['status'] == 'milestone_passed' and prior['counts']['shared'] == 1069
+          and len(names) == len(set(names)) == 1069, 'baseline.committed_identities')
+    files = prior['source']['entries']
     return dict(commit=BASE, receipt=BASE_RECEIPT, sha256=hashlib.sha256(blob).hexdigest(),
                 identities=names, cargo={name: files[name] for name in ('Cargo.toml', 'Cargo.lock')})
 
@@ -194,30 +246,48 @@ def c_sources():
              r'\r?\nNSS_SELECTED_NATIVE_OK cases=([0-9]+) checks=([0-9]+) transport=modeled_only'),
             ('legacy-nss', legacy_nss.native_source(),
              re.escape('USER_NSS_NATIVE_OK cases=42 transport=modeled_only')),
-            ('edns-nss', edns_nss.native_source(), re.escape(edns_nss.MARK))]
+            ('edns-nss', edns_nss.native_source(), re.escape(edns_nss.MARK)),
+            ('http11-chain', http11_native.native_source('chain'), re.escape(http11_native.MARKERS['chain']))]
 
 
 def mechanism_cases():
-    """Each isolated omission must compile, then fail its own existing assertion."""
+    """Keep the original eight gates, then seven observed root-dot omissions."""
     bridge = bridge_module()
     check(callable(getattr(bridge, 'controls', None)), 'native.control.definitions')
-    cases = bridge.controls()
-    check([case['name'] for case in cases] == CONTROL_NAMES, 'native.control.definitions')
-    for case in cases:
-        check(set(case) == {'name', 'file', 'old', 'new', 'assertion'}
-              and re.fullmatch(r'[a-z0-9-]+', case['name'])
+    existing = bridge.controls()
+    check([case['name'] for case in existing] == CONTROL_NAMES, 'native.control.definitions')
+    for case in existing + ROOTDOT_CONTROLS:
+        rootdot = case in ROOTDOT_CONTROLS
+        keys = {'name', 'file', 'old', 'new', 'assertion'} | ({'suite'} if rootdot else set())
+        check(set(case) == keys and re.fullmatch(r'[a-z0-9-]+', case['name'])
               and case['file'] in {'src/user_runtime/apps/net_cli/dispatch.c',
                                    'src/user_runtime/apps/net_cli/dhcp.c',
                                    'src/user_runtime/apps/net_cli/result.c',
                                    'src/user_runtime/apps/net_cli/internal.h',
+                                   'src/user_runtime/apps/net_cli/arguments.c',
+                                   'src/user_runtime/apps/net_http/mod.c',
                                    'src/user_runtime/sdk/net/nss/selected/mod.c'}
               and case['assertion'] and case['old'] != case['new'], 'native.control.definitions')
         original = (ROOT/case['file']).read_text(encoding='utf-8')
         check(original.count(case['old']) == 1, 'native.control.unique_anchor')
         mutated = original.replace(case['old'], case['new'], 1)
-        source = selected_native.source(mutated) if case['file'].startswith(
-            'src/user_runtime/sdk/') else bridge.source({case['file']: mutated})
+        if rootdot and case['suite'] == 'fixed-boundary':
+            source = fixed_native.native_source({case['file']: mutated}, boundary=True)
+        elif case['file'].startswith('src/user_runtime/sdk/'):
+            source = selected_native.source(mutated)
+        else:
+            check(not rootdot or case['suite'] == 'bridge', 'native.control.builder')
+            source = bridge.source({case['file']: mutated})
         yield case, source
+
+
+def control_failure(case):
+    if case.get('suite') == 'fixed-boundary':
+        return re.escape(case['assertion']) + r'\r?\n?'
+    if case['file'].startswith('src/user_runtime/sdk/'):
+        return (re.escape(ADAPTER_MARKER) + r'\r?\nDHCP_DNS_LOOKUP_FAIL ' +
+                re.escape(case['assertion']) + r'\r?\n?')
+    return r'CLI_BRIDGE_ASSERT ' + re.escape(case['assertion']) + r' line=[0-9]+\r?\n?'
 
 
 def c_command(zig, binary):
@@ -256,6 +326,8 @@ def native_guard(value):
     check(value['source'] == u.snapshot(), 'native.source')
     check(value['contracts'] == contracts(), 'native.contracts')
     check(value['windows_network_changes'] == value['public_connections'] == value['guest_boots'] == 0, 'native.scope')
+    check(value['domain_profile'] == DOMAIN_PROFILE
+          and value['domain_manifest'] == wire.domain_manifest(DOMAIN_PROFILE), 'native.domain')
     prior = baseline()
     check(value['baseline'] == prior, 'native.baseline')
     dependency = dependency_identity(value['dependency_build'])
@@ -272,7 +344,7 @@ def native_guard(value):
           and shared['run']['command'] == [str(original_binary), '--test-threads=1'], 'native.shared.command')
     names = executed_names(shared['run']['output'])
     check(names == listed_names(shared['list']['output']) == value['identities']
-          and set(prior['identities']).issubset(names), 'native.identities')
+          and names == prior['identities'], 'native.identities')
     check(re.search(r'^test result: ok\. ' + str(len(names)) + r' passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;',
                     shared['run']['output'], re.M) is not None, 'native.shared.summary')
     check(value['retained_baseline'] == prior['identities']
@@ -305,10 +377,7 @@ def native_guard(value):
         original = recorded_path(value, stage['artifact'])
         check(stage['mechanism'] == case and stage['source_sha256'] == text_digest(source), 'native.control.source')
         check(stage['build']['exit'] == 0 and stage['build']['command'] == c_command(zig['path'], original), 'native.control.compile')
-        failure = ((re.escape(ADAPTER_MARKER) + r'\r?\nDHCP_DNS_LOOKUP_FAIL ' +
-                    re.escape(case['assertion']) + r'\r?\n?') if case['file'].startswith(
-                    'src/user_runtime/sdk/') else r'CLI_BRIDGE_ASSERT ' +
-                    re.escape(case['assertion']) + r' line=[0-9]+\r?\n?')
+        failure = control_failure(case)
         check(stage['run']['exit'] == 1 and stage['run']['command'] == [str(original)]
               and re.fullmatch(failure, stage['run']['output']) is not None, 'native.control.failure')
     check(value['clippy']['exit'] == 0 and value['clippy']['command'] == [
@@ -343,6 +412,8 @@ def native_receipt_controls(value):
         ('control-compile', 'native.control.compile', lambda v: v['controls'][0]['build'].update(exit=1)),
         ('control-unrelated-error', 'native.control.failure', lambda v: v['controls'][0]['run'].update(output='unrelated failure\n')),
         ('clippy', 'native.clippy', lambda v: v['clippy'].update(exit=1)),
+        ('domain-profile', 'native.domain', lambda v: v.update(domain_profile='default')),
+        ('domain-manifest', 'native.domain', lambda v: v.update(domain_manifest={})),
     ]
     for name, tag, mutate in cases:
         changed = copy.deepcopy(value)
@@ -374,7 +445,8 @@ def native(args):
                  dependency=identity, shared=dict(build=build, list=listed, run=ran, artifact=ref(binary)),
                  identities=executed_names(ran['output']), no_std=[], c_native=[], controls=[],
                  zig=dict(path=str(args.zig.resolve()), sha256=digest(args.zig)),
-                 windows_network_changes=0, public_connections=0, guest_boots=0)
+                 windows_network_changes=0, public_connections=0, guest_boots=0,
+                 domain_profile=DOMAIN_PROFILE, domain_manifest=wire.domain_manifest(DOMAIN_PROFILE))
     value['retained_baseline'] = value['baseline']['identities']
     value['added_identities'] = sorted(set(value['identities'])-set(value['retained_baseline']))
     for index, name in enumerate(NO_STD):
@@ -414,6 +486,8 @@ def aggregate_guard(value, *, fresh_replay=False):
     check(value['schema'] == SCHEMA and value['status'] == 'milestone_passed' and value['base'] == BASE, 'aggregate.status')
     check(value['source'] == u.snapshot(), 'aggregate.source')
     check(value['contracts'] == contracts(), 'aggregate.contracts')
+    check(value['domain_profile'] == DOMAIN_PROFILE
+          and value['domain_manifest'] == wire.domain_manifest(DOMAIN_PROFILE), 'aggregate.domain')
     check(value['limits'] == LIMITS and value['windows_network_changes'] == 0
           and value['public_connections'] == 0, 'aggregate.scope')
     check(set(value['receipts']) == set(REPLAYS) and set(value['independent_replays']) == set(REPLAYS), 'aggregate.receipts')
@@ -426,6 +500,9 @@ def aggregate_guard(value, *, fresh_replay=False):
     check(value['counts'] == counts, 'aggregate.counts')
     fixed, dhcp = read(paths['fixed']), read(paths['dhcp'])
     check(fixed['source'] == dhcp['source'] == value['source'], 'aggregate.guest_source')
+    check(fixed['domain_profile'] == dhcp['domain_profile'] == DOMAIN_PROFILE
+          and fixed['domain_manifest'] == dhcp['domain_manifest']
+          == value['domain_manifest'], 'aggregate.guest_domain')
     check(fixed['schema'] == 'elara.dhcp-shell-nss-fixed.v1'
           and fixed['status'] == 'milestone_passed' and fixed['guest_boots'] == 2
           and fixed['successful_guest_boots'] == fixed['necessary_failure_boots'] == 1
@@ -466,6 +543,8 @@ def aggregate_controls(value):
         ('receipt-sha', 'artifact.digest', lambda v: v['receipts']['dhcp'].update(sha256='0'*64)),
         ('failed-replay', 'aggregate.replay', lambda v: v['independent_replays']['fixed'].update(exit=1)),
         ('unrelated-replay', 'aggregate.replay', lambda v: v['independent_replays']['dhcp'].update(output='unrelated success')),
+        ('domain-profile', 'aggregate.domain', lambda v: v.update(domain_profile='default')),
+        ('domain-manifest', 'aggregate.domain', lambda v: v.update(domain_manifest={})),
     ]
     for name, tag, mutate in cases:
         changed = copy.deepcopy(value)
@@ -487,7 +566,8 @@ def aggregate(args):
     value = dict(schema=SCHEMA, status='milestone_passed', base=BASE, source=source, contracts=docs,
                  limits=LIMITS, windows_network_changes=0, public_connections=0, counts=counts,
                  execution_root=str(ROOT.resolve()), python=sys.executable,
-                 receipts=references, independent_replays=replays)
+                 receipts=references, independent_replays=replays, domain_profile=DOMAIN_PROFILE,
+                 domain_manifest=wire.domain_manifest(DOMAIN_PROFILE))
     aggregate_guard(value)
     value['receipt_controls'] = aggregate_controls(value)
     destination = args.write_receipt.resolve()

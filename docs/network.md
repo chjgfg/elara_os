@@ -1,5 +1,40 @@
 # 网络子系统能力与验收账本
 
+## 单尾根点 raw253 旧候选接入 fixed 与 DHCP 全链（2026-12-04，正式验收门）
+
+继续从旧 network-user-dns / 3f0c10a 收取公共 getent/curl 的单尾根点能力；
+复用现有 network-nss-mainline 工作树和整合分支，不新建分支或工作树。
+生产仅调整参数入口、内部接力目标门和真实 HTTP worker 的尾点校验；
+raw 总长仍不超过253，保留大小写与单尾点原文，DNS wire 独立规范为小写且去一个尾点。
+raw254、双尾点、空标签、64字节标签和连字符边界继续在副作用前拒绝。
+本批不改 host[254]、NSS ABI、HTTP/1.1、关闭错误、端口、授权或原绝对期限；
+canonical253加尾点的raw254全链属于下一批，不以本批认领。
+
+正式入口仍为 [dhcp_shell_nss_mainline.py](../tools/network/dhcp_shell_nss_mainline.py)，
+v2聚合强制 rootdot253 profile 和当前 wire.domain_manifest 的逐字段身份；
+完整保留已提交 c67437a 的1069个共享测试身份、三个no_std、严格Clippy、原八项
+机制摘门及七组C回归，另加HTTP/1.1完整链和七项精确尾点摘门。
+所有摘门须先严格编译退出0，再由各自指定业务断言退出1；编译失败、无关错误不算通过。
+新增C计数须取真实实跑结果，开发证据不能代替正式回执。
+
+同一冻结源码必须完整运行fixed两启动与DHCP六启动，共八次：七次完整内核成功，
+一次fixed缺selector在零流量下按原EXTERNAL_NETWORK_REAL_WIRE退出35。
+fixed正例以原始大写单尾点raw253执行真实DNS getent及HTTP/1.1 curl，另保留files和literal；
+DHCP T2从WWW.BAIDU.COM.到同一raw253长名，保持DNS1→DNS2、旧identity stale和三次DNS。
+两处均实际运行双尾点/raw254各getent/curl四个非法命令，要求status2、固定usage、
+逐窗口零DNS/TCP；DHCP后台帧允许，不把整个Ethernet窗口误判为应静默。
+DNS oracle独立编码精确270字节question和254字节QNAME；完整HTTP请求的Host保留原文。
+原UART/backend因果、FIN/ACK收尾、资源回收、持久化、八ELF的16384字节上限全部保留。
+DHCP原两项T1必要性启动保持default域名范围，顶层necessity_domain_scope显式记载，
+不能伪造旧raw identity，也不把它们说成rootdot故障注入。
+
+正式目标回执为network-rootdot253-mainline-acceptance-2026-12-04.json；仅在native、
+fixed和DHCP同源证据、独立子回放、聚合与另进程正式复验全部通过后认领。
+私有fixture只监听127.0.0.1，仅精确额外白名单canonical252长名；该流量不是百度或
+YouTube公网验收。公网验收连接0、Windows网络配置修改0；所有编译缓存和临时目录
+只复用既有D盘network-guest-build-cache，来宾镜像与证据留当前工作树target。
+TLS/HTTPS、raw254全链及网络覆盖矩阵内其他未交付能力保持未完成。
+
 ## DNS 生产入口完整输出与 status242 旧候选收口（2026-12-04，正式验收门）
 
 继续收取旧 network-user-dns / 3f0c10a 中实际 el_main 的四项输出状态场景。

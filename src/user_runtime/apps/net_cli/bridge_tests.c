@@ -8,7 +8,8 @@ static unsigned denied,read_error,close_error,exec_again,short_output,late_close
 static unsigned result_again,http_again,result_attempts,http_attempts,sleep_error;
 static el_i64 result_error,http_error;
 static el_u64 tick,position,expected_deadline,last_write;
-static const char *selection_text;
+static const char *selection_text,*rootdot_host,*rootdot_path;
+static unsigned rootdot_command,rootdot_headers,rootdot_http11;
 static char captured[4096];static unsigned captured_size;
 static el_net_result load_result,query_result;
 static jmp_buf done;
@@ -28,7 +29,8 @@ el_net_result el_net_nss_selected_load_dhcp(const el_net_nss_selected_transport 
     memset(config,0,sizeof(*config));memset(report,0,sizeof(*report));config->mode=EL_NET_NSS_DHCP;if(late_load)tick=expected_deadline;return load_result;
 }
 el_net_result el_net_nss_selected_resolve_dhcp(const char *host,const el_net_nss_selected_config *config,unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_selected_report *report){
-    queries++;CHECK(config->mode==EL_NET_NSS_DHCP&&!strcmp(host,"www.baidu.com")&&p&&cap==4096&&report);*ip=0x01020304;if(late_query)tick=expected_deadline;return query_result;
+    queries++;if(rootdot_host)CHECK(config->mode==EL_NET_NSS_DHCP&&!strcmp(host,rootdot_host)&&p&&cap==4096&&report);
+    else CHECK(config->mode==EL_NET_NSS_DHCP&&!strcmp(host,"www.baidu.com")&&p&&cap==4096&&report);*ip=0x01020304;if(late_query)tick=expected_deadline;return query_result;
 }
 el_i64 el_launch_call(el_u64 number,const el_launch *r){
     CHECK(number==18&&r&&!r->handles&&!r->handle_count);execs++;if(exec_again){exec_again--;return -EL_AGAIN;}
@@ -39,11 +41,13 @@ el_i64 el_launch_call(el_u64 number,const el_launch *r){
     for(unsigned i=0;i<r->envc;i++){settings[i]=(char *)r->env[i].data;CHECK(strlen(settings[i])==r->env[i].size);}
     CHECK(!strcmp(settings[0],"ELARA_STDOUT=11")&&!strcmp(settings[1],"ELARA_STDERR=12"));
     if(!strcmp(r->path.data,"/lib/net-cli-fixed")){fixed_calls++;CHECK(r->envc==3&&!strcmp(settings[2],"ELARA_NET_DEADLINE=8100")&&r->argc==3&&!strcmp(args[0],"/bin/getent"));longjmp(done,1);}
-    if(!strcmp(r->path.data,"/lib/net-cli-dhcp")){CHECK(r->envc==2&&r->argc==8&&!strcmp(args[7],"8100"));int status=dhcp_el_main(r->argc,args,settings);longjmp(done,status+1);}
-    if(!strcmp(r->path.data,"/lib/net-cli-result")){CHECK(r->envc==2&&r->argc==8&&!strcmp(args[7],"8100"));int status=result_el_main(r->argc,args,settings);longjmp(done,status+1);}
-    CHECK(!strcmp(r->path.data,"/lib/net-http-dhcp")&&r->envc==2&&r->argc==7&&!strcmp(args[0],"/lib/net-http-dhcp")&&!strcmp(args[1],"www.baidu.com")&&!strcmp(args[2],"/robots.txt")&&!strcmp(args[3],"16909060")&&!strcmp(args[4],"8100")&&!strcmp(args[5],"1")&&!strcmp(args[6],"1"));http_calls++;longjmp(done,1);
+    if(!strcmp(r->path.data,"/lib/net-cli-dhcp")){CHECK(r->envc==2&&r->argc==8&&!strcmp(args[7],"8100"));if(rootdot_host)CHECK(!strcmp(args[1],rootdot_host)&&!strcmp(args[2],rootdot_path)&&args[3][0]==(char)('0'+rootdot_command)&&!args[3][1]&&args[4][0]==(char)('0'+rootdot_headers)&&!args[4][1]&&args[5][0]==(char)('0'+rootdot_http11)&&!args[5][1]);if(rootdot_host)CHECK(!strcmp(args[6],"0"));int status=dhcp_el_main(r->argc,args,settings);longjmp(done,status+1);}
+    if(!strcmp(r->path.data,"/lib/net-cli-result")){CHECK(r->envc==2&&r->argc==8&&!strcmp(args[7],"8100"));if(rootdot_host)CHECK(!strcmp(args[1],rootdot_host)&&!strcmp(args[2],rootdot_path)&&args[3][0]==(char)('0'+rootdot_command)&&!args[3][1]&&args[4][0]==(char)('0'+rootdot_headers)&&!args[4][1]&&args[5][0]==(char)('0'+rootdot_http11)&&!args[5][1]);if(rootdot_host)CHECK(!strcmp(args[6],"16909060"));int status=result_el_main(r->argc,args,settings);longjmp(done,status+1);}
+    if(rootdot_host)CHECK(!strcmp(r->path.data,"/lib/net-http-dhcp")&&r->envc==2&&r->argc==7&&!strcmp(args[0],"/lib/net-http-dhcp")&&!strcmp(args[1],rootdot_host)&&!strcmp(args[2],rootdot_path)&&!strcmp(args[3],"16909060")&&!strcmp(args[4],"8100")&&args[5][0]==(char)('0'+rootdot_headers)&&!args[5][1]&&args[6][0]==(char)('0'+rootdot_http11)&&!args[6][1]);
+    else CHECK(!strcmp(r->path.data,"/lib/net-http-dhcp")&&r->envc==2&&r->argc==7&&!strcmp(args[0],"/lib/net-http-dhcp")&&!strcmp(args[1],"www.baidu.com")&&!strcmp(args[2],"/robots.txt")&&!strcmp(args[3],"16909060")&&!strcmp(args[4],"8100")&&!strcmp(args[5],"1")&&!strcmp(args[6],"1"));http_calls++;longjmp(done,1);
 }
 static void reset(void){
+    rootdot_host=rootdot_path=0;rootdot_command=rootdot_headers=rootdot_http11=0;
     tick=100;expected_deadline=8100;selection_text="dhcp 1 0\n";position=last_write=0;captured_size=0;captured[0]=0;
     opens=reads=writes=closes=execs=loads=queries=http_calls=fixed_calls=0;denied=read_error=close_error=exec_again=short_output=late_close=late_load=late_query=0;load_result=query_result=EL_NET_OK;
     result_again=http_again=result_attempts=http_attempts=sleep_error=0;result_error=http_error=0;
@@ -51,6 +55,33 @@ static void reset(void){
 static int public_run(unsigned argc,char **args,char **env){int status=setjmp(done);return status?status-1:dispatch_el_main(argc,args,env);}
 static int run(unsigned argc,char **args){char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};return public_run(argc,args,env);}
 static int helper(int result,char **args,char **env){int status=setjmp(done);return status?status-1:result?result_el_main(8,args,env):dhcp_el_main(8,args,env);}
+static void rootdot_name(char out[256],unsigned last,int root){
+    unsigned at=0;for(unsigned label=0;label<4;label++){if(label)out[at++]='.';for(unsigned i=0;i<(label==3?last:63);i++)out[at++]=(char)('A'+label);}if(root)out[at++]='.';out[at]=0;
+}
+static void rootdot_expect(const char *host,unsigned command,unsigned headers,unsigned http11){rootdot_host=host;rootdot_path=command?"/robots.txt":"/";rootdot_command=command;rootdot_headers=headers;rootdot_http11=http11;}
+static void rootdot_bridge_cases(void){
+    char plain[256],absolute[256],too_long[256],double_root[256],label64[66];rootdot_name(plain,61,0);rootdot_name(absolute,60,1);rootdot_name(too_long,61,1);memcpy(double_root,too_long,255);double_root[254]='.';double_root[255]=0;
+    memset(label64,'a',64);label64[64]='.';label64[65]=0;CHECK(strlen(plain)==253&&strlen(absolute)==253&&strlen(too_long)==254);
+    const char *valid[]={"www.baidu.com","WWW.BAIDU.COM.","bad.host.",plain,absolute};char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};
+    for(unsigned i=0;i<sizeof(valid)/sizeof(*valid);i++){
+        const char *host=valid[i];char expected[512],url[512];int count=snprintf(expected,sizeof(expected),"1.2.3.4 %s\n",host);CHECK(count>0&&(size_t)count<sizeof(expected));count=snprintf(url,sizeof(url),"http://%s/robots.txt",host);CHECK(count>0&&(size_t)count<sizeof(url));
+        char *get[]={"/bin/getent","hosts",(char *)host},*curl[]={"/bin/curl","-i",url},*http11[]={"/bin/curl","--http1.1","-i",url};
+        reset();rootdot_expect(host,0,0,0);CASE(run(3,get)==0&&loads==1&&queries==1&&!http_calls&&!fixed_calls&&opens==closes&&!strcmp(captured,expected));
+        for(unsigned version=0;version<2;version++){reset();rootdot_expect(host,1,1,version);CASE(run(version?4:3,version?http11:curl)==0&&loads==1&&queries==1&&http_calls==1&&!fixed_calls&&http_attempts==1&&result_attempts==1&&tick==100);}
+        char *private[]={"/lib/net-cli-dhcp",(char *)host,"/","0","0","0","0","8100"};
+        reset();rootdot_expect(host,0,0,0);CASE(internal_target(private));CASE(helper(0,private,env)==0&&loads==1&&queries==1&&!http_calls&&!fixed_calls&&!strcmp(captured,expected));
+        private[0]="/lib/net-cli-result";private[6]="16909060";reset();rootdot_expect(host,0,0,0);CASE(helper(1,private,env)==0&&!loads&&!queries&&!execs&&!strcmp(captured,expected));
+        private[2]="/robots.txt";private[3]="1";private[4]="1";
+        for(unsigned version=0;version<2;version++){private[5]=version?"1":"0";reset();rootdot_expect(host,1,1,version);CASE(helper(1,private,env)==0&&!loads&&!queries&&execs==1&&http_calls==1&&http_attempts==1&&tick==100);}
+    }
+    const char *bad[]={"",".",".a","a..","a..b","a-.","bad-.good.","-a.","bad host","bad#host",label64,too_long,double_root};
+    for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++){
+        char *get[]={"/bin/getent","hosts",(char *)bad[i]},url[512];int count=snprintf(url,sizeof(url),"http://%s/robots.txt",bad[i]);CHECK(count>0&&(size_t)count<sizeof(url));char *curl[]={"/bin/curl","--http1.1","-i",url};
+        for(unsigned fixed=0;fixed<2;fixed++)for(unsigned http=0;http<2;http++){reset();if(fixed)selection_text="fixed\n";CASE(run(http?4:3,http?curl:get)==2&&!opens&&!reads&&!closes&&!execs&&!loads&&!queries&&!http_calls&&!fixed_calls&&!http_attempts&&!result_attempts);}
+        char *private[]={"/lib/net-cli-dhcp",(char *)bad[i],"/","0","0","0","0","8100"};reset();CASE(!internal_target(private));CASE(helper(0,private,env)==2&&!opens&&!reads&&!writes&&!closes&&!loads&&!queries&&!execs);
+        private[0]="/lib/net-cli-result";private[6]="16909060";reset();CASE(helper(1,private,env)==2&&!opens&&!reads&&!writes&&!closes&&!loads&&!queries&&!execs);
+    }
+}
 int main(void){
     char *hosts[]={"/bin/getent","hosts","www.baidu.com"},*curl[]={"/bin/curl","--http1.1","-i","http://www.baidu.com/robots.txt"};
     reset();CASE(run(3,hosts)==0&&loads==1&&queries==1&&!http_calls&&!fixed_calls&&opens==closes&&!strcmp(captured,"1.2.3.4 www.baidu.com\n"));
@@ -82,7 +113,7 @@ int main(void){
     char *private[]={"/lib/net-cli-dhcp","www.baidu.com","/","0","0","0","0","8100"};
     char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};
     reset();private[2]="/bad path";CASE(helper(0,private,env)==2&&loads==0&&queries==0&&execs==0);private[2]="/";
-    const char *badhost[]={"","bad..host","-bad.host","bad-.host","bad.host.","bad host","bad#host"};
+    const char *badhost[]={"","bad..host","-bad.host","bad-.host","bad.host..","bad host","bad#host"};
     for(unsigned i=0;i<sizeof(badhost)/sizeof(*badhost);i++){reset();private[1]=(char *)badhost[i];CASE(helper(0,private,env)==2&&!loads&&!queries&&!execs);}
     private[1]="www.baidu.com";const char *badpath[]={"","bad","/bad path","/bad#path","/bad\npath"};
     for(unsigned i=0;i<sizeof(badpath)/sizeof(*badpath);i++){reset();private[2]=(char *)badpath[i];CASE(helper(0,private,env)==2&&!loads&&!queries&&!execs);}
@@ -99,5 +130,6 @@ int main(void){
     reset();short_output=1;CASE(run(3,hosts)==23&&queries==1);
     reset();char *invalid[]={"/bin/curl","https://www.baidu.com/"};CASE(run(2,invalid)==2&&!opens&&!execs);
     reset();char *default_env[]={"ELARA_STDOUT=11",0};CASE(public_run(2,invalid,default_env)==2&&writes==1&&last_write==11&&!opens&&!reads&&!closes&&!execs&&!loads&&!queries&&!http_calls&&!fixed_calls&&strstr(captured,"usage:"));
+    rootdot_bridge_cases();
     printf("NET_CLI_DHCP_BRIDGE_OK cases=%u checks=%u transport=modeled_only\n",cases,checks);return 0;
 }

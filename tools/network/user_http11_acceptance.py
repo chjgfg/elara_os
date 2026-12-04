@@ -24,7 +24,7 @@ WORKER_TESTS = "src/user_runtime/apps/net_http/tests.c"
 MARKERS = {
     "sdk": "HTTP11_NATIVE_OK cases=245 checks=55503 slices=2005 hostile=8192 transport=modeled_only",
     "worker": "HTTP_WORKER_NATIVE_OK cases=62 transport=modeled_only",
-    "chain": "HTTP11_CLI_NSS_OK cases=18 checks=1433 transport=modeled_only",
+    "chain": "HTTP11_CLI_NSS_OK cases=61 checks=4024 transport=modeled_only",
     "legacy-sdk": "NET_NATIVE_TESTS_OK groups=5 hostile_cases=8192 transport=modeled_only",
 }
 
@@ -194,8 +194,8 @@ def tamper(value):
 
 
 def legacy(zig):
-    boundary = cli.execute(zig, "boundary", cli.native_source(boundary=True));boundary.update(cases=27, fresh_boots=0)
-    chain = cli.execute(zig, "legacy-chain", cli.native_source());chain.update(cases=36, checks=2236, fresh_boots=0)
+    boundary = cli.execute(zig, "boundary", cli.native_source(boundary=True));boundary.update(cases=142, fresh_boots=0)
+    chain = cli.execute(zig, "legacy-chain", cli.native_source());chain.update(cases=79, checks=4739, fresh_boots=0)
     udp = cli.execute(zig, "udp-only", cli.native_source(restrictions=True));udp.update(cases=16, fresh_boots=0)
     evidence = dict(boundary=boundary, chain=chain, udp_restrictions=udp,
                     udp_controls=cli.udp_controls(zig), controls=cli.controls(zig),

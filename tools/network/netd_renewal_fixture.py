@@ -53,6 +53,13 @@ def options(payload):
     raise AssertionError('fixture DHCP lacks END')
 
 
+def allowed_dns_hosts(profile='default'):
+    hosts=(b'www.baidu.com',b'www.youtube.com')
+    if profile=='default':return hosts
+    if profile=='rootdot253':return hosts+(b'a'*63+b'.'+b'b'*63+b'.'+b'c'*63+b'.'+b'd'*60,)
+    raise ValueError('unknown private fixture domain profile')
+
+
 class Fixture:
     def __init__(self, scenario):
         if scenario not in ('t1', 't2', 'nak', 'expiry'):
@@ -156,7 +163,7 @@ class Fixture:
             while payload[at]:
                 width = payload[at]; at += 1; labels.append(payload[at:at + width]); at += width
             at += 1
-            if b'.'.join(labels) not in (b'www.baidu.com', b'www.youtube.com') or payload[at:] != bytes.fromhex('00010001'):
+            if b'.'.join(labels) not in allowed_dns_hosts(getattr(self,'domain_profile','default')) or payload[at:] != bytes.fromhex('00010001'):
                 raise AssertionError('fixture only answers named A queries')
             response = payload[:2] + bytes.fromhex('81800001000100000000') + payload[12:]
             response += bytes.fromhex('c00c000100010000000a0004') + bytes((10, 0, 2, 80))

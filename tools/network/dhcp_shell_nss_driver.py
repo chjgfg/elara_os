@@ -80,3 +80,38 @@ int el_main(el_u64 argc,char **argv,char **env){
     trace("DHCP_SHELL_NSS_ACCEPTANCE_OK scenario=");trace(argv[1]);trace("\n");return 0;
 }
 '''
+
+
+def source(profile='default'):
+    if profile=='default':return SOURCE
+    if profile!='rootdot253':raise ValueError('known explicit domain profile')
+    long='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*60+'.'
+    bad='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*61+'.'
+    value=SOURCE
+    def change(old,new):
+        nonlocal value
+        if value.count(old)!=1:raise AssertionError('one original coordinator anchor: '+old)
+        value=value.replace(old,new,1)
+    change('#include "net/dns_config/dns_config.h"', '#include "net/dns_config/dns_config.h"\n#define ROOTDOT_HOST "'+long+'"\n#define RAW254_HOST "'+bad+'"')
+    helper=r'''
+static void url_for(char *out,const char *host){const char *prefix="http://",*suffix="/chunked";while(*prefix)*out++=*prefix++;while(*host)*out++=*host++;while(*suffix)*out++=*suffix++;*out=0;}
+static int invalid_one(const char *kind,const char *host,int http){
+    trace("DHCP_SHELL_NSS_INVALID_BEGIN kind=");trace(kind);trace(" host=");trace(host);trace("\n");
+    char out[48],err[48],url[320];setting(out,"ELARA_STDOUT=",output);setting(err,"ELARA_STDERR=",output);url_for(url,host);
+    el_string args[4]={{http?"/bin/curl":"/bin/getent",http?9:11},{http?"--http1.1":"hosts",http?9:5},{http?"-i":host,http?2:el_strlen(host)},{url,el_strlen(url)}};
+    el_string env[2]={{out,el_strlen(out)},{err,el_strlen(err)}};el_u64 handles[1]={output};
+    el_launch request={{http?"/bin/curl":"/bin/getent",http?9:11},args,http?4:3,env,2,handles,1};
+    el_i64 child=spawn(&request);if(child<=0)return 0;el_i64 status=wait((el_u64)child);
+    trace("DHCP_SHELL_NSS_INVALID_END kind=");trace(kind);trace(" status=");number((el_u64)status);trace(" child=");number((el_u64)child);trace("\n");
+    return status==2;
+}
+static int invalid_commands(void){return invalid_one("GETENT_DOUBLE","WWW.BAIDU.COM..",0)&&invalid_one("CURL_DOUBLE","WWW.BAIDU.COM..",1)&&invalid_one("GETENT_RAW254",RAW254_HOST,0)&&invalid_one("CURL_RAW254",RAW254_HOST,1);}
+'''
+    change('static int curl(void){',helper+'\nstatic int curl(const char *host){')
+    change('trace("DHCP_SHELL_NSS_BEGIN phase=http host=www.youtube.com\\n");','trace("DHCP_SHELL_NSS_BEGIN phase=http host=");trace(host);trace("\\n");')
+    change('const char *url="http://www.youtube.com/chunked";','char url[320];url_for(url,host);')
+    change('if(!loss&&!el_equal(argv[1],"t1")&&!el_equal(argv[1],"t2"))return 201;','if(!loss&&!el_equal(argv[1],"t1")&&!el_equal(argv[1],"t2"))return 201;int rooted=el_equal(argv[1],"t2");')
+    change('if(!getent("initial","www.baidu.com",0))return fail(209);','if(!getent("initial",rooted?"WWW.BAIDU.COM.":"www.baidu.com",0))return fail(209);if(rooted&&!invalid_commands())return fail(218);')
+    change('if(!getent("recovered","www.youtube.com",0))return fail(212);','if(!getent("recovered",rooted?ROOTDOT_HOST:"www.youtube.com",0))return fail(212);')
+    change('if(!curl())return fail(217);','if(!curl(rooted?ROOTDOT_HOST:"www.youtube.com"))return fail(217);')
+    return value
