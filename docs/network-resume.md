@@ -1,5 +1,67 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-05：旧网络候选的公共 CLI VFS 拒权与独立 UDP 共存正式验收通过
+
+从旧 network-nss-mainline / DNS 分支审计收取最后一项真实组合验收，继续复用
+codex/network-tcp-attachment-controls-integrated 及 D 盘主工作区，未新增分支或工作树。
+网络生产代码和旧验收 schema 均不改；本条及唯一正式回执改判 docs/network.md 顶部本批
+冻结契约的待验收状态，不把结果回写冻结输入。
+
+唯一正式回执为 [network-cli-vfs-denied-mainline-acceptance-2026-12-05.json](network-cli-vfs-denied-mainline-acceptance-2026-12-05.json)，
+SHA256 121d0128b4a108d6d9cddda667b86097d22e75182a57a6e670d436ea3eeb9995。
+aggregate 与另一 agent 另进程 verify 均实际退出 0，完整输出为
+CLI_VFS_MAINLINE_RECEIPT_OK shared=1094 retained=1094 added=0 guest_boots=5 kernel33=4 kernel35=1 vfs_predicate_failures=1 fresh_boots=0 windows_network_changes=0。
+独立记录 target/network-cli-vfs-denied-mainline-2026-12-05-r1/verification.json，
+SHA256 ed9d4b9e190f8e341b7bdaeab3dae692928172d17fd245e0f741eadd24b22879。
+
+本批 fresh 重跑 1094 个精确测试身份，retained1094/added0、3 个 no_std、11 组 C、
+25 项严格编译后指定业务失败、严格 Clippy/格式/差异检查通过。原 producer 的 1069+25
+仅为历史来源，不冒充本批新增；本批未重跑上一批 15 个 Rust 摘门。全批五次 boot：
+原 rootdot254 fixed 成功及缺 selector 指定 EXTERNAL_NETWORK_REAL_WIRE/kernel35 各一次，
+VFS cold/warm/restored 三次均先完整 kernel33。合计四次 kernel33、一次原 selector35；
+restored 的命名 VFS 业务失败另计，不能重复相加成第二次内核失败。
+
+cold/warm 只把 resolv.conf mode 设为 0000，三条公共 getent/curl 每次都精确
+net: dns error=10/status1，完整 boot 无 DNS/TCP。独立 echo 复用原 UDP53000→53 授权，
+恰两轮全 P×160，逐字接收及真实 close0/status0；每帧 202B，各方向独立 UDP404B，
+加 ARP 后 TX/RX 各464B，原 tx>240/rx>240 门保持。同盘 DATA_CREATED→DATA_RETAINED、
+warm.before=cold.after。仅恢复0444后，三条 CLI 真成功、私有 DNS1/HTTP1、完整双 FIN
+及反向 ACK、两轮 echo 与完整内核回收先通过，最后仅 VFS_DENIED_EXPECTATION 失败。
+原29成员保留为30≤32，echo ELF4256B≤16384；原权限、W^X、归档容量等门均不放宽。
+
+外层954份原字节源码 SHA256 ef3cdaafdacce285418ef8e153d9af8fe2ac8553bf6c19d7b6b1943d6a60b6a8；
+guest 较窄的953项仅少 src/network_runtime/sockets/tcp_rx/README.md，同源子集逐项核对，不是漂移。
+frozen-sources.zip SHA256 ca877d4c5a9f3145705033fafa6636c7280640beb7e31b2ae877cd835a68f1a0，
+逐成员原字节往返通过；独立复验前后954源码、ZIP、11份其他会话 Shell、正式回执
+及196份/303628310B完整产物 manifest 零漂移。外层13、fixed15、guest15项回执控制、
+fixture13；三次VFS boot各8项原始、29项内核，wire分别8/8/13项控制均重放通过。
+
+证据根 target/network-cli-vfs-denied-mainline-2026-12-05-r1；仅127.0.0.1 QEMU私有
+Ethernet fixture，公网验收连接0、Windows网络配置修改0；只用既有D盘
+network-guest-build-cache。本批不证明公网/TLS、DHCP生命周期重跑、NSS自动发布、
+精确TaskKey或整个网络完成。正式提交/main快进/双远端实核以本批delivery.json为准。
+三个旧目录的补审入口为 [three-residual-audit/README.md](../target/network-old-candidates-audit-2026-12-05-r1/three-residual-audit/README.md)，
+唯一权威 [audit.json](../target/network-three-residuals-closeout-2026-12-05-r1/audit.json)，
+SHA256 bc773eb53efab03934984b6d16d81f70914440770003d91a424ebe25dccfbd48。
+该补审保持原历史 audit/README/SHA256SUMS 不变。三目录当前均无 src/.git，也不在
+Git worktree 登记；不能把残留 target/tests/tools 直接当作三个需要整体合并的活动工作树。
+旧四分支逐路径审计未发现待回移的独有生产函数，不等于四条历史已整体合并；
+最后公共CLI组合由本批正式回执补齐。
+
+完整元数据为117973普通文件/22898875208逻辑字节，长路径补录后0读错，1个reparse
+未进入。对216份JSON及57份旧源码候选，分别复用5/12份D或ZIP原件、新保全211/45份，
+合计255个唯一新对象/42010364B。原件映射为source-evidence/index.json，
+SHA256 9bbfc569b05e50d053ba00be4312a87a8e3caeeabaa123573a22e3a40ca758b1；
+主代理另进程逐读273个C原件核SHA，对256条新保全记录逐字节C==D；另运行补审verify，
+AUDIT_BINDINGS_AND_REIMPORT_PASSED checksum_files13 external_bindings7 mapped_original_paths273 unique_new_raw_objects255，退出0。
+
+本补审不是69批历史全重放，也不改判14个历史exact-original缺口。JSON引用仅做所检查
+路径的存在性核对，不把别名/目录引用误报为产物丢失；完整引用SHA及传递依赖未闭合，
+不能推断所有缓存/快照均可丢弃。旧清理原生删除保留Filename too long失败，后续限定路径
+PowerShell删除被自动审批blocked by policy拒绝且未执行；本轮未换工具绕过、删除尝试0、
+实际释放0B，all_cleanup_complete=false。后续推进覆盖矩阵剩余11类能力时仍须保留此
+清理阻塞及原件边界，不冒称三个目录已删除或整个网络完成。
+
 ## 2026-12-05：TCP6 Established data/纯 ACK 的 RX reader 归属正式验收通过
 
 继续复用 codex/network-tcp-attachment-controls-integrated 和 D 盘主工作区，未新建分支或工作树。

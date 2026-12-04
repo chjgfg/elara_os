@@ -1,5 +1,56 @@
 # 网络子系统能力与验收账本
 
+## 公共 CLI 的 VFS 拒权与独立有权 UDP 共存（2026-12-05，正式验收门）
+
+先收取旧网络目录审计保留的最后一项组合验收，再推进覆盖矩阵的后续能力。
+本批沿用既有整合分支及 D 盘主工作区，不改网络生产代码、旧验收 schema 或授权范围。
+本节定义冻结前契约，不预写成功；状态须由唯一正式回执、另进程 verify 与 network-resume
+的提交/双远端实核记录共同确认。上一批 TCP6 的交付记录在 network-resume 顶部，
+其已提交的 1094 个测试身份是本批精确保留全集，本批新增 Rust 测试数必须为 0。
+
+保留 fixed selector 和原 hosts/resolv 内容，只把 /etc/resolv.conf 的 mode 从 0444 改为 0000。
+通过原公共 Shell UART 无条件依次执行下列三条命令，每条有唯一 BEGIN/END 及真实 status：
+
+```text
+/bin/getent hosts 10.0.2.80
+/bin/getent hosts local.elara
+/bin/curl -i --http1.1 http://www.youtube.com/chunked
+```
+
+三条均须精确输出 net: dns error=10 并退出 1；每个命令窗口零 NIC。之后运行独立小型
+net_vfs_echo ELF，复用原 53000 → 10.0.2.3:53 UDP 授权，执行恰两次 160 字节全 P
+往返并逐字核对、真实关闭，退出 0。接收前清空缓冲，fixture 仅对固定 tuple/长度/内容
+提供窄 echo 分支，其他报文仍经原严格 DNS/HTTP parser。mode0000 全 boot 除两轮 echo
+及必要 ARP 外零 NIC，不能让迟到 DNS/TCP 逃出命令窗口。原 tx>240、rx>240 门不得放宽。
+
+先做 mode0000 冷启动，再真正复用同一磁盘重启，保留原 Shell/data recovery/IRQ/DMA、
+零 actors/sockets/references 及完整内核退出 33。第三次必要性对照仅恢复 resolv mode0444：
+三条公共 CLI 都须真实成功，curl 完整私有 DNS、HTTP 内容与双 FIN/反向 ACK 必须成立，
+两轮独立 echo、关闭和完整 kernel33 也先通过，最后才允许 VFS_DENIED_EXPECTATION
+这个命名业务谓词失败。编译失败、早退、超时、kernel35 或无关 panic 不能替代该反例。
+
+原 fixed 盘 29 个普通文件全部保留，仅新增 echo 成为 30≤32；ELF≤16384、归档≤1MiB、
+原 W^X/undefined/NEEDED/INTERP 门保持。共同初始盘中只允许 resolv tar mode/checksum
+变化，成员 payload、其余元数据及 archive 外整盘字节相同；冷暖启动须记录真实磁盘身份链。
+另完整重跑原 rootdot254 fixed/缺 selector 两 boot，保留原 schema 与指定
+EXTERNAL_NETWORK_REAL_WIRE/kernel35。全批五次 boot 分为四次 kernel33、一次原 selector
+kernel35；恢复权限后的命名 VFS 谓词失败单独计数，不能冒称第二次内核失败。
+
+正式入口 [cli_vfs_denied_mainline.py](../tools/network/cli_vfs_denied_mainline.py) 依次执行
+freeze、native、fixed、guest、aggregate、verify；每次均传 --output 指向全新
+target/network-cli-vfs-denied-mainline-2026-12-05-r1，最后两阶段另传
+--receipt docs/network-cli-vfs-denied-mainline-acceptance-2026-12-05.json。
+freeze 导出全部原字节源码 ZIP 并逐 SHA 往返校验；native 须 fresh 重跑 1094 个精确身份、
+3 个 no_std、11 组 C、25 项严格编译后指定 C 业务失败及 Clippy/格式/差异检查。
+原 native producer 的 1069+25 来源字段保留，本批外层严格记 retained1094/added0；
+本批不声称重跑上一批 15 个 Rust 摘门。所有阶段同源、原始记录、完整产物 manifest、
+真实命令及独立回执破坏拒绝须聚合并由另一 agent 另进程复验，缺任一门保持未验收。
+
+只绑定 127.0.0.1 的 QEMU 私有 Ethernet fixture，域名映射不是公网验收；Windows 网络
+配置修改 0、公网验收连接 0，构建缓存只用既有 D 盘 network-guest-build-cache。
+本批不证明公网可达、TLS/HTTPS、逐帧精确 TaskKey、DHCP 生命周期重跑、NSS 自动发布、
+完整系统权限集成或整个网络完成，也不改写旧目录删除被策略拒绝的终态。
+
 ## TCP6 Established data/纯 ACK 的 RX reader 归属（2026-12-05，正式验收门）
 
 本批在原 Network、TCP Pool、Service、Runtime/IoShaper 和两张 VirtIO 上补充
