@@ -5,6 +5,7 @@ use smoltcp::{
     phy::ChecksumCapabilities,
     wire::{IpAddress, TcpPacket, TcpRepr},
 };
+mod ipv6;
 
 impl Network {
     /// TCP4 data and pure ACK/window observations only. SYN/FIN/RST, missing ACK,

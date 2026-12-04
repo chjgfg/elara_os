@@ -11,8 +11,11 @@ pub enum IngressBinding {
     TransportControl,
     Ambiguous,
 }
+mod ipv6;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests6;
 impl Pool<'_> {
     #[cfg(test)]
     pub(crate) fn ingress_debug_for_test(

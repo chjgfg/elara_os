@@ -1,5 +1,48 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-05：TCP6 Established data/纯 ACK 的 RX reader 归属正式验收通过
+
+继续复用 codex/network-tcp-attachment-controls-integrated 和 D 盘主工作区，未新建分支或工作树。
+本条及唯一正式回执改判 docs/network.md 顶部本批冻结契约的待验收状态，不回写冻结输入。
+本批仅交付唯一可读 Established TCP6 socket 的整帧 RX wire 费用归属；原 ingest 的授权、
+Runtime/IoShaper 预算、TCP 状态接收及 shutdown/EOF/quiescence 语义保持。
+
+唯一正式回执为 [network-tcp6-rx-mainline-acceptance-2026-12-05.json](network-tcp6-rx-mainline-acceptance-2026-12-05.json)，
+SHA256 8e511e32b93ccfeec9064f53ddea7c28d0658fd1007dc92398aecc423f7a50c6。
+aggregate 与另一 agent 另进程 verify 均实际退出 0，输出
+TCP6_RX_MAINLINE_RECEIPT_OK shared=1094 retained=1069 guest_boots=14 success=12 designated_failures=2 fresh_boots=0 windows_network_changes=0。
+独立复验记录 target/network-tcp6-rx-mainline-2026-12-05-r6/verification.json，
+SHA256 6e2d2c1a416f63f9ca781a077b300959014aac5f8717b3af19fb35024b05af90。
+950 份原字节源码 SHA256 b0aa240a881036c581006b25f01fbd13d2408b3abbfc9e1c9e04ffe69d54e06f，
+复验前后零漂移；其他会话 11 份 Shell 文件逐 SHA 保护，本批提交不包含它们。
+
+共享测试逐名保留 1069 项并新增 25 项，全部 1094 项实跑通过；3 个 no_std、严格 Clippy、
+11 组 C 与 25 项严格编译后指定 C 失败、15 项严格编译后指定 Rust 业务断言失败均通过。
+TCP6 RX INTx/max、块设备 MSI-X 共存/core2duo、原 TCP6、TCP4 RX、UDP6 RX、UDP4 RX 六组，
+各初启及同盘重启，共 12 次内核退出 33；data dispatch 与 ACK preview 两项必要性反例各
+严格构建成功，仅命中 TCP6_RX_INJECTED_MUST_WAIT kind=data/ack，内核退出 35。
+独立逐帧重建 checksum/tuple、双向流、纯 ACK 早于 FIN、双 FIN 反向 ACK、Wait/Retry
+原帧保持和单次 wire 计费，并重放 11 项正式回执破坏拒绝。21 份网络文件逐文件审查无阻塞。
+
+诊断 r4/r5 均保留 abandoned.json，不能计入 r6：r4 首次 checksum 摘门仍被第二校验门
+拒绝，随后控制变体精确同时摘两门；non_exhaustive 字面量编译失败原件保留且不计通过。
+r5 TCP4 两次启动虽退出 33，保存时 tuple 经 JSON 变 list 被严格往返门拒绝；修复仅在
+guest 保存边界 canonical，通用 save 断言未放宽。r6 全阶段同源重跑，未借 r4/r5 成功组。
+
+证据根 target/network-tcp6-rx-mainline-2026-12-05-r6；frozen-sources.zip 含全部 950 份
+原件，逐 SHA 往返验证，ZIP SHA256 4983bd421ee05402ce6a9231084c27d37887f1ff16ab856e0de8849c0fc300b5，
+不将该 ZIP 冒称完整 relocated replay。缓存及临时目录仅既有 D 盘 network-guest-build-cache；
+本批只有 QEMU 私有网卡 fixture，公网验收连接 0、Windows 网络配置修改 0。
+不证明 TCP 其他状态/Echo/分片归属、CPU 成本、多队列/SMP、公网 IPv6、TLS/HTTPS 或整个网络完成。
+提交、main 快进、双远端实核和清理终态以本批 delivery.json 为准，完整网络 goal 保持 active。
+
+旧网络候选独立清点入口为 target/network-old-candidates-audit-2026-12-05-r1/README.md；
+audit.json SHA256 5d3a26094efe7c5b009a121c0b3482287f6badc3bd04ec7375e4ee282367e3ae。
+四条旧分支逐路径审计未发现需要回移的独有生产函数，不等于四条旧历史已整体合并。
+剩余公共 CLI VFS 拒权与独立有权 UDP 组合须继续真实验收；69 个历史批未全部重放、
+14 项 exact-original 缺口仍保留。C 盘残留删除曾被自动审批 blocked by policy 拒绝，
+未绕过重试，不能报告全部清理完成；本批没有可删除的活动网络 Git worktree。
+
 ## 2026-12-04：主动用户 Stop 与旧 DNS binding 组合正式验收通过
 
 旧network-nss-cli的唯一未收取组合已完成真实验收，沿用既有整合分支和工作树；生产src未改，

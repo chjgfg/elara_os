@@ -1,5 +1,7 @@
 # ElaraOS · 星澜
 
+2026-12-05，当前在原 Network/Service/Runtime 和真实双 VirtIO 上接入 TCP6 Established data/纯 ACK 的 RX reader wire 费用归属，覆盖目标包括 creator/可读继承者、data/ACK 各一次真实预算 Wait/同帧 Retry、关闭前双向载荷和独立 ACK。本批状态须由正式回执、独立复验及双远端实核共同判定；十四次同源来宾启动、原生/机制对照、正式聚合和独立复验的入口与边界见[网络唯一账本](docs/network.md#tcp6-established-data纯-ack-的-rx-reader-归属2026-12-05正式验收门)。这不证明 TCP 其他状态、CPU 费用、公平接收、多队列/SMP、公网 IPv6 或完整网络模块完成。
+
 2026-12-02，用户态显式EDNS0已接parser、one-shot resolver、四槽持久TCP流水线及固定NSS的独立native入口；统一同源集成、原NSS四次兼容启动与证据分级见[网络唯一账本](docs/network.md#用户态显式edns与原nss兼容集成2026-12-02)。原16KiB程序门不变；EDNS真实wire、DNSSEC及交互NSS仍待后续验收，只有正式回执与独立verify通过才认领本批交付。
 
 2026-12-02，新增独立受权的用户态 `/bin/ip` 查询和 `/bin/netcfg dhcp` 管理，复用原 Network/Service、Runtime、用户页 pin 与 I/O 桶；未配置来宾网卡的真实 Shell/DHCP 获取、停止、再次获取及无授权镜像，由[网络唯一账本](docs/network.md#ring3-shell-ip与受权dhcp配置2026-12-02)中的同源入口独立验收。只有正式 JSON 为 milestone_passed 且独立 verify 通过才认领整机交付；租约常驻续期、NSS 自动发布及完整自动联网继续建设。

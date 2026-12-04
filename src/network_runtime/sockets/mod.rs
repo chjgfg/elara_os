@@ -255,6 +255,20 @@ pub(crate) enum RxAttribution {
         peer: Endpoint,
         reason: TcpRxControl,
     },
+    Stream6 {
+        object: u64,
+        channel: Channel,
+        local: Endpoint6,
+        peer: Endpoint6,
+        owner: IoOwner,
+        inherited: bool,
+    },
+    StreamControl6 {
+        owner: IoOwner,
+        local: Endpoint6,
+        peer: Endpoint6,
+        reason: TcpRxControl,
+    },
     Control {
         owner: IoOwner,
         candidate: Option<(SocketId, Endpoint, Endpoint)>,
@@ -269,6 +283,8 @@ impl RxAttribution {
             | Self::Inherited { owner, .. }
             | Self::Stream { owner, .. }
             | Self::StreamControl { owner, .. }
+            | Self::Stream6 { owner, .. }
+            | Self::StreamControl6 { owner, .. }
             | Self::Control { owner, .. } => owner,
         }
     }
@@ -479,16 +495,27 @@ impl<'a> Service<'a> {
     /// Advance the bounded TCP service on the same Network used by UDP and the
     /// existing interface worker. Actual frames still pass through transmit().
     pub fn poll_tcp(&mut self, limit: usize) -> Result<(), Errno> {
+        self.poll_tcp_observed(limit, |_, _| {})
+    }
+    /// Observe each successful original pool poll, after it consumes ingress.
+    /// Suspended pools and failed polls produce no report; no extra work runs.
+    pub(crate) fn poll_tcp_observed(
+        &mut self,
+        limit: usize,
+        mut observed: impl FnMut(InterfaceId, crate::network::tcp::PollReport),
+    ) -> Result<(), Errno> {
         self.reconcile_tcp_retirement()?;
-        for (_, pool) in self.tcp_pools.iter_mut().flatten() {
+        for (interface, pool) in self.tcp_pools.iter_mut().flatten() {
             if matches!(
                 pool.attachment(&self.network).map_err(tcp_errno)?,
                 crate::network::tcp::channels::Attachment::Suspended { .. }
             ) {
                 continue;
             }
-            pool.poll(&mut self.network, self.now_ms, limit)
+            let report = pool
+                .poll(&mut self.network, self.now_ms, limit)
                 .map_err(tcp_errno)?;
+            observed(*interface, report);
         }
         for at in 0..self.tcp_descriptions.len() {
             let Some(description) = self.tcp_descriptions[at] else {
@@ -642,6 +669,9 @@ impl<'a> Service<'a> {
     ) -> RxAttribution {
         if let Ok(Some(ingress)) = self.network.preview_tcp4_ingress(interface, bytes) {
             return self.tcp_rx_attribution(runtime, ingress, control);
+        }
+        if let Ok(Some(ingress)) = self.network.preview_tcp6_ingress(interface, bytes) {
+            return self.tcp6_rx_attribution(runtime, ingress, control);
         }
         if let Ok(Some(candidate)) = self.network.preview_udp6_ingress(interface, bytes) {
             return self.udp6_rx_attribution(runtime, candidate, control);

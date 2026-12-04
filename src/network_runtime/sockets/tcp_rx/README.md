@@ -1,6 +1,36 @@
-# TCP4 接收 wire 费用归属
+# TCP4/TCP6 接收 wire 费用归属
 
-## 主线组合验收入口
+## TCP6 当前增量（2026-12-05，正式验收门）
+
+TCP6 Established data/纯 ACK 的生产实现和真实 Ring3 fixture 复用本目录入口。
+本批正式回执与独立复验、双远端实核缺一不可；旧 TCP4/UDP6 回执只背书其
+历史冻结源码。唯一当前范围、覆盖矩阵、完整分阶段命令与后续改判入口见
+[网络账本](../../../../docs/network.md#tcp6-established-data纯-ack-的-rx-reader-归属2026-12-05正式验收门)。
+正式入口 `tools/network/tcp6_rx_mainline.py` 须在同一冻结源码下运行 native、controls、
+八组 guest、aggregate，再由另进程 verify；六组正例各初启/重启共十二次完整成功，
+另两个指定业务失败，共十四次启动，均须由本批实际执行证明。MSI-X 配置指块设备共存，
+不是 NIC MSI-X 或网络多核分工。正式 JSON、独立 verify 或双远端实核缺少任一项时，
+本批均不得报告已交付；通过后的实际结果与 Git 交付记录见[接续记录](../../../../docs/network-resume.md)。
+
+TCP6 沿 `Network::preview_tcp6_ingress`、`Pool::ingress_binding6` 和原
+`socket_read_io_owner` 选择唯一 active Established channel 的实际可读 TaskKey。
+它额外校验完整 IPv6 tuple、活动 AddressId6/代际、原接口和 TCP epoch，以及原
+IPv6/TCP checksum、header/options、filter 和授权门；preview 不修改协议或预算。
+真实 ingest 仍先走原 preflight，再向原 Runtime/IoShaper 申请整帧 wire 额度。
+
+来宾宏 `ELARA_TCP6_RX_PROBE` 保留原 256/15 字节 payload 和 fork/exec 继承，
+在双方关闭前完成双向 data 与独立 ACK；readiness IPC 不携带 payload。data/ACK
+各须出现一次真实读者预算 Wait，原 NIC 帧、Budget、Runtime totals 保持，再唯一
+Retry 并只收费一次。raw 帧和握手阶段独立决定预算注入；creator、预期 reader 与
+实际 charged task 分别记账，不让生产归属结果替自己选择是否接受必要性检验。
+
+TCP6 的 SYN/FIN/RST、无 ACK、pending/listener、非 Established、未知/歧义 tuple、
+无可读引用、撤权、旧 identity/epoch、IPv6 extension/fragment 继续由 worker 承担。
+TCP CPU 成本、IPv6 重组、公平接收队列、多队列/SMP、公网 IPv6、实体 NIC、
+RA/SLAAC 用户 ABI 和 TLS/HTTPS 不属于本批。构建只复用已有 D 盘网络缓存，
+不修改 Windows 网络配置，不产生公网验收连接。
+
+## TCP4/UDP6 历史主线组合验收入口
 
 与 connected、未分片且精确 peer 的 UDP6 RX 一起集成时，使用
 `tools/network/rx_mainline_integration.py`，固定原 1002 项共享身份并新增
@@ -17,10 +47,10 @@ python -X utf8 -B -u tools/network/rx_mainline_evidence.py --output target/netwo
 ```
 
 该复验不启动 VM，检查冻结源码、真实构建命令、独立报文计费、完整
-启动归档、原始记录和五种回执篡改拒绝。接收方向尚不覆盖 TCP6、
+启动归档、原始记录和五种回执篡改拒绝。该历史回执的接收方向不覆盖 TCP6、
 Echo、TCP 非 Established 状态、分片重组成本或网络多核分工。
 
-本目录只处理已经连接且处于 `Established` 的 IPv4 TCP 报文归属，复用
+以下已交付 TCP4 契约处理已经连接且处于 `Established` 的 IPv4 TCP 报文归属，复用
 `Service::ingest`、原 `Runtime::service_io` 和原 `IoShaper` 的准入/计费门。
 它不新建 Runtime、不重新装配 TCP 接收队列，也不把 wire 费用等同于 CPU
 成本或用户进程 `read` 数据受益。
@@ -46,7 +76,7 @@ SYN、FIN、RST、没有 ACK、监听/pending、非 `Established`、未知/歧�
 继续使用显式 worker 及原预算。类型 `TcpRxControl` 给出已识别连接的回退原因；
 不将任意第一个候选或 creator 的过期 PID 当成资源所有者。
 
-TCP6、监听/握手/关闭状态、分片重组成本、TCP CPU 成本、公平接收队列和
+TCP6 当前增量见顶部正式验收门；监听/握手/关闭状态、分片重组成本、TCP CPU 成本、公平接收队列和
 多队列/SMP 网络分工仍是后续范围。本增量不证明公网、HTTPS/TLS、DNSSEC
 或完整网络子系统完成。
 

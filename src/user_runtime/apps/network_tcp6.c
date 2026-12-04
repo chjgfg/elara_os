@@ -29,12 +29,31 @@ static int quiesce(el_u64 fd){
         if(el_sleep_until(el_ticks()+1))return 0;
     }
 }
+#ifdef ELARA_TCP6_RX_PROBE
+/* Readiness only: both real payload reads precede the finite barrier. Each
+ * round crosses both processes and advances the existing network timer. The
+ * wire oracle, not this IPC exchange, proves standalone ACKs before either FIN. */
+static int established_barrier(el_u64 ready,unsigned side){
+    for(unsigned round=0;round<32;round++){
+        if(side){if(!gate(ready,0,'D')||!gate(ready,1,'A'))return 0;}
+        else if(!gate(ready,1,'D')||!gate(ready,0,'A'))return 0;
+        if(el_sleep_until(el_ticks()+1))return 0;
+    }
+    if(side)return gate(ready,0,'C')&&gate(ready,1,'F');
+    return gate(ready,1,'C')&&gate(ready,0,'F');
+}
+#endif
 int el_main(el_u64 argc,char **argv,char **envp){
     for(el_u64 i=0;envp[i];i++){
         const char *s=envp[i],*key="ELARA_STDOUT=";while(*key&&*s==*key){s++;key++;}
         if(!*key){while(*s)output=output*10+(el_u64)(*s++-'0');}
     }
+#ifdef ELARA_TCP6_RX_PROBE
+    int after=argc==5&&el_equal(argv[1],"after");
+    el_u64 ready=after?number(argv[4]):(argc==4?number(argv[3]):0);
+#else
     int after=argc==4&&el_equal(argv[1],"after");
+#endif
     if(!after&&(argc!=4||!el_equal(argv[1],"tcp")||argv[2][1]||(argv[2][0]!='0'&&argv[2][0]!='1')||!number(argv[3])))return 200;
     unsigned side=after?0:(unsigned)(argv[2][0]-'0');
     el_u64 local=23000+side,peer=23001-side;
@@ -52,7 +71,9 @@ int el_main(el_u64 argc,char **argv,char **envp){
         if(connected(local+2,ip,peer)!=-13)return 204;
         if(connected(local,ip,peer+2)!=-13)return 205;
         trace(side?"RING3_TCP6_POLICY_OK side=1\n":"RING3_TCP6_POLICY_OK side=0\n");
+#ifndef ELARA_TCP6_RX_PROBE
         el_u64 ready=number(argv[3]);
+#endif
         if(!gate(ready,!side,'L')||(!side&&!gate(ready,0,'R')))return 230;
         do{
             fd=side?el_tcp6_listen(local,3,0):connected(local,ip,peer);
@@ -61,7 +82,9 @@ int el_main(el_u64 argc,char **argv,char **envp){
         if(fd<0)return 207;
         if(side){trace("RING3_TCP6_LISTEN_READY\n");if(!gate(ready,1,'R')||!gate(ready,0,'C'))return 231;}
         else if(!gate(ready,1,'C'))return 233;
+#ifndef ELARA_TCP6_RX_PROBE
         if(el_close(ready))return 232;
+#endif
         copy=el_dup((el_u64)fd,0);if(copy<0||el_close((el_u64)fd))return 208;
         if(el_tcp_send((el_u64)fd,"x",1,0)!=-9)return 209;
         if(el_write((el_u64)copy,"x",1)!=-EL_INVALID)return 210;
@@ -71,17 +94,49 @@ int el_main(el_u64 argc,char **argv,char **envp){
         el_i64 child=el_fork();if(child<0)return 223;
         if(!child){
             char keep[24],drop[24];decimal(keep,(el_u64)copy);decimal(drop,(el_u64)closed);
+#ifdef ELARA_TCP6_RX_PROBE
+            char sync[24];decimal(sync,ready);
+            el_string args[5]={{"network",7},{"after",5},{keep,el_strlen(keep)},{drop,el_strlen(drop)},{sync,el_strlen(sync)}};
+            const el_u64 nargs=5;
+#else
             el_string args[4]={{"network",7},{"after",5},{keep,el_strlen(keep)},{drop,el_strlen(drop)}};
+            const el_u64 nargs=4;
+#endif
             el_string env[1]={{envp[0],el_strlen(envp[0])}};
-            el_launch req={{"/bin/network",12},args,4,env,1,0,0};
+            el_launch req={{"/bin/network",12},args,nargs,env,1,0,0};
             el_i64 result;do{result=el_exec(&req);if(result==-EL_AGAIN&&el_sleep_until(el_ticks()+1))return 224;}while(result==-EL_AGAIN);
             return 225;
         }
+#ifdef ELARA_TCP6_RX_PROBE
+        if(el_close(ready))return 232;
+#endif
         if(el_close((el_u64)copy)||el_close((el_u64)closed)||el_wait((el_u64)child)!=81)return 226;
         trace("RING3_TCP6_FORK_EXEC_OK\n");return 80;
     }
     unsigned char request[256],out[256];for(unsigned i=0;i<256;i++)request[i]=(unsigned char)(i^0x5a);
     const unsigned char reply[]="reply after EOF";
+#ifdef ELARA_TCP6_RX_PROBE
+    /* Zero payload still passes the original blocking tcp_ready write gate.
+     * The server publishes readiness only after its third ACK was polled. */
+    if(el_tcp_send((el_u64)copy,"",0,1)!=0)return 235;
+    if(!gate(ready,side,'E'))return 236;
+    if(!side){
+        el_i64 first=el_tcp_send((el_u64)copy,request,sizeof(request),1);
+        if(first!=128)return 211;
+        trace("RING3_TCP6_PARTIAL_WRITE first=128 total=256\n");
+        if(!send_all((el_u64)copy,request+(unsigned)first,256-(unsigned)first))return 212;
+        if(!receive_all((el_u64)copy,out,sizeof(reply)-1,3)||el_memcmp(out,reply,sizeof(reply)-1))return 213;
+    }else{
+        if(!receive_all((el_u64)copy,out,sizeof(out),13)||el_memcmp(out,request,sizeof(out)))return 215;
+        if(!send_all((el_u64)copy,reply,sizeof(reply)-1))return 217;
+        trace("RING3_TCP6_SERVER_OK reply=15 before_eof=true\n");
+    }
+    if(!established_barrier(ready,side)||el_close(ready))return 234;
+    trace(side?"RING3_TCP6_ESTABLISHED_BARRIER side=1 rounds=32\n":"RING3_TCP6_ESTABLISHED_BARRIER side=0 rounds=32\n");
+    if(el_tcp_shutdown_write((el_u64)copy))return 212;
+    if(el_tcp_receive((el_u64)copy,out,1,1)!=0)return side?216:214;
+    trace(side?"RING3_TCP6_SERVER_EOF request=256 chunks=13\n":"RING3_TCP6_CLIENT_OK request=256 reply=15 eof=true chunks=3\n");
+#else
     if(!side){
         el_i64 first=el_tcp_send((el_u64)copy,request,sizeof(request),1);
         if(first!=128)return 211;
@@ -97,6 +152,7 @@ int el_main(el_u64 argc,char **argv,char **envp){
         if(!send_all((el_u64)copy,reply,sizeof(reply)-1)||el_tcp_shutdown_write((el_u64)copy))return 217;
         trace("RING3_TCP6_SERVER_OK reply=15 after_eof=true\n");
     }
+#endif
     /* Original tcp_ready rejects a locally closed write half with EIO (5),
      * rather than POSIX EPIPE. Preserve that existing explicit ABI result. */
     if(el_tcp_send((el_u64)copy,"x",1,0)!=-5)return 218;
