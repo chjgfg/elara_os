@@ -286,7 +286,13 @@ impl Probe {
         #[cfg(not(feature = "network-dhcp-dns-probe"))]
         let tcp = Policy::tcp(
             self.interface,
-            [54000; 2],
+            if cfg!(feature = "network-shell-probe")
+                && !cfg!(feature = "network-tcp-single-port-control")
+            {
+                crate::network_runtime::sockets::CLI_TCP_PORTS
+            } else {
+                [54000; 2]
+            },
             Ipv4([0; 4]),
             0,
             [80; 2],
@@ -309,6 +315,12 @@ impl Probe {
         self.service
             .authorize_policies(runtime, pid, policies)
             .unwrap();
+        #[cfg(feature = "network-tcp-ports-probe")]
+        machine::print(format_args!(
+            "TCP_PORT_GRANT local={}..{} peer=80 original_service=true\n",
+            crate::network_runtime::sockets::CLI_TCP_PORTS[0],
+            crate::network_runtime::sockets::CLI_TCP_PORTS[1]
+        ));
         self.owner = Some(runtime.io_owner(pid).unwrap());
         self.started = runtime.now();
     }

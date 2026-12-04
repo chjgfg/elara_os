@@ -12,6 +12,8 @@ mod ownership_tests;
 mod query_tests;
 #[path = "tcp6/tests.rs"]
 mod tcp6_tests;
+#[path = "tcp_ports/tests.rs"]
+mod tcp_ports_tests;
 #[path = "udp6/tests.rs"]
 mod udp6_tests;
 use super::*;

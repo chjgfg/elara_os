@@ -1,5 +1,17 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-04：HTTP/1.1 与有界 TCP 源端口同源集成验收通过
+
+当前正式回执为 [network-http-tcp-ports-mainline-acceptance-2026-12-04-r2.json](network-http-tcp-ports-mainline-acceptance-2026-12-04-r2.json)，SHA256 `b7f562c39ac0b2fad9305bd5ff6538d345478d08c23303469f69d73415f1cfb6`。入口 `python -X utf8 -B -u tools/network/http_tcp_ports_mainline.py --verify-receipt docs/network-http-tcp-ports-mainline-acceptance-2026-12-04-r2.json` 已另起进程退出0，输出 `HTTP_TCP_PORTS_MAINLINE_OK shared=1050 retained=1027 shared_controls=16 no_std=3 http_controls=24 http_guest_boots=8 ports_guest_boots=3 same_boot_requests=3 fresh_boots=0 windows_network_changes=0 public_connections=0`。五层回执分别独立重放通过；全部11次完整来宾启动绑定同一冻结源码，同次启动的3次连续请求通过。
+
+当前证据：shared `target/network-http-tcp-shared-r6/acceptance.json` SHA256 `0c7fe62b8f3dc92ec737c46eec756b0f6a3b919145db63cea37aaa6f23fb5af2`；HTTP native `target/network-http11-native-r6/native.json` SHA256 `4e4e35b0bb4c7d624d50ce1a892ab1ef85579c66957474e43043138d0deeb142`；HTTP Ring3 `target/network-http11-ring3-r6/ring3.json` SHA256 `418bbddad418b101af0fa80dde3387ebc0335104ff9530185853b59d25a44f93`；TCP端口 native `target/network-tcp-ports-native-r6/native.json` SHA256 `f9e31acfdedb59e4647ce8c290af82823aa9a4f0c8a80dfa940e73ae2b47f144`；TCP端口 Ring3 `target/network-tcp-ports-ring3-r6/ring3.json` SHA256 `66277b766eeaec4ba8f5b1cf9390bd47ec50adec5c9ed491e98a4d8d8e46225d`。
+
+所有来宾请求使用 QEMU 私有 Ethernet socket backend，fixture 只绑定 `127.0.0.1`，并把 `www.baidu.com` 映射到私有地址 `10.0.2.100`；这不是百度公网验收。Windows 网络配置修改0，公网连接0。FIN 确认必要性变异经严格编译后命中指定业务断言；16项 shared 对照全部通过。
+
+旧汇总回执 `network-http-tcp-ports-mainline-acceptance-2026-12-04.json` 和 r5 原始回执保留为历史记录。最终审查发现 CLI README 的连续请求旧说明与当前能力冲突，修正文档后，独立汇总器正确拒绝了无法绑定当前完整源码快照的 r5 证据；因此生成并独立复验本 r2 回执，r5 不作为当前交付证据。
+
+本回执只证明列明的 HTTP/1.1 与有界源端口能力，不证明公网、TLS/HTTPS、长期端口复用或整个网络子系统完成。逐文件审查、中文提交、合入 `main`、双远端推送及 `git ls-remote` 核对均按项目交付约定记录；清理 `tools/network/__pycache__/` 或已交付 worktree 前须先列清单并等用户确认。
+
 ## 2026-12-04：TCP4 DHCP 退休恢复正式同源验收与独立复验通过
 
 正式回执 docs/network-tcp-dhcp-recovery-mainline-acceptance-2026-12-04.json 已实际生成为 milestone_passed。native 原进程退出0，1027项共享测试全通过，原1017身份全部保留、新增10，3个严格no_std、8个严格编译后指定业务失败对照、全目标Clippy和源码一致性均通过。真实来宾4个正例及1个必要性反例全部完成，独立回放检查28项wire、8项构建记录、24项运行观察反例；原21个内核门、应用/Shell精确状态、原netd2300tick和DMA回收均保留。汇总生成及另起进程的 --verify-receipt 两条命令均实际exit0，输出 TCP_DHCP_RECOVERY_MAINLINE_OK shared=1027 retained=1017 added=10 no_std=3 native_controls=8 positive_guest_boots=4 necessary_guest_failures=1 receipt_controls=16 fresh_boots=0 windows_network_changes=0。

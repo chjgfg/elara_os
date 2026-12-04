@@ -195,7 +195,7 @@ fn tcp6_syscall49_actual_service_partial_stream_eof_dup_and_exit_reclaims_all() 
             abi(r, &mut io, fixture, 2, [active, address, 6, 0, 0, 0, 0, 0]),
             SysResult::Return(0)
         );
-        for (handle, state) in [(active, 1), (passive, 2)] {
+        for (handle, state) in [(active, 1), (passive, 1)] {
             assert_eq!(
                 abi(r, &mut io, fixture, 5, [handle, 0, 0, 0, 0, 0, 0, 0]),
                 SysResult::Return(state)
@@ -678,7 +678,7 @@ fn tcp6_real_original_service_streams_partial_reads_eof_fin_and_rearm() {
         );
         assert_eq!(
             s.quiescence(passive),
-            Ok(crate::user_runtime::TcpQuiescence::ClosedUnconfirmed)
+            Ok(crate::user_runtime::TcpQuiescence::FinAcknowledged)
         );
         s.retain(passive).unwrap();
         assert_eq!(

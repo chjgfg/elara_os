@@ -9,6 +9,7 @@ mod listeners;
 mod ownership;
 mod query;
 mod tcp6;
+mod tcp_ports;
 mod udp6;
 pub use dns_query::{
     DnsBindingOpenError, DnsBindingReason, DnsBindingRetirement, DnsBindingStatus, DnsBoundOpen,
@@ -17,6 +18,7 @@ pub use dns_query::{
 };
 pub use ownership::{SocketIoKind, SocketIoOwner, SocketOwnerError};
 pub use tcp6::Tcp6Open;
+pub use tcp_ports::{TcpBoundedError, TcpBoundedOpen, TcpPorts};
 pub use udp6::{SocketAddress6, Udp6Open};
 
 pub const DATAGRAM_BYTES: usize = 1472;
@@ -136,6 +138,22 @@ pub trait SocketServices {
     }
     fn open_tcp(&mut self, _caller: Pid, _request: TcpOpen) -> Result<u64, Errno> {
         Err(Errno::NotImplemented)
+    }
+    /// Bounded selection has a separate opt-in API. Pure preflight must not
+    /// consume a port or descriptor; the final call revalidates the same grant.
+    fn preflight_tcp_bounded(
+        &mut self,
+        _caller: Pid,
+        _request: TcpBoundedOpen,
+    ) -> Result<(), TcpBoundedError> {
+        Err(TcpBoundedError::Errno(Errno::NotImplemented))
+    }
+    fn open_tcp_bounded(
+        &mut self,
+        _caller: Pid,
+        _request: TcpBoundedOpen,
+    ) -> Result<u64, TcpBoundedError> {
+        Err(TcpBoundedError::Errno(Errno::NotImplemented))
     }
     fn open_tcp6(&mut self, _caller: Pid, _request: Tcp6Open) -> Result<u64, Errno> {
         Err(Errno::NotImplemented)
@@ -258,6 +276,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
 /// DNS-bound status(11): [version=1,handle,output_ptr,128,0,0,0,0]. Requires
 /// read rights on that bound handle and returns the original ticket plus latched
 /// publication/retirement state. Both calls use the original Runtime I/O bucket.
+/// Bounded TCP4 connect(12): [1,first|(last<<16),IPv4,peer_port,rights,cloexec,0,0].
+/// One existing complete TCP grant must cover all 1..=32 explicit candidates.
+/// Returns an owned stream handle, or AddressNotAvailable for port exhaustion.
+/// Preflight, admission and final occupation use the same Service; no reuse or
+/// fallback grant is implicit. Admitted final failures retain metadata cost.
 pub(super) fn execute<
     B: Backend,
     const F: usize,
@@ -288,7 +311,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     block: bool,
 ) -> SysResult {
     let mut header = [0; 64];
-    if call.args[0] > 11 || call.args[2] != 64 {
+    if call.args[0] > 12 || call.args[2] != 64 {
         return SysResult::Error(Errno::Invalid);
     }
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
@@ -313,6 +336,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
         9 => dns_query::execute(r, pid, &header, io),
         10 => dns_query::open(r, pid, &header, io),
         11 => dns_query::status(r, pid, &header, io),
+        12 => tcp_ports::execute(r, pid, &header, io),
         _ => unreachable!("operation range checked"),
     };
     if block

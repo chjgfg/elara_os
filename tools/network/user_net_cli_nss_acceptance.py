@@ -19,12 +19,14 @@ SDK = ROOT / "src/user_runtime/sdk"
 NET = SDK / "net"
 APP = ROOT / "src/user_runtime/apps/net_cli"
 MODULE = "src/user_runtime/apps/net_cli/mod.c"
+WORKER = "src/user_runtime/apps/net_http/mod.c"
 TESTS = "src/user_runtime/apps/net_cli/nss_tests.c"
 OUT = ROOT / "target/network-user-cli-nss"
-CACHE = None
+COMPILER_CACHE = Path("D:/develop/workspace/rust_workspace/elara_os/target/network-guest-build-cache/native")
+CACHE = COMPILER_CACHE
 SCHEMA = "elara.network-user-cli-nss.v1"
 BOUNDARY = "NET_CLI_NATIVE_OK cases=27 transport=modeled_only nss_config=1"
-CHAIN = ("NET_CLI_NSS_CHAIN_OK cases=36 checks=2322 "
+CHAIN = ("NET_CLI_NSS_CHAIN_OK cases=36 checks=2236 "
          "transport=modeled_only edns_default=0")
 BASE = "77e2ff8d37109f65b4a0b652bad9458c02bd6404"
 IMPORTED = "8ea66fb62bc92d4e6a00103fcf7fdd0cdb503605"
@@ -33,6 +35,22 @@ IMPORTED = "8ea66fb62bc92d4e6a00103fcf7fdd0cdb503605"
 def digest(data):
     """Hash exact source or evidence bytes."""
     return hashlib.sha256(data).hexdigest()
+
+
+def rename_privates(source, names, prefix):
+    """Rename C private identifiers, preserving members, strings and comments."""
+    pattern = (r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"'
+               r"|'(?:\\.|[^'\\])*'|\s+|->|[A-Za-z_]\w*|.")
+    previous = ""
+    parts = []
+    for match in re.finditer(pattern, source):
+        token = match.group()
+        if token.isspace() or token.startswith(("//", "/*")):
+            parts.append(token)
+            continue
+        parts.append(prefix + token if token in names and previous not in (".", "->") else token)
+        previous = token
+    return "".join(parts)
 
 
 def native_source(overrides=None, boundary=False, restrictions=False):
@@ -44,13 +62,16 @@ def native_source(overrides=None, boundary=False, restrictions=False):
         return overrides.get(path.relative_to(ROOT).as_posix(),
                              path.read_text(encoding="utf-8"))
 
-    cli = read(APP / "mod.c")
-    for symbol in ["prefix", "decimal_value", "emit", "number", "address",
-                   "failed", "names", "response", "output", "error_output"]:
-        cli = re.sub(r"\b" + symbol + r"\b", "cli_" + symbol, cli)
+    cli = rename_privates(read(APP / "mod.c"), {
+        "prefix", "decimal_value", "emit", "number", "address",
+        "failed", "names", "response", "output", "error_output",
+    }, "cli_")
     arguments = re.sub(r"\bhostname\b", "cli_hostname",
                        read(APP / "arguments.c"))
-    parts = [read(APP / "arguments.h"), arguments, cli]
+    worker = rename_privates(read(SDK.parent / "apps/net_http/mod.c"),
+                             {"response", "equal", "decimal", "target", "emit", "el_main"},
+                             "http_worker_")
+    parts = [read(APP / "arguments.h"), arguments, cli, worker]
     parts = [part.replace('#include "arguments.h"', "")
              .replace('#include "../../sdk/net/net.h"', "")
              for part in parts]
@@ -73,7 +94,8 @@ def native_source(overrides=None, boundary=False, restrictions=False):
                             read(APP / "native_tests.c")])
     runtime = read(SDK / "runtime.c")
     wrappers = [next(line for line in runtime.splitlines()
-                     if line.startswith("el_i64 el_open("))]
+                     if line.startswith("el_i64 " + name + "("))
+                for name in ["el_open", "el_launch_call"]]
     wrappers += [re.search(pattern + r"[\s\S]*?\n}", runtime).group()
                  for pattern in [r"void \*el_memset\(",
                                  r"el_i64 el_write_all\("]]
@@ -101,19 +123,39 @@ def execute(zig, name, source, expected=0):
     })
 
 
+def checked_compiler_cache(path):
+    """Use one existing D-drive Zig cache; never grow per-run CRT copies."""
+    selected = Path(path).resolve()
+    n.require(selected == COMPILER_CACHE.resolve() and selected.is_dir(),
+              "existing shared network compiler cache")
+    return selected
+
+
 def environment():
     """Keep this batch's compiler temporary and cache files under target."""
-    cache = CACHE or OUT
+    cache = checked_compiler_cache(CACHE or COMPILER_CACHE)
     return dict(n.environment(),
                 ZIG_GLOBAL_CACHE_DIR=str(cache / "zig-global-cache"),
                 ZIG_LOCAL_CACHE_DIR=str(cache / "zig-local-cache"))
 
 
-def freestanding(zig, runtime):
+def freestanding(zig, runtime, *, tcp_port_profile=None):
     """Link the actual multicall application through the original runtime."""
-    return link_app(zig, runtime, "net-cli",
+    result = link_app(zig, runtime, "net-cli",
                     ["dns", "http", "client", "resolver", "nss"],
                     [APP / "arguments.c", APP / "mod.c"])
+    profile = None
+    if tcp_port_profile is not False:
+        import tcp_port_profile as tcp_profile
+        profile = tcp_profile.profile()
+    result["http_worker"] = link_app(
+        zig, runtime, "net-http", ["http", "client"],
+        [SDK.parent / "apps/net_http/mod.c"],
+        extra=profile["compiler_flags"] if profile else (),
+    )
+    if profile:
+        result["http_worker"]["tcp_port_profile"] = profile
+    return result
 
 
 def link_app(zig, runtime, name, modules, application, extra=()):
@@ -194,12 +236,11 @@ def control_cases():
          'CLI_NSS_ASSERT run(0,0,"local.elara")==28'
          '&&!udp_opens&&!tcp_opens'),
         ("one-http-absolute-deadline", True,
-         "ip,54000,deadline,response",
-         "ip,54000,deadline+1,response",
+         'launch_number(end,"",deadline)',
+         'launch_number(end,"",deadline+1)',
          'char *a[]={"curl","http://www.baidu.com/robots.txt"};'
          'CASE(run(2,a)==0,"shared deadline");',
-         "NET_CLI_NATIVE_FAIL DNS-derived peer, original limits, shared "
-         "deadline"),
+         "NET_CLI_NATIVE_FAIL shared deadline"),
         ("fixed-config-peer-authority", True,
          "transport={0,53000,0,deadline",
          "transport={0x0a000203,53000,0,deadline",
@@ -222,10 +263,8 @@ def control_cases():
          "NET_CLI_NATIVE_FAIL fixed VFS owns peer and original UDP-only "
          "deadline"),
         ("original-output-short-write", True,
-         "if(begin>used||el_write_all(output,response+begin,used-begin)"
-         "!=(el_i64)(used-begin))return 23;",
-         "if(begin>used||el_write_all(output,response+begin,used-begin)"
-         "!=(el_i64)(used-begin))return 0;",
+         "return begin<=used&&emit(output,response+begin,used-begin)?0:23;",
+         "return begin<=used&&emit(output,response+begin,used-begin)?0:0;",
          'char *a[]={"curl","http://www.baidu.com/robots.txt"};'
          'short_write=1;CASE(run(2,a)==23,"output short-write status");',
          "NET_CLI_NATIVE_FAIL output short-write status"),
@@ -300,15 +339,18 @@ def udp_controls(zig):
 def control_source(case):
     """Reconstruct one exact mutated compilation for receipt replay."""
     name, boundary, before, after, target, _ = case
-    source = (ROOT / MODULE).read_text(encoding="utf-8")
-    n.require(source.count(before) == 1, "unique CLI gate: " + name)
+    candidates = [(path, (ROOT / path).read_text(encoding="utf-8"))
+                  for path in [MODULE, WORKER]]
+    gates = [(path, source) for path, source in candidates if source.count(before) == 1]
+    n.require(len(gates) == 1, "unique frontend/worker gate: " + name)
+    module, source = gates[0]
     path = APP / ("native_tests.c" if boundary else "nss_tests.c")
     tests = path.read_text(encoding="utf-8")
     n.require(tests.count("int main(void){") == 1, "one model entry")
     tests = tests.replace("int main(void){",
                           "int main(void){" + target + "return 0;", 1)
     return native_source({
-        MODULE: source.replace(before, after, 1),
+        module: source.replace(before, after, 1),
         path.relative_to(ROOT).as_posix(): tests,
     }, boundary=boundary)
 
@@ -374,7 +416,7 @@ def verify_value(value):
                   and item["cases"] == cases and item["fresh_boots"] == 0,
                   "exact observed native command census: " + key)
         verify_artifact(item)
-    n.require(e["chain"]["checks"] == 2322, "complete chain assertions")
+    n.require(e["chain"]["checks"] == 2236, "complete chain assertions")
     restricted = e["udp_restrictions"]
     n.require(restricted["build"]["exit"] == restricted["tests"]["exit"] == 0
               and "UDP_ONLY_RESTRICTION_OK cases=16 transport=modeled_only"
@@ -417,7 +459,8 @@ def verify_value(value):
         "legacy-nss-app", "legacy-pipeline-app",
         "edns-nss-apis", "edns-pipeline-apis"],
         "original NSS/pipeline application and explicit EDNS capacity census")
-    for free in [e["freestanding"], *e["capacity_regressions"].values()]:
+    for free in [e["freestanding"], e["freestanding"]["http_worker"],
+                 *e["capacity_regressions"].values()]:
         path = (ROOT / free["artifact"]).resolve()
         n.require(path.is_relative_to((ROOT / "target").resolve())
                   and free["build"]["exit"] == 0
@@ -458,6 +501,10 @@ def tamper_controls(value):
         ("regression-elf", ["evidence", "capacity_regressions",
                             "legacy-nss-app", "elf", "bytes"], 0),
         ("elf-identity", ["evidence", "freestanding", "elf", "sha256"],
+         "0" * 64),
+        ("worker-elf", ["evidence", "freestanding", "http_worker", "elf", "sha256"],
+         "0" * 64),
+        ("worker-runtime", ["evidence", "freestanding", "http_worker", "runtime", "sha256"],
          "0" * 64),
         ("boot", ["fresh_boots"], 1),
         ("public-connection", ["new_public_connections"], 1),
@@ -504,7 +551,7 @@ def main():
         / "platform-tools/zig-x86_64-windows-0.14.1/zig.exe",
     )
     parser.add_argument("--output-dir", type=Path, default=OUT)
-    parser.add_argument("--compiler-cache", type=Path)
+    parser.add_argument("--compiler-cache", type=Path, default=COMPILER_CACHE)
     parser.add_argument("--runtime-source", type=Path,
                         default=SDK / "runtime.c")
     parser.add_argument("--verify-receipt", type=Path)
@@ -515,10 +562,8 @@ def main():
         return
     runtime = args.runtime_source.resolve()
     runtime_before = fixture.runtime_identity(runtime)
-    CACHE = args.compiler_cache.resolve() if args.compiler_cache else None
-    n.require(CACHE is None
-              or CACHE.is_relative_to((ROOT / "target").resolve()),
-              "compiler cache stays under existing target")
+    CACHE = checked_compiler_cache(args.compiler_cache or COMPILER_CACHE)
+    checked_compiler_cache(CACHE)
     n.require(args.zig.is_file() and not OUT.exists()
               and OUT.is_relative_to((ROOT / "target").resolve()),
               "existing Zig and fresh owned target directory")
@@ -529,7 +574,7 @@ def main():
     boundary = execute(args.zig, "boundary", native_source(boundary=True))
     boundary.update(cases=27, fresh_boots=0)
     chain = execute(args.zig, "chain", native_source())
-    chain.update(cases=36, checks=2322, fresh_boots=0)
+    chain.update(cases=36, checks=2236, fresh_boots=0)
     restricted = execute(args.zig, "udp-only", native_source(restrictions=True))
     restricted.update(cases=16, fresh_boots=0)
     evidence = dict(boundary=boundary, chain=chain,
@@ -560,7 +605,7 @@ def main():
     n.require(json.loads(path.read_text(encoding="utf-8")) == value,
               "complete durable evidence JSON roundtrip")
     verify(path)
-    print("USER_NET_CLI_NSS_ACCEPTANCE_OK cases=63 checks=2322 "
+    print("USER_NET_CLI_NSS_ACCEPTANCE_OK cases=63 checks=2236 "
           "udp_only=16 controls=11 boots=0", flush=True)
 
 

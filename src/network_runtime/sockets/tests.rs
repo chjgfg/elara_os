@@ -1,4 +1,8 @@
 use super::*;
+#[path = "tcp_ports/tests.rs"]
+mod tcp_ports_tests;
+#[path = "tcp_ports/dhcp_tests.rs"]
+mod tcp_ports_dhcp_tests;
 #[path = "echo/tests.rs"]
 mod echo_tests;
 #[path = "fair/tests.rs"]

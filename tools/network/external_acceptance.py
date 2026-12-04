@@ -40,12 +40,15 @@ def native_source(overrides=None):
     interface = read(NET/'net.h').replace('#include "../elara.h"', '', 1)
     copy = 'void *el_memcpy(void *d,const void *s,el_u64 n){unsigned char *o=d;const unsigned char *i=s;for(el_u64 k=0;k<n;k++)o[k]=i[k];return d;}'
     parts = [header, interface, copy]
+    ports = read(NET/'ports/ports.h').replace('#include "../../elara.h"', '', 1)
+    parts.append(ports)
     for file in ['dns/mod.c', 'http/mod.c', 'client/mod.c']:
         source = read(NET/file)
         n.require(source.count('#include "../net.h"') == 1, 'actual net include')
         # Separate translation units have private helper names. Preserve that
         # isolation while concatenating in-memory for the native boundary test.
         source = source.replace('#include "../net.h"', '', 1)
+        source = source.replace('#include "../ports/ports.h"', '', 1)
         prefix = file.split('/')[0]+'_'
         for symbol in ['lower', 'word', 'equal', 'header', 'token']:
             source = re.sub(r'\b'+symbol+r'\b', prefix+symbol, source)

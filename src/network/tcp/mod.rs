@@ -123,6 +123,7 @@ struct Entry {
     peer: Option<Peer>,
     family: AddressFamily,
     completed: Option<u64>,
+    close_proof: quiescence::CloseProof,
 }
 #[derive(Clone, Copy)]
 enum Owned {
@@ -328,6 +329,7 @@ impl<'a> Service<'a> {
             peer: socket_peer(self.sockets.get::<protocol::Socket>(handle)),
             family,
             completed: None,
+            close_proof: quiescence::CloseProof::Unconfirmed,
         });
         self.generations[slot] = generation;
         self.ports[port as usize / 64] |= 1u64 << (port % 64);
@@ -419,6 +421,7 @@ impl<'a> Service<'a> {
             peer: None,
             family: AddressFamily::Ipv4,
             completed: None,
+            close_proof: quiescence::CloseProof::Unconfirmed,
         });
         self.generations[slot] = generation;
         Ok(Id {
@@ -457,6 +460,7 @@ impl<'a> Service<'a> {
             peer: socket_peer(self.sockets.get::<protocol::Socket>(handle)),
             family,
             completed: None,
+            close_proof: quiescence::CloseProof::Unconfirmed,
         });
         self.generations[id.slot] = generation;
         self.ports[port as usize / 64] |= 1u64 << (port % 64);
@@ -967,7 +971,8 @@ impl<'a> Service<'a> {
         ) {
             for _ in 0..limit {
                 self.order_ingress();
-                let (result, rx, tx) = {
+                let closing = self.closing_descriptors();
+                let (result, rx, tx, ack) = {
                     let mut device = device::Device::new(
                         network,
                         self.lease,
@@ -977,8 +982,9 @@ impl<'a> Service<'a> {
                     let result =
                         self.interface
                             .poll_ingress_single(time, &mut device, &mut self.sockets);
-                    (result, device.received, device.generated)
+                    (result, device.received, device.generated, device.close_ack)
                 };
+                self.confirm_closed(closing, ack);
                 received += rx;
                 generated += tx;
                 // Cache every transition before the next ingress can clear its

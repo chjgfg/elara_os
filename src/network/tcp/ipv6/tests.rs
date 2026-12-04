@@ -186,7 +186,7 @@ fn tcp6_ethernet_nd_real_stream_half_close_quiescence_and_reclaim() {
         if eof
             && reverse == 6
             && a.t.quiescence(&a.n, client) == Ok(Quiescence::FinAcknowledged)
-            && b.t.quiescence(&b.n, server) == Ok(Quiescence::ClosedUnconfirmed)
+            && b.t.quiescence(&b.n, server) == Ok(Quiescence::FinAcknowledged)
         {
             assert_eq!(a.t.state(&a.n, client), Ok(State::TimeWait));
             assert_eq!(b.t.state(&b.n, server), Ok(State::Closed));

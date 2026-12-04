@@ -8,9 +8,9 @@ import nic_acceptance as n
 def flags(zig):
     return [zig, 'cc', '-target', 'x86_64-linux-musl', '-nostdlib', '-ffreestanding',
             '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
-            '-mno-red-zone', '-Oz', '-g0', '-Werror', '-Wall', '-Wextra', '-fPIC',
+            '-mno-red-zone', '-Oz', '-fno-vectorize', '-fno-slp-vectorize', '-g0', '-Werror', '-Wall', '-Wextra', '-fPIC',
             '-ffunction-sections', '-fdata-sections', '-fvisibility=hidden', '-shared',
-            '-Wl,-e,_start,--gc-sections,-s,--hash-style=sysv,-z,now,-z,relro,--build-id=none,-z,max-page-size=4096']
+            '-Wl,-e,_start,--gc-sections,--no-undefined,-s,--hash-style=sysv,-z,now,-z,relro,--build-id=none,-z,max-page-size=4096']
 
 
 def symbols(path):
@@ -40,6 +40,7 @@ def cli_sources(root, runtime=None):
     sdk = root/'src/user_runtime/sdk'
     return [sdk/'start.S', runtime or sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
             sdk/'net/dns/mod.c', sdk/'net/http/mod.c', sdk/'net/client/mod.c',
+            sdk/'net/resolver/mod.c', sdk/'net/nss/mod.c',
             root/'src/user_runtime/apps/net_cli/arguments.c',
             root/'src/user_runtime/apps/net_cli/mod.c']
 
@@ -47,14 +48,19 @@ def cli_sources(root, runtime=None):
 def build(capture, root, output, zig):
     sdk = root/'src/user_runtime/sdk'
     common = flags(zig)
+    import tcp_port_profile
+    tcp_profile = tcp_port_profile.profile()
     capture([*common, *cli_sources(root), '-o', output/'users/net_cli'])
+    capture([*common, *tcp_profile['compiler_flags'], sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
+             sdk/'net/http/mod.c', sdk/'net/client/mod.c',
+             root/'src/user_runtime/apps/net_http/mod.c', '-o', output/'users/net_http'])
     capture([*common, sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
              root/'src/user_runtime/apps/compiler_memory/mod.c', '-o', output/'users/compiler_memory'])
     capture([*common, sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
              root/'src/user_runtime/apps/compiler_memory/mod.c', root/'src/script/contract/abi.c',
              '-o', output/'users/compiler_memory_override'])
     images = {}
-    for name in ['net_cli', 'compiler_memory', 'compiler_memory_override']:
+    for name in ['net_cli', 'net_http', 'compiler_memory', 'compiler_memory_override']:
         path = output/'users'/name
         dynamic = symbols(path)
         n.require(path.stat().st_size <= 16*1024, 'original 16-KiB user ELF limit: '+name)
@@ -62,6 +68,7 @@ def build(capture, root, output, zig):
                   'no unrelated compiler runtime dynamic exports: '+name)
         images[name] = {'bytes': path.stat().st_size, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
                         'dynamic_symbols': dynamic}
+        if name == 'net_http': images[name]['tcp_port_profile'] = tcp_profile
     return images
 
 

@@ -2,6 +2,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <setjmp.h>
+static jmp_buf exec_result;
+static unsigned execs,exec_failure,exec_again,exec_sleeps,exec_deadline_sleep,exec_waiting;
+static int exec_sleep_error;
 #define MUST(x) do{if(!(x)){fprintf(stderr,"CLI_NSS_MODEL %s line=%d\n",#x,__LINE__);exit(2);}}while(0)
 #define CHECK(x) do{checks++;if(!(x)){fprintf(stderr,"CLI_NSS_ASSERT %s line=%d\n",#x,__LINE__);exit(1);}}while(0)
 #define CASE(x) do{cases++;CHECK(x);}while(0)
@@ -13,9 +17,14 @@ static unsigned udp_opens,dns_sends,dns_closed,tcp_opens,tcp_dns_opens,http_send
 static unsigned read_error,close_error,write_failure,short_output;
 static unsigned char dns_reply[512],request[1536];static el_u64 request_size;
 static char captured[16384];static el_u64 captured_size;
+#ifdef EL_NET_CLI_HTTP11_TESTS
+static const char http_reply[]="HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nbo\r\n2\r\ndy\r\n0\r\n\r\n";
+#else
 static const char http_reply[]="HTTP/1.0 200 OK\r\nContent-Length: 4\r\n\r\nbody";
+#endif
 static unsigned be16(const unsigned char *p){return ((unsigned)p[0]<<8)|p[1];}
 static void reset(unsigned which){
+    execs=exec_failure=exec_again=exec_sleeps=exec_deadline_sleep=exec_waiting=0;exec_sleep_error=0;
     mode=which;tick=100;expected_server=0x0a090002;expected_ip=0x01020304;
     expected_host="www.baidu.com";positions[0]=positions[1]=positions[2]=0;
     opened=closed_files=reads=deny_file=missing_file=udp_opens=dns_sends=dns_closed=0;
@@ -25,14 +34,31 @@ static void reset(unsigned which){
     texts[2]="nameserver 10.9.0.2\n";
 }
 static el_i64 mock_call(el_u64 call,el_u64 a,el_u64 b,el_u64 c){
+    if(call==18){
+        const el_launch *launch=(const el_launch *)a;
+        MUST(b==sizeof(*launch)&&!c&&launch->path.size==13&&!memcmp(launch->path.data,"/lib/net-http",13)
+            &&launch->argc==7&&launch->envc==2&&!launch->handle_count&&!launch->handles&&dns_closed==udp_opens&&!tcp_opens);
+        execs++;if(exec_failure)return -13;if(exec_again){exec_again--;exec_waiting=1;return -EL_AGAIN;}char *args[8]={0},*environment[3]={0};
+        for(unsigned i=0;i<7;i++){args[i]=(char *)launch->argv[i].data;MUST(strlen(args[i])==launch->argv[i].size);}
+        for(unsigned i=0;i<2;i++){environment[i]=(char *)launch->env[i].data;MUST(strlen(environment[i])==launch->env[i].size);}
+        MUST(!strcmp(args[4],"8100"));
+#ifdef EL_NET_CLI_HTTP11_TESTS
+        MUST(!strcmp(args[6],"1"));
+#else
+        MUST(!strcmp(args[6],"0"));
+#endif
+        int code=http_worker_el_main(7,args,environment);longjmp(exec_result,code+1);
+    }
     if(call==4)return (el_i64)tick;if(call==10)return 11;
-    if(call==26){CHECK(a==tick+1);tick=a;return 0;}
+    if(call==26){CHECK(a==tick+1);if(exec_waiting){exec_waiting=0;exec_sleeps++;if(exec_sleep_error)return exec_sleep_error;tick=exec_deadline_sleep?8100:a;}else tick=a;return 0;}
     if(call==23){CHECK(a==11||a==12);if(write_failure)return -14;
         if(short_output){if(c>1)c--;else return 0;}
         MUST(c<sizeof(captured)-captured_size);memcpy(captured+captured_size,(void *)b,(size_t)c);
         captured_size+=c;captured[captured_size]=0;return (el_i64)c;}
     if(call==48){el_namespace_request *r=(el_namespace_request *)a;
-        CHECK(b==sizeof(*r)&&!c&&r->operation==8&&r->path.size<r->capacity);
+        if(r->path.size==13&&!memcmp(r->path.data,"/lib/net-http",13))
+            MUST(b==sizeof(*r)&&!c&&r->operation==8&&r->path.size<r->capacity);
+        else CHECK(b==sizeof(*r)&&!c&&r->operation==8&&r->path.size<r->capacity);
         memcpy(r->out,r->path.data,(size_t)r->path.size);return (el_i64)r->path.size;}
     if(call==11){CHECK(c==(EL_READ|EL_CLOEXEC));
         const char *names[]={"/etc/nsswitch.conf","/etc/hosts","/etc/resolv.conf"};unsigned file=0;
@@ -45,6 +71,8 @@ static el_i64 mock_call(el_u64 call,el_u64 a,el_u64 b,el_u64 c){
     if(call==8){if(a>=20&&a<=22){closed_files++;if(mode==CONFIG_LATE&&a==22)tick=8100;return close_error?-16:0;}
         CHECK(a==7||a==8);if(a==7)dns_closed++;else http_closed++;return 0;}
     MUST(call==49&&c==64);const el_u64 *r=(const el_u64 *)b;CHECK(!r[6]&&!r[7]);
+    if(a==12){CHECK(r[0]==1&&r[1]==(54000UL|((el_u64)EL_NET_HTTP_TCP_PORT_LAST<<16))&&r[2]==expected_ip&&r[3]==80&&r[4]==3&&r[5]==1);tcp_opens++;
+        if(mode==HTTP_LATE)tick=8100;return mode==HTTP_DENY?-13:8;}
     if(a==0){CHECK(r[4]==(EL_READ|EL_WRITE)&&r[5]==1);
         if(r[0]==1){
 #ifdef EL_NET_CLI_UDP_ONLY_TESTS
@@ -57,6 +85,7 @@ static el_i64 mock_call(el_u64 call,el_u64 a,el_u64 b,el_u64 c){
         CHECK(r[0]==2);if(r[3]==53){tcp_dns_opens++;return -13;}
         CHECK(r[1]==54000&&r[2]==expected_ip&&r[3]==80);tcp_opens++;
         if(mode==HTTP_LATE)tick=8100;return mode==HTTP_DENY?-13:8;}
+    if(a==3||a==5){MUST(r[0]==8&&!r[1]&&!r[2]&&!r[3]&&!r[4]&&!r[5]&&!http_closed);return a==3?0:EL_TCP_FIN_ACKNOWLEDGED;}
     CHECK(!r[3]&&!r[4]&&!r[5]&&r[2]>0&&r[2]<=EL_NET_TRANSFER_BYTES);
     unsigned char *p=(unsigned char *)r[1];el_u64 size=r[2];
     if(r[0]==7){CHECK(!dns_closed);
@@ -74,7 +103,11 @@ static el_i64 mock_call(el_u64 call,el_u64 a,el_u64 b,el_u64 c){
     if(a==1){http_sends++;if(http_sends%3==1)return -EL_AGAIN;if(size>5)size=5;
         MUST(request_size+size<sizeof(request));memcpy(request+request_size,p,(size_t)size);request_size+=size;return (el_i64)size;}
     CHECK(a==2);request[request_size]=0;
+#ifdef EL_NET_CLI_HTTP11_TESTS
+    CHECK(strstr((char *)request,"GET /robots.txt HTTP/1.1\r\n")==(char *)request&&strstr((char *)request,expected_host));
+#else
     CHECK(!strncmp((char *)request,"GET /robots.txt HTTP/1.0\r\n",26)&&strstr((char *)request,expected_host));
+#endif
     if(size>11)size=11;if(size>sizeof(http_reply)-1-http_at)size=sizeof(http_reply)-1-http_at;
     memcpy(p,http_reply+http_at,(size_t)size);http_at+=size;return (el_i64)size;
 }
@@ -83,10 +116,40 @@ static int run(int curl,int headers,const char *host){
     char *get[]={"/bin/getent","hosts",(char *)host};char *http[]={"/bin/curl",url};
     char *with_headers[]={"/bin/curl","-i",url};
     char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};
-    return el_main(curl?(headers?3:2):3,curl?(headers?with_headers:http):get,env);
+    int code=setjmp(exec_result);return code?code-1:el_main(curl?(headers?3:2):3,curl?(headers?with_headers:http):get,env);
 }
+#ifdef EL_NET_CLI_HTTP11_TESTS
+static int run_http11(el_u64 count,char **args,char **env){
+    int code=setjmp(exec_result);return code?code-1:el_main(count,args,env);
+}
+#define el_main run_http11
+#endif
 int main(void){
-#ifdef EL_NET_CLI_UDP_ONLY_TESTS
+#ifdef EL_NET_CLI_HTTP11_TESTS
+    (void)run;char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};
+    char *http[]={"/bin/curl","--http1.1","http://www.baidu.com/robots.txt"};
+    char *headers[]={"/bin/curl","--http1.1","-i","http://www.baidu.com/robots.txt"};
+    char *reverse[]={"/bin/curl","-i","--http1.1","http://www.baidu.com/robots.txt"};
+    reset(NORMAL);CASE(el_main(3,http,env)==0&&execs==1&&opened==3&&closed_files==3&&udp_opens==1&&dns_closed==1&&tcp_opens==1&&http_closed==1&&!strcmp(captured,"body"));
+    reset(NORMAL);CASE(el_main(4,headers,env)==0&&strstr(captured,"Transfer-Encoding: chunked\r\n")&&strstr(captured,"\r\n\r\nbody")&&!strstr(captured,"2\r\nbo"));
+    reset(NORMAL);CASE(el_main(4,reverse,env)==0&&strstr(captured,"\r\n\r\nbody"));
+    for(unsigned file=1;file<=3;file++){reset(NORMAL);deny_file=file;CASE(el_main(3,http,env)==1&&!udp_opens&&!tcp_opens);}
+    reset(DNS_DENY);CASE(el_main(3,http,env)==1&&udp_opens==1&&!tcp_opens);
+    reset(DNS_LATE);CASE(el_main(3,http,env)==28&&!tcp_opens);
+    reset(HTTP_DENY);CASE(el_main(3,http,env)==1&&tcp_opens==1&&!http_sends);
+    reset(HTTP_LATE);CASE(el_main(3,http,env)==28&&http_closed==1&&!http_sends);
+    reset(CONFIG_LATE);CASE(el_main(3,http,env)==28&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);write_failure=1;CASE(el_main(3,http,env)==23&&http_closed==1);
+    reset(NORMAL);char *duplicate[]={"curl","--http1.1","--http1.1","http://www.baidu.com/robots.txt"};
+    CASE(el_main(4,duplicate,env)==2&&!opened&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);char *tls[]={"curl","--http1.1","https://www.baidu.com/robots.txt"};
+    CASE(el_main(3,tls,env)==2&&!opened&&!udp_opens&&!tcp_opens);
+    reset(NORMAL);exec_failure=1;CASE(el_main(3,http,env)==1&&execs==1&&dns_closed==1&&!tcp_opens&&strstr(captured,"net: http error=10\n"));
+    reset(NORMAL);exec_again=2;CASE(el_main(3,http,env)==0&&execs==3&&exec_sleeps==2&&tcp_opens==1&&!strcmp(captured,"body"));
+    reset(NORMAL);exec_again=2;exec_deadline_sleep=1;CASE(el_main(3,http,env)==28&&execs==1&&!tcp_opens);
+    reset(NORMAL);exec_again=2;exec_sleep_error=-EL_INTR;CASE(el_main(3,http,env)==1&&execs==1&&exec_sleeps==1&&!tcp_opens);
+    printf("HTTP11_CLI_NSS_OK cases=%u checks=%u transport=modeled_only\n",cases,checks);return 0;
+#elif defined(EL_NET_CLI_UDP_ONLY_TESTS)
     (void)run;reset(NORMAL);
     el_net_dns_config input={0,53000,0,8100,111,EL_NET_DNS_UDP_ONLY};
     el_net_nss_config config;el_net_nss_report report;el_net_dns_report direct;

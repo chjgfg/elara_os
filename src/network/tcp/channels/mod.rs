@@ -6,6 +6,7 @@ mod wire;
 mod ingress;
 pub use ingress::IngressBinding;
 mod lifecycle;
+mod ports;
 use super::{
     Accept, Endpoint, Failure, Id, InterfaceId, Network, PollReport, Read, Remove, Retirement,
     Service, SocketStorage, State, MAX_BUFFER_BYTES,
@@ -13,6 +14,7 @@ use super::{
 pub use lifecycle::{Attachment, Lifecycle, LifecycleBusy, LifecycleError};
 use listeners::Listener;
 pub use listeners::{Accepted, Accepted6, ListenerId, ListenerStats};
+pub use ports::PortSelectionError;
 pub use wire::WireBinding;
 
 pub struct Buffers<'a> {

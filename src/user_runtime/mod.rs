@@ -28,7 +28,8 @@ mod syscall;
 pub use signals::SignalDelivery;
 pub use sockets::{
     EchoOpen, SocketAddress, SocketAddress6, SocketServices, Tcp6Open, TcpAccepted, TcpAccepted6,
-    TcpListen, TcpOpen, TcpQuiescence, Udp6Open, UdpOpen,
+    TcpBoundedError, TcpBoundedOpen, TcpListen, TcpOpen, TcpPorts, TcpQuiescence, Udp6Open,
+    UdpOpen,
 };
 mod threads;
 mod versions;

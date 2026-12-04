@@ -13,7 +13,7 @@ static int hostname(const char *s,unsigned long n,char out[254]){
     if(!label||label>63||s[n-1]=='-')return 0;out[n]=0;return 1;
 }
 int el_net_cli_arguments(unsigned long argc,char **argv,el_net_arguments *out){
-    if(!out)return 0;*out=(el_net_arguments){EL_NET_COMMAND_INVALID,0,{0},0};
+    if(!out)return 0;*out=(el_net_arguments){EL_NET_COMMAND_INVALID,0,0,{0},0};
     if(!argv||!argc||!argv[0])return 0;
     const char *name=base(argv[0]);
     if(equal(name,"getent")){
@@ -22,9 +22,14 @@ int el_net_cli_arguments(unsigned long argc,char **argv,el_net_arguments *out){
         if(!hostname(argv[2],n,out->host))return 0;
         out->command=EL_NET_COMMAND_HOSTS;return 1;
     }
-    if(!equal(name,"curl")||(argc!=2&&argc!=3))return 0;
+    if(!equal(name,"curl")||argc<2||argc>4)return 0;
     unsigned at=1;
-    if(argc==3){if(!argv[1]||!equal(argv[1],"-i"))return 0;out->include_headers=1;at++;}
+    for(;at<argc-1;at++){
+        if(!argv[at])return 0;
+        if(equal(argv[at],"-i")&&!out->include_headers)out->include_headers=1;
+        else if(equal(argv[at],"--http1.1")&&!out->http11)out->http11=1;
+        else return 0;
+    }
     const char *url=argv[at];if(!url)return 0;
     const char *scheme="http://";for(unsigned i=0;i<7;i++)if(url[i]!=scheme[i])return 0;
     const char *host=url+7;unsigned long n=0;

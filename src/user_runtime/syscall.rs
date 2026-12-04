@@ -28,6 +28,7 @@ pub enum Errno {
     IsDirectory = 21,
     NotEmpty = 39,
     Stale = 116,
+    AddressNotAvailable = 99,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IoResult {

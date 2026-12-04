@@ -31,23 +31,8 @@ CHANGED = {'src/user_runtime/baremetal/Cargo.toml', 'src/user_runtime/baremetal/
 
 
 def native_source():
-    header = (ROOT/'src/user_runtime/sdk/elara.h').read_text(encoding='utf-8')
-    for old, new in [('typedef unsigned long el_u64;', 'typedef unsigned long long el_u64;'),
-                     ('typedef long el_i64;', 'typedef long long el_i64;')]:
-        n.require(header.count(old) == 1, 'actual SDK LP64 declaration')
-        header = header.replace(old, new, 1)
-    begin = header.index('static inline el_i64 el_call(')
-    end = header.index('\n}', begin)+2
-    definition = header[begin:end].split('{', 1)[0]+'{return mock_call(n,a,b,c); }'
-    header = header[:begin]+'static el_i64 mock_call(el_u64,el_u64,el_u64,el_u64);\n'+definition+header[end:]
-    header = header.replace('static inline ', 'static inline __attribute__((unused)) ')
-    net = (ROOT/'src/user_runtime/sdk/net/net.h').read_text(encoding='utf-8').replace('#include "../elara.h"', '', 1)
-    parts = [header, net, (APP/'arguments.h').read_text(encoding='utf-8')]
-    for name in ['arguments.c', 'mod.c', 'native_tests.c']:
-        source = (APP/name).read_text(encoding='utf-8')
-        source = source.replace('#include "arguments.h"', '').replace('#include "../../sdk/net/net.h"', '')
-        parts.append(source)
-    return '\n'.join(parts)
+    import user_net_cli_nss_acceptance as cli
+    return cli.native_source(boundary=True)
 
 
 def native(zig):
@@ -55,7 +40,7 @@ def native(zig):
     build = n.run([zig, 'cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1',
                    '-x', 'c', '-', '-o', binary], source=native_source(), env=n.environment())
     run = n.run([binary], env=n.environment())
-    n.require('NET_CLI_NATIVE_OK cases=19 transport=modeled_only' in run['output'], 'actual command boundary tests')
+    n.require('NET_CLI_NATIVE_OK cases=27 transport=modeled_only nss_config=1' in run['output'], 'actual command boundary tests')
     return {'build': build, 'tests': run}
 
 
@@ -86,6 +71,10 @@ def disk(a, output):
             info = tarfile.TarInfo('bin/'+name)
             info.size, info.mode, info.mtime = len(data), 0o111, 0
             archive.addfile(info, io.BytesIO(data))
+        data = (output/'users/net_http').read_bytes()
+        info = tarfile.TarInfo('lib/net-http')
+        info.size, info.mode, info.mtime = len(data), 0o111, 0
+        archive.addfile(info, io.BytesIO(data))
     volume = stream.getvalue()
     n.require(len(volume) <= 1024*1024, 'original one-MiB boot archive limit')
     with path.open('r+b') as f:

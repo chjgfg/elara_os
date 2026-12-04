@@ -22,6 +22,30 @@ static int failed(const char *stage,el_net_result result){
     emit(error_output,"net: ");emit(error_output,stage);emit(error_output," error=");number(error_output,(el_u64)result);emit(error_output,"\n");
     return result==EL_NET_TIMEOUT?28:result==EL_NET_NO_ADDRESS?6:result==EL_NET_TOO_BIG?63:1;
 }
+static el_string launch_number(char *p,const char *prefix_text,el_u64 n){
+    char reverse[24];unsigned size=0;el_u64 at=0;
+    while(*prefix_text)p[at++]=*prefix_text++;
+    do{reverse[size++]=(char)('0'+n%10);n/=10;}while(n);
+    while(size)p[at++]=reverse[--size];p[at]=0;return (el_string){p,at};
+}
+static int http_exec(const el_net_arguments *args,el_u64 ip,el_u64 deadline){
+    char peer[24],end[24],out[40],err[40];
+    const char *program="/lib/net-http";
+    el_string argv[]={
+        {program,el_strlen(program)},{args->host,el_strlen(args->host)},
+        {args->path,el_strlen(args->path)},launch_number(peer,"",ip),
+        launch_number(end,"",deadline),{args->include_headers?"1":"0",1},{args->http11?"1":"0",1},
+    };
+    el_string env[]={launch_number(out,"ELARA_STDOUT=",output),launch_number(err,"ELARA_STDERR=",error_output)};
+    const el_launch request={{program,el_strlen(program)},argv,7,env,2,0,0};
+    for(;;){
+        if(el_ticks()>=deadline)return failed("http",EL_NET_TIMEOUT);
+        el_i64 status=el_exec(&request);
+        if(status!=-EL_AGAIN)return failed("http",el_ticks()>=deadline?EL_NET_TIMEOUT:status==-13?EL_NET_PERMISSION:EL_NET_IO);
+        el_u64 now=el_ticks();if(now>=deadline)return failed("http",EL_NET_TIMEOUT);
+        if(el_sleep_until(now+1))return failed("http",el_ticks()>=deadline?EL_NET_TIMEOUT:EL_NET_IO);
+    }
+}
 int el_main(el_u64 argc,char **argv,char **env){
     output=error_output=0;
     for(;env&&*env;env++){
@@ -31,7 +55,7 @@ int el_main(el_u64 argc,char **argv,char **env){
     if(!output)return 1;if(!error_output)error_output=output;
     el_net_arguments args;
     if(!el_net_cli_arguments(argc,argv,&args)){
-        emit(error_output,"usage: /bin/getent hosts NAME | /bin/curl [-i] http://NAME/PATH\nHTTP only; HTTPS/TLS is unavailable.\n");return 2;
+        emit(error_output,"usage: /bin/getent hosts NAME | /bin/curl [--http1.1] [-i] http://NAME/PATH\nHTTP only; HTTPS/TLS is unavailable.\n");return 2;
     }
     el_u64 deadline=el_ticks()+8000,ip=0;
     const el_net_dns_config transport={0,53000,0,deadline,
@@ -45,10 +69,5 @@ int el_main(el_u64 argc,char **argv,char **env){
     if(args.command==EL_NET_COMMAND_HOSTS){
         if(!address(ip)||!emit(output," ")||!emit(output,args.host)||!emit(output,"\n"))return 23;return 0;
     }
-    el_u64 used=0;el_net_http_info info={0,0,0,0};
-    result=el_net_http_get(args.host,args.path,ip,54000,deadline,response,sizeof(response),&used,&info);
-    if(result!=EL_NET_OK)return failed("http",result);
-    el_u64 begin=args.include_headers?0:info.header_bytes;
-    if(begin>used||el_write_all(output,response+begin,used-begin)!=(el_i64)(used-begin))return 23;
-    return 0;
+    return http_exec(&args,ip,deadline);
 }

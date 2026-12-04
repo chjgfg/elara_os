@@ -15,8 +15,10 @@ mod retirement;
 mod tcp6;
 mod tcp_attachment;
 mod tcp_lifecycle;
+mod tcp_ports;
 mod tcp_rx;
 pub use tcp_lifecycle::TcpLifecycleError;
+pub use tcp_ports::CLI_TCP_PORTS;
 pub(crate) use tcp_rx::TcpRxControl;
 #[cfg(test)]
 #[path = "tcp_lifecycle/tests.rs"]
@@ -39,7 +41,8 @@ use crate::{
     user_runtime::{
         sockets::{SocketIoKind, SocketIoOwner},
         EchoOpen, Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, Tcp6Open, TcpAccepted,
-        TcpAccepted6, TcpListen, TcpOpen, TcpQuiescence, Udp6Open, UdpOpen,
+        TcpAccepted6, TcpBoundedError, TcpBoundedOpen, TcpListen, TcpOpen, TcpQuiescence, Udp6Open,
+        UdpOpen,
     },
 };
 use core::{
@@ -935,6 +938,20 @@ impl SocketServices for Service<'_> {
     }
     fn open_tcp6(&mut self, caller: Pid, request: Tcp6Open) -> Result<u64, Errno> {
         self.open_stream6(caller, request)
+    }
+    fn preflight_tcp_bounded(
+        &mut self,
+        caller: Pid,
+        request: TcpBoundedOpen,
+    ) -> Result<(), TcpBoundedError> {
+        self.prepare_bounded_tcp(caller, request).map(|_| ())
+    }
+    fn open_tcp_bounded(
+        &mut self,
+        caller: Pid,
+        request: TcpBoundedOpen,
+    ) -> Result<u64, TcpBoundedError> {
+        self.open_bounded_tcp(caller, request)
     }
     fn open_listener(&mut self, caller: Pid, request: TcpListen) -> Result<u64, Errno> {
         self.listen_tcp(caller, request)

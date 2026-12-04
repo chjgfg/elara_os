@@ -5,7 +5,8 @@
 enum { EL_NET_TRANSFER_BYTES=1472 };
 typedef enum { EL_NET_OK, EL_NET_MORE, EL_NET_INVALID, EL_NET_MISMATCH,
     EL_NET_NO_ADDRESS, EL_NET_UNSUPPORTED, EL_NET_TOO_BIG, EL_NET_TIMEOUT,
-    EL_NET_IO, EL_NET_TRUNCATED, EL_NET_PERMISSION, EL_NET_BUSY, EL_NET_CANCELLED } el_net_result;
+    EL_NET_IO, EL_NET_TRUNCATED, EL_NET_PERMISSION, EL_NET_BUSY, EL_NET_CANCELLED,
+    EL_NET_PORT_EXHAUSTED } el_net_result;
 typedef enum { EL_NET_DNS_UDP_ONLY, EL_NET_DNS_TCP_ON_TC } el_net_dns_fallback;
 typedef enum { EL_NET_DNS_NONE, EL_NET_DNS_UDP, EL_NET_DNS_TCP } el_net_dns_transport;
 typedef struct {
@@ -157,4 +158,56 @@ el_net_result el_net_http_head(const unsigned char *, el_u64, el_net_http_info *
 el_net_result el_net_resolve(const char *, el_u64, el_u64, el_u64, el_u64 *);
 el_net_result el_net_http_get(const char *, const char *, el_u64, el_u64, el_u64,
     unsigned char *, el_u64, el_u64 *, el_net_http_info *);
+/* Explicit HTTP/1.1 GET. The legacy HTTP/1.0 entry is unchanged. Decoding is
+ * allocation-free and borrows the output until completion; discard partial
+ * bytes on every error. Headers are <=8192 bytes, decoded body <=32768.
+ * Only one chunked coding is supported; extensions/trailers are rejected.
+ * No redirects, compression, persistent connections, TLS or HTTPS. */
+typedef enum { EL_NET_HTTP_CONTENT_LENGTH, EL_NET_HTTP_UNTIL_EOF,
+    EL_NET_HTTP_CHUNKED } el_net_http_framing;
+typedef struct { el_u64 body_bytes,chunk_bytes,chunks,metadata_bytes; } el_net_http11_limits;
+typedef struct {
+    el_net_http_info response;
+    el_net_http_framing framing;
+    el_u64 wire_bytes,chunks,metadata_bytes;
+} el_net_http11_info;
+/* Caller-owned state: initialize once, then feed arbitrary slices serially.
+ * OK means the single response is complete. Any bytes after it are invalid;
+ * MORE at EOF is returned as TRUNCATED. No parser state is a socket grant. */
+typedef struct {
+    el_net_http11_limits limits;
+    el_net_http11_info info;
+    unsigned char *bytes;
+    el_u64 capacity,used,remaining,value,line_bytes;
+    unsigned state,digits;
+    el_net_result result;
+} el_net_http11_decoder;
+typedef struct {
+    el_net_http11_info info;
+    el_net_result transfer_result;
+    el_i64 system_error,close_error,handle;
+    el_u64 reads,writes,read_bytes,write_bytes;
+} el_net_http11_report;
+el_net_result el_net_http11_request(const char *,const char *,unsigned char *,el_u64,el_u64 *);
+el_net_result el_net_http11_init(el_net_http11_decoder *,unsigned char *,el_u64,const el_net_http11_limits *);
+el_net_result el_net_http11_feed(el_net_http11_decoder *,const unsigned char *,el_u64,int);
+/* Same original syscall49 Runtime/Socket grant, port80, <=1472-byte calls and
+ * one absolute deadline. Always attempts close; close failure is IO even
+ * after success. report retains primary result, close error and handle for
+ * explicit close retry (handle=-1 after successful close or no open). */
+el_net_result el_net_http11_get(const char *,const char *,el_u64,el_u64,el_u64,
+    const el_net_http11_limits *,unsigned char *,el_u64,el_u64 *,el_net_http11_report *);
+/* Bounded connect is explicit; old local-port APIs still reject zero.
+ * Candidates never widen the original Service grant. Both protocol values
+ * (0=HTTP/1.0,1=HTTP/1.1) share the same decoder, close path and deadline.
+ * transfer.handle alone describes live ownership after a close failure. */
+typedef enum { EL_NET_HTTP_PORT_UNOPENED, EL_NET_HTTP_PORT_CONNECTED,
+    EL_NET_HTTP_PORT_EXHAUSTED, EL_NET_HTTP_PORT_FAILED } el_net_http_port_state;
+typedef struct {
+    el_net_http11_report transfer;
+    el_net_http_port_state selection;
+} el_net_http_ports_report;
+el_net_result el_net_http_get_ports(const char *,const char *,el_u64,el_u64,el_u64,
+    el_u64,unsigned,const el_net_http11_limits *,unsigned char *,el_u64,el_u64 *,
+    el_net_http_ports_report *);
 #endif

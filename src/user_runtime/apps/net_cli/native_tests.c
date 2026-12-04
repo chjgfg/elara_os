@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <setjmp.h>
+static jmp_buf exec_result;
 static unsigned dns_calls,http_calls,config_calls,cases;
 static el_u64 modeled_tick=100;
 static int short_write;
@@ -38,7 +40,26 @@ el_net_result el_net_http_get(const char *host,const char *path,el_u64 ip,el_u64
 }
 static int run(unsigned long argc,char **argv){
     char *env[]={"X","ELARA_STDOUT=11","ELARA_STDERR=12",0};
-    captured_size=dns_calls=http_calls=config_calls=0;captured[0]=0;return el_main(argc,argv,env);
+    captured_size=dns_calls=http_calls=config_calls=0;captured[0]=0;
+    int status=setjmp(exec_result);return status?status-1:el_main(argc,argv,env);
+}
+el_i64 el_launch_call(el_u64 number,const el_launch *request){
+    require(number==18&&request&&request->argc==7&&request->envc==2&&!request->handles&&!request->handle_count,"bounded exec preserves task authority");
+    require(request->path.size==13&&!memcmp(request->path.data,"/lib/net-http",13),"fixed HTTP worker path");
+    char *args[8]={0},*environment[3]={0};
+    for(unsigned i=0;i<7;i++){args[i]=(char *)request->argv[i].data;require(strlen(args[i])==request->argv[i].size,"exact worker argument length");}
+    for(unsigned i=0;i<2;i++){environment[i]=(char *)request->env[i].data;require(strlen(environment[i])==request->env[i].size,"exact worker environment length");}
+    require(!strcmp(args[6],"0"),"default curl stays HTTP1.0");
+    int status=http_worker_el_main(7,args,environment);longjmp(exec_result,status+1);
+}
+el_net_result el_net_http11_get(const char *host,const char *path,el_u64 ip,el_u64 local,el_u64 deadline,const el_net_http11_limits *limits,unsigned char *out,el_u64 cap,el_u64 *used,el_net_http11_report *report){
+    (void)host;(void)path;(void)ip;(void)local;(void)deadline;(void)limits;(void)out;(void)cap;(void)used;(void)report;
+    require(0,"legacy CLI cannot silently select HTTP1.1");return EL_NET_INVALID;
+}
+el_net_result el_net_http_get_ports(const char *host,const char *path,el_u64 ip,el_u64 first,el_u64 last,el_u64 deadline,unsigned version,const el_net_http11_limits *limits,unsigned char *out,el_u64 cap,el_u64 *used,el_net_http_ports_report *report){
+    (void)limits;require(first==54000&&last==EL_NET_HTTP_TCP_PORT_LAST&&version==0,"explicit bounded candidates preserve default protocol");
+    *report=(el_net_http_ports_report){0};report->selection=EL_NET_HTTP_PORT_CONNECTED;
+    return el_net_http_get(host,path,ip,first,deadline,out,cap,used,&report->transfer.info.response);
 }
 int main(void){
     char *get[]={"/bin/getent","hosts","www.baidu.com"};

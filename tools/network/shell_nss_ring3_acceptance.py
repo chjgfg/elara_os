@@ -35,13 +35,14 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def nss_cli_image(zig: Path, output: Path) -> dict:
+def nss_cli_image(zig: Path, output: Path, *, tcp_port_profile=None) -> dict:
     """Strictly link the exact staged NSS production command and audit ELF."""
     previous = cli.OUT
     cli.OUT = output
     output.mkdir(parents=True, exist_ok=False)
     try:
-        result = cli.freestanding(zig, ROOT / "src/user_runtime/sdk/runtime.c")
+        result = cli.freestanding(zig, ROOT / "src/user_runtime/sdk/runtime.c",
+                                  tcp_port_profile=tcp_port_profile)
         built = output / "net-cli"
         destination = output / "net_cli"
         shutil.copyfile(built, destination)
@@ -54,6 +55,7 @@ def nss_cli_image(zig: Path, output: Path) -> dict:
             "elf": cli.fixture.elf_audit(raw),
             "elf_controls": cli.fixture.elf_controls(raw),
             "runtime": cli.fixture.runtime_identity(ROOT / "src/user_runtime/sdk/runtime.c"),
+            "http_worker": result["http_worker"],
         }
     finally:
         cli.OUT = previous
@@ -73,6 +75,12 @@ def install_users(a, zig: Path, image: Path, image_info: dict) -> None:
         a.nss_cli_image = image_info
         a.nss_cli_artifact = destination
         a.nss_build_output = output
+        worker = image_info["http_worker"]
+        worker_destination = output / "users/net_http"
+        shutil.copyfile(ROOT / worker["artifact"], worker_destination)
+        sh.n.require(cli.fixture.elf_audit(worker_destination.read_bytes()) == worker["elf"],
+                     "same strictly linked HTTP worker enters the Ring3 image")
+        a.nss_http_artifact = worker_destination
 
     a.build_users = build_users
 
@@ -106,6 +114,13 @@ def disk(a, output: Path) -> tuple[Path, dict]:
             info = tarfile.TarInfo(name)
             info.size, info.mode, info.mtime = len(raw), 0o111, 0
             archive.addfile(info, io.BytesIO(raw))
+        name = "lib/net-http"
+        sh.n.require(name not in existing, "HTTP worker path is new in the original volume")
+        worker_artifact = Path(getattr(a, "nss_http_artifact", build_output / "users/net_http"))
+        worker_bytes = worker_artifact.read_bytes()
+        info = tarfile.TarInfo(name)
+        info.size, info.mode, info.mtime = len(worker_bytes), 0o111, 0
+        archive.addfile(info, io.BytesIO(worker_bytes))
         for name, raw, mode in CONFIG:
             sh.n.require(name not in existing, "fixed NSS configuration path is new: " + name)
             info = tarfile.TarInfo(name)
@@ -129,6 +144,8 @@ def disk(a, output: Path) -> tuple[Path, dict]:
                           "sha256": digest(cli_bytes)},
         "bin/curl": {"bytes": len(cli_bytes), "mode": 0o111,
                        "sha256": digest(cli_bytes)},
+        "lib/net-http": {"bytes": len(worker_bytes), "mode": 0o111,
+                         "sha256": digest(worker_bytes)},
     })
     return path, {"bytes": len(volume), "sha256": digest(volume), "entries": entries,
                   "fixture_sha256": digest(fixture)}
@@ -221,6 +238,13 @@ def validate(value: dict) -> None:
     sh.n.require(image["runtime"] == cli.fixture.runtime_identity(
                      ROOT / "src/user_runtime/sdk/runtime.c"),
                  "exact shared SDK runtime inputs")
+    worker = image["http_worker"]
+    worker_path = (ROOT / worker["artifact"]).resolve()
+    sh.n.require(worker_path.is_relative_to((ROOT / "target").resolve())
+                 and worker["build"]["exit"] == 0
+                 and cli.fixture.elf_audit(worker_path.read_bytes()) == worker["elf"]
+                 and cli.fixture.elf_controls(worker_path.read_bytes()) == worker["elf_controls"]
+                 and worker["runtime"] == image["runtime"], "exact shared HTTP helper ELF and runtime")
     native_path = (ROOT / value["native_receipt"]).resolve()
     sh.n.require(native_path.is_relative_to((ROOT / "target").resolve())
                  and native_path.is_file()
@@ -322,7 +346,10 @@ def main() -> None:
                                    for name, raw, mode in CONFIG},
                              **{"bin/" + name: {"bytes": image["bytes"], "mode": 0o111,
                                                   "sha256": image["sha256"]}
-                                for name in ["getent", "curl"]}},
+                                for name in ["getent", "curl"]},
+                             "lib/net-http": {"bytes": image["http_worker"]["elf"]["bytes"],
+                                               "mode": 0o111,
+                                               "sha256": image["http_worker"]["elf"]["sha256"]}},
         "native_receipt": args.native_receipt.relative_to(ROOT).as_posix(),
         "native_receipt_sha256": digest(args.native_receipt.read_bytes()),
         "boots": boots,

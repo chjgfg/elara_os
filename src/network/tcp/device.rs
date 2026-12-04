@@ -11,6 +11,7 @@ pub(super) struct Device<'a> {
     left: usize,
     pub received: usize,
     pub generated: usize,
+    pub close_ack: Option<super::quiescence::CloseAck>,
 }
 impl<'a> Device<'a> {
     pub fn empty(out: &'a mut Queue<Frame, QUEUE_DEPTH>, mtu: usize) -> Self {
@@ -22,6 +23,7 @@ impl<'a> Device<'a> {
             left: 0,
             received: 0,
             generated: 0,
+            close_ack: None,
         }
     }
     pub fn new(
@@ -42,6 +44,7 @@ impl<'a> Device<'a> {
             left: limit,
             received: 0,
             generated: 0,
+            close_ack: None,
         }
     }
 }
@@ -71,6 +74,7 @@ impl phy::Device for Device<'_> {
             Err(_) => unreachable!("validated serialized transport"),
         };
         self.received += 1;
+        self.close_ack = super::quiescence::close_ack(frame.as_bytes());
         Some((
             Rx(frame),
             Tx {

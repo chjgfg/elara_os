@@ -1,4 +1,8 @@
 use super::*;
+#[path = "../quiescence/tests.rs"]
+mod close_tests;
+#[path = "ports/tests.rs"]
+mod port_tests;
 #[path = "wire/tests.rs"]
 mod wire_tests;
 use crate::network::{Budget, Error, InterfaceConfig, Ipv4, Mac};
@@ -253,7 +257,7 @@ fn tcp_quiescence_requires_fin_confirmation_and_drained_flow_queues_without_bloc
         b.pool.poll(&mut b.network, now, 4).unwrap();
         assert_eq!(
             b.pool.quiescence(&b.network, accepted[0].channel),
-            Ok(Quiescence::ClosedUnconfirmed)
+            Ok(Quiescence::FinAcknowledged)
         );
         assert_eq!(a.pool.send(&a.network, clients[1], b"sibling"), Ok(7));
         assert_eq!(
@@ -330,8 +334,8 @@ fn tcp_quiescence_requires_fin_confirmation_and_drained_flow_queues_without_bloc
             .unwrap();
         assert_eq!(
             b.pool.quiescence(&b.network, accepted[0].channel),
-            Ok(Quiescence::ClosedUnconfirmed),
-            "sibling core RX cannot turn unknown confirmation into a block"
+            Ok(Quiescence::FinAcknowledged),
+            "sibling core RX cannot block the original acknowledged FIN"
         );
         b.network.tcp_take(b.pool.transport.lease).unwrap();
         assert_eq!(

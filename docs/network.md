@@ -1,5 +1,23 @@
 # 网络子系统能力与验收账本
 
+## HTTP/1.1 与同次启动有界连续访问集成（2026-12-04，正式验收门）
+
+本批把零分配 HTTP/1.1 增量解码、原任务 exec 助手和有界 TCP 源端口选择一起收口。同源正式回执 [network-http-tcp-ports-mainline-acceptance-2026-12-04-r2.json](network-http-tcp-ports-mainline-acceptance-2026-12-04-r2.json) 及另起进程独立复验通过：1050项共享测试、16项共享必要性反例、24项HTTP原生对照、3项no_std和11次完整来宾启动；同次启动连续请求3次。Windows网络配置修改0，公网连接0。合入与双远端交付记录见[接续账本](network-resume.md)。本批不等同整个网络子系统完成。原已交付 TCP4 DHCP 恢复、接收归属、NSS 选择及 EDNS 证据继续保留。
+
+用户输入 `/bin/curl --http1.1 http://www.baidu.com/chunked` 显式选择新协议，默认仍发送 HTTP/1.0。前端沿原 VFS/NSS 配置解析，再 exec `/lib/net-http`，复用同一 Runtime、权限、预算及最初绝对 deadline。独立助手保持原 16 KiB ELF、W^X、无未定义符号门；环境或参数不会授予新网络权限。实现入口见[HTTP SDK](../src/user_runtime/sdk/net/http/README.md)、[助手](../src/user_runtime/apps/net_http/README.md)和[端口 SDK](../src/user_runtime/sdk/net/ports/README.md)。
+
+新状态机支持单 Content-Length、EOF 和单一 chunked，任意切片解码并拒绝 TE+CL、重复 framing、坏 CRLF、溢出、截断与超限。成功路径须在同一绝对期限内 shutdown-write、读到 EOF、确认本端 FIN 被确认，再关闭本地句柄，才发布完整长度；额外响应字节不被吞掉。失败仍区分传输错误、close 错误及保留的未关闭句柄。原显式 HTTP/1.0 SDK 保持原接口，新助手的默认 HTTP/1.0 和显式 HTTP/1.1 共用有界传输收尾。
+
+关闭诊断实测为 syscall49 op5 返回 `EL_TCP_CLOSED_UNCONFIRMED(2)`，本地 close=0，HTTP transfer=8；不是 shutdown、receive 或本地句柄 close 失败。根因是对端先 FIN 后，原引擎在有效最终 ACK 上从 LastAck 直接进入 Closed，旧查询丢失 FIN 确认证据。当前修正只在单次 ingress 前后绑定原 descriptor、generation 和双方完整 tuple，保存原 smoltcp 0.14 接受非RST ACK并完成 LastAck→Closed 的证明；证明随原 entry 保留至释放，新代际重置。定时维护、RST|ACK、重复/超前/窗外/兄弟连接 ACK 和普通 Closed 均不能建立证明，原队列/延迟ACK/失效/回收门保留。四个新增真实引擎守卫及四个严格编译后指定业务失败反例进入共享验收；既有 IPv6/ABI 的已确认正常关闭断言同步为 FinAcknowledged，未知关闭仍保持 ClosedUnconfirmed。正式共享门要求1050项唯一身份、保留原1027项、16个必要性反例和3个no_std，不把先前1046/12开发回执当作新源证据。
+
+syscall49 op12 接受最多32个显式候选，原 Service/Pool 在同一完整 TCP Policy 内选择未使用端口，原用户拷贝、ServiceKey/实例代际、IoShaper、dup/fork/exec/exit 和 IPv4 家族退休恢复门均保留。普通可信 Shell/helper 的范围唯一来自 Rust `CLI_TCP_PORTS=[54000,54015]`；单端口与无权限图像保留为必要性控制。关闭不清除原传输实例的端口历史，因此累计至多16个不同源端口，耗尽返回独立 typed Exhausted；这不是 TIME-WAIT 安全重用或无限期连续联网。参数不能扩大授权，不允许回退显式旧 open 规避耗尽。
+
+正式验收入口分别为[完整共享与原生反例](../tools/network/tcp_http_ports_shared.py)、[HTTP 原生](../tools/network/user_http11_acceptance.py)、[HTTP 来宾](../tools/network/user_http11_ring3_acceptance.py)、[连续请求原生](../tools/network/tcp_ports_acceptance.py)、[同次启动连续请求来宾](../tools/network/tcp_ports_ring3_acceptance.py)。五层必须绑定相同完整 Rust/C/H/测试/工具源码；保留已交付1027项共享身份、三个 no_std、严格 Clippy 和原 TCP 退休反例。HTTP 来宾覆盖六个允许/错误请求及两个拒绝图像，连续请求来宾另覆盖普通区间、窄区间耗尽和无授权。成功 HTTP 流须核对双方 FIN、双方确认、最终纯 ACK、无 RST；反例保持原帧长度和费用总量并重算校验和，避免只因日志或 checksum 损坏误报有效。
+
+全部新来宾只把 `www.baidu.com` 映射为 QEMU 私有 `10.0.2.100`，使用独立 Ethernet socket backend；[私有对端](../tools/network/http_ethernet_fixture.py)只绑定127.0.0.1，逐方向与真实 NIC 帧核对，不是百度公网验收。生产时钟、原8000tick HTTP期限、原180秒QEMU watchdog、ELF/缓冲容量和全部原内核门不放宽。Windows网络配置修改0，新增公网连接0。TLS/HTTPS、重定向跟随、压缩、keep-alive、chunk extension、非空trailer、DHCP DNS HTTP端到端及长期端口安全回收仍未交付，完整网络总目标继续推进。
+
+修订记录：旧HTTP候选逐请求新启动且固定54000，成功wire没有双方FIN；不能用旧回执宣称连续命令或完整关闭。当前批次为这些缺口增加真实生产收尾和独立门；guestfwd 的字符流 EOF 不能替代线上的 FIN，改用私有 Ethernet 对端直接交换并验证 TCP 帧。r3八启动的最终无授权判据误沿用旧默认HTTP错误8，实际两协议共用有界助手均精确返回Permission10；缺助手才是exec IO8。已按生产SDK门修正精确错误码，并对两种拒绝各加入错误码/退出状态篡改对照，保留零NIC帧要求；不改生产错误映射或权限门。旧失败记录保留为开发诊断，只有最新冻结源码完整通过才交付。
+
 ## TCP4 DHCP 强制失效后的原池退休与恢复（2026-12-04）
 
 本里程碑的交付判据是[同源正式回执](network-tcp-dhcp-recovery-mainline-acceptance-2026-12-04.json)的 `milestone_passed`；[汇总和只读复验入口](../tools/network/tcp_dhcp_recovery_mainline.py)同时核对原生与真实来宾的完整源码身份，不能借用之前 DNS UDP 的五启动回执认领 TCP 恢复。
@@ -1079,7 +1097,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |
-| HTTP 等应用协议 | 原Ring3 TCP4有界HTTP/1.0 GET、Content-Length/EOF及指定站点出网已接，正式门见顶部；chunked/TLS及完整应用待补 | 部分实现 |
+| HTTP 等应用协议 | 原Ring3 TCP4有界HTTP/1.0 GET、Content-Length/EOF及指定站点出网已接；HTTP/1.1 chunked、成功FIN/EOF/ACK及同次启动有界连续请求按顶部新同源正式门交付，开发回执不计完成；TLS、重定向、keep-alive及长期端口安全重用待补 | 部分实现 |
 | Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl、受权ip link/ip -4 addr/ip -4 route和netcfg dhcp已接入；命令固定NSS已接；ping、ss与受权抓包待补 | 部分实现，正式交付以顶部Shell和配置回执为准 |
 
 ## 后续连续接入顺序

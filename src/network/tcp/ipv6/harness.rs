@@ -188,7 +188,7 @@ fn main() {
     );
     assert_eq!(
         b.pool.quiescence(&b.network, server),
-        Ok(Quiescence::ClosedUnconfirmed)
+        Ok(Quiescence::FinAcknowledged)
     );
     for (node, channel) in [(&mut a, client), (&mut b, server)] {
         assert_eq!(
