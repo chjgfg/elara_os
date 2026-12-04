@@ -8,6 +8,7 @@ mod blocking;
 mod dload;
 mod dynamic;
 mod elf;
+pub mod entropy;
 mod environment;
 mod exec;
 mod file_calls;

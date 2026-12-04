@@ -1,5 +1,6 @@
 //! Trusted, serialized x86-64 device boundary. Init runs on BSP before AP start.
 pub mod io;
+pub mod entropy;
 pub mod irq;
 pub mod net;
 pub mod firmware;

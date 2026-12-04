@@ -12,6 +12,10 @@ mod acpi;
 #[path = "../../memory/baremetal/allocator.rs"]
 mod allocator;
 mod cpu;
+#[cfg(feature = "entropy-probe")]
+mod entropy_probe;
+#[cfg(feature = "entropy-probe")]
+pub use user_runtime::entropy::seed as entropy;
 #[cfg(all(feature = "network-irq-probe", not(feature = "network-external-probe")))]
 #[path = "network.rs"]
 mod network_probe;
@@ -128,6 +132,8 @@ static mut STACKS: [Stack; 16] = [Stack([0; 65536]); 16];
 static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
 static mut SIGNAL_CONTEXTS: [Option<(TaskKey, memory::SpaceId, Context)>; 16] = [None; 16];
 struct Io {
+    #[cfg(feature = "entropy-probe")]
+    entropy: entropy_probe::Probe,
     #[cfg(feature = "network-irq-probe")]
     network: network_probe::Probe,
     #[cfg(feature = "device-async")]
@@ -170,6 +176,10 @@ impl Io {
     }
 }
 impl DeviceIo for Io {
+    #[cfg(feature = "entropy-probe")]
+    fn read_entropy(&mut self, object: u64, output: &mut [u8]) -> IoResult {
+        self.entropy.read(object, output)
+    }
     #[cfg(feature = "device-async")]
     fn supports_async(&self, object: u64, input: bool) -> bool {
         object == 4 && input
@@ -328,6 +338,8 @@ impl DeviceIo for Io {
     }
 }
 struct Kernel {
+    #[cfg(feature = "entropy-probe")]
+    entropy_probe: bool,
     #[cfg(feature = "device-async")]
     async_probe: bool,
     runtime: Processes,
@@ -692,7 +704,18 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         .expect("USTAR boot volume");
     machine::print(format_args!("DATA_RECOVERY {:?}\n", volume.data_recovery()));
     let mut r = Processes::new(memory);
-    #[cfg(feature = "network-irq-probe")]
+    #[cfg(feature = "network-external-probe")]
+    let network = match network_probe::Probe::open(&mut r) {
+        Ok(probe) => probe,
+        Err(error) => {
+            machine::print(format_args!(
+                "NETWORK_STARTUP_REFUSED trusted_entropy={:?}\n",
+                error
+            ));
+            machine::exit(false);
+        }
+    };
+    #[cfg(all(feature = "network-irq-probe", not(feature = "network-external-probe")))]
     let network = network_probe::Probe::open(&mut r);
     #[cfg(feature = "network-irq-probe")]
     let free = free - network_probe::DMA_PAGES;
@@ -746,10 +769,14 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         context_spaces[boot.task.slot()] = Some(boot.space);
     }
     let mut k = Kernel {
+        #[cfg(feature = "entropy-probe")]
+        entropy_probe: false,
         #[cfg(feature = "device-async")]
         async_probe: false,
         runtime: r,
         io: Io {
+            #[cfg(feature = "entropy-probe")]
+            entropy: entropy_probe::Probe::new(),
             #[cfg(feature = "network-irq-probe")]
             network,
             #[cfg(feature = "device-async")]
@@ -786,7 +813,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         concurrent: false,
         link_probe: 0,
         shell_probe: false,
-        #[cfg(feature = "network-socket-probe")]
+        #[cfg(all(not(feature = "entropy-probe"), feature = "network-socket-probe"))]
         socket_probe: false,
         sdk_probe: false,
         thread_probe: false,
@@ -1066,6 +1093,13 @@ fn resume(context: usize) -> usize {
 fn finish(k: &mut Kernel) -> usize {
     machine::out8(0x21, 255);
     k.runtime.flush_io(&mut k.io).unwrap();
+    #[cfg(feature = "entropy-probe")]
+    if k.entropy_probe {
+        entropy_probe::finish(k);
+        k.entropy_probe = false;
+        k.shell_probe = true;
+        return launch_file(k, "/bin/shell", &[b"shell"]);
+    }
     #[cfg(feature = "device-async")]
     if k.async_probe {
         for i in 0..2 {
@@ -1215,6 +1249,11 @@ fn finish(k: &mut Kernel) -> usize {
         ));
         pass("ring3_physical_exhaustion_oom_stop_offcpu_retry");
         k.oom_probe = 0;
+        #[cfg(feature = "entropy-probe")]
+        {
+            k.entropy_probe = true;
+            return entropy_probe::launch(k);
+        }
         #[cfg(feature = "network-socket-probe")]
         {
             if cfg!(feature = "network-shell-probe") {
@@ -1223,7 +1262,7 @@ fn finish(k: &mut Kernel) -> usize {
             }
             return launch_network(k);
         }
-        #[cfg(not(feature = "network-socket-probe"))]
+        #[cfg(all(not(feature = "entropy-probe"), not(feature = "network-socket-probe")))]
         {
             k.shell_probe = true;
             return launch_file(k, "/bin/shell", &[b"shell"]);

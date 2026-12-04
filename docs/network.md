@@ -1,5 +1,13 @@
 # 网络子系统能力与验收账本
 
+## 用户态可信熵种子服务（2026-12-04，正式验收通过）
+
+本增量在 `src/entropy/` 实现有界种子读取策略，在独立 baremetal 设备层检查 CPU RDSEED 能力，并通过 syscall 50 向显式授权的 Ring3 capability 提供种子包。默认未批准；CPUID 只证明指令可用，不证明物理或虚拟化来源的熵质量。成功读取以 `WordResult::Ready` 表示，暂时无样本以 `WordResult::Retry` 表示，硬件不支持和读取耗尽使用独立错误；不以时钟、PID、RDRAND 或固定值降级。部分读取、后端短成功和错误不得向用户发布部分种子。
+
+正式验收入口为 [可信熵验收器](../tools/network/entropy_acceptance.py)：native 层检查完整具名测试、严格 no_std/Clippy、SDK、旧 Runtime 兼容及指定摘门失败对照；Ring3 层用 QEMU `-net none` 完整启动四次，覆盖未授权、`rdseed=off`、取得真实硬件 word 后注入部分失败，以及批准后成功读取。只有 `ring3.json` 状态为 `milestone_passed`，且独立 `verify`、`tamper` 复验通过，才可把本增量标为已交付。新构建复用 `D:/develop/workspace/rust_workspace/elara_os/target/network-guest-build-cache`，不创建另一套构建缓存。QEMU 不接入 TAP/NIC；Windows 网络配置修改和新增公网连接均为 0。该能力不证明物理熵强度、TLS/HTTPS、通用系统 CSPRNG 或完整网络子系统。
+
+最终同源 native 门通过1065项共享测试、15项熵专项、6个编译后指定业务失败对照、严格 no_std/Clippy/SDK 与旧 Runtime 兼容检查；Ring3 门在 QEMU `-net none` 下四次完整启动，覆盖未授权、`rdseed=off`、取得真实硬件 word 后注入部分失败，以及批准后成功读取。native 独立 verify、Ring3 独立 verify 与11项篡改拒绝复验均通过。正式原始回执及复验记录为 [native 回执](network-entropy-acceptance-2026-12-04-native.json)、[Ring3 回执](network-entropy-acceptance-2026-12-04-ring3.json)、[native verify](network-entropy-acceptance-2026-12-04-native-verify.json)、[Ring3 verify](network-entropy-acceptance-2026-12-04-ring3-verify.json) 和 [Ring3 tamper](network-entropy-acceptance-2026-12-04-ring3-tamper.json)。
+
 ## HTTP/1.1 与同次启动有界连续访问集成（2026-12-04，正式验收门）
 
 本批把零分配 HTTP/1.1 增量解码、原任务 exec 助手和有界 TCP 源端口选择一起收口。同源正式回执 [network-http-tcp-ports-mainline-acceptance-2026-12-04-r2.json](network-http-tcp-ports-mainline-acceptance-2026-12-04-r2.json) 及另起进程独立复验通过：1050项共享测试、16项共享必要性反例、24项HTTP原生对照、3项no_std和11次完整来宾启动；同次启动连续请求3次。Windows网络配置修改0，公网连接0。合入与双远端交付记录见[接续账本](network-resume.md)。本批不等同整个网络子系统完成。原已交付 TCP4 DHCP 恢复、接收归属、NSS 选择及 EDNS 证据继续保留。

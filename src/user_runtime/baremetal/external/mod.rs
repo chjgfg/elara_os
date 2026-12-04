@@ -1,5 +1,5 @@
 //! Explicit QEMU guest adapter. No host network configuration or APIs.
-use super::{device_hardware, machine, Processes};
+use super::{cpu, device_hardware, machine, Processes};
 #[cfg(feature = "network-dhcp-dns-probe")]
 use crate::network::dhcp::{Config as DhcpConfig, Progress as DhcpProgress};
 #[cfg(not(feature = "network-dhcp-dns-probe"))]
@@ -45,7 +45,8 @@ pub struct Probe {
 }
 impl Probe {
     #[inline(never)]
-    pub fn open(runtime: &mut Processes) -> Self {
+    pub fn open(runtime: &mut Processes) -> Result<Self, cpu::EntropyError> {
+        let tcp_seed = cpu::trusted_network_seed()?;
         let original = runtime.stats().physical;
         let previous_routes = device_hardware::irq::routing();
         let mut stack = Stack::new();
@@ -95,16 +96,8 @@ impl Probe {
             for ((buffer, rx), tx) in buffers.iter_mut().zip(rx).zip(tx) {
                 *buffer = Some(Buffers::new(rx, tx).unwrap());
             }
-            let pool = Pool::deferred(
-                &network,
-                interface,
-                storage,
-                buffers,
-                0,
-                0x454c4152415f4558,
-                600_000,
-            )
-            .unwrap();
+            let pool = Pool::deferred(&network, interface, storage, buffers, 0, tcp_seed, 600_000)
+                .unwrap();
             Box::new(Service::with_tcp_pools(network, [(interface, pool)]).unwrap())
         } else if cfg!(feature = "network-config-probe") {
             // DHCP changes the IPv4 epoch. No live TCP transport may retain
@@ -123,7 +116,7 @@ impl Probe {
                 storage,
                 buffers,
                 0,
-                0x454c4152415f4558,
+                tcp_seed,
                 10000,
             )
             .unwrap();
@@ -139,7 +132,7 @@ impl Probe {
         } else {
             machine::print(format_args!("EXTERNAL_GUEST_CONFIG ipv4=10.0.2.15/24 gateway=10.0.2.2 dns=10.0.2.3 nics=1 dma_pages={}\n",DMA_PAGES));
         }
-        Self {
+        Ok(Self {
             stack,
             previous_routes,
             service,
@@ -158,7 +151,7 @@ impl Probe {
             dhcp_stopped: false,
             #[cfg(feature = "network-dhcp-dns-probe")]
             dhcp_apply_blocked: false,
-        }
+        })
     }
     pub fn sockets(&mut self) -> Option<&mut dyn crate::user_runtime::SocketServices> {
         Some(&mut *self.service)
