@@ -1,5 +1,57 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-04：单尾根点 raw254 全链正式验收与构建缓存串用修复
+
+从旧 network-user-dns / 3f0c10abd2bbf913dfa89567af9d0edf16d4b238 收取 raw254 容量边界，
+继续复用 network-nss-mainline 和 codex/network-tcp-attachment-controls-integrated，未新增分支或工作树。
+raw254 仅允许 canonical253 加一个尾随根点；原始大小写、尾点穿过真实 dispatcher/helper/HTTP worker，
+Host 原样保留，DNS 独立 oracle 核对 271 字节 question / 255 字节 QNAME。容量255、NUL254、
+canary及x64 sizeof/offsetof均经严格C编译实跑，raw254无尾点/raw255/双尾点仍拒绝且零DNS/TCP。
+
+唯一正式回执为 [network-rootdot254-mainline-acceptance-2026-12-04.json](network-rootdot254-mainline-acceptance-2026-12-04.json)，
+SHA256 b389d733ecb5073f29455ae31af92700206286d7194f84098bd45b4c76dae2a1。
+正式 aggregate 实际退出0，随后另一 agent 另进程 verify 实际退出0，输出
+DHCP_SHELL_NSS_MAINLINE_RECEIPT_OK guest_boots=8 fresh_boots=0 status=milestone_passed。
+docs/network.md 顶章保留本批验收前的941份源码冻结门；该章中的开发状态由本条所链唯一正式回执改判，
+不能把其后生成的结果再写回冻结输入而冒称零漂移。旧253章节和回执仍只代表各自冻结范围。
+
+原1069个共享测试身份完整保留并实跑，新增Rust测试0；3个no_std、11组C、25项机制摘门、
+严格Clippy与差异检查通过。25项均严格编译0后在指定业务断言退出1，不能用编译失败或无关错误代替。
+原生14、fixed15、DHCP21及aggregate12项回执破坏拒绝均通过；正式verify再次另进程回放全部三个子回执。
+
+fixed两启动和DHCP六启动均实际执行，共七次完整内核33及一次缺selector指定内核35。
+fixed同boot12命令覆盖raw253/raw254、4 DNS、2 HTTP及6项非法输入；DHCP T2从raw253迁移到raw254，
+DNS1到DNS2、旧identity stale及6项非法窗口均实核。T1/NAK/expiry、withdrawn零DNS、HTTP双FIN/ACK、
+权限/绝对期限和零资源回收门保留。两项default T1必要性仍精确app209/217、kernel33，不能冒称rootdot注错。
+八个应用最大16232字节，未提高16384上限。仅127.0.0.1私有fixture，公网验收连接0、Windows网络配置修改0。
+
+证据根 target/network-rootdot254-mainline-r2；native/native.json SHA256
+ e81c019afd475997dee8027fe3d9e2b4dce0e013a83cbc6d95d079179706ba62；fixed/acceptance.json
+ f47a22cef4d33daf5de190b485fe3059fecaee4057cea4e0603f832f38c405ac；dhcp/acceptance.json
+ 8b69fecd3983454363d870e525325b85eec81c151946b854aa676c13bf625147。
+941份冻结源码SHA256 0c725b869998b791f85a1724d774793de5217ab011ee675dbb93bcc4bbfa23bc，独立逐文件复验零漂移。
+
+r1只作失败诊断：旧SDK实际六行转录原被末行matcher误拒；fixed并行feature构建在Clippy后误复制DHCP ELF。
+修正为严格六行matcher及缺行拒绝，跨进程锁覆盖完整build_kernel（用户程序/build/Clippy/copy/objcopy），
+Clippy不复制最终产物。锁开发实跑8进程/4场景：互斥、异常释放、有界等待、摘锁业务身份精确失败；
+Cargo竞争由模型模拟，不冒称并发真实Cargo验收。r2则完整重跑全部原生和八boot，fixed/DHCP真实内核SHA各自
+匹配feature且明确不同，未借用r1通过组件。缓存和编译临时目录仍只用既有D盘network-guest-build-cache。
+锁开发回执为 target/network-rootdot254-cachelock-development-r1/development.json，SHA256
+72d13f5f50ca46b413273eb75124be576126eb8ac77d97186542612b548e1e39。
+
+本批20份差异逐文件及独立复审通过，另补本记录和正式回执；Git交付实际输出以本批target/delivery.json为准。
+主工作区11份其他会话Shell文件逐SHA保护。已Git原生移除network-nss-selected/elara_os（436441490逻辑字节）和
+network-dhcp/elara_os（11139201896逻辑字节），登记均消失且旧branch保留；DHCP旧HEAD非main祖先的12提交
+与六份139390字节原件精确保全，不能虚称整条历史已合。审查和移除实核分别在r1/cleanup-audit.json、
+r1/dhcp-cleanup-audit.json及r2/dhcp-cleanup-result.json。
+用户已明确授权验收合入并实核双远端后删除已交付旧树；user-dns的940份历史文件/7fixture/ABI及ZIP逐项回读通过，
+删除应在本批双远端实核后执行并记录本批target。旧private完整矩阵未由本批重演；未收完的其他树和stack恢复锁保留。
+少量外层空目录/0B marker的Remove-Item被自动审批blocked by policy，未执行且未换工具绕过，不能声称这些也已删除。
+
+下一独有候选为旧network-nss-cli的主动用户EL_DHCP_STOP与Ready UDP binding撤权组合；真实selected前端已由当前链覆盖，
+不回移旧布局。先wait/reap netd再Stop以避免Disabled自动START，复用32文件卷原coordinator，原期限不延长。
+该候选尚未执行/验收；TLS/HTTPS及覆盖矩阵其余未交付项仍未完成，完整网络goal继续active。
+
 ## 2026-12-04：单尾根点 raw253 的 fixed 与 DHCP 全链正式验收通过
 
 从旧 network-user-dns / 3f0c10abd2bbf913dfa89567af9d0edf16d4b238 收取公共 getent/curl

@@ -1,9 +1,9 @@
 #include "arguments.h"
 static int equal(const char *a,const char *b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
 static const char *base(const char *name){const char *last=name;for(;*name;name++)if(*name=='/')last=name+1;return last;}
-static int hostname(const char *s,unsigned long n,char out[254]){
-    if(!n||n>253)return 0;
-    unsigned long length=n;if(s[n-1]=='.')n--;if(!n)return 0;
+static int hostname(const char *s,unsigned long n,char out[255]){
+    if(!n||n>254)return 0;
+    unsigned long length=n;if(s[n-1]=='.')n--;if(!n||n>253)return 0;
     unsigned long label=0;
     for(unsigned long i=0;i<n;i++){
         unsigned char c=(unsigned char)s[i];
@@ -19,7 +19,7 @@ int el_net_cli_arguments(unsigned long argc,char **argv,el_net_arguments *out){
     const char *name=base(argv[0]);
     if(equal(name,"getent")){
         if(argc!=3||!argv[1]||!argv[2]||!equal(argv[1],"hosts"))return 0;
-        unsigned long n=0;while(argv[2][n]&&n<254)n++;
+        unsigned long n=0;while(n<255&&argv[2][n])n++;
         if(!hostname(argv[2],n,out->host))return 0;
         out->command=EL_NET_COMMAND_HOSTS;return 1;
     }
@@ -34,7 +34,7 @@ int el_net_cli_arguments(unsigned long argc,char **argv,el_net_arguments *out){
     const char *url=argv[at];if(!url)return 0;
     const char *scheme="http://";for(unsigned i=0;i<7;i++)if(url[i]!=scheme[i])return 0;
     const char *host=url+7;unsigned long n=0;
-    while(host[n]&&host[n]!='/'&&host[n]!='?'&&host[n]!='#'&&n<254)n++;
+    while(n<255&&host[n]&&host[n]!='/'&&host[n]!='?'&&host[n]!='#')n++;
     if(!hostname(host,n,out->host)||host[n]=='?'||host[n]=='#')return 0;
     const char *path=host[n]?host+n:"/";unsigned long size=0;
     while(path[size]){unsigned char c=(unsigned char)path[size];if(c<=32||c>=127||c=='#'||size>=1024)return 0;size++;}

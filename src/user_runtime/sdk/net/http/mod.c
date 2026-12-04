@@ -9,11 +9,14 @@ static int header(const unsigned char *p,el_u64 n,const char *s){
 }
 el_net_result el_net_http_request(const char *host,const char *path,unsigned char *p,el_u64 cap,el_u64 *used){
     if(!host||!*host||!path||*path!='/'||!p||!used)return EL_NET_INVALID;
-    el_u64 hn=0,pn=0;
+    el_u64 hn=0,pn=0,label=0;
     for(;host[hn];hn++){
-        unsigned c=(unsigned char)host[hn];
-        if(hn>=253||!((lower(c)>='a'&&lower(c)<='z')||(c>='0'&&c<='9')||c=='.'||c=='-'))return EL_NET_INVALID;
+        unsigned c=(unsigned char)host[hn];if(hn>=254)return EL_NET_INVALID;
+        if(c=='.'){if(!label||label>63||host[hn-1]=='-')return EL_NET_INVALID;if(!host[hn+1])break;label=0;}
+        else{if(!((lower(c)>='a'&&lower(c)<='z')||(c>='0'&&c<='9')||(c=='-'&&label)))return EL_NET_INVALID;label++;}
     }
+    if(hn>253||!label||label>63||host[hn-1]=='-')return EL_NET_INVALID;
+    if(host[hn]=='.')hn++;
     for(;path[pn];pn++)if(pn>=1024||(unsigned char)path[pn]<=32||(unsigned char)path[pn]>=127)return EL_NET_INVALID;
     const char *a="GET ",*b=" HTTP/1.0\r\nHost: ",*c="\r\nConnection: close\r\nAccept: */*\r\n\r\n";
     el_u64 need=4+pn+el_strlen(b)+hn+el_strlen(c);

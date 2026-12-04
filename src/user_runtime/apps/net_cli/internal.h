@@ -21,7 +21,7 @@ static inline int internal_environment(char **env,el_string settings[2],el_u64 *
 static inline int internal_target(char **argv){
     for(unsigned i=3;i<6;i++)if((argv[i][0]!='0'&&argv[i][0]!='1')||argv[i][1])return 0;
     const char *host=argv[1],*path=argv[2];unsigned n=0;
-    while(host[n]&&n<254)n++;if(!n||n>253||*path!='/')return 0;
+    while(n<255&&host[n])n++;if(!n||n>254||*path!='/')return 0;
     /* Reuse the production DNS encoder's complete label checks, without I/O. */
     unsigned char query[272];el_u64 used;if(el_net_dns_query(host,0,query,sizeof(query),&used)!=EL_NET_OK)return 0;
     for(n=0;path[n];n++){unsigned c=(unsigned char)path[n];if(n==1024||c<=32||c>=127||c=='#')return 0;}

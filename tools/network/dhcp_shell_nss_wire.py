@@ -19,16 +19,34 @@ END = re.compile(r'^DHCP_SHELL_NSS_END phase=(initial|withdrawn|recovered|http) 
 
 
 
-DOMAIN_PROFILES=('default','rootdot253')
+DOMAIN_PROFILES=('default','rootdot253','rootdot254')
 ROOTDOT_HOST='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*60+'.'
 RAW254_HOST='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*61+'.'
+ROOTDOT254_HOST=RAW254_HOST
+RAW255_HOST='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*62+'.'
+RAW254_PLAIN_HOST=RAW255_HOST[:-1]
 INVALID_CASES=(('GETENT_DOUBLE','WWW.BAIDU.COM..'),('CURL_DOUBLE','WWW.BAIDU.COM..'),
                ('GETENT_RAW254',RAW254_HOST),('CURL_RAW254',RAW254_HOST))
+INVALID254_CASES=(('GETENT_DOUBLE','WWW.BAIDU.COM..'),('CURL_DOUBLE','WWW.BAIDU.COM..'),
+                  ('GETENT_RAW255',RAW255_HOST),('CURL_RAW255',RAW255_HOST),
+                  ('GETENT_RAW254_PLAIN',RAW254_PLAIN_HOST),('CURL_RAW254_PLAIN',RAW254_PLAIN_HOST))
 USAGE='usage: /bin/getent hosts NAME | /bin/curl [--http1.1] [-i] http://NAME/PATH\nHTTP only; HTTPS/TLS is unavailable.\n'
 
 
 def domain_manifest(profile):
     require(profile in DOMAIN_PROFILES,'known explicit domain profile')
+    if profile=='rootdot254':
+        return dict(schema='elara.net-cli-domain-manifest.v2',profile=profile,
+                    fixed=dict(local='LOCAL.ELARA.',dns=ROOTDOT254_HOST,http=ROOTDOT254_HOST,
+                               dns253=ROOTDOT_HOST,http253=ROOTDOT_HOST),
+                    dhcp_t2=dict(initial=ROOTDOT_HOST,recovered=ROOTDOT254_HOST,http=ROOTDOT254_HOST),
+                    invalid=[dict(kind=kind,host=host,status=2) for kind,host in INVALID254_CASES],
+                    boundary=dict(raw=ROOTDOT254_HOST,raw_bytes=254,canonical_bytes=253,
+                                  qname_bytes=255,question_bytes=271,
+                                  invalid_raw=RAW255_HOST,invalid_raw_bytes=255,
+                                  invalid_unrooted=RAW254_PLAIN_HOST,invalid_unrooted_bytes=254,
+                                  regression=dict(raw=ROOTDOT_HOST,raw_bytes=253,canonical_bytes=252,
+                                                  qname_bytes=254,question_bytes=270)))
     rooted=profile=='rootdot253'
     return dict(schema='elara.net-cli-domain-manifest.v1',profile=profile,
                 fixed=dict(local='LOCAL.ELARA.' if rooted else 'local.elara',
@@ -63,6 +81,8 @@ def dns_question_guard(query,host):
     require(query['payload']==expected,'exact original DNS label and complete question bytes')
     if host==ROOTDOT_HOST:
         require(len(expected)==270 and len(expected[12:-4])==254,'raw253 rootdot question retains exact 270-byte boundary')
+    if host==ROOTDOT254_HOST:
+        require(len(expected)==271 and len(expected[12:-4])==255,'raw254 rootdot question retains exact 271-byte boundary')
 
 
 def dns_question_controls(query,host):
@@ -93,11 +113,11 @@ def invalid_output_guard(part):
 
 
 def invalid_windows(out,profile,scenario=None,children=()):
-    domain_manifest(profile)
-    required=profile=='rootdot253' and (scenario is None or scenario=='t2')
+    manifest=domain_manifest(profile)
+    required=profile!='default' and (scenario is None or scenario=='t2')
     begin=list(re.finditer(r'^DHCP_SHELL_NSS_INVALID_BEGIN kind=([A-Z0-9_]+) host=([A-Za-z0-9.]+)$',out,re.M))
     end=list(re.finditer(r'^DHCP_SHELL_NSS_INVALID_END kind=([A-Z0-9_]+) status=([0-9]+) child=([0-9]+)$',out,re.M))
-    expected=list(INVALID_CASES) if required else []
+    expected=[(item['kind'],item['host']) for item in manifest['invalid']] if required else []
     require([(m[1],m[2]) for m in begin]==expected and [m[1] for m in end]==[v[0] for v in expected]
             and out.count('DHCP_SHELL_NSS_INVALID_BEGIN')==len(expected) and out.count('DHCP_SHELL_NSS_INVALID_END')==len(expected),
             'exact profile-specific invalid command roster and original raw hosts')
@@ -309,7 +329,22 @@ def controls(out,scenario,backend,http_rows,domain_profile='default'):
             try:segments(changed,scenario,domain_profile=selected)
             except AssertionError:rejected.append('domain-profile:'+name)
             else:raise AssertionError('accepted wrong raw domain/profile: '+name)
-    if domain_profile=='rootdot253' and scenario=='t2':
+    if domain_profile=='rootdot254' and scenario=='t2':
+        for host in (ROOTDOT_HOST,ROOTDOT254_HOST):
+            query=next((dict(raw.dns(packet['payload']),**packet) for match in raw.FRAME.finditer(out)
+                        if match[1]=='TX' and (packet:=raw.packet(bytes.fromhex(match[2]))) is not None
+                        and packet['first']==53000 and raw.dns(packet['payload'])['host']==host[:-1].lower()),None)
+            require(query is not None,'each raw253/raw254 boundary has actual DHCP DNS question')
+            rejected.extend('raw'+str(len(host))+':'+name for name in dns_question_controls(query,host))
+            changed=out.replace('host='+host+'\n','host='+host[:-1]+'\n',1)
+            require(changed!=out,'raw253/raw254 root mutation changes actual phase evidence')
+            try:segments(changed,scenario,domain_profile=domain_profile)
+            except AssertionError:rejected.append('domain-profile:raw'+str(len(host))+'-root-required')
+            else:raise AssertionError('accepted omitted raw boundary root')
+        try:segments(out,scenario,domain_profile='rootdot253')
+        except AssertionError:rejected.append('domain-profile:rootdot254-required')
+        else:raise AssertionError('accepted old profile for raw254 execution')
+    if domain_profile!='default' and scenario=='t2':
         try:http_verify(out,phase,http_rows,None,phase['host'][:-1])
         except AssertionError as error:
             require(str(error)=='production dispatcher and result helper preserve HTTP1.1 host/path/flags on real wire','DHCP root Host control reaches exact request bytes')

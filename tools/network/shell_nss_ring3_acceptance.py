@@ -253,7 +253,7 @@ def validate(value: dict) -> None:
     native = sh.n.run([sys.executable, "-X", "utf8", "-B", "-u",
                        ROOT / "tools/network/user_net_cli_nss_acceptance.py",
                        "--verify-receipt", native_path], env=sh.n.environment())
-    sh.n.require("USER_NET_CLI_NSS_RECEIPT_OK cases=63" in native["output"],
+    sh.n.require("USER_NET_CLI_NSS_RECEIPT_OK cases=300" in native["output"],
                  "referenced NSS native receipt independently replays")
     boots = value["boots"]
     sh.n.require({(item["host"], item["denied"]) for item in boots}
@@ -312,7 +312,7 @@ def main() -> None:
     verify = sh.n.run([sys.executable, "-X", "utf8", "-B", "-u",
                        ROOT / "tools/network/user_net_cli_nss_acceptance.py",
                        "--verify-receipt", args.native_receipt], env=sh.n.environment())
-    sh.n.require("USER_NET_CLI_NSS_RECEIPT_OK cases=63" in verify["output"],
+    sh.n.require("USER_NET_CLI_NSS_RECEIPT_OK cases=300" in verify["output"],
                  "same-source NSS native acceptance independently verifies")
     OUT.mkdir(parents=True)
     output = OUT / "production"

@@ -3,6 +3,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include <setjmp.h>
+#include <stddef.h>
+_Static_assert(sizeof(((el_net_arguments *)0)->host)==255,"raw254 hostname and NUL need 255 bytes");
+_Static_assert(offsetof(el_net_arguments,host)==12&&offsetof(el_net_arguments,path)==272&&sizeof(el_net_arguments)==280,"hostname capacity preserves x64 argument ABI");
 static jmp_buf exec_result;
 static unsigned dns_calls,http_calls,config_calls,cases,exec_calls,system_calls;
 static const char *rootdot_expected_host="www.baidu.com";
@@ -75,9 +78,9 @@ static void rootdot_parser(const char *host){
     CASE(el_net_cli_arguments(4,reverse,&parsed)&&parsed.include_headers&&parsed.http11&&!strcmp(parsed.host,host),"rootdot reverse options preserve raw spelling");
 }
 static void rootdot_boundary_cases(void){
-    char plain[256],absolute[256],too_long[256],label64[66];rootdot_name(plain,61,0);rootdot_name(absolute,60,1);rootdot_name(too_long,61,1);memset(label64,'a',64);label64[64]='.';label64[65]=0;
-    require(strlen(plain)==253&&strlen(absolute)==253&&strlen(too_long)==254,"rootdot exact length fixtures");
-    const char *valid[]={"www.baidu.com","WWW.BAIDU.COM.","LOCAL.ELARA.","bad.host.",plain,absolute};
+    char plain[256],absolute[256],absolute254[256],no_root254[256],raw255[256],double_root[256],label64[66];rootdot_name(plain,61,0);rootdot_name(absolute,60,1);rootdot_name(absolute254,61,1);rootdot_name(no_root254,62,0);rootdot_name(raw255,62,1);memcpy(double_root,absolute254,255);double_root[254]='.';double_root[255]=0;memset(label64,'a',64);label64[64]='.';label64[65]=0;
+    require(strlen(plain)==253&&strlen(absolute)==253&&strlen(absolute254)==254&&strlen(no_root254)==254&&strlen(raw255)==255&&strlen(double_root)==255,"rootdot exact length fixtures");
+    const char *valid[]={"www.baidu.com","WWW.BAIDU.COM.","LOCAL.ELARA.","bad.host.",plain,absolute,absolute254};
     char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};
     for(unsigned i=0;i<sizeof(valid)/sizeof(*valid);i++){
         const char *host=valid[i];rootdot_parser(host);rootdot_expected_host=host;
@@ -88,18 +91,21 @@ static void rootdot_boundary_cases(void){
         captured_size=dns_calls=http_calls=config_calls=exec_calls=system_calls=0;captured[0]=0;
         CASE(http_worker_el_main(7,args,env)==0&&!config_calls&&!dns_calls&&http_calls==1&&!exec_calls&&!strcmp(captured,"body"),"rootdot direct actual worker accepts the same host");
     }
-    const char *bad[]={"",".",".a","a..","a..b","a-.","bad-.good.","-a.","bad host","bad#host",label64,too_long};
+    const char *bad[]={"",".",".a","a..","a..b","a-.","bad-.good.","-a.","bad host","bad#host",label64,no_root254,raw255,double_root};
     for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++){
         char *get[]={"/bin/getent","hosts",(char *)bad[i]},url[512];snprintf(url,sizeof(url),"http://%s/robots.txt",bad[i]);char *curl[]={"/bin/curl",url};el_net_arguments parsed;
-        CASE(!el_net_cli_arguments(3,get,&parsed),"rootdot invalid getent parser rejects malformed labels and raw254");
-        CASE(!el_net_cli_arguments(2,curl,&parsed),"rootdot invalid curl parser rejects malformed labels and raw254");
+        CASE(!el_net_cli_arguments(3,get,&parsed),"rootdot invalid getent parser rejects malformed labels and normalized254");
+        CASE(!el_net_cli_arguments(2,curl,&parsed),"rootdot invalid curl parser rejects malformed labels and normalized254");
         CASE(run(3,get)==2&&!config_calls&&!dns_calls&&!http_calls&&!exec_calls&&!system_calls,"rootdot invalid getent has no configuration or network effects");
         CASE(run(2,curl)==2&&!config_calls&&!dns_calls&&!http_calls&&!exec_calls&&!system_calls,"rootdot invalid curl has no configuration or network effects");
-        CASE(!http_worker_target(bad[i],"/robots.txt"),"rootdot direct worker target rejects malformed labels and raw254");
+        CASE(!http_worker_target(bad[i],"/robots.txt"),"rootdot direct worker target rejects malformed labels and normalized254");
         char *args[]={"/lib/net-http",(char *)bad[i],"/robots.txt","16909060","8100","0","0"};captured_size=dns_calls=http_calls=config_calls=exec_calls=system_calls=0;captured[0]=0;
         CASE(http_worker_el_main(7,args,env)==2&&!captured_size&&!config_calls&&!dns_calls&&!http_calls&&!exec_calls&&!system_calls,"rootdot direct actual worker rejects before all effects");
     }
-    char safe[256];CASE(!cli_hostname(too_long,254,safe),"rootdot raw254 parser boundary remains closed");rootdot_expected_host="www.baidu.com";
+    struct {unsigned char before;char host[255];unsigned char after;} guarded;memset(&guarded,0xa5,sizeof(guarded));
+    CASE(cli_hostname(absolute254,254,guarded.host)&&guarded.before==0xa5&&guarded.after==0xa5&&guarded.host[254]==0&&!strcmp(guarded.host,absolute254),"rootdot raw254 parser writes exact spelling and bounded NUL");
+    CASE(!cli_hostname(no_root254,254,guarded.host),"rootdot direct parser rejects normalized254 without a root dot");
+    CASE(!cli_hostname(double_root,255,guarded.host),"rootdot direct parser rejects raw255");rootdot_expected_host="www.baidu.com";
 }
 int main(void){
     char *get[]={"/bin/getent","hosts","www.baidu.com"};

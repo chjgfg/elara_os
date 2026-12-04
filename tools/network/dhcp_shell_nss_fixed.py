@@ -53,10 +53,33 @@ def cases(domain_profile='default'):
         elif name=='DNS':command='/bin/getent hosts '+names['dns'];expected='10.0.2.80 '+names['dns']+'\n'
         elif name=='HTTP':command='/bin/curl -i --http1.1 http://'+names['http']+'/chunked'
         values.append((name,command,expected))
+    if domain_profile=='rootdot254':
+        values.extend((('GETENT253','/bin/getent hosts '+names['dns253'],'10.0.2.80 '+names['dns253']+'\n'),
+                       ('HTTP253','/bin/curl -i --http1.1 http://'+names['http253']+'/chunked',None)))
     for item in manifest['invalid']:
         command='/bin/getent hosts '+item['host'] if item['kind'].startswith('GETENT') else '/bin/curl -i --http1.1 http://'+item['host']+'/chunked'
         values.append((item['kind'],command,wire.USAGE))
     return tuple(values)
+
+
+def lookup_cases(domain_profile):
+    """Declare every real fixed DNS transaction in command order."""
+    names=wire.domain_manifest(domain_profile)['fixed']
+    values=(('DNS',names['dns']),('HTTP',names['http']))
+    return values+(('GETENT253',names['dns253']),('HTTP253',names['http253'])) if domain_profile=='rootdot254' else values
+
+
+def http_cases(domain_profile):
+    """Bind each distinct actual HTTP row to its command and raw Host."""
+    names=wire.domain_manifest(domain_profile)['fixed']
+    return (('HTTP',names['http']),('HTTP253',names['http253'])) if domain_profile=='rootdot254' else (('HTTP',names['http']),)
+
+
+def http_rows(rows,name,domain_profile):
+    roster=[item[0] for item in http_cases(domain_profile)]
+    require(len(rows)==len(roster),'one independent fixed backend row per actual HTTP command')
+    at=roster.index(name)
+    return rows[at:at+1]
 
 
 def command_list(domain_profile='default'):
@@ -213,7 +236,7 @@ def verify_wire(out,backend,rows,missing,domain_profile='default'):
     require(re.findall(r'^FIXED_NSS_([A-Z0-9_]+)_BEGIN$',out,re.M)==re.findall(r'^FIXED_NSS_([A-Z0-9_]+)_END$',out,re.M)==expected_roster,'exact profile-specific actual fixed command roster')
     for name,_,expected in cases(domain_profile):
         part,window=segment(out,name);windows[name]=window
-        invalid=name not in ('LOCAL','LITERAL','DNS','HTTP')
+        invalid=name in {item['kind'] for item in manifest['invalid']}
         require(re.findall(r'^[0-9]+$',part,re.M)==['2' if invalid else '1' if missing else '0'],'exact actual command status: '+name)
         if invalid:
             wire.invalid_output_guard(part)
@@ -241,25 +264,33 @@ def verify_wire(out,backend,rows,missing,domain_profile='default'):
         require((value['first'],value['second'])==((53000,53) if direction=='TX' else (53,53000)),'fixed lookup emits only declared DNS UDP, never DHCP')
         message=raw.dns(value['payload']);message.update(value);message.update(offset=match.start(),ordinal=ordinal)
         (queries if direction=='TX' else replies).append(message)
-    require(len(queries)==len(replies)==2 and [q['host'] for q in queries]==[manifest['fixed'][name].rstrip('.').lower() for name in ('dns','http')],'real getent and curl each perform one DNS lookup')
-    for name,query,reply in zip(('DNS','HTTP'),queries,replies):
+    lookups=lookup_cases(domain_profile)
+    require(len(queries)==len(replies)==len(lookups) and [q['host'] for q in queries]==[host.rstrip('.').lower() for _,host in lookups],'real getent and curl each perform one DNS lookup')
+    for (name,host),query,reply in zip(lookups,queries,replies):
         window=windows[name]
-        wire.dns_question_guard(query,manifest['fixed'][name.lower()])
+        wire.dns_question_guard(query,host)
         require(reply['payload'][12:len(query['payload'])]==query['payload'][12:],'reply preserves exact original fixed DNS question bytes')
         require(window['begin']<query['offset']<reply['offset']<window['end'] and query['ordinal']<reply['ordinal'],'real DNS request/reply occurs inside command window: '+name)
         require((query['source'],query['target'],reply['source'],reply['target'])==(raw.ADDRESS,raw.DNS1,raw.DNS1,raw.ADDRESS),'fixed resolver uses only original configured DNS1')
         require(query['flags']==0x100 and reply['flags']==0x8180 and (query['host'],query['nonce'])==(reply['host'],reply['nonce']),'exact DNS transaction and question: '+name)
-    require(packets and all(p['ordinal']>replies[1]['ordinal'] for p in packets),'real curl DNS answer causally precedes all HTTP TCP')
-    exchange=wire.http_verify(out,windows['HTTP'],rows,packets,manifest['fixed']['http'])
+    exchanges={};owned=0
+    for name,host in http_cases(domain_profile):
+        window=windows[name];selected=[p for p in packets if window['begin']<p['offset']<window['end']]
+        answer=replies[[item[0] for item in lookups].index(name)]
+        require(selected and all(p['ordinal']>answer['ordinal'] for p in selected),'real curl DNS answer causally precedes all HTTP TCP')
+        exchanges[name]=wire.http_verify(out,window,http_rows(rows,name,domain_profile),selected,host);owned+=len(selected)
+    require(owned==len(packets),'all fixed TCP frames belong to actual HTTP child windows')
     totals={d:sum(len(bytes.fromhex(m[2])) for m in frames if m[1]==d) for d in ('TX','RX')}
     lifecycle=re.findall(r'^EXTERNAL_NETWORK_LIFECYCLE actors=0 sockets=0 references=0 tx=([0-9]+) rx=([0-9]+) dropped=([0-9]+) irq=([0-9]+)$',out,re.M)
     require(len(lifecycle)==1 and list(map(int,lifecycle[0][:2]))==[totals['TX'],totals['RX']] and int(lifecycle[0][3])>0,'successful original zero-resource IRQ lifecycle has exact complete wire byte accounting')
-    return dict(domain_profile=domain_profile,domain_manifest=manifest,invalid_commands=len(manifest['invalid']),invalid_dns_datagrams=0,invalid_tcp_frames=0,commands=len(cases(domain_profile)),dns_queries=2,frames=len(frames),http_requests=1,http=exchange)
+    result=dict(domain_profile=domain_profile,domain_manifest=manifest,invalid_commands=len(manifest['invalid']),invalid_dns_datagrams=0,invalid_tcp_frames=0,commands=len(cases(domain_profile)),dns_queries=len(lookups),frames=len(frames),http_requests=len(exchanges),http=exchanges['HTTP'])
+    if domain_profile=='rootdot254':result['http253']=exchanges['HTTP253']
+    return result
 
 
 def backend_causal_controls(out,events,rows,domain_profile='default'):
     rejected=[]
-    for name in ('DNS','HTTP'):
+    for name,_ in lookup_cases(domain_profile):
         part,_=segment(out,name)
         dns_frames=[m for m in raw.FRAME.finditer(part)
                     if (data:=bytes.fromhex(m[2]))[12:14]==bytes.fromhex('0800') and data[23]==17]
@@ -295,11 +326,13 @@ def wire_controls(out,events,rows,missing,domain_profile='default'):
         else:raise AssertionError('accepted altered fixed dispatcher wire: '+name)
     if not missing:
         rejected.extend(backend_causal_controls(out,events,rows,domain_profile))
-        part,_=segment(out,'HTTP')
         # Closing mutations reach semantic FIN predicates directly; an unchanged
         # backend transcript is deliberately not an earlier rejection gate.
-        rejected.extend('http-closing-wire:'+name for name in http.closing_wire_controls(part,lambda value:wire.http_verify(value,dict(begin=0,end=len(value)),rows,None,manifest['fixed']['http']),local_port=rows[0]['source_port']))
-    if domain_profile=='rootdot253':
+        for command,host in http_cases(domain_profile):
+            part,_=segment(out,command);selected_rows=http_rows(rows,command,domain_profile)
+            prefix='http-closing-wire:' if command=='HTTP' else 'http253-closing-wire:'
+            rejected.extend(prefix+name for name in http.closing_wire_controls(part,lambda value:wire.http_verify(value,dict(begin=0,end=len(value)),selected_rows,None,host),local_port=selected_rows[0]['source_port']))
+    if domain_profile!='default':
         part,window=segment(out,'GETENT_DOUBLE')
         changed=re.sub(r'^2$','0',part,count=1,flags=re.M)
         try:verify_wire(out[:window['begin']]+changed+out[window['end']:],events,rows,missing,domain_profile)
@@ -321,16 +354,23 @@ def wire_controls(out,events,rows,missing,domain_profile='default'):
                 require(str(error)=='invalid command emits zero TCP frames','fixed invalid counterexample reaches actual zero-TCP predicate')
                 rejected.append('domain-invalid:zero-tcp-required')
             else:raise AssertionError('accepted TCP inside invalid fixed domain')
-            for match in raw.FRAME.finditer(out):
-                if match[1]=='TX' and (packet:=raw.packet(bytes.fromhex(match[2]))) is not None and packet['first']==53000:
-                    query=raw.dns(packet['payload']);query.update(packet)
-                    rejected.extend(wire.dns_question_controls(query,manifest['fixed']['dns']));break
-            part,window=segment(out,'HTTP')
-            try:wire.http_verify(out,window,rows,None,manifest['fixed']['http'][:-1])
-            except AssertionError as error:
-                require(str(error)=='production dispatcher and result helper preserve HTTP1.1 host/path/flags on real wire','root Host control reaches exact request bytes')
-                rejected.append('domain-http:raw-root-required')
-            else:raise AssertionError('accepted HTTP Host without original root')
+            boundaries=(('DNS',manifest['fixed']['dns']),) if domain_profile=='rootdot253' else (('DNS',manifest['fixed']['dns']),('GETENT253',manifest['fixed']['dns253']))
+            for command,host in boundaries:
+                part,_=segment(out,command)
+                query=None
+                for match in raw.FRAME.finditer(part):
+                    if match[1]=='TX' and (packet:=raw.packet(bytes.fromhex(match[2]))) is not None and packet['first']==53000:
+                        query=raw.dns(packet['payload']);query.update(packet);break
+                require(query is not None,'each raw253/raw254 boundary has actual fixed DNS question')
+                prefix='' if domain_profile=='rootdot253' else 'raw'+str(len(host))+':'
+                rejected.extend(prefix+name for name in wire.dns_question_controls(query,host))
+            for command,host in http_cases(domain_profile):
+                _,window=segment(out,command)
+                try:wire.http_verify(out,window,http_rows(rows,command,domain_profile),None,host[:-1])
+                except AssertionError as error:
+                    require(str(error)=='production dispatcher and result helper preserve HTTP1.1 host/path/flags on real wire','root Host control reaches exact request bytes')
+                    rejected.append('domain-http:raw-root-required' if domain_profile=='rootdot253' else 'domain-http:raw'+str(len(host))+'-root-required')
+                else:raise AssertionError('accepted HTTP Host without original root')
     return rejected
 
 

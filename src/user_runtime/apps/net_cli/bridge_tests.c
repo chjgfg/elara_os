@@ -60,9 +60,9 @@ static void rootdot_name(char out[256],unsigned last,int root){
 }
 static void rootdot_expect(const char *host,unsigned command,unsigned headers,unsigned http11){rootdot_host=host;rootdot_path=command?"/robots.txt":"/";rootdot_command=command;rootdot_headers=headers;rootdot_http11=http11;}
 static void rootdot_bridge_cases(void){
-    char plain[256],absolute[256],too_long[256],double_root[256],label64[66];rootdot_name(plain,61,0);rootdot_name(absolute,60,1);rootdot_name(too_long,61,1);memcpy(double_root,too_long,255);double_root[254]='.';double_root[255]=0;
-    memset(label64,'a',64);label64[64]='.';label64[65]=0;CHECK(strlen(plain)==253&&strlen(absolute)==253&&strlen(too_long)==254);
-    const char *valid[]={"www.baidu.com","WWW.BAIDU.COM.","bad.host.",plain,absolute};char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};
+    char plain[256],absolute[256],absolute254[256],no_root254[256],raw255[256],double_root[256],label64[66];rootdot_name(plain,61,0);rootdot_name(absolute,60,1);rootdot_name(absolute254,61,1);rootdot_name(no_root254,62,0);rootdot_name(raw255,62,1);memcpy(double_root,absolute254,255);double_root[254]='.';double_root[255]=0;
+    memset(label64,'a',64);label64[64]='.';label64[65]=0;CHECK(strlen(plain)==253&&strlen(absolute)==253&&strlen(absolute254)==254&&strlen(no_root254)==254&&strlen(raw255)==255&&strlen(double_root)==255);
+    const char *valid[]={"www.baidu.com","WWW.BAIDU.COM.","bad.host.",plain,absolute,absolute254};char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};
     for(unsigned i=0;i<sizeof(valid)/sizeof(*valid);i++){
         const char *host=valid[i];char expected[512],url[512];int count=snprintf(expected,sizeof(expected),"1.2.3.4 %s\n",host);CHECK(count>0&&(size_t)count<sizeof(expected));count=snprintf(url,sizeof(url),"http://%s/robots.txt",host);CHECK(count>0&&(size_t)count<sizeof(url));
         char *get[]={"/bin/getent","hosts",(char *)host},*curl[]={"/bin/curl","-i",url},*http11[]={"/bin/curl","--http1.1","-i",url};
@@ -74,7 +74,7 @@ static void rootdot_bridge_cases(void){
         private[2]="/robots.txt";private[3]="1";private[4]="1";
         for(unsigned version=0;version<2;version++){private[5]=version?"1":"0";reset();rootdot_expect(host,1,1,version);CASE(helper(1,private,env)==0&&!loads&&!queries&&execs==1&&http_calls==1&&http_attempts==1&&tick==100);}
     }
-    const char *bad[]={"",".",".a","a..","a..b","a-.","bad-.good.","-a.","bad host","bad#host",label64,too_long,double_root};
+    const char *bad[]={"",".",".a","a..","a..b","a-.","bad-.good.","-a.","bad host","bad#host",label64,no_root254,raw255,double_root};
     for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++){
         char *get[]={"/bin/getent","hosts",(char *)bad[i]},url[512];int count=snprintf(url,sizeof(url),"http://%s/robots.txt",bad[i]);CHECK(count>0&&(size_t)count<sizeof(url));char *curl[]={"/bin/curl","--http1.1","-i",url};
         for(unsigned fixed=0;fixed<2;fixed++)for(unsigned http=0;http<2;http++){reset();if(fixed)selection_text="fixed\n";CASE(run(http?4:3,http?curl:get)==2&&!opens&&!reads&&!closes&&!execs&&!loads&&!queries&&!http_calls&&!fixed_calls&&!http_attempts&&!result_attempts);}

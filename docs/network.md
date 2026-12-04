@@ -1,5 +1,48 @@
 # 网络子系统能力与验收账本
 
+## 单尾根点 raw254 从旧 DNS 候选贯通 NSS 与 HTTP（2026-12-04，正式验收门）
+
+继续从旧network-user-dns / 3f0c10a收取尚未交付的raw254容量边界，沿用现有整合分支
+和network-nss-mainline工作树，不新建分支或工作树。前批raw253已以c0e6fcc合入main，
+Gitee及GitHub的main均实际ls-remote核对到同一完整提交；实际交付记录在
+ target/network-rootdot253-mainline-r1/delivery.json。以下旧253章节及回执仍属于其冻结源码，
+旧raw254拒绝场景不能被放宽后冒称仍然通过；本批另用rootdot254显式契约重新验收。
+
+本批生产范围限定参数缓冲/校验、独立helper、真实HTTP worker、NSS名称容量和共享
+HTTP request SDK六文件。raw254只允许canonical253加一个根点，原拼写完整传递；
+raw254无根点、raw255、双根点及原非法标签须在各自入口副作用前拒绝。host缓冲和NSS
+名称容量容纳结尾NUL，实际目标sizeof/offsetof及边界canary须严格编译运行证明，
+不把padding推导或越界UB当作验收。HTTP1.0与1.1均核对完整Host及原关闭错误语义。
+
+[dhcp_shell_nss_mainline.py](../tools/network/dhcp_shell_nss_mainline.py)的v3聚合固定已提交
+253正式回执及其c67437a身份来源的两个Git blob摘要，完整1069个共享测试逐名保留并实跑；
+三个no_std、原八组C保持，另把HTTP SDK/worker/legacy三组回归纳入共十一组C；
+原授权/期限/错误不回退机制门保持，新增容量、规范化边界和SDK
+独立入口摘门须先严格编译0再在指定业务断言失败，不得用公共parser掩盖helper/SDK缺口。
+正式结果必须含native、fixed、DHCP同源回执，另进程子回放、聚合和正式独立复验。
+
+同一冻结源码完整运行fixed两启动与DHCP六启动，共七次完整内核成功和一次固定缺selector
+指定失败。fixed同次启动在真实DNS及HTTP Host覆盖raw253和raw254；DHCP T2以raw253
+initial到raw254 recovered/HTTP验证DNS1到DNS2和旧identity stale。raw254 question271、
+QNAME255及raw253 question270/QNAME254由独立oracle完整逐字节核对。
+双根点、raw255、raw254无根点的getent/curl非法命令须精确status2/usage且逐窗口零DNS/TCP；
+DHCP背景帧保留，原T1/NAK/expiry及两项default T1必要性范围、期限、ELF16384门、
+FIN/ACK、持久化及零资源回收门不得放宽。
+
+首轮r1只作为诊断：十一组C程序均退出0，但聚合器原先只匹配旧SDK末行，未包含其五条
+逐组检查行；DHCP六启动通过，fixed却因并行feature构建共享最终ELF别名而错取DHCP内核，
+实际退出35。因此不生成本批正式聚合、不合入。修订为精确六行旧SDK转录及缺行拒绝，
+并要求跨进程锁覆盖完整build_kernel的用户程序、build、Clippy、镜像与objcopy生命周期；
+仅Cargo单命令锁或仅copy锁不足。锁仍仅位于既有D缓存内，不新增缓存目录。
+修复后另建r2验收产物，完整重跑同源native/fixed/DHCP，不复用r1为正式成功。
+
+正式目标回执为network-rootdot254-mainline-acceptance-2026-12-04.json，当前仍在开发，
+不能以native或历史旧树回执认领。fixture仅127.0.0.1且精确白名单canonical252/253，
+不是百度或YouTube公网验收；公网验收连接0、Windows网络配置修改0。编译缓存和临时
+目录只复用既有D盘network-guest-build-cache；TLS/HTTPS、主动Stop旧对象撤权及覆盖矩阵
+其余未交付项保持未完成。用户已明确授权验收合入、双远端实核后删除已交付旧网络树；
+逐树先核对独有源码、提交和证据依赖，未收完的树继续保留，不新建分支或工作树。
+
 ## 单尾根点 raw253 旧候选接入 fixed 与 DHCP 全链（2026-12-04，正式验收门）
 
 继续从旧 network-user-dns / 3f0c10a 收取公共 getent/curl 的单尾根点能力；

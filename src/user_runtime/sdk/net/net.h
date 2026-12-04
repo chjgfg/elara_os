@@ -22,7 +22,7 @@ typedef struct {
 } el_net_dns_report;
 typedef enum { EL_NET_NSS_NONE, EL_NET_NSS_LITERAL, EL_NET_NSS_FILES, EL_NET_NSS_DNS } el_net_nss_source;
 typedef enum { EL_NET_NSS_NO_FILE, EL_NET_NSS_SWITCH_FILE, EL_NET_NSS_HOSTS_FILE, EL_NET_NSS_RESOLV_FILE, EL_NET_NSS_SELECT_FILE } el_net_nss_file;
-enum { EL_NET_NSS_NAMES=16, EL_NET_NSS_NAME_BYTES=254 };
+enum { EL_NET_NSS_NAMES=16, EL_NET_NSS_NAME_BYTES=255 };
 typedef struct { char name[EL_NET_NSS_NAME_BYTES];el_u64 ipv4; } el_net_nss_host;
 typedef struct {
     el_net_dns_config dns;

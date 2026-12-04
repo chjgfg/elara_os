@@ -84,6 +84,7 @@ int el_main(el_u64 argc,char **argv,char **env){
 
 def source(profile='default'):
     if profile=='default':return SOURCE
+    if profile=='rootdot254':return source254()
     if profile!='rootdot253':raise ValueError('known explicit domain profile')
     long='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*60+'.'
     bad='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*61+'.'
@@ -114,4 +115,22 @@ static int invalid_commands(void){return invalid_one("GETENT_DOUBLE","WWW.BAIDU.
     change('if(!getent("initial","www.baidu.com",0))return fail(209);','if(!getent("initial",rooted?"WWW.BAIDU.COM.":"www.baidu.com",0))return fail(209);if(rooted&&!invalid_commands())return fail(218);')
     change('if(!getent("recovered","www.youtube.com",0))return fail(212);','if(!getent("recovered",rooted?ROOTDOT_HOST:"www.youtube.com",0))return fail(212);')
     change('if(!curl())return fail(217);','if(!curl(rooted?ROOTDOT_HOST:"www.youtube.com"))return fail(217);')
+    return value
+
+
+def source254():
+    """Extend only the new coordinator; keep both older sources exact."""
+    short='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*60+'.'
+    long='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*61+'.'
+    bad='A'*63+'.'+'B'*63+'.'+'C'*63+'.'+'D'*62+'.'
+    value=source('rootdot253')
+    def change(old,new):
+        nonlocal value
+        if value.count(old)!=1:raise AssertionError('one rootdot253 coordinator anchor: '+old)
+        value=value.replace(old,new,1)
+    change('#define ROOTDOT_HOST "'+short+'"\n#define RAW254_HOST "'+long+'"',
+           '#define ROOTDOT_HOST "'+long+'"\n#define ROOTDOT_253_HOST "'+short+'"\n#define RAW255_HOST "'+bad+'"\n#define RAW254_PLAIN_HOST "'+bad[:-1]+'"')
+    change('static int invalid_commands(void){return invalid_one("GETENT_DOUBLE","WWW.BAIDU.COM..",0)&&invalid_one("CURL_DOUBLE","WWW.BAIDU.COM..",1)&&invalid_one("GETENT_RAW254",RAW254_HOST,0)&&invalid_one("CURL_RAW254",RAW254_HOST,1);}',
+           'static int invalid_commands(void){return invalid_one("GETENT_DOUBLE","WWW.BAIDU.COM..",0)&&invalid_one("CURL_DOUBLE","WWW.BAIDU.COM..",1)&&invalid_one("GETENT_RAW255",RAW255_HOST,0)&&invalid_one("CURL_RAW255",RAW255_HOST,1)&&invalid_one("GETENT_RAW254_PLAIN",RAW254_PLAIN_HOST,0)&&invalid_one("CURL_RAW254_PLAIN",RAW254_PLAIN_HOST,1);}')
+    change('rooted?"WWW.BAIDU.COM.":"www.baidu.com"','rooted?ROOTDOT_253_HOST:"www.baidu.com"')
     return value

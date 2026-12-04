@@ -5,7 +5,7 @@ typedef struct {
     enum el_net_command command;
     int include_headers;
     int http11;
-    char host[254];
+    char host[255];
     const char *path;
 } el_net_arguments;
 int el_net_cli_arguments(unsigned long, char **, el_net_arguments *);

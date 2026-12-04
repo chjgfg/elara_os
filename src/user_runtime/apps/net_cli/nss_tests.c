@@ -3,6 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <setjmp.h>
+#include <stddef.h>
+_Static_assert(sizeof(((el_net_nss_host *)0)->name)==255,"raw254 NSS name and NUL need 255 bytes");
+_Static_assert(offsetof(el_net_nss_host,ipv4)==256&&sizeof(el_net_nss_host)==264,"hostname capacity preserves x64 NSS host ABI");
 static jmp_buf exec_result;
 static unsigned execs,exec_failure,exec_again,exec_sleeps,exec_deadline_sleep,exec_waiting;
 static int exec_sleep_error;
@@ -157,22 +160,48 @@ static int rootdot_run(int curl,int headers,const char *host){
 #endif
     char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};int code=setjmp(exec_result);return code?code-1:el_main(curl?count:3,curl?(headers?with_headers:http):get,env);
 }
+static void rootdot_sdk_cases(const char *raw254,const char *canonical,const char *no_root254,const char *raw255,const char *double_root,const char *label64){
+    struct {unsigned char before;unsigned char bytes[1536];unsigned char after;} guarded,saved;
+    const char *valid[]={"WWW.BAIDU.COM.",raw254};const char *bad[]={no_root254,raw255,double_root,"",".",".a","a..","a..b","a-","a-.","bad-.good.","-a.",label64};
+    for(unsigned version=0;version<2;version++){
+        for(unsigned i=0;i<sizeof(valid)/sizeof(*valid);i++){
+            memset(&guarded,0xa5,sizeof(guarded));el_u64 used=0xfeed;char expected[1536];int size=snprintf(expected,sizeof(expected),"GET /robots.txt HTTP/1.%u\r\nHost: %s\r\nConnection: close\r\nAccept: */*\r\n\r\n",version,valid[i]);MUST(size>0&&(size_t)size<sizeof(expected));
+            reset(NORMAL);el_net_result result=version?el_net_http11_request(valid[i],"/robots.txt",guarded.bytes,sizeof(guarded.bytes),&used):el_net_http_request(valid[i],"/robots.txt",guarded.bytes,sizeof(guarded.bytes),&used);
+            CASE(result==EL_NET_OK&&used==(el_u64)size&&!memcmp(guarded.bytes,expected,(size_t)size)&&guarded.before==0xa5&&guarded.after==0xa5&&guarded.bytes[used]==0xa5&&!opened&&!udp_opens&&!tcp_opens&&!execs);
+        }
+        for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++){
+            memset(&guarded,0xa5,sizeof(guarded));saved=guarded;el_u64 used=0xfeed;reset(NORMAL);
+            el_net_result result=version?el_net_http11_request(bad[i],"/robots.txt",guarded.bytes,sizeof(guarded.bytes),&used):el_net_http_request(bad[i],"/robots.txt",guarded.bytes,sizeof(guarded.bytes),&used);
+            CASE(result==EL_NET_INVALID&&used==0xfeed&&!memcmp(&guarded,&saved,sizeof(guarded))&&!opened&&!udp_opens&&!tcp_opens&&!execs);
+        }
+    }
+    struct {unsigned char before[8];el_net_nss_config value;unsigned char after[8];} config;memset(&config,0xa5,sizeof(config));
+    char hosts[512];int size=snprintf(hosts,sizeof(hosts),"1.2.3.4 %s\n",raw254);MUST(size>0&&(size_t)size<sizeof(hosts));reset(NORMAL);texts[0]="hosts: files\n";texts[1]=hosts;
+    el_net_dns_config input={0,53000,0,8100,111,EL_NET_DNS_UDP_ONLY};el_net_nss_report report;unsigned char scratch[8192];el_u64 ip=0;
+    CASE(el_net_nss_load(&input,&config.value,scratch,4096,&report)==EL_NET_OK&&config.value.names==1&&!strcmp(config.value.hosts[0].name,canonical)&&config.value.hosts[0].name[253]==0&&config.value.hosts[0].name[254]==0&&config.value.hosts[0].ipv4==0x01020304&&config.before[0]==0xa5&&config.before[7]==0xa5&&config.after[0]==0xa5&&config.after[7]==0xa5);
+    reset(NORMAL);CASE(el_net_nss_resolve_udp_only(raw254,&config.value,scratch,sizeof(scratch),&ip,&report)==EL_NET_OK&&ip==0x01020304&&report.source==EL_NET_NSS_FILES&&!opened&&!reads&&!udp_opens&&!tcp_opens&&!execs);
+    for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++){
+        reset(NORMAL);ip=0xfeed;CASE(el_net_nss_resolve_udp_only(bad[i],&config.value,scratch,sizeof(scratch),&ip,&report)==EL_NET_INVALID&&ip==0xfeed&&!opened&&!reads&&!udp_opens&&!dns_sends&&!tcp_opens&&!execs);
+    }
+}
 static void rootdot_chain_cases(void){
     reset(NORMAL);texts[0]="hosts: files\n";CASE(rootdot_run(0,0,"LOCAL.ELARA.")==0&&opened==2&&closed_files==2&&!udp_opens&&!tcp_opens&&!execs&&!strcmp(captured,"203.0.113.9 LOCAL.ELARA.\n"));
     reset(NORMAL);expected_ip=0xcb007109;CASE(rootdot_run(1,0,"LOCAL.ELARA.")==0&&!udp_opens&&tcp_opens==1&&http_closed==1&&!strcmp(captured,"body"));
-    char plain[256],plain_key[256],absolute[256],absolute_key[256],too_long[256],unused_key[256],double_root[256],label64[66];
-    rootdot_long(plain,plain_key,61,0);rootdot_long(absolute,absolute_key,60,1);rootdot_long(too_long,unused_key,61,1);memcpy(double_root,too_long,255);double_root[254]='.';double_root[255]=0;
-    memset(label64,'a',64);label64[64]='.';label64[65]=0;MUST(strlen(plain)==253&&strlen(absolute)==253&&strlen(too_long)==254);
-    const char *raw[]={"WWW.BAIDU.COM.",plain,absolute},*canonical[]={"www.baidu.com",plain_key,absolute_key};
+    char plain[256],plain_key[256],absolute[256],absolute_key[256],absolute254[256],key254[256],no_root254[256],raw255[256],unused_key[256],double_root[256],label64[66];
+    rootdot_long(plain,plain_key,61,0);rootdot_long(absolute,absolute_key,60,1);rootdot_long(absolute254,key254,61,1);rootdot_long(no_root254,unused_key,62,0);rootdot_long(raw255,unused_key,62,1);memcpy(double_root,absolute254,255);double_root[254]='.';double_root[255]=0;
+    memset(label64,'a',64);label64[64]='.';label64[65]=0;MUST(strlen(plain)==253&&strlen(absolute)==253&&strlen(absolute254)==254&&strlen(no_root254)==254&&strlen(raw255)==255&&strlen(double_root)==255);
+    const char *raw[]={"WWW.BAIDU.COM.",plain,absolute,absolute254},*canonical[]={"www.baidu.com",plain_key,absolute_key,key254};
+    rootdot_sdk_cases(absolute254,key254,no_root254,raw255,double_root,label64);
     for(unsigned i=0;i<sizeof(raw)/sizeof(*raw);i++){
         unsigned char expected[272],encoded[272];el_u64 size=rootdot_question(canonical[i],expected),used=0;
         CASE(el_net_dns_query(raw[i],111,encoded,sizeof(encoded),&used)==EL_NET_OK&&used==size&&!memcmp(encoded,expected,(size_t)size));
+        CASE(i!=3||(size==271&&used==271&&expected[12]==63&&expected[76]==63&&expected[140]==63&&expected[204]==61&&expected[266]==0));
         char output[512];int count=snprintf(output,sizeof(output),"1.2.3.4 %s\n",raw[i]);MUST(count>0&&(size_t)count<sizeof(output));
         reset(NORMAL);expected_host=canonical[i];CASE(rootdot_run(0,0,raw[i])==0&&opened==3&&closed_files==3&&udp_opens==1&&dns_sends==1&&dns_closed==1&&!tcp_opens&&!execs&&!strcmp(captured,output));rootdot_check_query(canonical[i]);
         reset(NORMAL);expected_host=canonical[i];CASE(rootdot_run(1,0,raw[i])==0&&udp_opens==1&&dns_closed==1&&tcp_opens==1&&http_closed==1&&execs==1&&!strcmp(captured,"body"));rootdot_check_query(canonical[i]);
         reset(NORMAL);expected_host=canonical[i];CASE(rootdot_run(1,1,raw[i])==0&&udp_opens==1&&dns_closed==1&&tcp_opens==1&&http_closed==1&&execs==1&&strstr(captured,"\r\n\r\nbody")&&!strstr(captured,"2\r\nbo"));rootdot_check_query(canonical[i]);
     }
-    const char *bad[]={"",".",".a","a..","a..b","a-.","bad-.good.",label64,too_long,double_root};
+    const char *bad[]={"",".",".a","a..","a..b","a-.","bad-.good.",label64,no_root254,raw255,double_root};
     for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++)for(int curl=0;curl<2;curl++){
         reset(NORMAL);CASE(rootdot_run(curl,0,bad[i])==2&&!opened&&!closed_files&&!reads&&!udp_opens&&!dns_sends&&!dns_closed&&!tcp_opens&&!tcp_dns_opens&&!http_sends&&!http_closed&&!execs);
     }

@@ -57,6 +57,7 @@ def allowed_dns_hosts(profile='default'):
     hosts=(b'www.baidu.com',b'www.youtube.com')
     if profile=='default':return hosts
     if profile=='rootdot253':return hosts+(b'a'*63+b'.'+b'b'*63+b'.'+b'c'*63+b'.'+b'd'*60,)
+    if profile=='rootdot254':return hosts+tuple(b'a'*63+b'.'+b'b'*63+b'.'+b'c'*63+b'.'+b'd'*last for last in (60,61))
     raise ValueError('unknown private fixture domain profile')
 
 

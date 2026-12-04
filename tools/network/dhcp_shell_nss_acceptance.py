@@ -342,7 +342,9 @@ def validate(value):
 
 def receipt_controls(value):
     cases={}
-    for name in ('wrong-source','wrong-boot-count','missing-helper','wrong-helper','missing-lifetime','false-supervision','public-network','missing-necessity','wrong-wire','wrong-control','wrong-execution-root','wrong-zig-cache','wide-dhcp-profile','missing-profile-necessity','wrong-profile-control','wrong-built-not-installed','domain-profile','domain-manifest','necessity-domain-scope'):
+    names=('wrong-source','wrong-boot-count','missing-helper','wrong-helper','missing-lifetime','false-supervision','public-network','missing-necessity','wrong-wire','wrong-control','wrong-execution-root','wrong-zig-cache','wide-dhcp-profile','missing-profile-necessity','wrong-profile-control','wrong-built-not-installed','domain-profile','domain-manifest','necessity-domain-scope')
+    if value['domain_profile']=='rootdot254':names+=('domain-schema','domain-invalid-roster')
+    for name in names:
         changed=copy.deepcopy(value)
         if name=='wrong-source':changed['source']['sha256']='0'*64
         elif name=='wrong-boot-count':changed['guest_boots']=4
@@ -362,6 +364,8 @@ def receipt_controls(value):
         elif name=='wrong-profile-control':changed['http_profile_necessity']['derived']['tcp_frames']=1
         elif name=='domain-profile':changed['domain_profile']='default' if value['domain_profile']=='rootdot253' else 'rootdot253'
         elif name=='domain-manifest':changed['domain_manifest']['dhcp_t2']['http']='wrong.example'
+        elif name=='domain-schema':changed['domain_manifest']['schema']='elara.net-cli-domain-manifest.v1' if value['domain_profile']=='rootdot254' else 'elara.net-cli-domain-manifest.v2'
+        elif name=='domain-invalid-roster':changed['domain_manifest']['invalid'].append(dict(kind='WRONG',host='wrong.example',status=2))
         else:changed['necessity_domain_scope']['scenario']='t2'
         cases[name]=changed
     rejected=[]

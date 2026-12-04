@@ -30,11 +30,14 @@ import user_http11_acceptance as http11_native
 import dhcp_shell_nss_wire as wire
 
 ROOT = n.ROOT
-SCHEMA = 'elara.dhcp-shell-nss-mainline.v2'
-BASE = 'c67437a88d90ddb6f766a2b0b5c5c3bcce15ef91'
-BASE_RECEIPT = 'docs/network-tcp-attachment-mainline-acceptance-2026-12-04.json'
-BASE_SHA256 = 'a7df4e88eeeb8e245c6007a4beb186a2ebbf00c72cebca967dcec7f9ef386631'
-DOMAIN_PROFILE = 'rootdot253'
+SCHEMA = 'elara.dhcp-shell-nss-mainline.v3'
+BASE = 'c0e6fcc95378793803377aef775e7b9cfcb9a886'
+BASE_RECEIPT = 'docs/network-rootdot253-mainline-acceptance-2026-12-04.json'
+BASE_SHA256 = 'aa45d6d40d1d05d17ced1f683773880ef2dc08c59c4dddc86888550f3189a285'
+IDENTITY_BASE = 'c67437a88d90ddb6f766a2b0b5c5c3bcce15ef91'
+IDENTITY_RECEIPT = 'docs/network-tcp-attachment-mainline-acceptance-2026-12-04.json'
+IDENTITY_SHA256 = 'a7df4e88eeeb8e245c6007a4beb186a2ebbf00c72cebca967dcec7f9ef386631'
+DOMAIN_PROFILE = 'rootdot254'
 CONTRACTS = ['src/user_runtime/apps/net_cli/README.md',
              'src/user_runtime/sdk/net/nss/README.md',
              'src/user_runtime/sdk/net/nss/selected/README.md']
@@ -50,11 +53,19 @@ REPLAYS = {
              'DHCP_SHELL_NSS_RECEIPT_OK boots=6 fresh_boots=0 status=milestone_passed'),
 }
 ADAPTER_MARKER = 'DHCP_DNS_LOOKUP_NATIVE_OK scenarios=58 checks=1076 transport=modeled_only'
-BRIDGE_COUNTS = (204, 34656)
+LEGACY_SDK_LINES = (
+    'NET_TEST dns_identity_bounds_pointers_and_no_unrelated_address OK',
+    'NET_TEST dns_cname_chain_and_cycles OK',
+    'NET_TEST http_fragment_framing_overflow_and_request_injection OK',
+    'NET_TEST hostile_sweep_8192 OK',
+    'NET_TEST client_partial_again_deadlines_eof_capacity_and_cleanup OK',
+)
+BRIDGE_COUNTS = (219, 34929)
 SELECTED_COUNTS = (104, 2273)
 NATIVE_TAMPERS = ['unfinished', 'source', 'contracts', 'public-claim', 'test-identity',
                   'filtered-shared', 'dependency', 'native-exit', 'control-compile',
-                  'control-unrelated-error', 'clippy', 'domain-profile', 'domain-manifest']
+                  'control-unrelated-error', 'clippy', 'domain-profile', 'domain-manifest',
+                  'legacy-sdk-transcript']
 CONTROL_NAMES = ['public-stderr-rejects-invalid-before-effects',
                  'selector-65-byte-bound', 'helper-target-before-dns',
                  'final-dns-absolute-deadline', 'dhcp-errors-never-fallback-or-success',
@@ -65,20 +76,20 @@ GUEST_COUNTS = dict(fixed_guest_boots=2, fixed_positive_boots=1, fixed_necessity
                     successful_kernel_boots=7, designated_kernel_failures=1)
 ROOTDOT_CONTROLS = [{'name': 'rootdot-parser-accepts-root',
   'file': 'src/user_runtime/apps/net_cli/arguments.c',
-  'old': 'if(!n||n>253)return 0;',
-  'new': "if(!n||n>253||s[n-1]=='.')return 0;",
+  'old': 'if(!n||n>254)return 0;',
+  'new': "if(!n||n>254||s[n-1]=='.')return 0;",
   'assertion': 'NET_CLI_NATIVE_FAIL rootdot getent parser preserves exact raw spelling',
   'suite': 'fixed-boundary'},
  {'name': 'rootdot-helper-accepts-root',
   'file': 'src/user_runtime/apps/net_cli/internal.h',
-  'old': "while(host[n]&&n<254)n++;if(!n||n>253||*path!='/')return 0;",
-  'new': "while(host[n]&&n<254)n++;if(!n||n>253||host[n-1]=='.'||*path!='/')return 0;",
+  'old': "while(n<255&&host[n])n++;if(!n||n>254||*path!='/')return 0;",
+  'new': "while(n<255&&host[n])n++;if(!n||n>254||host[n-1]=='.'||*path!='/')return 0;",
   'assertion': 'run(3,get)==0&&loads==1&&queries==1&&!http_calls&&!fixed_calls&&opens==closes&&!strcmp(captured,expected)',
   'suite': 'bridge'},
  {'name': 'rootdot-worker-accepts-root',
   'file': 'src/user_runtime/apps/net_http/mod.c',
-  'old': 'if(n==253)return 0;',
-  'new': "if(n==253||(c=='.'&&!host[n+1]))return 0;",
+  'old': 'if(n==254)return 0;',
+  'new': "if(n==254||(c=='.'&&!host[n+1]))return 0;",
   'assertion': 'NET_CLI_NATIVE_FAIL rootdot actual fixed curl reaches the original worker',
   'suite': 'fixed-boundary'},
  {'name': 'rootdot-parser-preserves-raw',
@@ -92,7 +103,7 @@ ROOTDOT_CONTROLS = [{'name': 'rootdot-parser-accepts-root',
   'old': "if(!label||label>63||s[n-1]=='-')return 0;",
   'new': "if(!label||label>63||(length==n&&s[n-1]=='-'))return 0;",
   'assertion': 'NET_CLI_NATIVE_FAIL rootdot invalid getent parser rejects malformed labels and '
-               'raw254',
+               'normalized254',
   'suite': 'fixed-boundary'},
  {'name': 'rootdot-helper-dns-validation',
   'file': 'src/user_runtime/apps/net_cli/internal.h',
@@ -105,8 +116,85 @@ ROOTDOT_CONTROLS = [{'name': 'rootdot-parser-accepts-root',
   'old': "if(!label||label>63||host[n-1]=='-')return 0;if(!host[n+1])break;label=0;",
   'new': 'if(!label||label>63)return 0;if(!host[n+1])break;label=0;',
   'assertion': 'NET_CLI_NATIVE_FAIL rootdot direct worker target rejects malformed labels and '
-               'raw254',
-  'suite': 'fixed-boundary'}]
+               'normalized254',
+  'suite': 'fixed-boundary'},
+ {'name': 'rootdot254-parser-capacity',
+  'file': 'src/user_runtime/apps/net_cli/arguments.c',
+  'old': 'if(!n||n>254)return 0;',
+  'new': 'if(!n||n>253)return 0;',
+  'assertion': 'NET_CLI_NATIVE_FAIL rootdot getent parser preserves exact raw spelling',
+  'suite': 'fixed-boundary'},
+ {'name': 'rootdot254-helper-capacity',
+  'file': 'src/user_runtime/apps/net_cli/internal.h',
+  'old': "while(n<255&&host[n])n++;if(!n||n>254||*path!='/')return 0;",
+  'new': "while(n<255&&host[n])n++;if(!n||n>253||*path!='/')return 0;",
+  'assertion': 'run(3,get)==0&&loads==1&&queries==1&&!http_calls&&!fixed_calls&&opens==closes&&!strcmp(captured,expected)',
+  'suite': 'bridge'},
+ {'name': 'rootdot254-worker-capacity',
+  'file': 'src/user_runtime/apps/net_http/mod.c',
+  'old': 'if(n==254)return 0;',
+  'new': 'if(n==253)return 0;',
+  'assertion': 'NET_CLI_NATIVE_FAIL rootdot actual fixed curl reaches the original worker',
+  'suite': 'fixed-boundary'},
+ {'name': 'rootdot254-nss-semantic-capacity',
+  'file': 'src/user_runtime/sdk/net/nss/mod.c',
+  'old': 'if(!s.n||s.n>=EL_NET_NSS_NAME_BYTES)return EL_NET_INVALID;',
+  'new': 'if(!s.n||s.n>253)return EL_NET_INVALID;',
+  'assertion': 'el_net_nss_load(&input,&config.value,scratch,4096,&report)==EL_NET_OK&&config.value.names==1&&!strcmp(config.value.hosts[0].name,canonical)&&config.value.hosts[0].name[253]==0&&config.value.hosts[0].name[254]==0&&config.value.hosts[0].ipv4==0x01020304&&config.before[0]==0xa5&&config.before[7]==0xa5&&config.after[0]==0xa5&&config.after[7]==0xa5',
+  'suite': 'fixed-chain'},
+ {'name': 'rootdot254-sdk-capacity',
+  'file': 'src/user_runtime/sdk/net/http/mod.c',
+  'old': 'if(hn>=254)return EL_NET_INVALID;',
+  'new': 'if(hn>=253)return EL_NET_INVALID;',
+  'assertion': 'result==EL_NET_OK&&used==(el_u64)size&&!memcmp(guarded.bytes,expected,(size_t)size)&&guarded.before==0xa5&&guarded.after==0xa5&&guarded.bytes[used]==0xa5&&!opened&&!udp_opens&&!tcp_opens&&!execs',
+  'suite': 'http11-chain'},
+ {'name': 'rootdot254-parser-normalized-limit',
+  'file': 'src/user_runtime/apps/net_cli/arguments.c',
+  'old': "unsigned long length=n;if(s[n-1]=='.')n--;if(!n||n>253)return 0;",
+  'new': "unsigned long length=n;if(s[n-1]=='.')n--;if(!n)return 0;",
+  'assertion': 'NET_CLI_NATIVE_FAIL rootdot invalid getent parser rejects malformed labels and '
+               'normalized254',
+  'suite': 'fixed-boundary'},
+ {'name': 'rootdot254-worker-normalized-limit',
+  'file': 'src/user_runtime/apps/net_http/mod.c',
+  'old': "if(n>253||!label||label>63||host[n-1]=='-')return 0;",
+  'new': "if(!label||label>63||host[n-1]=='-')return 0;",
+  'assertion': 'NET_CLI_NATIVE_FAIL rootdot direct worker target rejects malformed labels and '
+               'normalized254',
+  'suite': 'fixed-boundary'},
+ {'name': 'rootdot254-sdk-normalized-limit',
+  'file': 'src/user_runtime/sdk/net/http/mod.c',
+  'old': "if(hn>253||!label||label>63||host[hn-1]=='-')return EL_NET_INVALID;",
+  'new': "if(!label||label>63||host[hn-1]=='-')return EL_NET_INVALID;",
+  'assertion': 'result==EL_NET_INVALID&&used==0xfeed&&!memcmp(&guarded,&saved,sizeof(guarded))&&!opened&&!udp_opens&&!tcp_opens&&!execs',
+  'suite': 'http11-chain'},
+ {'name': 'rootdot254-sdk-label-validation',
+  'file': 'src/user_runtime/sdk/net/http/mod.c',
+  'old': '    el_u64 hn=0,pn=0,label=0;\n'
+         '    for(;host[hn];hn++){\n'
+         '        unsigned c=(unsigned char)host[hn];if(hn>=254)return EL_NET_INVALID;\n'
+         "        if(c=='.'){if(!label||label>63||host[hn-1]=='-')return "
+         'EL_NET_INVALID;if(!host[hn+1])break;label=0;}\n'
+         "        else{if(!((lower(c)>='a'&&lower(c)<='z')||(c>='0'&&c<='9')||(c=='-'&&label)))return "
+         'EL_NET_INVALID;label++;}\n'
+         '    }\n'
+         "    if(hn>253||!label||label>63||host[hn-1]=='-')return EL_NET_INVALID;\n"
+         "    if(host[hn]=='.')hn++;",
+  'new': '    el_u64 hn=0,pn=0;\n'
+         '    for(;host[hn];hn++){\n'
+         '        unsigned c=(unsigned '
+         "char)host[hn];if(hn>=254||!((lower(c)>='a'&&lower(c)<='z')||(c>='0'&&c<='9')||c=='.'||c=='-'))return "
+         'EL_NET_INVALID;\n'
+         '    }\n'
+         "    if(hn>253&&host[hn-1]!='.')return EL_NET_INVALID;",
+  'assertion': 'result==EL_NET_INVALID&&used==0xfeed&&!memcmp(&guarded,&saved,sizeof(guarded))&&!opened&&!udp_opens&&!tcp_opens&&!execs',
+  'suite': 'http11-chain'},
+ {'name': 'rootdot254-nss-raw-scan-capacity',
+  'file': 'src/user_runtime/sdk/net/nss/mod.c',
+  'old': 'el_u64 length=0;while(host[length])if(++length>=EL_NET_NSS_NAME_BYTES)return EL_NET_INVALID;',
+  'new': 'el_u64 length=0;while(host[length])if(++length>=254)return EL_NET_INVALID;',
+  'assertion': 'el_net_nss_resolve_udp_only(raw254,&config.value,scratch,sizeof(scratch),&ip,&report)==EL_NET_OK&&ip==0x01020304&&report.source==EL_NET_NSS_FILES&&!opened&&!reads&&!udp_opens&&!tcp_opens&&!execs',
+  'suite': 'fixed-chain'}]
 _DIGESTS = {}
 
 
@@ -177,16 +265,31 @@ def environment():
 
 def baseline():
     subprocess.run(['git', 'merge-base', '--is-ancestor', BASE, 'HEAD'], cwd=ROOT, check=True)
+    subprocess.run(['git', 'merge-base', '--is-ancestor', IDENTITY_BASE, BASE], cwd=ROOT, check=True)
     blob = subprocess.check_output(['git', 'show', BASE + ':' + BASE_RECEIPT], cwd=ROOT)
     prior = json.loads(blob.decode('utf-8'))
-    names = prior['identities']
     check(hashlib.sha256(blob).hexdigest() == BASE_SHA256
-          and prior['schema'] == 'elara.network-tcp-attachment.v2'
-          and prior['status'] == 'milestone_passed' and prior['counts']['shared'] == 1069
+          and prior['schema'] == 'elara.dhcp-shell-nss-mainline.v2'
+          and prior['status'] == 'milestone_passed' and prior['base'] == IDENTITY_BASE
+          and prior['domain_profile'] == 'rootdot253'
+          and prior['counts']['shared'] == prior['counts']['retained'] == 1069
+          and prior['counts']['added'] == 0, 'baseline.committed_rootdot253')
+    identity_blob = subprocess.check_output(
+        ['git', 'show', IDENTITY_BASE + ':' + IDENTITY_RECEIPT], cwd=ROOT)
+    identity = json.loads(identity_blob.decode('utf-8'))
+    names = identity['identities']
+    check(hashlib.sha256(identity_blob).hexdigest() == IDENTITY_SHA256
+          and identity['schema'] == 'elara.network-tcp-attachment.v2'
+          and identity['status'] == 'milestone_passed' and identity['counts']['shared'] == 1069
           and len(names) == len(set(names)) == 1069, 'baseline.committed_identities')
     files = prior['source']['entries']
+    cargo = {name: files[name] for name in ('Cargo.toml', 'Cargo.lock')}
+    check(cargo == {name: identity['source']['entries'][name] for name in cargo},
+          'baseline.identity_cargo')
     return dict(commit=BASE, receipt=BASE_RECEIPT, sha256=hashlib.sha256(blob).hexdigest(),
-                identities=names, cargo={name: files[name] for name in ('Cargo.toml', 'Cargo.lock')})
+                identities=names, cargo=cargo,
+                identity_source=dict(commit=IDENTITY_BASE, receipt=IDENTITY_RECEIPT,
+                                     sha256=hashlib.sha256(identity_blob).hexdigest()))
 
 
 def dependency_command():
@@ -247,44 +350,60 @@ def c_sources():
             ('legacy-nss', legacy_nss.native_source(),
              re.escape('USER_NSS_NATIVE_OK cases=42 transport=modeled_only')),
             ('edns-nss', edns_nss.native_source(), re.escape(edns_nss.MARK)),
-            ('http11-chain', http11_native.native_source('chain'), re.escape(http11_native.MARKERS['chain']))]
+            ('http11-chain', http11_native.native_source('chain'), re.escape(http11_native.MARKERS['chain'])),
+            ('http11-sdk', http11_native.native_source('sdk'), re.escape(http11_native.MARKERS['sdk'])),
+            ('http-worker', http11_native.native_source('worker'), re.escape(http11_native.MARKERS['worker'])),
+            ('legacy-sdk', http11_native.native_source('legacy-sdk'),
+             r'\r?\n'.join(map(re.escape, (*LEGACY_SDK_LINES, http11_native.MARKERS['legacy-sdk']))))]
 
 
 def mechanism_cases():
-    """Keep the original eight gates, then seven observed root-dot omissions."""
+    """Retain original gates and replay each source omission in its owning suite."""
     bridge = bridge_module()
     check(callable(getattr(bridge, 'controls', None)), 'native.control.definitions')
     existing = bridge.controls()
     check([case['name'] for case in existing] == CONTROL_NAMES, 'native.control.definitions')
+    allowed = {'src/user_runtime/apps/net_cli/dispatch.c',
+               'src/user_runtime/apps/net_cli/dhcp.c',
+               'src/user_runtime/apps/net_cli/result.c',
+               'src/user_runtime/apps/net_cli/internal.h',
+               'src/user_runtime/apps/net_cli/arguments.c',
+               'src/user_runtime/apps/net_http/mod.c',
+               'src/user_runtime/sdk/net/net.h',
+               'src/user_runtime/sdk/net/http/mod.c',
+               'src/user_runtime/sdk/net/nss/mod.c',
+               'src/user_runtime/sdk/net/nss/selected/mod.c'}
     for case in existing + ROOTDOT_CONTROLS:
         rootdot = case in ROOTDOT_CONTROLS
         keys = {'name', 'file', 'old', 'new', 'assertion'} | ({'suite'} if rootdot else set())
         check(set(case) == keys and re.fullmatch(r'[a-z0-9-]+', case['name'])
-              and case['file'] in {'src/user_runtime/apps/net_cli/dispatch.c',
-                                   'src/user_runtime/apps/net_cli/dhcp.c',
-                                   'src/user_runtime/apps/net_cli/result.c',
-                                   'src/user_runtime/apps/net_cli/internal.h',
-                                   'src/user_runtime/apps/net_cli/arguments.c',
-                                   'src/user_runtime/apps/net_http/mod.c',
-                                   'src/user_runtime/sdk/net/nss/selected/mod.c'}
-              and case['assertion'] and case['old'] != case['new'], 'native.control.definitions')
+              and case['file'] in allowed and case['assertion']
+              and case['old'] != case['new'], 'native.control.definitions')
         original = (ROOT/case['file']).read_text(encoding='utf-8')
         check(original.count(case['old']) == 1, 'native.control.unique_anchor')
-        mutated = original.replace(case['old'], case['new'], 1)
-        if rootdot and case['suite'] == 'fixed-boundary':
-            source = fixed_native.native_source({case['file']: mutated}, boundary=True)
-        elif case['file'].startswith('src/user_runtime/sdk/'):
-            source = selected_native.source(mutated)
+        overrides = {case['file']: original.replace(case['old'], case['new'], 1)}
+        suite = case.get('suite')
+        if suite == 'fixed-boundary':
+            source = fixed_native.native_source(overrides, boundary=True)
+        elif suite == 'fixed-chain':
+            source = fixed_native.native_source(overrides)
+        elif suite == 'http11-chain':
+            source = http11_native.native_source('chain', overrides)
+        elif not rootdot and case['file'].startswith('src/user_runtime/sdk/'):
+            source = selected_native.source(overrides[case['file']])
         else:
-            check(not rootdot or case['suite'] == 'bridge', 'native.control.builder')
-            source = bridge.source({case['file']: mutated})
+            check(not rootdot or suite == 'bridge', 'native.control.builder')
+            source = bridge.source(overrides)
         yield case, source
 
 
 def control_failure(case):
-    if case.get('suite') == 'fixed-boundary':
+    suite = case.get('suite')
+    if suite == 'fixed-boundary':
         return re.escape(case['assertion']) + r'\r?\n?'
-    if case['file'].startswith('src/user_runtime/sdk/'):
+    if suite in ('fixed-chain', 'http11-chain'):
+        return r'CLI_NSS_ASSERT ' + re.escape(case['assertion']) + r' line=[0-9]+\r?\n?'
+    if not suite and case['file'].startswith('src/user_runtime/sdk/'):
         return (re.escape(ADAPTER_MARKER) + r'\r?\nDHCP_DNS_LOOKUP_FAIL ' +
                 re.escape(case['assertion']) + r'\r?\n?')
     return r'CLI_BRIDGE_ASSERT ' + re.escape(case['assertion']) + r' line=[0-9]+\r?\n?'
@@ -414,6 +533,8 @@ def native_receipt_controls(value):
         ('clippy', 'native.clippy', lambda v: v['clippy'].update(exit=1)),
         ('domain-profile', 'native.domain', lambda v: v.update(domain_profile='default')),
         ('domain-manifest', 'native.domain', lambda v: v.update(domain_manifest={})),
+        ('legacy-sdk-transcript', 'native.c.run', lambda v: v['c_native'][-1]['run'].update(
+            output=v['c_native'][-1]['run']['output'].split('\n', 1)[1])),
     ]
     for name, tag, mutate in cases:
         changed = copy.deepcopy(value)
