@@ -31,6 +31,11 @@ import dhcp_shell_nss_wire as wire
 
 ROOT = n.ROOT
 SCHEMA = 'elara.dhcp-shell-nss-mainline.v3'
+STOP_SCHEMA = 'elara.dhcp-shell-nss-mainline.v4'
+STOP_BASE = '1b456d71f9c030be7fe352972d6e166e409505ff'
+STOP_BASE_RECEIPT = 'docs/network-rootdot254-mainline-acceptance-2026-12-04.json'
+STOP_BASE_SHA256 = 'b389d733ecb5073f29455ae31af92700206286d7194f84098bd45b4c76dae2a1'
+STOP_BASE_SOURCE = '0c725b869998b791f85a1724d774793de5217ab011ee675dbb93bcc4bbfa23bc'
 BASE = 'c0e6fcc95378793803377aef775e7b9cfcb9a886'
 BASE_RECEIPT = 'docs/network-rootdot253-mainline-acceptance-2026-12-04.json'
 BASE_SHA256 = 'aa45d6d40d1d05d17ced1f683773880ef2dc08c59c4dddc86888550f3189a285'
@@ -74,6 +79,10 @@ CONTROL_NAMES = ['public-stderr-rejects-invalid-before-effects',
 GUEST_COUNTS = dict(fixed_guest_boots=2, fixed_positive_boots=1, fixed_necessity_boots=1,
                     dhcp_positive_boots=4, dhcp_necessity_boots=2, total_guest_boots=8,
                     successful_kernel_boots=7, designated_kernel_failures=1)
+STOP_GUEST_COUNTS = dict(GUEST_COUNTS, dhcp_necessity_boots=3,total_guest_boots=9,successful_kernel_boots=8)
+STOP_SCOPE = dict(daemon_reaped=True,old_ready_binding_port=53001,
+                  old_send=-116,old_reopen=-11,post_stop_cli_statuses=[1,1],
+                  post_stop_dns_error=8,post_stop_tx=0,inflight_tcp_revocation_verified=False)
 ROOTDOT_CONTROLS = [{'name': 'rootdot-parser-accepts-root',
   'file': 'src/user_runtime/apps/net_cli/arguments.c',
   'old': 'if(!n||n>254)return 0;',
@@ -603,8 +612,29 @@ def replay_command(kind, path, *, root=ROOT, python=sys.executable):
     return [python, '-X', 'utf8', '-B', '-u', str(root/REPLAYS[kind][0]), *prefix, str(path)]
 
 
+def replay_marker(kind,active=False):
+    return REPLAYS[kind][1].replace('boots=6','boots=7') if active and kind=='dhcp' else REPLAYS[kind][1]
+
+
+def active_stop_baseline():
+    """Keep the delivered raw254 milestone distinct from historical test identity."""
+    subprocess.run(['git','merge-base','--is-ancestor',STOP_BASE,'HEAD'],cwd=ROOT,check=True)
+    blob=subprocess.check_output(['git','show',STOP_BASE+':'+STOP_BASE_RECEIPT],cwd=ROOT)
+    prior=json.loads(blob.decode('utf-8'))
+    check(hashlib.sha256(blob).hexdigest()==STOP_BASE_SHA256 and prior['schema']=='elara.dhcp-shell-nss-mainline.v3'
+          and prior['status']=='milestone_passed' and prior['domain_profile']=='rootdot254'
+          and len(prior['source']['entries'])==941 and prior['source']['sha256']==STOP_BASE_SOURCE,'baseline.committed_rootdot254')
+    return dict(commit=STOP_BASE,receipt=STOP_BASE_RECEIPT,sha256=STOP_BASE_SHA256,
+                schema=prior['schema'],source_files=941,source_sha256=STOP_BASE_SOURCE)
+
+
 def aggregate_guard(value, *, fresh_replay=False):
-    check(value['schema'] == SCHEMA and value['status'] == 'milestone_passed' and value['base'] == BASE, 'aggregate.status')
+    profile=value.get('execution_profile','lease');active=profile=='active-stop'
+    check(profile in ('lease','active-stop'),'aggregate.execution_profile')
+    check(value['schema'] == (STOP_SCHEMA if active else SCHEMA) and value['status'] == 'milestone_passed' and value['base'] == BASE, 'aggregate.status')
+    if active:
+        check(value['active_stop_scope']==STOP_SCOPE,'aggregate.active_stop_scope')
+        check(value['delivered_baseline']==active_stop_baseline(),'aggregate.delivered_baseline')
     check(value['source'] == u.snapshot(), 'aggregate.source')
     check(value['contracts'] == contracts(), 'aggregate.contracts')
     check(value['domain_profile'] == DOMAIN_PROFILE
@@ -617,7 +647,7 @@ def aggregate_guard(value, *, fresh_replay=False):
     counts = native_guard(native_value)
     check(native_value['counts'] == counts and native_value['receipt_controls'] == NATIVE_TAMPERS,
           'aggregate.native_controls')
-    counts.update(GUEST_COUNTS)
+    counts.update(STOP_GUEST_COUNTS if active else GUEST_COUNTS)
     check(value['counts'] == counts, 'aggregate.counts')
     fixed, dhcp = read(paths['fixed']), read(paths['dhcp'])
     check(fixed['source'] == dhcp['source'] == value['source'], 'aggregate.guest_source')
@@ -629,10 +659,18 @@ def aggregate_guard(value, *, fresh_replay=False):
           and fixed['successful_guest_boots'] == fixed['necessary_failure_boots'] == 1
           and fixed['host_network_configuration_changes'] is False
           and fixed['public_network_connections'] == 0, 'aggregate.fixed')
-    check(dhcp['schema'] == 'elara.dhcp-shell-nss.v1' and dhcp['status'] == 'milestone_passed'
-          and dhcp['guest_boots'] == 6 and dhcp['necessity_guest_control_verified'] is True
+    check(dhcp['schema'] == ('elara.dhcp-shell-nss.v2' if active else 'elara.dhcp-shell-nss.v1') and dhcp['status'] == 'milestone_passed'
+          and dhcp['guest_boots'] == (7 if active else 6) and dhcp['necessity_guest_control_verified'] is True
           and dhcp['http_profile_necessity_verified'] is True
           and dhcp['host_network_configuration_changes'] is False and dhcp['public_network_connections'] == 0, 'aggregate.dhcp')
+    check(dhcp.get('execution_profile','lease')==profile,'aggregate.guest_execution_profile')
+    if active:
+        check(dhcp['active_user_stop_verified'] is True and dhcp['stop_necessity_verified'] is True
+              and dhcp['stop_necessity']['derived']['application_exit']==220
+              and dhcp['stop_necessity']['derived']['enabled']==1
+              and [g['scenario'] for g in dhcp['groups']]==['t1','t2','nak','expiry']
+              and all(g['wire']['execution_profile']=='active-stop' and g['wire']['active_stop']['post_stop_tx']==0
+                      for g in dhcp['groups']),'aggregate.active_stop')
     check({name: (item['profile'], item['image_sha256'])
            for name, item in fixed['http_profiles'].items()} ==
           {name: (item['profile'], item['image_sha256'])
@@ -644,10 +682,10 @@ def aggregate_guard(value, *, fresh_replay=False):
         historical = replay_command(kind, historical_root/value['receipts'][kind]['path'],
                                     root=historical_root, python=value['python'])
         check(result['exit'] == 0 and result['command'] == historical
-              and REPLAYS[kind][1] in result['output'], 'aggregate.replay')
+              and replay_marker(kind,active) in result['output'], 'aggregate.replay')
         if fresh_replay:
             actual = n.run(replay_command(kind, path), env=environment(), timeout=1800)
-            check(REPLAYS[kind][1] in actual['output'], 'aggregate.fresh_replay')
+            check(replay_marker(kind,active) in actual['output'], 'aggregate.fresh_replay')
     return True
 
 
@@ -667,6 +705,12 @@ def aggregate_controls(value):
         ('domain-profile', 'aggregate.domain', lambda v: v.update(domain_profile='default')),
         ('domain-manifest', 'aggregate.domain', lambda v: v.update(domain_manifest={})),
     ]
+    if value.get('execution_profile')=='active-stop':
+        cases.extend([('execution-profile','aggregate.execution_profile',lambda v:v.update(execution_profile='wrong')),
+                      ('false-inflight-tcp','aggregate.active_stop_scope',lambda v:v['active_stop_scope'].update(inflight_tcp_revocation_verified=True)),
+                      ('delivered-baseline-commit','aggregate.delivered_baseline',lambda v:v['delivered_baseline'].update(commit=BASE)),
+                      ('delivered-baseline-receipt','aggregate.delivered_baseline',lambda v:v['delivered_baseline'].update(sha256='0'*64)),
+                      ('delivered-baseline-source','aggregate.delivered_baseline',lambda v:v['delivered_baseline'].update(source_sha256='0'*64))])
     for name, tag, mutate in cases:
         changed = copy.deepcopy(value)
         mutate(changed)
@@ -675,27 +719,29 @@ def aggregate_controls(value):
 
 
 def aggregate(args):
+    active=args.execution_profile=='active-stop'
     source, docs = u.snapshot(), contracts()
     paths = {kind: getattr(args, kind+'_receipt').resolve() for kind in REPLAYS}
     references = {kind: ref(path) for kind, path in paths.items()}
     counts = native_guard(read(paths['native']))
-    counts.update(GUEST_COUNTS)
+    counts.update(STOP_GUEST_COUNTS if active else GUEST_COUNTS)
     replays = {}
     for kind, path in paths.items():
         replays[kind] = n.run(replay_command(kind, path), env=environment(), timeout=1800)
-        check(REPLAYS[kind][1] in replays[kind]['output'], 'aggregate.fresh_replay')
-    value = dict(schema=SCHEMA, status='milestone_passed', base=BASE, source=source, contracts=docs,
+        check(replay_marker(kind,active) in replays[kind]['output'], 'aggregate.fresh_replay')
+    value = dict(schema=STOP_SCHEMA if active else SCHEMA, status='milestone_passed', base=BASE, source=source, contracts=docs,
                  limits=LIMITS, windows_network_changes=0, public_connections=0, counts=counts,
                  execution_root=str(ROOT.resolve()), python=sys.executable,
                  receipts=references, independent_replays=replays, domain_profile=DOMAIN_PROFILE,
                  domain_manifest=wire.domain_manifest(DOMAIN_PROFILE))
+    if active:value.update(execution_profile='active-stop',active_stop_scope=copy.deepcopy(STOP_SCOPE),delivered_baseline=active_stop_baseline())
     aggregate_guard(value)
     value['receipt_controls'] = aggregate_controls(value)
     destination = args.write_receipt.resolve()
     check(destination.is_relative_to((ROOT/'target').resolve()) or destination.parent == (ROOT/'docs').resolve(),
           'aggregate.destination')
     save(destination, value)
-    print('DHCP_SHELL_NSS_MAINLINE_OK shared='+str(counts['shared'])+' guest_boots=8 status=milestone_passed', flush=True)
+    print('DHCP_SHELL_NSS_MAINLINE_OK shared='+str(counts['shared'])+' guest_boots='+str(counts['total_guest_boots'])+' status=milestone_passed', flush=True)
 
 
 def main():
@@ -707,6 +753,7 @@ def main():
     model.add_argument('--zig', type=Path, default=Path(
         'D:/develop/workspace/rust_workspace/elara_os/target/platform-tools/zig-x86_64-windows-0.14.1/zig.exe'))
     join = modes.add_parser('aggregate', help='join actual same-source native and guest receipts')
+    join.add_argument('--execution-profile',choices=('lease','active-stop'),default='lease')
     for kind in REPLAYS:
         join.add_argument('--'+kind+'-receipt', type=Path, required=True)
     join.add_argument('--write-receipt', type=Path, required=True)
@@ -730,7 +777,7 @@ def main():
         value = read(args.verify_receipt)
         aggregate_guard(value, fresh_replay=True)
         check(value['receipt_controls'] == aggregate_controls(value), 'aggregate.receipt_controls')
-        print('DHCP_SHELL_NSS_MAINLINE_RECEIPT_OK guest_boots=8 fresh_boots=0 status=milestone_passed', flush=True)
+        print('DHCP_SHELL_NSS_MAINLINE_RECEIPT_OK guest_boots='+str(value['counts']['total_guest_boots'])+' fresh_boots=0 status=milestone_passed', flush=True)
 
 
 if __name__ == '__main__':

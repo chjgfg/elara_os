@@ -1,5 +1,47 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-04：主动用户 Stop 与旧 DNS binding 组合正式验收通过
+
+旧network-nss-cli的唯一未收取组合已完成真实验收，沿用既有整合分支和工作树；生产src未改，
+仅扩展五个验收工具的显式active-stop模式。旧三个lease生成源和严格编译命令逐字节/逐项保持。
+本条及唯一正式回执改判docs/network.md顶章的验收前开发状态，不把验收结果回写冻结输入。
+
+唯一正式回执为[network-active-stop-mainline-acceptance-2026-12-04.json](network-active-stop-mainline-acceptance-2026-12-04.json)，
+SHA256 cb59b8675784b7586bd06f68307798bb7d0179f2f39d2318d3fef1b78f741b5b。
+aggregate及另一agent另进程verify均实际退出0，最终输出
+DHCP_SHELL_NSS_MAINLINE_RECEIPT_OK guest_boots=9 fresh_boots=0 status=milestone_passed。
+941份原字节冻结源码SHA256 a4d16e4b05cb982f863e2030a33f3cba6f6b6c68ab0120bc7c5912c89fe5d18b，
+复验前后零漂移。独立复验记录为target/network-active-stop-mainline-r2/independent-verification.json，
+SHA256 53de5f9b4379955d15fa72eee6ec4c8b03ba4c082c9a79016a8f6af26224078f。
+
+同源完整重跑1069共享测试、3个no_std、11组C、25项严格编译后指定业务摘门及严格Clippy。
+fixed两启动、DHCP七启动均执行，内核退出依次33/35/33/33/33/33/33/33/33；唯一35仍是
+fixed缺selector的指定EXTERNAL_NETWORK_REAL_WIRE失败。native/fixed/DHCP/aggregate分别
+14/15/29/17项回执破坏拒绝通过。省略实际Stop的来宾对照精确业务220、独立enabled=1、
+完整内核33；原selector与窄HTTP权限对照仍为default T1指定209/217，不扩大为raw254注错。
+
+T1/T2/NAK/expiry均先真实reap原netd，再取得Ready ticket和UDP53001 binding、真实用户Stop；
+独立Disabled、binding Unavailable(Disabled)/Closed、send=-116、旧ticket reopen=-11、
+close后status=-9，两条全新生产getent/curl均status1且仅net: dns error=8，完整关机前零TX。
+四组Stop完成/原cap为3131/3596、3012/3482、3224/3693、3022/3500，
+lookup原anchor+2100不变，Stop原anchor+2800不滚动延长。32普通文件卷和16384字节ELF门保留。
+
+r1保留失败原件：第三NAK初次派生业务205；真实最小诊断捕获el_spawn=-11，尚未证明内核
+具体Again分支。active协调器改用现有仅重试Again的bounded spawn；另外贯通HTTP权限必要性
+工具的execution_profile，保留原default范围与217/Permission10门。r2完整重跑全部九boot，
+不复用r1通过组。证据根target/network-active-stop-mainline-r2；仅127.0.0.1私有fixture，
+公网验收连接0、Windows网络配置修改0，编译缓存/临时目录仅既有D盘network-guest-build-cache。
+本项不证明在途TCP用户Stop撤权、NSS文件自动发布、长期独立监督、TLS/HTTPS或整个网络完成。
+
+旧树清理继续逐树保全：RA原生删除返回Directory not empty，stack在显式解决恢复锁后
+原生删除返回Filename too long，均不能冒称完整删除。RA后续限定路径PowerShell清理被自动
+审批blocked by policy拒绝、未执行，未换工具绕过；不触碰外层marker。完整失败及保全记录
+位于target/network-rootdot254-mainline-r2/old-ra-stack-audit。扩大扫描补保全13份历史产物
+及3份精确runtime源码；旧EDNS绝对源码路径依赖和17项既有历史缺口单列，不伪称69历史批
+均能原命令重放。D盘无.git源码/证据快照正在按原字节迁移，须真实relocated复验后才能删活动树。
+Git交付与最终清理终态以target/network-active-stop-mainline-r2/delivery.json为准；主工作区
+另一会话11份Shell文件逐SHA保护，本批不包含它们。完整网络goal继续active。
+
 ## 2026-12-04：单尾根点 raw254 全链正式验收与构建缓存串用修复
 
 从旧 network-user-dns / 3f0c10abd2bbf913dfa89567af9d0edf16d4b238 收取 raw254 容量边界，

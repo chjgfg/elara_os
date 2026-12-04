@@ -185,8 +185,10 @@ def segments(out, scenario, permission_control=False,domain_profile='default'):
     return values
 
 
-def verify(out, scenario, backend,http_rows,permission_control=False,domain_profile='default'):
+def verify(out, scenario, backend,http_rows,permission_control=False,domain_profile='default',execution_profile='lease',stop_control=False):
     domain_manifest(domain_profile)
+    require(execution_profile in ('lease','active-stop'),'known explicit execution profile')
+    require(not stop_control or (execution_profile=='active-stop' and not permission_control),'Stop control has explicit active-stop scope')
     require(scenario in ('t1', 't2', 'nak', 'expiry'), 'known DHCP scenario')
     if permission_control:
         require(scenario=='t1' and re.fullmatch(
@@ -194,10 +196,15 @@ def verify(out, scenario, backend,http_rows,permission_control=False,domain_prof
             '\n'.join(re.findall(r'^DHCP_SHELL_NSS_ERROR.*$',out,re.M)))
             is not None and 'DHCP_SHELL_NSS_ACCEPTANCE_OK' not in out,
             'wide HTTP profile fails only at the actual curl coordinator gate')
+    elif stop_control:
+        require(re.fullmatch(r'DHCP_SHELL_NSS_ERROR code=220 tick=[0-9]+','\n'.join(re.findall(r'^DHCP_SHELL_NSS_ERROR.*$',out,re.M))) is not None
+                and 'DHCP_SHELL_NSS_ACCEPTANCE_OK' not in out,'omitted Stop reaches only independent enabled-status failure 220')
     else:
         require(out.count('DHCP_SHELL_NSS_ACCEPTANCE_OK scenario=' + scenario) == 1 and 'DHCP_SHELL_NSS_ERROR' not in out, 'coordinator completed the exact lifecycle')
     phases = segments(out, scenario,permission_control,domain_profile)
     invalid=invalid_windows(out,domain_profile,scenario,[v['child'] for v in phases.values()])
+    stop=stop_verify(out,phases,[v['child'] for v in invalid],omitted=stop_control) if execution_profile=='active-stop' and not permission_control else None
+    if execution_profile=='lease':require('DHCP_SHELL_NSS_STOP_' not in out,'lease profile cannot claim active user Stop')
     require(all(phases['initial']['end']<v['begin']<v['end']<phases['recovered']['begin'] for v in invalid),'invalid commands remain independent between initial and recovered getent')
     initial = re.findall(r'^DHCP_SHELL_NSS_INITIAL generation=([0-9]+) obtained=([0-9]+) renew=([0-9]+) rebind=([0-9]+) expires=([0-9]+)$', out, re.M)
     replacement = re.findall(r'^DHCP_SHELL_NSS_REPLACED generation=([0-9]+) obtained=([0-9]+) old_identity=stale$', out, re.M)
@@ -297,11 +304,13 @@ def verify(out, scenario, backend,http_rows,permission_control=False,domain_prof
     totals={direction:sum(len(bytes.fromhex(m[2])) for m in frames if m[1]==direction) for direction in ('TX','RX')}
     lifecycle=re.findall(r'^EXTERNAL_NETWORK_LIFECYCLE actors=0 sockets=0 references=0 tx=([0-9]+) rx=([0-9]+) dropped=([0-9]+) irq=([0-9]+)$',out,re.M)
     require(len(lifecycle)==1 and list(map(int,lifecycle[0][:2]))==[totals['TX'],totals['RX']] and int(lifecycle[0][3])>0,'complete original zero-resource IRQ lifecycle and exact mixed wire byte accounting')
-    return dict(domain_profile=domain_profile,domain_manifest=domain_manifest(domain_profile),invalid_commands=len(invalid),invalid_dns_datagrams=0,invalid_tcp_frames=0,scenario=scenario,frames=len(frames),dns_queries=3,withdrawn_getent=('withdrawn' in phases),withdrawn_dns_datagrams=0,original_generation=generation,replacement_generation=newer,dns_transactions=[q['nonce'] for q in queries],command_children=[v['child'] for v in phases.values()],http=http_result,wire_sha256=hashlib.sha256(''.join(m[2] for m in frames).encode()).hexdigest())
+    result=dict(domain_profile=domain_profile,domain_manifest=domain_manifest(domain_profile),invalid_commands=len(invalid),invalid_dns_datagrams=0,invalid_tcp_frames=0,scenario=scenario,frames=len(frames),dns_queries=3,withdrawn_getent=('withdrawn' in phases),withdrawn_dns_datagrams=0,original_generation=generation,replacement_generation=newer,dns_transactions=[q['nonce'] for q in queries],command_children=[v['child'] for v in phases.values()],http=http_result,wire_sha256=hashlib.sha256(''.join(m[2] for m in frames).encode()).hexdigest())
+    if stop is not None:result.update(execution_profile=execution_profile,active_stop=stop)
+    return result
 
 
-def controls(out,scenario,backend,http_rows,domain_profile='default'):
-    verify(out,scenario,backend,http_rows,domain_profile=domain_profile)
+def controls(out,scenario,backend,http_rows,domain_profile='default',execution_profile='lease'):
+    verify(out,scenario,backend,http_rows,domain_profile=domain_profile,execution_profile=execution_profile)
     candidates={
         'missing-getent-phase':(out.replace('DHCP_SHELL_NSS_BEGIN phase=initial','BROKEN_BEGIN phase=initial',1),backend),
         'failed-getent-claimed-success':(out.replace('DHCP_SHELL_NSS_END phase=initial status=0','DHCP_SHELL_NSS_END phase=initial status=1',1),backend),
@@ -315,7 +324,7 @@ def controls(out,scenario,backend,http_rows,domain_profile='default'):
         candidates['static-dns-after-t2']=mutate_query_peer(out,backend,raw.DNS1)
     rejected=[]
     for name,(text,events) in candidates.items():
-        try: verify(text,scenario,events,http_rows,domain_profile=domain_profile)
+        try: verify(text,scenario,events,http_rows,domain_profile=domain_profile,execution_profile=execution_profile)
         except (AssertionError,KeyError,ValueError): rejected.append(name)
         else: raise AssertionError('accepted damaged DHCP Shell NSS evidence: '+name)
     phase=segments(out,scenario,domain_profile=domain_profile)['http'];part=out[phase['begin']:phase['end']]
@@ -351,6 +360,99 @@ def controls(out,scenario,backend,http_rows,domain_profile='default'):
             rejected.append('domain-http:raw-root-required')
         else:raise AssertionError('accepted DHCP HTTP Host without original root')
     rejected.extend('http-closing-wire:'+name for name in http.closing_wire_controls(part,lambda value:http_verify(value,dict(begin=0,end=len(value)),http_rows,None,phase['host']),local_port=http_rows[0]['source_port']))
+    if execution_profile=='active-stop':rejected.extend(stop_controls(out,segments(out,scenario,domain_profile=domain_profile),[v['child'] for v in invalid_windows(out,domain_profile,scenario)]))
+    return rejected
+
+
+def stop_verify(out,phases,invalid_children=(),*,omitted=False):
+    """Observe real user Stop separately from the unchanged four lease phases."""
+    def one(pattern,tag):
+        found=list(re.finditer('^'+pattern+'$',out,re.M));require(len(found)==1,tag);return found[0]
+    cap=one(r'DHCP_SHELL_NSS_STOP_CAP anchor=([0-9]+) lookup=([0-9]+) stop=([0-9]+)','one original anchor with unchanged lookup and separate Stop cap')
+    anchor,lookup,limit=map(int,cap.groups())
+    require(anchor<=(1<<64)-1-2800 and lookup==anchor+2100 and limit==anchor+2800,'Stop cap is computed once from original anchor without extending lookup deadline')
+    start=one(r'DHCP_SHELL_NSS_START scenario=(?:t1|t2|nak|expiry) child=([0-9]+)','one original daemon child')
+    reap=one(r'DHCP_SHELL_NSS_STOP_REAP child=([0-9]+) status=0','real daemon wait/reap precedes user Stop')
+    stopped=list(re.finditer(r'^netd state=stopped .+$',out,re.M))
+    ready=one(r'DHCP_SHELL_NSS_STOP_READY handle=([0-9]+) port=53001 index=([0-9]+) ticket0=([0-9]+) ticket1=([0-9]+) ticket2=([0-9]+) ticket3=([0-9]+) state=1 retirement=1','real Ready applied ticket and active UDP53001 binding')
+    begin=one(r'DHCP_SHELL_NSS_STOP_BEGIN tick=([0-9]+)','one explicit user Stop wire boundary')
+    status=one(r'DHCP_SHELL_NSS_STOP_STATUS enabled=([01])','one independent DHCP status after user Stop')
+    require(len(stopped)==1 and cap.start()<start.start()<phases['http']['end']<stopped[0].start()<reap.start()<ready.start()<begin.start()<status.start() and reap[1]==start[1],'HTTP quiescence and same actual stopped daemon reaped before Ready and user Stop')
+    stopped_tick=int(re.search(r' tick=([0-9]+)',stopped[0][0])[1]);begin_tick=int(begin[1])
+    require(anchor<=stopped_tick<=begin_tick<limit,'user Stop begins after actual daemon stop and before same absolute cap')
+    require(all(int(ready[i])>0 for i in range(1,7)) and 1<=int(ready[2])<=4,'nonzero complete Ready ticket and owned binding handle')
+    replacement=re.search(r'^DHCP_SHELL_NSS_REPLACED generation=([0-9]+) obtained=[0-9]+ old_identity=stale$',out,re.M)
+    require(replacement is not None and ready[6]==replacement[1],'Stop binding captures the actual replacement applied generation')
+    require(not any(m[1]=='TX' and m.start()>begin.start() for m in raw.FRAME.finditer(out)),'zero TX from user Stop boundary through complete kernel shutdown')
+    if omitted:
+        require(status[1]=='1' and 'DHCP_SHELL_NSS_STOP_BINDING' not in out and 'DHCP_SHELL_NSS_STOP_CLI_' not in out and 'DHCP_SHELL_NSS_STOP_OK' not in out,'omitted Stop independently observes DHCP still enabled before business failure')
+        failed=one(r'DHCP_SHELL_NSS_ERROR code=220 tick=([0-9]+)','omitted Stop has designated timed business failure')
+        require(begin_tick<=int(failed[1])<limit,'omitted Stop fails within original absolute Stop cap')
+        return dict(omitted=True,enabled=1,application_exit=220,post_stop_tx=0)
+    require(status[1]=='0','actual user Stop independently disables DHCP')
+    binding=one(r'DHCP_SHELL_NSS_STOP_BINDING state=2 detail=1 retirement=3','old binding is Unavailable Disabled and Closed')
+    old=one(r'DHCP_SHELL_NSS_STOP_OLD send=-116 reopen=-11','old binding send Stale and old ticket reopen Again exactly')
+    closed=one(r'DHCP_SHELL_NSS_STOP_CLOSED handle=([0-9]+) status=-9','old binding close completes and handle becomes BadHandle')
+    require(status.start()<binding.start()<old.start()<closed.start() and closed[1]==ready[1],'old owned binding operations occur in order on the same handle')
+    begins=list(re.finditer(r'^DHCP_SHELL_NSS_STOP_CLI_BEGIN kind=(GETENT|CURL) host=www.youtube.com$',out,re.M))
+    ends=list(re.finditer(r'^DHCP_SHELL_NSS_STOP_CLI_END kind=(GETENT|CURL) status=1 child=([0-9]+)$',out,re.M))
+    windows=list(re.finditer(r'^DHCP_SHELL_NSS_STOP_WINDOW kind=(GETENT|CURL) enabled_before=0 enabled_after=0 state_before=2 state_after=2 detail_before=1 detail_after=1 tick_before=([0-9]+) tick_after=([0-9]+)$',out,re.M))
+    require([m[1] for m in begins]==[m[1] for m in ends]==[m[1] for m in windows]==['GETENT','CURL'] and out.count('DHCP_SHELL_NSS_STOP_CLI_BEGIN')==out.count('DHCP_SHELL_NSS_STOP_CLI_END')==out.count('DHCP_SHELL_NSS_STOP_WINDOW')==2,'two real production CLI failures with independent Disabled windows')
+    children=[int(m[2]) for m in ends];prior=[v['child'] for v in phases.values()]+list(invalid_children)+[int(start[1])]
+    require(all(c>0 and c not in prior for c in children) and len(set(children))==2,'post-Stop commands are two distinct fresh production children')
+    previous=closed.end();previous_tick=begin_tick
+    for first,last,window in zip(begins,ends,windows):
+        require(previous<first.start()<last.start()<window.start(),'post-Stop CLI and Disabled window causal order')
+        require(previous_tick<=int(window[2])<=int(window[3])<limit,'both production Stop CLI children complete before same absolute cap')
+        part=re.sub(r'^EXTERNAL_NIC_(?:TX|RX) hex=[0-9a-f]+\n','',out[first.end()+1:last.start()],flags=re.M)
+        require(part=='net: dns error=8\n','post-Stop production CLI exposes only DNS IO8 without fabricated success')
+        previous=window.end();previous_tick=int(window[3])
+    final=one(r'DHCP_SHELL_NSS_STOP_OK enabled=0 state=2 detail=1 tick=([0-9]+)','final independent Disabled observation')
+    require(previous<final.start()<out.index('DHCP_SHELL_NSS_ACCEPTANCE_OK'),'final Disabled precedes successful coordinator completion')
+    require(previous_tick<=int(final[1])<limit,'complete user Stop phase finishes before same absolute cap')
+    expected=15
+    require(out.count('DHCP_SHELL_NSS_STOP_')==expected,'complete exact active Stop marker roster')
+    return dict(omitted=False,anchor_tick=anchor,lookup_deadline=lookup,stop_deadline=limit,stop_begin_tick=begin_tick,stop_finish_tick=int(final[1]),daemon_child=int(start[1]),binding_handle=int(ready[1]),local_port=53001,ticket=[int(ready[i]) for i in range(2,7)],enabled=0,binding_state=2,binding_detail=1,retirement=3,old_send=-116,old_reopen=-11,closed_status=-9,command_children=children,command_statuses=[1,1],dns_error=8,post_stop_tx=0)
+
+
+def stop_controls(out,phases,invalid_children=()):
+    stop_verify(out,phases,invalid_children);cases=[]
+    def case(name,old,new,tag):
+        require(old in out and old!=new,'actual Stop evidence mutation '+name);cases.append((name,out.replace(old,new,1),tag))
+    cap=re.search(r'^DHCP_SHELL_NSS_STOP_CAP anchor=([0-9]+) lookup=([0-9]+) stop=([0-9]+)$',out,re.M)
+    case('unique-anchor-required',cap[0],cap[0]+'\n'+cap[0],'one original anchor with unchanged lookup and separate Stop cap')
+    case('original-anchor-required',cap[0],cap[0].replace('anchor='+cap[1],'anchor='+str(int(cap[1])+1)),'Stop cap is computed once from original anchor without extending lookup deadline')
+    case('lookup-deadline-unchanged',cap[0],cap[0].replace('lookup='+cap[2],'lookup='+str(int(cap[2])+1)),'Stop cap is computed once from original anchor without extending lookup deadline')
+    end=re.search(r'^DHCP_SHELL_NSS_STOP_OK.* tick=([0-9]+)$',out,re.M)
+    case('finish-cap-required',end[0],end[0].replace('tick='+end[1],'tick='+cap[3]),'complete user Stop phase finishes before same absolute cap')
+    window=re.search(r'^DHCP_SHELL_NSS_STOP_WINDOW kind=CURL.* tick_after=([0-9]+)$',out,re.M)
+    case('child-cap-required',window[0],window[0].replace('tick_after='+window[1],'tick_after='+cap[3]),'both production Stop CLI children complete before same absolute cap')
+    case('reap-required','DHCP_SHELL_NSS_STOP_REAP','MISSING_REAP','real daemon wait/reap precedes user Stop')
+    reap=re.search(r'^DHCP_SHELL_NSS_STOP_REAP.*\n',out,re.M);ready=re.search(r'^DHCP_SHELL_NSS_STOP_READY.*\n',out,re.M)
+    cases.append(('reap-order',out[:reap.start()]+ready[0]+out[reap.end():ready.start()]+reap[0]+out[ready.end():],'HTTP quiescence and same actual stopped daemon reaped before Ready and user Stop'))
+    case('disabled-required','DHCP_SHELL_NSS_STOP_STATUS enabled=0','DHCP_SHELL_NSS_STOP_STATUS enabled=1','actual user Stop independently disables DHCP')
+    case('closed-required','state=2 detail=1 retirement=3','state=2 detail=1 retirement=2','old binding is Unavailable Disabled and Closed')
+    case('unavailable-required','state=2 detail=1 retirement=3','state=1 detail=1 retirement=3','old binding is Unavailable Disabled and Closed')
+    case('stale-required','send=-116 reopen=-11','send=-11 reopen=-11','old binding send Stale and old ticket reopen Again exactly')
+    case('again-required','send=-116 reopen=-11','send=-116 reopen=-116','old binding send Stale and old ticket reopen Again exactly')
+    case('cli-failure-required','STOP_CLI_END kind=GETENT status=1','STOP_CLI_END kind=GETENT status=0','two real production CLI failures with independent Disabled windows')
+    case('window-required','DHCP_SHELL_NSS_STOP_WINDOW kind=CURL','MISSING_WINDOW kind=CURL','two real production CLI failures with independent Disabled windows')
+    child=re.search(r'STOP_CLI_END kind=GETENT status=1 child=([0-9]+)',out)[1]
+    case('fresh-child-required','STOP_CLI_END kind=CURL status=1 child='+re.search(r'STOP_CLI_END kind=CURL status=1 child=([0-9]+)',out)[1],'STOP_CLI_END kind=CURL status=1 child='+child,'post-Stop commands are two distinct fresh production children')
+    begin=re.search(r'^DHCP_SHELL_NSS_STOP_BEGIN.*$',out,re.M);insert=begin.end()+1
+    for kind in ('dns','tcp','dhcp'):
+        selected=None
+        for frame in raw.FRAME.finditer(out):
+            if frame[1]!='TX':continue
+            data=bytes.fromhex(frame[2]);stream=tcp.packet(data);packet=None if stream is not None else raw.packet(data)
+            if (kind=='tcp' and stream is not None) or (packet is not None and ((kind=='dhcp' and packet['first']==68) or (kind=='dns' and packet['first']==53000))):selected=frame[0];break
+        require(selected is not None,'actual valid-checksum TX counterexample '+kind)
+        cases.append(('zero-'+kind+'-tx',out[:insert]+selected+'\n'+out[insert:],'zero TX from user Stop boundary through complete kernel shutdown'))
+    rejected=[]
+    for name,changed,tag in cases:
+        try:stop_verify(changed,phases,invalid_children)
+        except AssertionError as error:require(str(error)==tag,'Stop mutation reaches exact owning predicate '+name);rejected.append('active-stop:'+name)
+        else:raise AssertionError('accepted damaged active Stop evidence '+name)
     return rejected
 
 

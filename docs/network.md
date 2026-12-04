@@ -1,5 +1,64 @@
 # 网络子系统能力与验收账本
 
+## 主动用户 Stop 与旧 DNS binding 的组合收尾（2026-12-04，正式验收门）
+
+继续收取旧 network-nss-cli 的唯一未验收组合，复用 network-nss-mainline 与既有
+codex/network-tcp-attachment-controls-integrated，不新建分支或工作树。本批只调整五个
+DHCP Shell NSS 验收工具，生产 selected getent/curl、DNS binding、DHCP Stop 均复用主线。
+不恢复旧 selected_front/worker 布局，不以旧树 HEAD 已是祖先代替独有代码审查。
+
+前批 raw254 已以 1b456d71f9c030be7fe352972d6e166e409505ff 合入 main，分别推送
+Gitee/GitHub 并实际 ls-remote 核对一致；正式回执为
+[raw254 全链回执](network-rootdot254-mainline-acceptance-2026-12-04.json)，SHA256
+b389d733ecb5073f29455ae31af92700206286d7194f84098bd45b4c76dae2a1。
+下方 raw254 章节是其验收前冻结门，开发状态已由该唯一正式回执及恢复记录改判；
+本批另行冻结源码和验收，不改写历史回执或借用其旧启动数。
+
+新增显式 active-stop execution profile，原 lease profile 的旧 schema、旧执行路径与
+原四生命周期及两项必要性控制保持。原 lookup/HTTP 仍使用同一次 anchor+2100；
+先真实 wait/reap 原 2300 tick netd，避免 Disabled 自动 START 的竞争，再用同一 anchor
+一次计算独立 Stop 收尾上限。复用 bin/dhcp_shell_nss 原槽，启动卷仍严格32普通文件，
+ELF仍不得超过16384字节，不新增第33个辅助程序。
+
+每个 T1/T2/NAK/expiry 正例必须先取得真实 Ready applied ticket 与 UDP53001 binding，
+再由用户执行 EL_DHCP_STOP；独立核对 DHCP Disabled、binding Unavailable(Disabled)/Closed、
+旧 send=-116、旧 ticket reopen=-11，关闭后 handle status=-9。随后真实生产 getent/curl
+分别派生为新 child，均须 status1、精确 net: dns error=8，独立读取前后 Disabled；
+从 Stop 边界直到完整内核退出零 TX，不只检查零 DNS，也不忽略 DHCP 或 TCP。
+Stop 收尾期限须由真实时钟和独立 oracle 核对，不滚动延长原请求期限。
+
+正式验收须在同一冻结源码下完整执行 native、fixed两启动、DHCP七启动，共九次：
+原四生命周期、原 selector/窄HTTP权限必要性及新增只省略真实 Stop 的来宾对照。
+新增对照必须严格编译通过且只在独立 STATUS 仍 enabled=1 时以指定业务220失败，
+完整内核仍33；编译失败、超时、无关业务错误不能冒充机制必要性。
+完整1069个共享测试身份、三个no_std、十一组C、25项严格编译后指定业务摘门、
+严格Clippy、原raw253/raw254及非法输入、DNS1到DNS2、旧identity stale、权限、
+FIN/ACK、原命令与零资源回收门保留。回执还须独立核编译参数、源码/ELF/磁盘身份、
+实际32文件卷、原始UART/backend因果、各类回执破坏拒绝，并另进程回放及独立正式复验。
+
+正式目标为 network-active-stop-mainline-acceptance-2026-12-04.json；未生成唯一正式回执、
+独立复验、逐文件审查前仍是开发，不能声称本批已交付。只使用127.0.0.1私有fixture，
+不是百度或YouTube公网验收；Windows网络配置修改0，公网验收连接0。编译缓存及临时目录
+只用既有D盘network-guest-build-cache，不新增缓存。此小项不证明在途TCP用户Stop撤权、
+长期服务监督、TLS/HTTPS或完整网络模块；其余覆盖矩阵缺口继续保留。
+
+首轮r1仅留诊断：native完整1069项及fixed两启动通过，但DHCP第三个NAK启动在初次
+netd派生时业务205失败，未生成DHCP或聚合正式回执。单独真实来宾诊断捕获el_spawn
+返回Again(-11)，尚未证明具体内核分支；active-stop协调器改用现有有界spawn helper，
+只对Again重试，仍受原anchor+2100约束，旧三个lease生成源逐字节不变。另修正窄HTTP
+权限必要性工具显式贯通execution_profile，避免把真实active CAP误当lease；权限反例
+仍是原default域名、指定217/Permission10，不要求其尚未执行的Stop。两处工具修复后
+另行冻结r2，完整重跑native、fixed两启动、DHCP七启动；不复用r1成功组认领新批通过。
+
+本轮已审查、保全并原生移除8棵旧网络源码树和Git登记，合计25688392233逻辑字节；
+原分支历史均保留，精确清单、原件ZIP往返及删除后实核在
+[target交付与清理记录](../target/network-rootdot254-mainline-r2/delivery.json)。
+此计数不等于物理释放空间；外层空目录/0B marker 曾被自动审批阻止，未绕过或认领删除。
+network-ra原生移除本轮返回Directory not empty，Git登记已移除而磁盘仍有残留，尚未
+计入完成清理；残留须检查后处理。当前保留network-nss-cli、带恢复锁的network-stack
+及正在使用的整合树；扩大历史产物引用核对尚未收口，不能把旧源码已保全外推为所有
+历史回执均可重放，必要产物与迁移复验完成后再清理。
+
 ## 单尾根点 raw254 从旧 DNS 候选贯通 NSS 与 HTTP（2026-12-04，正式验收门）
 
 继续从旧network-user-dns / 3f0c10a收取尚未交付的raw254容量边界，沿用现有整合分支

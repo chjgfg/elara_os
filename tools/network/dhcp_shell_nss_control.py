@@ -331,10 +331,10 @@ def replay(receipt,acceptance):
     acceptance.require(verify(value,acceptance,group['volume'])==item['derived'],'independent necessity replay')
 
 
-def profile_wire_controls(out,events,rows,acceptance):
+def profile_wire_controls(out,events,rows,acceptance,execution_profile='lease'):
     """Reject unrelated failures instead of accepting any failing curl."""
     oracle=acceptance.wire.verify;require=acceptance.require
-    oracle(out,'t1',events,rows,True)
+    oracle(out,'t1',events,rows,True,execution_profile=execution_profile)
     cases={
         'io-is-not-permission':out.replace('net: http error=10\n',
                                          'net: http error=8\n',1),
@@ -357,12 +357,12 @@ def profile_wire_controls(out,events,rows,acceptance):
     rejected=[]
     for name,changed in cases.items():
         require(changed!=out,'actual narrow-profile evidence mutation: '+name)
-        try:oracle(changed,'t1',events,rows,True)
+        try:oracle(changed,'t1',events,rows,True,execution_profile=execution_profile)
         except AssertionError as error:
             require(str(error)==tags[name],'profile mutation reaches exact owning gate: '+name)
             rejected.append(name)
         else:raise AssertionError('accepted unrelated HTTP profile failure: '+name)
-    try:oracle(out,'t1',events,[dict(sent=False)],True)
+    try:oracle(out,'t1',events,[dict(sent=False)],True,execution_profile=execution_profile)
     except AssertionError as error:
         require(str(error)=='overbroad HTTP profile emits zero TCP and no HTTP exchange',
                 'HTTP exchange mutation reaches exact no-TCP/no-HTTP gate')
@@ -374,6 +374,8 @@ def profile_wire_controls(out,events,rows,acceptance):
 def profile_verify(value,acceptance,normal):
     """Replay one real boot with only the trusted port interval widened."""
     require=acceptance.require;config=acceptance.renewal.config
+    execution_profile=value.get('execution_profile','lease')
+    execution_fields=acceptance.execution_fields(execution_profile)
     require(value['schema']=='elara.dhcp-shell-nss-http-profile.v1' and
             value['host_network_configuration_changes'] is False and
             value['public_network_connections']==0,'exact private HTTP profile control scope')
@@ -421,7 +423,7 @@ def profile_verify(value,acceptance,normal):
     require(value['identity']==dict(scenario='dhcp-http-profile-omitted',
         source_sha256=value['source']['sha256'],kernel_sha256=value['kernel']['sha256'],
         candidate_elf_sha256=value['elf']['sha256'],
-        boot_disk_sha256=hashlib.sha256(prepared).hexdigest()),
+        boot_disk_sha256=hashlib.sha256(prepared).hexdigest(),**execution_fields),
         'actual profile-control identity independently reconstructed')
     run=value['run'];out=run['stdout'];acceptance.kernel_guard(run)
     require(not value['fixture_errors'],'profile control private fixture has no errors')
@@ -430,9 +432,9 @@ def profile_verify(value,acceptance,normal):
     require(re.search(r'\nshell>\n217\n',section),
             'Shell reports actual curl-failing coordinator status 217')
     derived=acceptance.wire.verify(out,'t1',value['backend_events'],
-                                    value['http_rows'],True)
+                                    value['http_rows'],True,execution_profile=execution_profile)
     require(value['wire_controls']==profile_wire_controls(out,
-        value['backend_events'],value['http_rows'],acceptance),
+        value['backend_events'],value['http_rows'],acceptance,execution_profile),
         'independent exact HTTP profile failure controls replay')
     raw=acceptance.artifact(value['raw_observation']['path'])
     require(acceptance.sha(raw)==value['raw_observation']['sha256'],
@@ -454,6 +456,8 @@ def profile_verify(value,acceptance,normal):
 def profile_run(args,app,kernel,output,original,source,apps,build,acceptance):
     """Strictly build the one-profile variant and run it on the original kernel."""
     config=acceptance.renewal.config;root=acceptance.ROOT
+    execution_profile=getattr(args,'execution_profile','lease')
+    execution_fields=acceptance.execution_fields(execution_profile)
     destination=args.output_dir/'http-profile-control';destination.mkdir()
     profile=acceptance.tcp_port_profile.profile()
     elf=destination/'net-http-wide-profile'
@@ -482,11 +486,11 @@ def profile_run(args,app,kernel,output,original,source,apps,build,acceptance):
         acceptance.renewal.command_guard(list(map(str,command)),kernel,args.qemu,server.port,disk)
         identity=dict(scenario='dhcp-http-profile-omitted',source_sha256=source['sha256'],
             kernel_sha256=acceptance.sha(kernel),candidate_elf_sha256=acceptance.sha(elf),
-            boot_disk_sha256=acceptance.sha(disk))
+            boot_disk_sha256=acceptance.sha(disk),**execution_fields)
         raw=destination/'raw.json';run=config.capture(app,command,raw,identity)
     production=root/'src/user_runtime/apps/net_http/mod.c'
     raw_value=json.loads(raw.read_text(encoding='utf-8'))
-    value=dict(schema='elara.dhcp-shell-nss-http-profile.v1',source=source,
+    value=dict(schema='elara.dhcp-shell-nss-http-profile.v1',source=source,**execution_fields,
         apps=apps,kernel=build['artifact'],identity=identity,run=run,port=server.port,
         backend_events=server.events,http_rows=server.rows,fixture_errors=server.errors,
         peer_closed=server.peer_closed,execution_root=str(root.resolve()),
@@ -503,7 +507,7 @@ def profile_run(args,app,kernel,output,original,source,apps,build,acceptance):
     path=destination/'observation.json'
     try:
         value['wire_controls']=profile_wire_controls(run['stdout'],server.events,
-                                                     server.rows,acceptance)
+                                                     server.rows,acceptance,execution_profile)
         value['observation_controls']=config.observation_controls(raw_value,run,identity)
     finally:
         acceptance.save(path,value)
@@ -518,6 +522,8 @@ def profile_replay(receipt,acceptance):
     item=receipt['http_profile_necessity'];path=acceptance.artifact(item['path'])
     acceptance.require(acceptance.sha(path)==item['sha256'],'immutable profile-control evidence')
     value=json.loads(path.read_text(encoding='utf-8'))
+    acceptance.require(value.get('execution_profile','lease')==receipt.get('execution_profile','lease'),
+        'same explicit coordinator execution profile in HTTP profile control')
     acceptance.require(value['source']==receipt['source'] and
         value['apps']==receipt['apps'] and value['kernel']==receipt['build']['artifact'] and
         value['original_uart_commands']==receipt['original_uart_commands'] and
@@ -527,3 +533,100 @@ def profile_replay(receipt,acceptance):
     normal=json.loads(acceptance.artifact(receipt['groups'][0]['observation']['path']).read_text(encoding='utf-8'))
     acceptance.require(profile_verify(value,acceptance,normal['volume'])==item['derived'],
                        'independent narrow HTTP profile necessity replay')
+
+
+def stop_compile(args,app,destination,acceptance):
+    """Build the exact coordinator with only its actual Stop call removed."""
+    driver=acceptance.driver;root=acceptance.ROOT
+    source=destination/'dhcp_shell_nss.c';exports=destination/'dhcp_shell_nss.exports';elf=destination/'dhcp_shell_nss'
+    source.write_text(driver.active_stop_source(args.domain_profile,omit_stop=True),encoding='utf-8',newline=chr(10))
+    exports.write_text('{ global: _start; local: *; };',encoding='ascii')
+    built=app.capture(acceptance.driver_command(args.zig,root,source,exports,elf,'active-stop'))
+    audit=acceptance.renewal.config.elf.elf_audit(elf.read_bytes())
+    acceptance.require(built['exit_code']==0 and elf.stat().st_size<=16384,'omitted Stop strictly compiles and passes unchanged ELF bound')
+    return source,exports,elf,built,audit
+
+
+def stop_failure_controls(out,events,rows,acceptance,profile):
+    oracle=acceptance.wire;rejected=[]
+    cases=(('unrelated-business-error',out.replace('DHCP_SHELL_NSS_ERROR code=220','DHCP_SHELL_NSS_ERROR code=221',1),'omitted Stop reaches only independent enabled-status failure 220'),
+           ('independent-enabled-required',out.replace('DHCP_SHELL_NSS_STOP_STATUS enabled=1','DHCP_SHELL_NSS_STOP_STATUS enabled=0',1),'omitted Stop independently observes DHCP still enabled before business failure'))
+    for name,changed,tag in cases:
+        acceptance.require(changed!=out,'actual omitted Stop evidence mutation '+name)
+        try:oracle.verify(changed,'t1',events,rows,domain_profile=profile,execution_profile='active-stop',stop_control=True)
+        except AssertionError as error:acceptance.require(str(error)==tag,'omitted Stop mutation reaches exact predicate '+name);rejected.append(name)
+        else:raise AssertionError('accepted unrelated omitted Stop failure '+name)
+    return rejected
+
+
+def stop_verify(value,acceptance,normal):
+    require=acceptance.require;config=acceptance.renewal.config;root=acceptance.execution_root(value['execution_root']);driver=acceptance.driver
+    require(value['schema']=='elara.dhcp-shell-nss-user-stop-necessity.v1' and value['execution_profile']=='active-stop' and value['host_network_configuration_changes'] is False and value['public_network_connections']==0,'exact private omitted user Stop scope')
+    profile=value['domain_profile'];require(value['domain_manifest']==acceptance.wire.domain_manifest(profile),'omitted Stop binds explicit domain profile')
+    candidate=acceptance.artifact(value['candidate']['path']);production=acceptance.artifact(value['candidate']['original'])
+    require(acceptance.sha(production)==value['candidate']['original_sha256'] and production.read_text(encoding='utf-8')==driver.source(profile,'active-stop'),'omitted Stop freezes actual positive coordinator source')
+    require(acceptance.sha(candidate)==value['candidate']['sha256'] and candidate.read_text(encoding='utf-8')==driver.active_stop_source(profile,omit_stop=True) and production.read_text(encoding='utf-8').replace(driver.STOP_CALL,driver.STOP_OMISSION,1)==candidate.read_text(encoding='utf-8'),'only actual user Stop omitted; independent DHCP status retained')
+    elf=acceptance.artifact(value['elf']['path']);exports=acceptance.artifact(value['exports']['path'])
+    require(acceptance.sha(elf)==value['elf']['sha256'] and config.elf.elf_audit(elf.read_bytes())==value['elf']['audit'] and elf.stat().st_size<=16384,'omitted Stop actual ELF identity audit and original loader bound')
+    require(acceptance.sha(exports)==value['exports']['sha256'] and exports.read_text(encoding='ascii')=='{ global: _start; local: *; };','omitted Stop preserves original export boundary')
+    require(value['build']['exit_code']==0 and value['build']['command']==acceptance.driver_command(Path(value['build']['command'][0]),root,root/value['candidate']['path'],root/value['exports']['path'],root/value['elf']['path'],'active-stop'),'omitted Stop strictly compiles exact SDK binding and DHCP sources')
+    require(value['cache_environment']==acceptance.cache_environment(acceptance.build_cache.CACHE_ROOT),'omitted Stop uses same existing D-drive cache')
+    changed,entries,count=image(acceptance.artifact(value['volume']['disk']));original,prior,prior_count=image(acceptance.artifact(normal['disk']))
+    require(value['built_not_installed']==acceptance.BUILT_NOT_INSTALLED and value['volume']['archive_capacity']==acceptance.archive_preflight(changed[1024*1024:2*1024*1024]),'omitted Stop retains original 32-file archive gate')
+    require(count==len(entries)==prior_count==len(prior) and set(entries)==set(prior) and [name for name in entries if entries[name]!=prior[name]]==['bin/dhcp_shell_nss'] and entries['bin/dhcp_shell_nss']==(0o111,tarfile.REGTYPE,'',elf.read_bytes()),'omitted Stop replaces only the existing coordinator slot')
+    disk_evidence=disk_controls(original,changed,acceptance);length=value['volume']['bytes']
+    require(type(length) is int and 0<length<=1024*1024 and hashlib.sha256(changed[1024*1024:1024*1024+length]).hexdigest()==value['volume']['sha256'] and changed[1024*1024+length:2*1024*1024]==bytes(1024*1024-length),'immutable bounded omission volume and zero padding')
+    prepared=bytearray(original);prepared[1024*1024:2*1024*1024]=changed[1024*1024:1024*1024+length]+bytes(1024*1024-length)
+    require(value['identity']==dict(scenario='dhcp-user-stop-omitted',execution_profile='active-stop',domain_profile=profile,domain_manifest=value['domain_manifest'],source_sha256=value['source']['sha256'],kernel_sha256=value['kernel']['sha256'],candidate_elf_sha256=value['elf']['sha256'],boot_disk_sha256=hashlib.sha256(prepared).hexdigest()),'omitted Stop raw identity binds source domain coordinator ELF kernel and initial disk')
+    run=value['run'];out=run['stdout'];acceptance.kernel_guard(run);require(not value['fixture_errors'],'omitted Stop private fixture has no error')
+    section=out.split('DHCP_SHELL_NSS_LIFETIME_BEGIN\n',1)[-1].split('DHCP_SHELL_NSS_LIFETIME_END\n',1)[0]
+    require(re.search(r'\nshell>\n220\n',section),'omitted Stop Shell status is designated business failure 220')
+    result=acceptance.wire.verify(out,'t1',value['backend_events'],value['http_rows'],domain_profile=profile,execution_profile='active-stop',stop_control=True)
+    require(value['wire_controls']==stop_failure_controls(out,value['backend_events'],value['http_rows'],acceptance,profile),'omitted Stop exact business failure controls replay')
+    raw=acceptance.artifact(value['raw_observation']['path']);require(acceptance.sha(raw)==value['raw_observation']['sha256'],'immutable omitted Stop raw observation')
+    raw_value=json.loads(raw.read_text(encoding='utf-8'));config.observation_guard(raw_value,run,value['identity'])
+    require(value['observation_controls']==config.observation_controls(raw_value,run,value['identity']),'omitted Stop raw observation controls replay')
+    acceptance.renewal.command_guard(run['command'][:-2],root/value['kernel']['path'],Path(run['command'][0]),value['port'],root/value['volume']['disk'])
+    require(run['uart_commands']==acceptance.commands('t1')+value['original_uart_commands'],'omitted Stop preserves original real production CLI and Shell sequence')
+    return dict(application_exit=220,kernel_exit=33,enabled=1,actual_user_stop_required=True,dns_queries=result['dns_queries'],post_stop_tx=0,disk=disk_evidence)
+
+
+def stop_run(args,app,kernel,output,original,source,apps,build,acceptance):
+    """One explicit real-VM necessity entry; never accepts compile or timeout failure."""
+    require=acceptance.require;config=acceptance.renewal.config;root=acceptance.ROOT
+    destination=args.output_dir/'user-stop-control';destination.mkdir()
+    candidate,exports,elf,built,audit=stop_compile(args,app,destination,acceptance)
+    normal=output/'unified-irq.raw';data,_,_=image(normal);data=bytearray(data);stream=io.BytesIO();found=0
+    with tarfile.open(fileobj=stream,mode='w',format=tarfile.USTAR_FORMAT) as archive:
+        with tarfile.open(fileobj=io.BytesIO(data[1024*1024:2*1024*1024]),mode='r:') as prior:
+            for member in prior.getmembers():
+                payload=prior.extractfile(member).read() if member.isfile() else None
+                if member.name=='bin/dhcp_shell_nss':found+=1;payload=elf.read_bytes();member.size=len(payload)
+                archive.addfile(member,io.BytesIO(payload) if payload is not None else None)
+    volume=stream.getvalue();require(found==1 and len(volume)<=1024*1024,'one bounded existing coordinator replacement')
+    capacity=acceptance.archive_preflight(volume);data[1024*1024:2*1024*1024]=volume+bytes(1024*1024-len(volume))
+    disk=destination/'unified.raw';disk.write_bytes(data);profile=args.domain_profile;manifest=acceptance.wire.domain_manifest(profile)
+    app.UART_COMMANDS=acceptance.commands('t1')+original
+    with acceptance.fixture.Server('t1') as server:
+        server.domain_profile=profile;command=config.vm_command(app,kernel,disk);command[command.index('-netdev')+1]='socket,id=external,connect=127.0.0.1:'+str(server.port)
+        acceptance.renewal.command_guard(list(map(str,command)),kernel,args.qemu,server.port,disk)
+        identity=dict(scenario='dhcp-user-stop-omitted',execution_profile='active-stop',domain_profile=profile,domain_manifest=manifest,source_sha256=source['sha256'],kernel_sha256=acceptance.sha(kernel),candidate_elf_sha256=acceptance.sha(elf),boot_disk_sha256=acceptance.sha(disk))
+        raw=destination/'raw.json';run=config.capture(app,command,raw,identity)
+    production=output/'users/dhcp_shell_nss.c';path=destination/'observation.json'
+    value=dict(schema='elara.dhcp-shell-nss-user-stop-necessity.v1',execution_profile='active-stop',domain_profile=profile,domain_manifest=manifest,source=source,apps=apps,kernel=build['artifact'],identity=identity,run=run,port=server.port,backend_events=server.events,http_rows=server.rows,fixture_errors=server.errors,peer_closed=server.peer_closed,execution_root=str(root.resolve()),cache_environment=acceptance.cache_environment(args.cache_root),raw_observation=dict(path=raw.relative_to(root).as_posix(),sha256=acceptance.sha(raw)),candidate=dict(path=candidate.relative_to(root).as_posix(),sha256=acceptance.sha(candidate),original=production.relative_to(root).as_posix(),original_sha256=acceptance.sha(production)),exports=dict(path=exports.relative_to(root).as_posix(),sha256=acceptance.sha(exports)),elf=dict(path=elf.relative_to(root).as_posix(),sha256=acceptance.sha(elf),audit=audit),volume=dict(bytes=len(volume),sha256=hashlib.sha256(volume).hexdigest(),disk=disk.relative_to(root).as_posix(),archive_capacity=capacity),built_not_installed=list(acceptance.BUILT_NOT_INSTALLED),build=built,original_uart_commands=original,host_network_configuration_changes=False,public_network_connections=0)
+    try:
+        value['wire_controls']=stop_failure_controls(run['stdout'],server.events,server.rows,acceptance,profile)
+        value['observation_controls']=config.observation_controls(json.loads(raw.read_text(encoding='utf-8')),run,identity)
+    finally:acceptance.save(path,value)
+    derived=stop_verify(value,acceptance,dict(disk=normal.relative_to(root).as_posix()))
+    require(config.u.snapshot()==source,'omitted Stop production source remains frozen')
+    print('DHCP_SHELL_NSS_USER_STOP_NECESSITY_OK app_exit=220 guest_exit=33 enabled=1',flush=True)
+    return dict(path=path.relative_to(root).as_posix(),sha256=acceptance.sha(path),derived=derived)
+
+
+def stop_replay(receipt,acceptance):
+    item=receipt['stop_necessity'];path=acceptance.artifact(item['path']);acceptance.require(acceptance.sha(path)==item['sha256'],'immutable omitted Stop necessity evidence')
+    value=json.loads(path.read_text(encoding='utf-8'))
+    acceptance.require(all(value[key]==receipt[key] for key in ('source','apps','original_uart_commands','execution_root','cache_environment','domain_profile','domain_manifest','execution_profile')) and value['kernel']==receipt['build']['artifact'],'same source production apps domain execution cache kernel and commands in Stop omission boot')
+    normal=json.loads(acceptance.artifact(receipt['groups'][0]['observation']['path']).read_text(encoding='utf-8'))
+    acceptance.require(stop_verify(value,acceptance,normal['volume'])==item['derived'],'independent real user Stop necessity replay')

@@ -82,7 +82,12 @@ int el_main(el_u64 argc,char **argv,char **env){
 '''
 
 
-def source(profile='default'):
+EXECUTION_PROFILES=('lease','active-stop')
+
+
+def source(profile='default',execution_profile='lease'):
+    if execution_profile=='active-stop':return active_stop_source(profile)
+    if execution_profile!='lease':raise ValueError('known explicit execution profile')
     if profile=='default':return SOURCE
     if profile=='rootdot254':return source254()
     if profile!='rootdot253':raise ValueError('known explicit domain profile')
@@ -133,4 +138,75 @@ def source254():
     change('static int invalid_commands(void){return invalid_one("GETENT_DOUBLE","WWW.BAIDU.COM..",0)&&invalid_one("CURL_DOUBLE","WWW.BAIDU.COM..",1)&&invalid_one("GETENT_RAW254",RAW254_HOST,0)&&invalid_one("CURL_RAW254",RAW254_HOST,1);}',
            'static int invalid_commands(void){return invalid_one("GETENT_DOUBLE","WWW.BAIDU.COM..",0)&&invalid_one("CURL_DOUBLE","WWW.BAIDU.COM..",1)&&invalid_one("GETENT_RAW255",RAW255_HOST,0)&&invalid_one("CURL_RAW255",RAW255_HOST,1)&&invalid_one("GETENT_RAW254_PLAIN",RAW254_PLAIN_HOST,0)&&invalid_one("CURL_RAW254_PLAIN",RAW254_PLAIN_HOST,1);}')
     change('rooted?"WWW.BAIDU.COM.":"www.baidu.com"','rooted?ROOTDOT_253_HOST:"www.baidu.com"')
+    return value
+
+
+STOP_CALL='el_i64 stopped=el_dhcp_control(EL_DHCP_STOP,&dhcp);'
+STOP_OMISSION='el_i64 stopped=0; /* necessity: actual user Stop omitted */'
+
+
+def active_stop_source(profile='default',*,omit_stop=False):
+    """Append user Stop only after the original HTTP and real daemon reap."""
+    value=source(profile)
+    anchor='el_i64 child=el_spawn(&launch);if(child<=0)return fail(205);'
+    if value.count(anchor)!=1:raise AssertionError('one initial netd spawn for active Stop')
+    value=value.replace(anchor,'el_i64 child=spawn(&launch);if(child<=0)return fail(205);',1)
+    helper=r'''
+static void signed_number(el_i64 value){if(value<0){trace("-");number((el_u64)(-(value+1))+1);}else number((el_u64)value);}
+static int stop_disabled(void){el_dhcp_status dhcp;el_dns_config config;return el_ticks()<deadline&&!el_dhcp_control(EL_DHCP_STATUS,&dhcp)&&!el_dhcp_word(dhcp.bytes,32)&&!el_dns_config_query(1,0,&config)&&el_dns_config_word(config.bytes,56)==EL_DNS_UNAVAILABLE&&el_dns_config_word(config.bytes,64)==1&&el_ticks()<deadline;}
+static el_i64 stop_wait(el_u64 child){for(;;){if(el_ticks()>=deadline)break;el_i64 result=el_waitpid(child,1);if(result!=-EL_AGAIN)return el_ticks()<deadline?result:-EL_AGAIN;if(!pause())break;}el_kill(child,EL_SIGKILL);return -EL_AGAIN;}
+static int stop_cli(const char *kind,int http){
+    el_u64 started=el_ticks();if(!stop_disabled())return 0;trace("DHCP_SHELL_NSS_STOP_CLI_BEGIN kind=");trace(kind);trace(" host=www.youtube.com\n");
+    char out[48],err[48];setting(out,"ELARA_STDOUT=",output);setting(err,"ELARA_STDERR=",output);
+    const char *host="www.youtube.com",*url="http://www.youtube.com/chunked";
+    el_string args[4]={{http?"/bin/curl":"/bin/getent",http?9:11},{http?"--http1.1":"hosts",http?9:5},{http?"-i":host,http?2:el_strlen(host)},{url,el_strlen(url)}};
+    el_string env[2]={{out,el_strlen(out)},{err,el_strlen(err)}};el_u64 handles[1]={output};
+    el_launch request={{http?"/bin/curl":"/bin/getent",http?9:11},args,http?4:3,env,2,handles,1};
+    el_i64 child=spawn(&request);if(child<=0)return 0;el_i64 status=stop_wait((el_u64)child);
+    trace("DHCP_SHELL_NSS_STOP_CLI_END kind=");trace(kind);trace(" status=");signed_number(status);trace(" child=");number((el_u64)child);trace("\n");
+    if(!stop_disabled())return 0;el_u64 finished=el_ticks();if(finished>=deadline)return 0;trace("DHCP_SHELL_NSS_STOP_WINDOW kind=");trace(kind);trace(" enabled_before=0 enabled_after=0 state_before=2 state_after=2 detail_before=1 detail_after=1 tick_before=");number(started);trace(" tick_after=");number(finished);trace("\n");return status==1;
+}
+static int active_stop(void){
+    el_dns_config config;el_dns_identity identity;el_dns_binding_snapshot binding;el_dhcp_status dhcp;
+    if(el_ticks()>=deadline||el_dns_config_query(1,0,&config)||!el_dns_config_identity(&config,&identity))return 219;
+    const el_dns_binding_request request={identity,0,53001,EL_READ|EL_WRITE,0};el_i64 opened=el_dns_binding_open(&request);
+    if(opened<=0||el_dns_binding_status_query((el_u64)opened,&binding)||el_dns_binding_word(binding.bytes,56)!=EL_DNS_BINDING_READY||el_dns_binding_word(binding.bytes,72)!=EL_DNS_BINDING_ACTIVE)return 219;
+    if(el_dns_binding_word(binding.bytes,16)!=identity.interface_index)return 219;for(unsigned i=0;i<4;i++)if(el_dns_binding_word(binding.bytes,24+8*i)!=identity.words[i])return 219;
+    trace("DHCP_SHELL_NSS_STOP_READY handle=");number((el_u64)opened);trace(" port=53001 index=");number(identity.interface_index);for(unsigned i=0;i<4;i++){trace(" ticket");number(i);trace("=");number(identity.words[i]);}trace(" state=1 retirement=1\n");
+    trace("DHCP_SHELL_NSS_STOP_BEGIN tick=");number(el_ticks());trace("\n");
+    el_i64 stopped=el_dhcp_control(EL_DHCP_STOP,&dhcp);
+    el_i64 status=el_dhcp_control(EL_DHCP_STATUS,&dhcp);if(stopped||status)return 220;
+    trace("DHCP_SHELL_NSS_STOP_STATUS enabled=");number(el_dhcp_word(dhcp.bytes,32));trace("\n");if(el_dhcp_word(dhcp.bytes,32))return 220;
+    if(el_dns_config_query(1,0,&config)||el_dns_config_word(config.bytes,56)!=EL_DNS_UNAVAILABLE||el_dns_config_word(config.bytes,64)!=1)return 221;
+    if(el_dns_binding_status_query((el_u64)opened,&binding))return 221;
+    el_u64 state=el_dns_binding_word(binding.bytes,56),detail=el_dns_binding_word(binding.bytes,64),retired=el_dns_binding_word(binding.bytes,72);
+    trace("DHCP_SHELL_NSS_STOP_BINDING state=");number(state);trace(" detail=");number(detail);trace(" retirement=");number(retired);trace("\n");if(state!=EL_DNS_BINDING_UNAVAILABLE||detail!=1||retired!=EL_DNS_BINDING_CLOSED)return 221;
+    static const unsigned char query[]={0x53,0x54,1,0,0,1,0,0,0,0,0,0,4,'s','t','o','p',5,'e','l','a','r','a',0,0,1,0,1};
+    el_i64 sent=el_udp_send((el_u64)opened,query,sizeof(query),0),reopened=el_dns_binding_open(&request);
+    trace("DHCP_SHELL_NSS_STOP_OLD send=");signed_number(sent);trace(" reopen=");signed_number(reopened);trace("\n");if(sent!=-EL_STALE||reopened!=-EL_AGAIN)return 222;
+    el_i64 closed;do{if(el_ticks()>=deadline)return 223;closed=el_close((el_u64)opened);if(closed!=-EL_AGAIN&&closed!=-EL_BUSY)break;if(!pause())return 223;}while(1);
+    if(closed||el_dns_binding_status_query((el_u64)opened,&binding)!=-9)return 223;trace("DHCP_SHELL_NSS_STOP_CLOSED handle=");number((el_u64)opened);trace(" status=-9\n");
+    if(!stop_cli("GETENT",0)||!stop_cli("CURL",1))return 224;
+    if(!stop_disabled())return 225;el_u64 finished=el_ticks();if(finished>=deadline)return 225;trace("DHCP_SHELL_NSS_STOP_OK enabled=0 state=2 detail=1 tick=");number(finished);trace("\n");return 0;
+}
+'''
+    anchor='int el_main(el_u64 argc,char **argv,char **env){'
+    if value.count(anchor)!=1:raise AssertionError('one coordinator main for active Stop')
+    value=value.replace('#include "net/dns_config/dns_config.h"','#include "net/dns_config/dns_config.h"\n#include "net/dns_config/dns_binding.h"\n#include "net/dhcp/dhcp.h"',1).replace(anchor,helper+'\n'+anchor,1)
+    cap='deadline=anchor+2100;'
+    if value.count(cap)!=1:raise AssertionError('one original anchor and lookup deadline')
+    value=value.replace(cap,cap+'trace("DHCP_SHELL_NSS_STOP_CAP anchor=");number(anchor);trace(" lookup=");number(deadline);trace(" stop=");number(anchor+2800);trace("\\n");',1)
+    anchor='    if(!recovered||el_wait(daemon))return fail(216);'
+    replacement='''    if(!recovered||el_wait(daemon))return fail(216);
+    trace("DHCP_SHELL_NSS_STOP_REAP child=");number(daemon);trace(" status=0\\n");daemon=0;
+    deadline=anchor+2800;if(el_ticks()>=deadline)return fail(219);
+    int stopped=active_stop();if(stopped)return fail((unsigned)stopped);'''
+    if value.count(anchor)!=1:raise AssertionError('one completed original lifecycle before active Stop')
+    value=value.replace(anchor,replacement,1)
+    if omit_stop:
+        if value.count(STOP_CALL)!=1:raise AssertionError('one real user Stop call')
+        value=value.replace(STOP_CALL,STOP_OMISSION,1)
+    # Share only diagnostic prefix bytes; all business checks remain identical.
+    value=value.replace('trace("DHCP_SHELL_NSS_STOP_','stop_trace("')
+    value=value.replace('static void signed_number(', 'static void stop_trace(const char *s){trace("DHCP_SHELL_NSS_STOP_");trace(s);}\nstatic void signed_number(',1)
     return value
