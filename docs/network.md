@@ -1,5 +1,18 @@
 # 网络子系统能力与验收账本
 
+## 用户态 EDNS Ring3 resolver 与流水线真实 wire（2026-12-04，正式验收通过）
+
+用户态 EDNS 增量在 QEMU 双 VirtIO 私有 hub 上完成 resolver 与持久 TCP pipeline 两套真实 Ring3 wire 验收。正式门为[验收脚本](../tools/network/user_edns_ring3_acceptance.py)，分别使用 resolver 与 pipeline 两种模式；每种 API 完成 4 次完整新启动，包含未授权零发包控制及允许场景。Resolver 实际发送带 OPT 的 DNS UDP 查询，并在 TC 响应后通过 TCP/53 完整读取大于 512 字节的 EDNS 响应；pipeline 在同一条 TCP 连接上验证五个连续查询、响应流以及连接复用。主机只用绑定 127.0.0.1 的私有 fixture，QEMU 使用 -nic none 与 hubport 互连；请求中的 www.baidu.com、www.youtube.com 由 fixture 回答，不构成公网 DNS 验收。
+
+最终原始回执为[resolver](network-user-edns-ring3-resolver-acceptance-2026-12-04.json)和[pipeline](network-user-edns-ring3-pipeline-acceptance-2026-12-04.json)，独立复验通过，状态均为 milestone_passed、fresh_boots=4、host_network_modified=false、new_public_connections=0、private_fixture_only=true。构建使用既有 D:/develop/workspace/rust_workspace/elara_os/target/network-guest-build-cache。本批只证明 EDNS 查询生成、解析与用户态 resolver/pipeline 的 wire 行为；dnssec_validated=false，不证明 DNSSEC 验签、系统可信熵接线、DHCP DNS 自动装入/NSS 更新、公网解析或完整网络子系统。
+
+复验命令：
+
+~~~powershell
+python -X utf8 -B -u tools/network/user_edns_ring3_acceptance.py --verify-receipt docs/network-user-edns-ring3-resolver-acceptance-2026-12-04.json
+python -X utf8 -B -u tools/network/user_edns_ring3_acceptance.py --verify-receipt docs/network-user-edns-ring3-pipeline-acceptance-2026-12-04.json
+~~~
+
 ## 用户态可信熵种子服务（2026-12-04，正式验收通过）
 
 本增量在 `src/entropy/` 实现有界种子读取策略，在独立 baremetal 设备层检查 CPU RDSEED 能力，并通过 syscall 50 向显式授权的 Ring3 capability 提供种子包。默认未批准；CPUID 只证明指令可用，不证明物理或虚拟化来源的熵质量。成功读取以 `WordResult::Ready` 表示，暂时无样本以 `WordResult::Retry` 表示，硬件不支持和读取耗尽使用独立错误；不以时钟、PID、RDRAND 或固定值降级。部分读取、后端短成功和错误不得向用户发布部分种子。
@@ -1101,7 +1114,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8/netcfg和netd基础按顶部回执验收；受控真实T1/T2/NAK/到期及applied-DNS UDP旧绑定撤销恢复已通过当前同源五启动回执；长时间常驻运行、租约持久化与文件NSS自动装入待接 | 部分实现 |
 | 网络配置服务 | 已有独立受权op7只读查询/ip及op8 DHCP管理/netcfg；真实Shell同源执行以顶部正式配置回执为准。netd基础已接；独立服务监督、接口事件、NSS自动发布、手工配置及统一回滚未完成 | 部分实现 |
-| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已接显式native入口，真实wire尚未验收；固定配置交互NSS已接；applied DHCP DNS绑定UDP见顶部，自动装入/更新NSS、DNSSEC、系统熵/完整配置权限待接 | 部分实现 |
+| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已有显式native入口；resolver与持久pipeline的真实Ring3 wire已通过顶部同源正式回执，NSS接线与DNSSEC验签仍待验收；固定配置交互NSS已接；applied DHCP DNS绑定UDP见顶部，自动装入/更新NSS、DNSSEC、系统熵/完整配置权限待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |

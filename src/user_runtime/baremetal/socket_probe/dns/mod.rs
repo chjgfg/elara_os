@@ -5,6 +5,9 @@ impl SocketProbe {
     pub fn start(&mut self, runtime: &mut Processes, pids: [Pid; 2]) {
         assert!(self.owners.is_none());
         for (i, pid) in pids.into_iter().enumerate() {
+            if cfg!(feature = "network-user-edns-deny-control") {
+                continue;
+            }
             let peer = Ipv4([10, 0, 0, (2 - i) as u8]);
             let udp = Policy::udp(
                 self.ids[i],

@@ -629,9 +629,17 @@ impl SocketProbe {
             (0, 0, 0),
             "RING3_SOCKET_REFERENCES"
         );
-        assert!(self.tx > 240 && self.rx > 240, "RING3_SOCKET_REAL_WIRE");
+        if cfg!(feature = "network-user-edns-deny-control") {
+            assert_eq!((self.tx, self.rx), (0, 0), "RING3_EDNS_DENIED_WIRE");
+        } else {
+            assert!(self.tx > 240 && self.rx > 240, "RING3_SOCKET_REAL_WIRE");
+        }
         let wire = self.service.wire_stats();
-        assert!(wire.socket_completed > 0, "RING3_SOCKET_OWNER_WIRE");
+        if cfg!(feature = "network-user-edns-deny-control") {
+            assert_eq!(wire.socket_completed, 0, "RING3_EDNS_DENIED_CHARGE");
+        } else {
+            assert!(wire.socket_completed > 0, "RING3_SOCKET_OWNER_WIRE");
+        }
         assert_eq!(
             wire.socket_completed + wire.control_completed,
             self.tx,
