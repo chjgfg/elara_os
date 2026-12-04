@@ -7,6 +7,12 @@ pub trait SectorDevice {
     fn read_sector(&mut self, sector: u64, data: &mut [u8; 512]) -> Result<(), BackendError>;
     fn write_sector(&mut self, sector: u64, data: &[u8; 512]) -> Result<(), BackendError>;
     fn flush(&mut self) -> Result<(), BackendError>;
+    fn flush_normal(&mut self) -> Result<(), BackendError> {
+        self.flush()
+    }
+    fn flush_emergency(&mut self) -> Result<(), BackendError> {
+        self.flush()
+    }
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct SwapPage {

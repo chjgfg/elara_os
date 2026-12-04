@@ -3,16 +3,81 @@ use crate::{machine, memory::Topology};
 use core::{
     arch::asm,
     ptr::{addr_of, addr_of_mut},
-    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 const MAX: usize = 16;
 const APIC: usize = 0xfee0_0000;
 static ONLINE: AtomicUsize = AtomicUsize::new(1);
 static IDS: [AtomicUsize; MAX] = [const { AtomicUsize::new(usize::MAX) }; MAX];
 static ROOTS: [AtomicU64; MAX] = [const { AtomicU64::new(0) }; MAX];
-static ACK: [AtomicU64; MAX] = [const { AtomicU64::new(0) }; MAX];
-static EPOCH: AtomicU64 = AtomicU64::new(0);
-static TARGET_ROOT: AtomicU64 = AtomicU64::new(0);
+struct ShootdownMailbox {
+    publishing: AtomicBool,
+    epoch: AtomicU64,
+    root: AtomicU64,
+    acknowledgements: [AtomicU64; MAX],
+}
+#[derive(Debug, PartialEq, Eq)]
+enum PublishError {
+    Busy,
+    Exhausted,
+}
+struct Publication<'a> {
+    mailbox: &'a ShootdownMailbox,
+    epoch: u64,
+}
+impl ShootdownMailbox {
+    const fn new() -> Self {
+        Self {
+            publishing: AtomicBool::new(false),
+            epoch: AtomicU64::new(0),
+            root: AtomicU64::new(0),
+            acknowledgements: [const { AtomicU64::new(0) }; MAX],
+        }
+    }
+    fn claim(&self) -> bool {
+        self.publishing
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+    }
+    fn publish(&self, root: u64) -> Result<Publication<'_>, PublishError> {
+        if !self.claim() {
+            return Err(PublishError::Busy);
+        }
+        let Some(epoch) = self.epoch.load(Ordering::Relaxed).checked_add(1) else {
+            self.publishing.store(false, Ordering::Release);
+            return Err(PublishError::Exhausted);
+        };
+        self.root.store(root, Ordering::Relaxed);
+        self.epoch.store(epoch, Ordering::Release);
+        Ok(Publication {
+            mailbox: self,
+            epoch,
+        })
+    }
+    fn request(&self) -> (u64, u64) {
+        let epoch = self.epoch.load(Ordering::Acquire);
+        (epoch, self.root.load(Ordering::Relaxed))
+    }
+    fn acknowledge(&self, cpu: usize, epoch: u64) {
+        self.acknowledgements[cpu].store(epoch, Ordering::Release);
+    }
+}
+impl Publication<'_> {
+    fn acknowledged(&self, cpu: usize) -> bool {
+        self.mailbox.acknowledgements[cpu].load(Ordering::Acquire) == self.epoch
+    }
+}
+impl Drop for Publication<'_> {
+    fn drop(&mut self) {
+        self.mailbox.publishing.store(false, Ordering::Release);
+    }
+}
+static SHOOTDOWN: ShootdownMailbox = ShootdownMailbox::new();
+// The independent publication gate remains held until every exact ACK.
+// Timeout fields retain the identity of that still-owned command.
+static LAST_PUBLISHER_CPU: AtomicUsize = AtomicUsize::new(usize::MAX);
+static LAST_PUBLISHER_ROOT: AtomicU64 = AtomicU64::new(0);
+static LAST_PUBLISHER_EPOCH: AtomicU64 = AtomicU64::new(0);
 static COMMAND: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicUsize = AtomicUsize::new(0);
 static ARG: AtomicU64 = AtomicU64::new(0);
@@ -184,45 +249,97 @@ pub fn initialize(topology: &Topology) {
 }
 pub fn invalidate(root: u64) {
     let local = cpu();
-    // Single serialized publisher under the VM manager lock. ACK publishes
-    // completion of the actual CR3 reload, not merely receipt of an IPI.
-    TARGET_ROOT.store(root, Ordering::Relaxed);
-    let epoch = EPOCH
-        .fetch_add(1, Ordering::Release)
-        .checked_add(1)
-        .expect("shootdown epoch overflow");
+    // Do not rely on a caller's VM/Runtime lock: publishers on different CPUs
+    // must not replace the global command while its owner is still waiting.
+    // Contenders keep servicing IPIs; the IPI handler never takes this gate
+    // or a VM/Runtime lock, so a waiter can acknowledge the owner's flush.
+    let mut publication = None;
+    for _ in 0..50_000_000 {
+        match SHOOTDOWN.publish(root) {
+            Ok(published) => {
+                publication = Some(published);
+                break;
+            }
+            Err(PublishError::Busy) => service_wait(),
+            Err(PublishError::Exhausted) => panic!("shootdown epoch overflow; no frame reuse"),
+        }
+    }
+    let publication = publication.expect("TLB publisher timeout; no frame reuse");
+    let epoch = publication.epoch;
+    LAST_PUBLISHER_CPU.store(local, Ordering::Relaxed);
+    LAST_PUBLISHER_ROOT.store(root, Ordering::Relaxed);
+    LAST_PUBLISHER_EPOCH.store(epoch, Ordering::Release);
     let count = ONLINE.load(Ordering::Acquire);
     for (i, id) in IDS.iter().enumerate().take(count) {
         if i == local {
             if self::root() == root {
                 flush();
             }
-            ACK[i].store(epoch, Ordering::Release);
+            SHOOTDOWN.acknowledge(i, epoch);
         } else {
             send(id.load(Ordering::Relaxed), 0xf1);
         }
     }
-    for ack in ACK.iter().take(count) {
+    for slot in 0..count {
         for _ in 0..50_000_000 {
-            if ack.load(Ordering::Acquire) == epoch {
+            if publication.acknowledged(slot) {
                 break;
             }
             service_wait();
         }
-        assert_eq!(
+        let observed_ack = SHOOTDOWN.acknowledgements[slot].load(Ordering::Acquire);
+        if observed_ack != epoch {
+            report_ack_timeout(slot, epoch, root, observed_ack, count);
+            panic!("TLB acknowledgement timeout; no frame reuse");
+        }
+    }
+}
+fn report_ack_timeout(
+    wait_slot: usize,
+    wait_epoch: u64,
+    wait_root: u64,
+    observed_ack: u64,
+    count: usize,
+) {
+    let publisher_epoch = LAST_PUBLISHER_EPOCH.load(Ordering::Acquire);
+    let publisher_cpu = LAST_PUBLISHER_CPU.load(Ordering::Relaxed);
+    let publisher_root = LAST_PUBLISHER_ROOT.load(Ordering::Relaxed);
+    machine::print(format_args!(
+        "TLB_ACK_TIMEOUT cpu={} slot={} wait_root={:#x} mailbox_root={:#x} wait_epoch={} global_epoch={} ack={} last_publisher_cpu={} last_publisher_root={:#x} last_publisher_epoch={}\n",
+        cpu(),
+        wait_slot,
+        wait_root,
+        SHOOTDOWN.root.load(Ordering::Acquire),
+        wait_epoch,
+        SHOOTDOWN.epoch.load(Ordering::Acquire),
+        observed_ack,
+        publisher_cpu,
+        publisher_root,
+        publisher_epoch
+    ));
+    // MAX is fixed at 16, so the failure-only snapshot is strictly bounded.
+    for (slot, ack) in SHOOTDOWN
+        .acknowledgements
+        .iter()
+        .enumerate()
+        .take(count.min(MAX))
+    {
+        machine::print(format_args!(
+            "TLB_ACK_SLOT slot={} apic_id={} ack={} root={:#x}\n",
+            slot,
+            IDS[slot].load(Ordering::Relaxed),
             ack.load(Ordering::Acquire),
-            epoch,
-            "TLB acknowledgement timeout; no frame reuse"
-        );
+            ROOTS[slot].load(Ordering::Acquire)
+        ));
     }
 }
 #[no_mangle]
 extern "C" fn kernel_ipi() {
-    let epoch = EPOCH.load(Ordering::Acquire);
-    if root() == TARGET_ROOT.load(Ordering::Relaxed) {
+    let (epoch, target_root) = SHOOTDOWN.request();
+    if root() == target_root {
         flush();
     }
-    ACK[cpu()].store(epoch, Ordering::Release);
+    SHOOTDOWN.acknowledge(cpu(), epoch);
     write(0xb0, 0);
 }
 #[no_mangle]
@@ -328,3 +445,34 @@ pub fn reschedule_others() {
 pub fn end_interrupt() {
     write(0xb0, 0);
 }
+/// Emergency IPI has its own vector and never waits for the Runtime or TLB
+/// mailbox. A busy ICR returns false; callers must record a partial capture.
+#[allow(dead_code)]
+pub fn diagnostics_stop_others() -> bool {
+    let local = cpu();
+    let mut delivered = true;
+    for (slot, id) in IDS.iter().enumerate().take(ONLINE.load(Ordering::Acquire)) {
+        if slot == local {
+            continue;
+        }
+        let mut ready = false;
+        for _ in 0..10000 {
+            if read(0x300) & (1 << 12) == 0 {
+                ready = true;
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        if !ready {
+            delivered = false;
+            continue;
+        }
+        write(0x310, (id.load(Ordering::Relaxed) as u32) << 24);
+        write(0x300, 242);
+    }
+    delivered
+}
+
+#[cfg(test)]
+#[path = "../../../tests/diagnostics/shootdown.rs"]
+mod tests;

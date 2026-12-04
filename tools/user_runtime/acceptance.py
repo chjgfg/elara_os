@@ -35,7 +35,13 @@ def kernel_failed(output):
     return re.search(r"^FAIL(?:\s|$)", output, re.M) is not None
 
 def snapshot():
-    paths = [p for name in ["src","tests","tools"] for p in (ROOT/name).rglob("*") if p.is_file() and p.suffix in [".rs",".S",".c",".h",".ld",".toml",".lock",".py"]]
+    paths = []
+    for directory in ["src", "tests", "tools"]:
+        for parent, directories, names in os.walk(ROOT / directory, topdown=True):
+            directories[:] = [name for name in directories if name != "target"]
+            paths.extend(Path(parent) / name for name in names
+                         if Path(name).suffix in [".rs", ".S", ".c", ".h", ".ld", ".toml", ".lock", ".py"]
+                         and (Path(parent) / name).is_file())
     paths += [ROOT/"Cargo.toml",ROOT/"Cargo.lock"]
     files = [{"path":p.relative_to(ROOT).as_posix(),"bytes":p.stat().st_size,"sha256":digest(p)} for p in sorted(set(paths))]
     return {"count":len(files),"sha256":hashlib.sha256("\n".join(f"{p['path']}:{p['bytes']}:{p['sha256']}" for p in files).encode()).hexdigest(),"files":files}
@@ -147,6 +153,12 @@ def build_users(root,output):
     for name in ["shell","completion","plugin.so","life.so"]:
         require((destination/name).stat().st_size <= 16*1024,"completion image exceeds the production image limit: "+name)
 
+def uart_control_ready(event, observed, line):
+    """A control key needs every marker from this command's observation window."""
+    markers = (event[1],) if isinstance(event[1], str) else event[1]
+    observed.update(marker for marker in markers if marker in line)
+    return bool(markers) and all(marker in observed for marker in markers)
+
 def capture_vm(args,expected,on_line=None):
     args=list(map(str,args))
     listener=socket.socket();listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(30)
@@ -155,7 +167,7 @@ def capture_vm(args,expected,on_line=None):
     print("COMMAND",subprocess.list2cmdline(args),flush=True)
     start=time.monotonic();lines=[];sent=[]
     commands=list(UART_COMMANDS)
-    controls=[]
+    controls=[];control_observed={}
     child=subprocess.Popen(args,cwd=ROOT,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
     expired=threading.Event()
     def stop():
@@ -171,10 +183,13 @@ def capture_vm(args,expected,on_line=None):
             print(line,end="",flush=True);lines.append(line)
             if on_line is not None:on_line(line)
             for index,event in enumerate(UART_EVENTS):
-                if index not in controls and sent and sent[-1]==event[0] and event[1] in line:
-                    connection.sendall(event[2]);controls.append(index)
+                if index not in controls and sent and sent[-1]==event[0]:
+                    observed=control_observed.setdefault(index,set())
+                    if uart_control_ready(event,observed,line):
+                        connection.sendall(event[2]);controls.append(index)
             if line.strip()=="shell>" and len(sent)<len(commands):
-                command=commands[len(sent)];connection.sendall((command+"\n").encode());sent.append(command)
+                command=commands[len(sent)];control_observed.clear()
+                connection.sendall((command+"\n").encode());sent.append(command)
         code=child.wait()
         diagnostics=child.stdout.read()
         if diagnostics:print(diagnostics,end="",flush=True);lines.append(diagnostics)

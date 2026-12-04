@@ -7,6 +7,11 @@
 .global process_ts, process_np, process_ss
 .global process_reschedule
 .global process_shootdown
+.global process_crash_stop
+process_crash_stop:
+push 0
+push 242
+jmp process_trap
 .global process_device_35
 process_device_35:
 push 0

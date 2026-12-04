@@ -41,6 +41,39 @@ static el_i64 open_retry(const char *path,el_u64 flags) {
     el_i64 fd;do{fd=el_open(path,el_strlen(path),flags);if(fd==-EL_AGAIN)el_sleep_until(el_ticks()+1);}while(fd==-EL_AGAIN);
     return fd;
 }
+static int restart_probe(void) {
+    enum { Pass=37, WindowElapsed=201, Failure=122, Attempts=8, Polls=64 };
+    for(unsigned attempt=0;attempt<Attempts;attempt++) {
+        el_i64 child=el_fork();if(child<0)return 121;
+        if(!child) {
+            el_i64 slept=el_sleep_until(el_ticks()+10);
+            if(slept==0)return WindowElapsed;
+            if(slept!=-EL_INTR)return Failure;
+            if(el_restart()!=0||el_restart()!=-EL_INVALID)return Failure;
+            return Pass;
+        }
+        int accepted=0,window_elapsed=0;
+        for(unsigned poll=0;poll<Polls;poll++) {
+            el_i64 interrupted=el_interrupt((el_u64)child);
+            if(interrupted==0){accepted=1;break;}
+            if(interrupted!=-EL_AGAIN)break;
+            el_i64 status=el_waitpid((el_u64)child,1);
+            if(status>=0) {
+                if(status==WindowElapsed){window_elapsed=1;break;}
+                return 123; /* The nonnegative status already reaped the child. */
+            }
+            if(status!=-EL_AGAIN||el_call(9,0,0,0)!=0)break;
+        }
+        if(accepted)return el_wait((el_u64)child)==Pass?0:123;
+        if(window_elapsed)continue;
+        /* A concurrent exit may make kill return NotFound. Always perform the
+         * original off-CPU wait before failing; no late status becomes success. */
+        el_i64 killed=el_kill((el_u64)child,EL_SIGKILL);
+        el_i64 waited=el_wait((el_u64)child);
+        (void)killed;(void)waited;return 123;
+    }
+    return 123;
+}
 int el_main(el_u64 argc,char **argv,char **envp) {
     (void)argc;(void)argv;
     for(el_u64 i=0;envp[i];i++) {
@@ -68,13 +101,7 @@ int el_main(el_u64 argc,char **argv,char **envp) {
     el_thread_yield();
     if(el_thread_join(cycle_a,&result)||result!=44||el_thread_join(cycle_b,&result)!=-EL_INVALID)return 137;
     trace("SDK_THREADS_OK\n");
-    el_i64 child=el_fork();if(child<0)return 121;
-    if(!child){
-        if(el_sleep_until(el_ticks()+10)!=-EL_INTR||el_restart()!=0||el_restart()!=-EL_INVALID)return 122;
-        return 37;
-    }
-    el_i64 cancel;do{cancel=el_interrupt((el_u64)child);if(cancel==-EL_AGAIN)el_yield();}while(cancel==-EL_AGAIN);
-    if(cancel||el_wait((el_u64)child)!=37)return 123;
+    int restarted=restart_probe();if(restarted)return restarted;
     trace("SDK_RESTART_OK\n");
     /* This file survives VM shutdown and a second independent kernel boot. */
     el_i64 fd=open_retry("/data/reboot",EL_READ|EL_WRITE|EL_CREATE|EL_EXCLUSIVE);

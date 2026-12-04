@@ -158,6 +158,8 @@ pub(super) struct Process {
     pub bandwidth: Bandwidth,
     pub group: u64,
     pub session: u64,
+    pub diagnostics: u64,
+    pub image: [u8; 32],
 }
 /// One authority owns the actual scheduler and memory manager; no default side runtime.
 pub struct Runtime<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize> {
@@ -380,6 +382,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             managed: false,
             group,
             session,
+            diagnostics: config
+                .parent
+                .and_then(|id| self.process(id).ok())
+                .map_or(0, |p| p.diagnostics),
+            image: super::image_identity::sha256(set.main),
         });
         self.loaders[task.slot()] = loader;
         self.dsos[task.slot()] = None;
@@ -399,6 +406,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             argument: 0,
         };
         self.threads[task.slot()] = Some(super::threads::UserThread::new(boot, tid));
+        self.diagnostic_record(pid, crate::diagnostics::Kind::Task, 1, [0; 4]);
         Ok(boot)
     }
     pub fn exit(&mut self, pid: Pid, exit: Exit) -> Result<(), Error> {
@@ -406,6 +414,13 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         if matches!(p.state, ProcessState::Zombie { .. }) {
             return Err(Error::State);
         }
+        self.diagnostic_record(
+            pid,
+            crate::diagnostics::Kind::Task,
+            2,
+            [exit.status() as u64, 0, 0, 0],
+        );
+        self.diagnostic_revoke(pid);
         self.abort_exec(pid)?;
         self.release_terminal(pid);
         self.cancel_device_process(pid);
@@ -426,6 +441,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             }
         }
         let row = self.processes[p.task.slot()].as_mut().expect("process");
+        row.diagnostics = 0;
         row.state = ProcessState::Zombie {
             exit,
             released: false,
@@ -579,6 +595,12 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             argument: 0,
         };
         self.threads[task.slot()] = Some(super::threads::UserThread::new(boot, tid));
+        self.diagnostic_record(
+            pid,
+            crate::diagnostics::Kind::Task,
+            3,
+            [parent.raw(), 0, 0, 0],
+        );
         Ok(boot)
     }
     pub fn wait(&mut self, parent: Pid, child: Pid) -> Result<Wait, Error> {
@@ -614,6 +636,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .sleep(thread.task)
             .map_err(|_| Error::Scheduler)?;
         thread.state = ProcessState::Waiting(child.pid);
+        thread.diagnostic_wait = self.now();
         self.update_thread(thread);
         Ok(Wait::Pending)
     }
@@ -639,11 +662,119 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     pub fn dispatch(&mut self) -> Result<Option<Boot>, Error> {
         self.dispatch_on(0)
     }
+    /// A scheduler context without a matching user-thread row is an invariant
+    /// violation. Quarantine it after the CPU has detached, record its stable
+    /// TaskKey, and fail closed instead of allowing dispatch to select it again.
+    fn reconcile_unmapped_task(
+        &mut self,
+        key: crate::task_runtime::policy::TaskKey,
+    ) -> Result<(), Error> {
+        if self.threads[key.slot()].is_some_and(|thread| thread.task == key) {
+            return Ok(());
+        }
+        let state = self.scheduler.state(key);
+        let state_code = match state {
+            Ok(State::Ready) => 1,
+            Ok(State::Running) => 2,
+            Ok(State::Waiting(lock)) => 0x100 | u64::from(lock),
+            Ok(State::Sleeping) => 3,
+            Ok(State::PeriodWait) => 4,
+            Ok(State::Stopped(_)) => 5,
+            Err(_) => 0,
+        };
+        let quarantined = matches!(state, Ok(State::Stopped(_)))
+            || self.scheduler.stop(key, StopReason::Cancelled).is_ok();
+        let mut event = crate::diagnostics::Event::new(
+            crate::diagnostics::Kind::Task,
+            0xffff_0001,
+            self.current_cpu() as u16,
+        );
+        event.severity = crate::diagnostics::Severity::Error;
+        event.module = 1;
+        event.flags |= crate::diagnostics::TASK_VALID;
+        event.clock = crate::diagnostics::Stamp {
+            domain: key.namespace(),
+            ticks: self.now(),
+            flags: crate::diagnostics::STAMP_VALID | crate::diagnostics::STAMP_COMPARABLE,
+        };
+        event.identity = crate::diagnostics::Identity {
+            namespace: key.namespace(),
+            slot: key.slot() as u32,
+            generation: key.generation(),
+            pid: 0,
+            tid: 0,
+        };
+        event.values = [state_code, 0, 0, 0];
+        let _ = crate::diagnostics::EVENTS.emit(event);
+        if quarantined {
+            Ok(())
+        } else {
+            Err(Error::Scheduler)
+        }
+    }
+    /// Preserve the original dispatch error while leaving a bounded event in
+    /// the crash capsule's recent-event window. The compact numeric fields
+    /// identify the failed phase and the underlying error class.
+    pub(super) fn record_dispatch_failure(
+        &self,
+        key: TaskKey,
+        phase: u64,
+        detail: u64,
+        cpu: usize,
+    ) {
+        let mut event =
+            crate::diagnostics::Event::new(crate::diagnostics::Kind::Task, 0xffff_0002, cpu as u16);
+        event.severity = crate::diagnostics::Severity::Error;
+        event.module = 1;
+        event.flags |= crate::diagnostics::TASK_VALID;
+        event.clock = crate::diagnostics::Stamp {
+            domain: key.namespace(),
+            ticks: self.now(),
+            flags: crate::diagnostics::STAMP_VALID | crate::diagnostics::STAMP_COMPARABLE,
+        };
+        let process = self
+            .processes
+            .get(key.slot())
+            .copied()
+            .flatten()
+            .filter(|process| process.task == key);
+        let thread = self
+            .threads
+            .get(key.slot())
+            .copied()
+            .flatten()
+            .filter(|thread| thread.task == key);
+        event.identity = crate::diagnostics::Identity {
+            namespace: key.namespace(),
+            slot: key.slot() as u32,
+            generation: key.generation(),
+            pid: process.map_or(0, |process| process.pid.raw()),
+            tid: thread.map_or(0, |thread| thread.tid.raw()),
+        };
+        event.values = [phase, detail, 0, 0];
+        let _ = crate::diagnostics::EVENTS.emit(event);
+    }
     pub fn dispatch_on(&mut self, cpu: usize) -> Result<Option<Boot>, Error> {
         self.enter_cpu(cpu)?;
         self.memory.activate(None)?;
+        let detached = self.scheduler.current_on(cpu);
         self.scheduler.detach(cpu).map_err(|_| Error::Scheduler)?;
-        self.complete_execs()?;
+        if let Some(key) = detached {
+            self.reconcile_unmapped_task(key)?;
+        }
+        if let Err(error) = self.complete_execs() {
+            // The transaction owner is encoded by its process row when one
+            // exists; otherwise retain a deterministic CPU-level marker.
+            if let Some(process) = self
+                .processes
+                .iter()
+                .flatten()
+                .find(|process| self.execs[process.task.slot()].is_some())
+            {
+                self.record_dispatch_failure(process.task, 1, dispatch_error_code(&error), cpu);
+            }
+            return Err(error);
+        }
         self.release_thread_contexts()?;
         for i in 0..TASKS {
             if let Some(p) = self.processes[i] {
@@ -678,7 +809,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                                     }
                             }
                             Err(VmError::Active | VmError::Busy | VmError::Pinned) => {}
-                            Err(e) => return Err(e.into()),
+                            Err(e) => {
+                                self.record_dispatch_failure(p.task, 2, vm_error_code(e), cpu);
+                                return Err(e.into());
+                            }
                         },
                         Err(crate::task_runtime::policy::ScheduleError::Busy) => {}
                         Err(_) => return Err(Error::Scheduler),
@@ -688,51 +822,86 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         }
         // Reclamation above can complete a child wait in this dispatch itself.
         self.release_thread_contexts()?;
-        let selected = self
-            .scheduler
-            .dispatch_on(cpu)
-            .map_err(|_| Error::Scheduler)?;
-        match selected {
-            Dispatch::Idle => Ok(None),
-            Dispatch::Run(task) => {
-                let t = self.threads[task.slot()].expect("every selected task is a user thread");
-                let p = self.process(t.pid)?;
-                let resume = match t.state {
-                    ProcessState::Waiting(child) => match self.wait(p.pid, child) {
-                        Ok(Wait::Exited(exit)) => Some(exit.status()),
-                        Err(Error::Stale | Error::Parent) => {
-                            let mut row = t;
-                            row.state = ProcessState::Live;
-                            self.update_thread(row);
-                            Some(-(super::Errno::NoChild as i64))
-                        }
-                        _ => return Err(Error::State),
-                    },
-                    ProcessState::Joining(tid) => match self.join_thread(p.pid, tid) {
-                        Ok(Wait::Exited(exit)) => Some(exit.status()),
-                        _ => return Err(Error::State),
-                    },
-                    _ => self.threads[task.slot()]
-                        .as_mut()
-                        .expect("selected")
-                        .resume
-                        .take(),
-                };
-                self.memory.activate(Some(p.space))?;
-                Ok(Some(Boot {
-                    pid: p.pid,
-                    task,
-                    space: p.space,
-                    entry: t.entry,
-                    stack: t.stack,
-                    resume,
-                    tls: t.tls,
-                    argument: t.argument,
-                }))
+        // Each orphan can be quarantined once; bound retries by the scheduler
+        // task capacity so a malformed queue can never spin in the kernel.
+        for _ in 0..TASKS {
+            let selected = self
+                .scheduler
+                .dispatch_on(cpu)
+                .map_err(|_| Error::Scheduler)?;
+            match selected {
+                Dispatch::Idle => return Ok(None),
+                Dispatch::Run(task) => {
+                    let Some(t) = self.threads[task.slot()].filter(|thread| thread.task == task)
+                    else {
+                        // The task was selected but has not entered user mode yet.
+                        // Detach it while already in the kernel, then quarantine
+                        // the orphan without guessing which resources it owns.
+                        self.scheduler.detach(cpu).map_err(|_| Error::Scheduler)?;
+                        self.reconcile_unmapped_task(task)?;
+                        continue;
+                    };
+                    let p = self.process(t.pid)?;
+                    let resume = match t.state {
+                        ProcessState::Waiting(child) => match self.wait(p.pid, child) {
+                            Ok(Wait::Exited(exit)) => Some(exit.status()),
+                            Err(Error::Stale | Error::Parent) => {
+                                let mut row = t;
+                                row.state = ProcessState::Live;
+                                self.update_thread(row);
+                                Some(-(super::Errno::NoChild as i64))
+                            }
+                            _ => return Err(Error::State),
+                        },
+                        ProcessState::Joining(tid) => match self.join_thread(p.pid, tid) {
+                            Ok(Wait::Exited(exit)) => Some(exit.status()),
+                            _ => return Err(Error::State),
+                        },
+                        _ => self.threads[task.slot()]
+                            .as_mut()
+                            .expect("selected")
+                            .resume
+                            .take(),
+                    };
+                    if let Err(error) = self.memory.activate(Some(p.space)) {
+                        self.record_dispatch_failure(task, 3, vm_error_code(error), cpu);
+                        return Err(error.into());
+                    }
+                    self.diagnostic_record(
+                        p.pid,
+                        crate::diagnostics::Kind::Schedule,
+                        1,
+                        [cpu as u64, t.tid.raw(), 0, 0],
+                    );
+                    return Ok(Some(Boot {
+                        pid: p.pid,
+                        task,
+                        space: p.space,
+                        entry: t.entry,
+                        stack: t.stack,
+                        resume,
+                        tls: t.tls,
+                        argument: t.argument,
+                    }));
+                }
             }
         }
+        Err(Error::Scheduler)
     }
     pub fn tick(&mut self) -> Result<(), Error> {
+        for cpu in 0..16 {
+            if let Some(task) = self
+                .scheduler
+                .current_on(cpu)
+                .filter(|task| self.scheduler.state(*task) == Ok(State::Running))
+            {
+                let _ = crate::diagnostics::METRICS.observe_domain(
+                    crate::diagnostics::Metric::Runtime,
+                    task.namespace(),
+                    1,
+                );
+            }
+        }
         self.scheduler
             .advance_tick()
             .map_err(|_| Error::Scheduler)?;
@@ -797,7 +966,57 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         if matches!(p.state, ProcessState::Zombie { .. }) {
             return Err(Error::State);
         }
-        match self.memory.resolve(p.space, address, access) {
+        let before = self.stats();
+        let resolved = self.memory.resolve(p.space, address, access);
+        let after = self.stats();
+        let cost = match resolved.as_ref() {
+            Ok(value) => value.cost,
+            Err(value) => value.cost,
+        };
+        for _ in 0..cost.reclaimed_pages {
+            let _ = crate::diagnostics::METRICS.observe_domain(
+                crate::diagnostics::Metric::Reclaim,
+                p.task.namespace(),
+                0,
+            );
+        }
+        let mut event = self.diagnostic_event(
+            crate::diagnostics::Kind::Memory,
+            100,
+            [
+                address,
+                u64::from(resolved.is_ok()),
+                before.physical.free as u64,
+                after.physical.free as u64,
+            ],
+        );
+        self.fill_diagnostic_identity(pid, &mut event);
+        event.flags |= crate::diagnostics::ADDRESS_PAYLOAD;
+        if resolved.is_err() {
+            event.severity = crate::diagnostics::Severity::Warning;
+        }
+        let _ = crate::diagnostics::EVENTS.emit(event);
+        let _ = crate::diagnostics::METRICS.observe_domain(
+            crate::diagnostics::Metric::PageFault,
+            p.task.namespace(),
+            0,
+        );
+        if resolved.as_ref().is_err_and(|f| {
+            matches!(
+                f.error,
+                VmError::Quota
+                    | VmError::MetadataFull
+                    | VmError::Physical(_)
+                    | VmError::Evict { .. }
+            )
+        }) {
+            let _ = crate::diagnostics::METRICS.observe_domain(
+                crate::diagnostics::Metric::AllocationFailure,
+                p.task.namespace(),
+                0,
+            );
+        }
+        match resolved {
             Ok(resolution) => Ok(FaultAction::Resolved(resolution)),
             Err(failure) => {
                 if let VmError::Evict { victim } = failure.error {
@@ -851,7 +1070,54 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 !matches!(p.state, ProcessState::Zombie { .. })
                     && !self.signals[p.task.slot()].stopped
             });
+        let diagnostic_caller = self.current();
+        let diagnostic_start = self.now();
         let result = super::syscall::execute(self, call, io);
+        if let Some(pid) = diagnostic_caller {
+            if let Ok(p) = self.process(pid) {
+                let _ = crate::diagnostics::METRICS.observe_domain(
+                    crate::diagnostics::Metric::Syscall,
+                    p.task.namespace(),
+                    self.now().saturating_sub(diagnostic_start),
+                );
+                if result.abi() < 0 {
+                    let _ = crate::diagnostics::METRICS.observe_domain(
+                        crate::diagnostics::Metric::SyscallError,
+                        p.task.namespace(),
+                        self.now().saturating_sub(diagnostic_start),
+                    );
+                }
+            }
+        }
+        if call.number != super::diagnostics::SYSCALL {
+            if let Some(pid) = diagnostic_caller {
+                let kind = match call.number {
+                    5..=7 => crate::diagnostics::Kind::Memory,
+                    11..=18 | 48 => crate::diagnostics::Kind::File,
+                    38 | 39 => crate::diagnostics::Kind::Ipc,
+                    0 | 1 | 22 | 23 => crate::diagnostics::Kind::Device,
+                    49 => crate::diagnostics::Kind::Network,
+                    _ => crate::diagnostics::Kind::Syscall,
+                };
+                self.diagnostic_syscall_result(pid, kind, call.number as u32, result);
+                if kind != crate::diagnostics::Kind::Syscall {
+                    self.diagnostic_syscall_result(
+                        pid,
+                        crate::diagnostics::Kind::Syscall,
+                        call.number as u32,
+                        result,
+                    );
+                }
+                if result.abi() == -(super::Errno::Permission as i64) {
+                    self.diagnostic_record(
+                        pid,
+                        crate::diagnostics::Kind::Authorization,
+                        1,
+                        [call.number, 0, 0, 0],
+                    );
+                }
+            }
+        }
         self.flush_io(io).expect("bound service");
         self.collect_streams();
         if was_live {
@@ -871,5 +1137,36 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             }
         }
         result
+    }
+}
+
+fn dispatch_error_code(error: &Error) -> u64 {
+    match error {
+        Error::Memory(error) => vm_error_code(*error),
+        Error::Scheduler => 0x100,
+        Error::Stale => 0x101,
+        Error::Parent => 0x102,
+        Error::State => 0x103,
+        Error::Exhausted => 0x104,
+        Error::Elf(_) => 0x105,
+        Error::Copy(_) => 0x106,
+    }
+}
+
+pub(super) fn vm_error_code(error: VmError) -> u64 {
+    match error {
+        VmError::Invalid => 1,
+        VmError::Stale => 2,
+        VmError::Overlap => 3,
+        VmError::Missing => 4,
+        VmError::Permission => 5,
+        VmError::Quota => 6,
+        VmError::MetadataFull => 7,
+        VmError::Active => 8,
+        VmError::Busy => 9,
+        VmError::Pinned => 10,
+        VmError::Backend(_) => 11,
+        VmError::Physical(_) => 12,
+        VmError::Evict { .. } => 13,
     }
 }

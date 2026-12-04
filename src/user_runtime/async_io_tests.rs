@@ -1,4 +1,5 @@
 use super::*;
+use crate::diagnostics::{Stamp, STAMP_COMPARABLE, STAMP_VALID};
 struct Device {
     source: IoSource,
     ticket: Option<IoTicket>,
@@ -285,4 +286,258 @@ fn suspended_waiter_consumes_irq_once_but_is_not_scheduled_until_continued() {
     r.update_thread(thread);
     assert_eq!(r.dispatch().unwrap().unwrap().resume, Some(1));
     assert_eq!(io.starts, 1);
+}
+
+fn pending_health(requests: u64, domain: u64, ticks: u64) -> DiagnosticDeviceHealth {
+    DiagnosticDeviceHealth::Pending {
+        requests,
+        oldest: Stamp {
+            domain,
+            ticks,
+            flags: STAMP_VALID | STAMP_COMPARABLE,
+        },
+    }
+}
+
+#[test]
+fn diagnostic_device_health_without_requests_has_no_invented_clock_domain() {
+    let r = runtime();
+    assert_eq!(r.diagnostic_device_health(), DiagnosticDeviceHealth::Idle);
+    assert_eq!(r.diagnostic_clock(), Stamp::UNKNOWN);
+}
+
+#[test]
+fn diagnostic_device_health_keeps_publication_age_across_pending_polls() {
+    let (mut r, p, fd, mut io) = setup();
+    for _ in 0..3 {
+        r.tick().unwrap();
+    }
+    assert_eq!(start(&mut r, &mut io, 22, fd), SysResult::Switch);
+    assert_eq!(r.dispatch().unwrap(), None);
+    assert_eq!(r.current(), None);
+    let expected = pending_health(1, p.task.namespace(), 3);
+    for elapsed in 1..=4 {
+        r.tick().unwrap();
+        r.poll_io(&mut io).unwrap();
+        assert_eq!(r.diagnostic_device_health(), expected);
+        assert_eq!(
+            r.diagnostic_clock(),
+            Stamp {
+                domain: p.task.namespace(),
+                ticks: 3 + elapsed,
+                flags: STAMP_VALID | STAMP_COMPARABLE,
+            }
+        );
+    }
+    assert_eq!(io.starts, 1);
+    assert_eq!(r.pending_device_io(), 1);
+}
+
+#[test]
+fn diagnostic_device_health_keeps_cancelled_draining_after_owner_reclaim() {
+    let (mut r, p, fd, mut io) = setup();
+    r.tick().unwrap();
+    r.tick().unwrap();
+    assert_eq!(start(&mut r, &mut io, 22, fd), SysResult::Switch);
+    r.exit(p.pid, Exit::Code(0)).unwrap();
+    assert_eq!(r.dispatch().unwrap(), None);
+    assert_eq!(r.stats().physical.free, 128);
+    for elapsed in 1..=3 {
+        r.tick().unwrap();
+        r.complete_device_io(&mut io).unwrap();
+        assert_eq!(
+            r.diagnostic_device_health(),
+            pending_health(1, p.task.namespace(), 2)
+        );
+        assert_eq!(r.diagnostic_clock().domain, p.task.namespace());
+        assert_eq!(r.diagnostic_clock().ticks, 2 + elapsed);
+        assert_eq!(r.diagnostic_clock().flags, STAMP_VALID | STAMP_COMPARABLE);
+    }
+    assert!(io.cancellations >= 3);
+    io.cancel_ack = true;
+    r.complete_device_io(&mut io).unwrap();
+    assert_eq!(r.diagnostic_device_health(), DiagnosticDeviceHealth::Idle);
+    assert_eq!(r.pending_device_io(), 0);
+}
+
+#[test]
+fn diagnostic_device_health_terminal_removal_and_new_publication_have_distinct_ages() {
+    let (mut r, p, fd, mut io) = setup();
+    r.tick().unwrap();
+    r.tick().unwrap();
+    assert_eq!(start(&mut r, &mut io, 22, fd), SysResult::Switch);
+    assert_eq!(
+        r.diagnostic_device_health(),
+        pending_health(1, p.task.namespace(), 2)
+    );
+    r.tick().unwrap();
+    io.irq = true;
+    r.complete_device_io(&mut io).unwrap();
+    assert_eq!(r.diagnostic_device_health(), DiagnosticDeviceHealth::Idle);
+    assert_eq!(r.dispatch().unwrap().unwrap().resume, Some(1));
+    r.tick().unwrap();
+    io.irq = false;
+    assert_eq!(start(&mut r, &mut io, 22, fd), SysResult::Switch);
+    assert_eq!(
+        r.diagnostic_device_health(),
+        pending_health(1, p.task.namespace(), 4)
+    );
+    io.irq = true;
+    r.complete_device_io(&mut io).unwrap();
+    assert_eq!(r.diagnostic_device_health(), DiagnosticDeviceHealth::Idle);
+    assert_eq!(io.starts, 2);
+}
+
+#[test]
+fn diagnostic_device_health_unpublished_backpressure_has_no_old_age() {
+    let (mut r, p, fd, mut io) = setup();
+    io.rejections = 1;
+    assert_eq!(start(&mut r, &mut io, 22, fd), SysResult::Switch);
+    assert_eq!(r.diagnostic_device_health(), DiagnosticDeviceHealth::Idle);
+    r.tick().unwrap();
+    r.poll_io(&mut io).unwrap();
+    assert_eq!(
+        r.diagnostic_device_health(),
+        pending_health(1, p.task.namespace(), 1)
+    );
+}
+
+#[test]
+fn diagnostic_device_health_clock_domains_come_from_each_runtimes_real_task_key() {
+    let (first, p, _, _) = setup();
+    let (second, q, _, _) = setup();
+    assert_ne!(p.task.namespace(), q.task.namespace());
+    assert_eq!(first.diagnostic_clock().domain, p.task.namespace());
+    assert_eq!(second.diagnostic_clock().domain, q.task.namespace());
+    assert_eq!(first.diagnostic_clock().ticks, 0);
+    assert_eq!(second.diagnostic_clock().ticks, 0);
+}
+
+struct HealthDevice {
+    source: IoSource,
+    tickets: [Option<IoTicket>; 2],
+    ready: [bool; 2],
+}
+impl DeviceIo for HealthDevice {
+    fn read(&mut self, _: u64, _: &mut [u8]) -> IoResult {
+        panic!("health request fell back to synchronous read")
+    }
+    fn write(&mut self, _: u64, _: &[u8]) -> IoResult {
+        panic!("health request fell back to synchronous write")
+    }
+    fn supports_async(&self, object: u64, _: bool) -> bool {
+        object == 44
+    }
+    fn start_async(&mut self, _: u64, _: bool, _: &[u8]) -> Result<IoTicket, Errno> {
+        let slot = self
+            .tickets
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Errno::Again)?;
+        let ticket = self.source.issue()?;
+        self.tickets[slot] = Some(ticket);
+        Ok(ticket)
+    }
+    fn poll_async(&mut self, ticket: IoTicket, buffer: &mut [u8]) -> IoPoll {
+        let slot = self
+            .tickets
+            .iter()
+            .position(|candidate| *candidate == Some(ticket))
+            .expect("live health device ticket");
+        if !self.ready[slot] {
+            return IoPoll::Pending;
+        }
+        self.tickets[slot] = None;
+        self.ready[slot] = false;
+        buffer[0] = b'H';
+        IoPoll::Complete(IoResult::Complete(1))
+    }
+    fn cancel_async(&mut self, ticket: IoTicket) -> IoCancel {
+        assert!(self.tickets.contains(&Some(ticket)));
+        IoCancel::Draining
+    }
+}
+
+#[test]
+fn diagnostic_device_health_other_completions_cannot_hide_an_older_request() {
+    let mut r = runtime();
+    let p = r.spawn(&elf(), Spawn::default()).unwrap();
+    let q = r.spawn(&elf(), Spawn::default()).unwrap();
+    let pfd = r.grant(p.pid, 44, true, true).unwrap();
+    let qfd = r.grant(q.pid, 44, true, true).unwrap();
+    let running = r.dispatch().unwrap().unwrap();
+    let (old, old_fd, young, young_fd) = if running.pid == p.pid {
+        (p, pfd, q, qfd)
+    } else {
+        assert_eq!(running.pid, q.pid);
+        (q, qfd, p, pfd)
+    };
+    let mut io = HealthDevice {
+        source: IoSource::new(),
+        tickets: [None; 2],
+        ready: [false; 2],
+    };
+    r.tick().unwrap();
+    r.tick().unwrap();
+    assert_eq!(
+        r.syscall(
+            Call {
+                number: 22,
+                args: [old_fd, USER_END - 16, 1]
+            },
+            &mut io
+        ),
+        SysResult::Switch
+    );
+    assert_eq!(r.dispatch().unwrap().unwrap().pid, young.pid);
+    r.tick().unwrap();
+    r.tick().unwrap();
+    assert_eq!(
+        r.syscall(
+            Call {
+                number: 22,
+                args: [young_fd, USER_END - 16, 1]
+            },
+            &mut io
+        ),
+        SysResult::Switch
+    );
+    assert_eq!(r.dispatch().unwrap(), None);
+    assert_eq!(r.current(), None);
+    assert_eq!(
+        r.diagnostic_device_health(),
+        pending_health(2, old.task.namespace(), 2)
+    );
+    r.tick().unwrap();
+    r.tick().unwrap();
+    io.ready[1] = true;
+    r.complete_device_io(&mut io).unwrap();
+    assert_eq!(
+        r.diagnostic_device_health(),
+        pending_health(1, old.task.namespace(), 2)
+    );
+    assert_eq!(r.dispatch().unwrap().unwrap().pid, young.pid);
+    r.tick().unwrap();
+    assert_eq!(
+        r.syscall(
+            Call {
+                number: 22,
+                args: [young_fd, USER_END - 16, 1]
+            },
+            &mut io
+        ),
+        SysResult::Switch
+    );
+    assert_eq!(
+        r.diagnostic_device_health(),
+        pending_health(2, old.task.namespace(), 2)
+    );
+    r.tick().unwrap();
+    io.ready[0] = true;
+    r.complete_device_io(&mut io).unwrap();
+    assert_eq!(
+        r.diagnostic_device_health(),
+        pending_health(1, young.task.namespace(), 7)
+    );
+    assert_eq!(r.diagnostic_clock().ticks, 8);
 }

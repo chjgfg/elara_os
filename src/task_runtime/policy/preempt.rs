@@ -11,6 +11,13 @@ impl TaskKey {
     pub const fn slot(self) -> usize {
         self.slot as usize
     }
+    /// Read-only stable identity; does not permit construction of a key.
+    pub const fn namespace(self) -> u64 {
+        self.namespace
+    }
+    pub const fn generation(self) -> u32 {
+        self.generation
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopReason {

@@ -59,6 +59,7 @@ pub(super) struct UserThread {
     pub interrupted: Option<super::blocking::Pending>,
     pub resume: Option<i64>,
     pub retry_at: u64,
+    pub diagnostic_wait: u64,
     pub joiner: Option<Tid>,
     pub joined: bool,
     pub suspended: bool,
@@ -78,6 +79,7 @@ impl UserThread {
             interrupted: None,
             resume: None,
             retry_at: 0,
+            diagnostic_wait: 0,
             joiner: None,
             joined: false,
             suspended: false,
@@ -90,6 +92,12 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
 {
     pub fn current_task(&self) -> Option<TaskKey> {
         self.scheduler.current_on(self.current_cpu())
+    }
+    /// Read the selected task and its validated thread mapping together.
+    pub fn current_thread(&self) -> Option<(TaskKey, Pid)> {
+        let key = self.scheduler.current_on(self.current_cpu())?;
+        let thread = self.threads[key.slot()].filter(|thread| thread.task == key)?;
+        Some((key, thread.pid))
     }
     pub fn trap_disposition(&self) -> Result<TrapDisposition, Error> {
         let key = self.current_task().ok_or(Error::State)?;
@@ -226,6 +234,17 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             argument: start.argument,
         };
         self.threads[task.slot()] = Some(UserThread::new(boot, tid));
+        let mut event =
+            self.diagnostic_event(crate::diagnostics::Kind::Task, 4, [tid.raw(), 0, 0, 0]);
+        event.identity = crate::diagnostics::Identity {
+            namespace: task.namespace(),
+            slot: task.slot() as u32,
+            generation: task.generation(),
+            pid: pid.raw(),
+            tid: tid.raw(),
+        };
+        event.flags |= crate::diagnostics::TASK_VALID;
+        let _ = crate::diagnostics::EVENTS.emit(event);
         Ok(tid)
     }
     pub fn exit_thread(&mut self, pid: Pid, tid: Tid, exit: Exit) -> Result<(), Errno> {
@@ -233,6 +252,24 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         if target.pid != pid || matches!(target.state, ProcessState::Zombie { .. }) {
             return Err(Errno::Permission);
         }
+        let owner = crate::diagnostics::Identity {
+            namespace: target.task.namespace(),
+            slot: target.task.slot() as u32,
+            generation: target.task.generation(),
+            pid: pid.raw(),
+            tid: tid.raw(),
+        };
+        let _ = crate::diagnostics::TRACE.revoke(owner);
+        crate::diagnostics::TRACE.revoke_target(owner);
+        let _ = crate::diagnostics::PROFILE.revoke(owner);
+        let mut event = self.diagnostic_event(
+            crate::diagnostics::Kind::Task,
+            5,
+            [exit.status() as u64, 0, 0, 0],
+        );
+        event.identity = owner;
+        event.flags |= crate::diagnostics::TASK_VALID;
+        let _ = crate::diagnostics::EVENTS.emit(event);
         // Individual exit does not close shared handles, retire the group I/O
         // bucket or free the address space out from underneath a remote sibling.
         self.scheduler
@@ -320,6 +357,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         target.joiner = Some(caller.tid);
         self.update_thread(target);
         caller.state = ProcessState::Joining(tid);
+        caller.diagnostic_wait = self.now();
         self.update_thread(caller);
         Ok(Wait::Pending)
     }
@@ -354,6 +392,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             };
             if ready && self.scheduler.state(t.task) == Ok(State::Sleeping) {
                 self.scheduler.wake(t.task).map_err(|_| Error::Scheduler)?;
+                let _ = crate::diagnostics::METRICS.observe_domain(
+                    crate::diagnostics::Metric::Wait,
+                    t.task.namespace(),
+                    self.now().saturating_sub(t.diagnostic_wait),
+                );
             }
         }
         Ok(())

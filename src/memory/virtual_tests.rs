@@ -89,6 +89,50 @@ impl Backend for Ram {
 }
 type Manager<const F: usize = 16> = MemoryManager<Ram, F, 32, 64, 4>;
 
+#[test]
+#[cfg(feature = "memory-host")]
+fn same_task_image_replacement_emits_invalid_owner_evidence() {
+    use crate::diagnostics::{Cursor, Read, EVENTS};
+
+    let mut scheduler = Scheduler::new();
+    let mut memory = manager::<16>();
+    let owner = task(&mut scheduler, 10);
+    let target = memory.create(owner, limit(1)).unwrap();
+    scheduler.stop(owner, StopReason::Exited).unwrap();
+    let proof = scheduler.stopped(owner).unwrap();
+    let before = EVENTS.status(0).unwrap();
+
+    assert_eq!(
+        memory.check_image_replacement(target, &proof),
+        Err(VmError::Invalid)
+    );
+    assert_eq!(memory.replace_image(target, &proof), Err(VmError::Invalid));
+
+    let after = EVENTS.status(0).unwrap();
+    let mut observed_preflight = false;
+    for sequence in before.latest.saturating_add(1)..=after.latest {
+        let Ok(Read::Record { event, .. }) = EVENTS.read(Cursor {
+            cpu: 0,
+            generation: after.generation,
+            sequence,
+        }) else {
+            continue;
+        };
+        if event.id == 0xffff_0002
+            && event.identity.namespace == owner.namespace()
+            && event.identity.slot == owner.slot() as u32
+            && event.identity.generation == owner.generation()
+            && event.values == [7, 1, owner.slot() as u64, u64::from(owner.generation())]
+        {
+            observed_preflight = true;
+        }
+    }
+    assert!(
+        observed_preflight,
+        "missing same-owner preflight failure event"
+    );
+}
+
 #[path = "advanced_tests.rs"]
 mod advanced_tests;
 

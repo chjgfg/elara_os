@@ -59,15 +59,27 @@ pub fn serial_init() {
     }
 }
 struct Serial;
+/// Existing UART driver, with an observable bounded failure for crash framing.
+pub fn serial_write_bounded(bytes: &[u8]) -> bool {
+    for &byte in bytes {
+        let mut ready = false;
+        for _ in 0..100000 {
+            if in8(0x3fd) & 0x20 != 0 {
+                ready = true;
+                break;
+            }
+        }
+        if !ready {
+            return false;
+        }
+        out8(0x3f8, byte);
+    }
+    true
+}
 impl Write for Serial {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        for b in s.bytes() {
-            for _ in 0..100000 {
-                if in8(0x3fd) & 0x20 != 0 {
-                    break;
-                }
-            }
-            out8(0x3f8, b);
+        if !serial_write_bounded(s.as_bytes()) {
+            return Err(fmt::Error);
         }
         Ok(())
     }

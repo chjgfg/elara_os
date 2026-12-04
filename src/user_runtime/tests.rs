@@ -42,6 +42,8 @@ impl Backend for Ram {
     }
 }
 type TestRuntime = Runtime<Ram, 128, 64, 128, 2>;
+#[path = "diagnostics_tests.rs"]
+mod diagnostics_tests;
 #[path = "async_io_tests.rs"]
 mod async_io_tests;
 #[path = "archive_tests.rs"]

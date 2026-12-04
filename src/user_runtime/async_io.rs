@@ -2,6 +2,7 @@
 use super::{
     blocking::Pending, Call, DeviceIo, Errno, IoResult, Pid, ProcessState, Runtime, SysResult,
 };
+use crate::diagnostics::{Stamp, STAMP_COMPARABLE, STAMP_VALID};
 use crate::memory::{Access, Backend, SpaceId, PAGE_SIZE};
 use crate::task_runtime::policy::{IoAdmission, IoPermit, TaskKey};
 use core::{
@@ -56,6 +57,12 @@ pub enum IoCancel {
     Draining,
     Complete,
 }
+/// Read-only state of published device requests, including cancelled DMA drains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticDeviceHealth {
+    Idle,
+    Pending { requests: u64, oldest: Stamp },
+}
 pub(super) enum AsyncTransfer {
     Legacy,
     Handled(SysResult),
@@ -71,10 +78,70 @@ pub(super) struct Deferred {
     ticket: IoTicket,
     permit: Option<IoPermit>,
     cancelled: bool,
+    diagnostic_started: u64,
 }
 impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     Runtime<B, F, V, M, C>
 {
+    /// The scheduler clock remains available while all tasks are blocked or draining.
+    /// With no retained scheduler key there is no proven clock domain.
+    pub fn diagnostic_clock(&self) -> Stamp {
+        let task = self
+            .threads
+            .iter()
+            .flatten()
+            .map(|thread| thread.task)
+            .next()
+            .or_else(|| {
+                self.deferred
+                    .iter()
+                    .flatten()
+                    .map(|request| request.task)
+                    .next()
+            })
+            .or_else(|| {
+                self.processes
+                    .iter()
+                    .flatten()
+                    .map(|process| process.task)
+                    .next()
+            });
+        match task {
+            Some(task) => Stamp {
+                domain: task.namespace(),
+                ticks: self.scheduler.now(),
+                flags: STAMP_VALID | STAMP_COMPARABLE,
+            },
+            None => Stamp::UNKNOWN,
+        }
+    }
+    /// Ages start at publication and are never reset by polling, cancellation,
+    /// logging progress or the completion of another request.
+    pub fn diagnostic_device_health(&self) -> DiagnosticDeviceHealth {
+        match self
+            .deferred
+            .iter()
+            .flatten()
+            .min_by_key(|request| request.diagnostic_started)
+        {
+            Some(request) => DiagnosticDeviceHealth::Pending {
+                requests: self.deferred.iter().flatten().count() as u64,
+                oldest: Stamp {
+                    domain: request.task.namespace(),
+                    ticks: request.diagnostic_started,
+                    flags: STAMP_VALID | STAMP_COMPARABLE,
+                },
+            },
+            None => DiagnosticDeviceHealth::Idle,
+        }
+    }
+    pub(super) fn diagnostic_deferred(&self, pid: Pid, all: bool) -> u64 {
+        self.deferred
+            .iter()
+            .flatten()
+            .filter(|q| all || q.pid == pid)
+            .count() as u64
+    }
     pub(super) fn start_device_io(
         &mut self,
         pid: Pid,
@@ -180,7 +247,17 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             ticket,
             permit: Some(permit),
             cancelled: false,
+            diagnostic_started: self.now(),
         });
+        let _ = crate::diagnostics::METRICS.observe_domain(
+            crate::diagnostics::Metric::IoQueue,
+            t.task.namespace(),
+            if t.state == ProcessState::Blocked {
+                self.now().saturating_sub(t.diagnostic_wait)
+            } else {
+                0
+            },
+        );
         // A retry after bandwidth/device backpressure is already asleep.
         // Do not attempt a second scheduler.sleep on the same task.
         let result = if t.state == ProcessState::Blocked {
@@ -263,6 +340,22 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             let done = match result {
                 Ok(n) | Err((n, _)) => n,
             };
+            let _ = crate::diagnostics::METRICS.observe_domain(
+                crate::diagnostics::Metric::IoComplete,
+                d.task.namespace(),
+                self.now().saturating_sub(d.diagnostic_started),
+            );
+            self.diagnostic_record(
+                d.pid,
+                crate::diagnostics::Kind::Device,
+                101,
+                [
+                    done as u64,
+                    u64::from(d.cancelled),
+                    self.now().saturating_sub(d.diagnostic_started),
+                    0,
+                ],
+            );
             if done > d.count {
                 if let Some(permit) = d.permit.take() {
                     self.io.complete(permit, 0).expect("owned permit");
@@ -328,6 +421,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             self.scheduler.wake(t.task).map_err(|_| Errno::Invalid)?;
         }
         t.state = ProcessState::Live;
+        let _ = crate::diagnostics::METRICS.observe_domain(
+            crate::diagnostics::Metric::Wait,
+            t.task.namespace(),
+            self.now().saturating_sub(t.diagnostic_wait),
+        );
         t.pending = None;
         t.resume = Some(result.unwrap_or_else(|e| -(e as i64)));
         self.update_thread(t);

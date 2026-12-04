@@ -3,6 +3,7 @@
 pub mod command_line;
 pub mod config;
 pub mod device;
+pub mod diagnostics;
 pub mod filesystem;
 pub mod initialization;
 pub mod logging;

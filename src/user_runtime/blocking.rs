@@ -8,6 +8,7 @@ use core::matches;
 pub(super) enum Pending {
     Io(Call),
     Network(Call),
+    Diagnostics(Call),
     Device,
     Sleep(u64),
     Child(Pid),
@@ -25,6 +26,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         }
         p.state = ProcessState::Blocked;
         p.pending = Some(pending);
+        p.diagnostic_wait = self.now();
         p.retry_at = self.scheduler.now().saturating_add(1);
         self.update_thread(p);
         SysResult::Switch
@@ -48,6 +50,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             _ => return Err(Errno::Again),
         };
         self.scheduler.wake(p.task).map_err(|_| Errno::Invalid)?;
+        let _ = crate::diagnostics::METRICS.observe_domain(
+            crate::diagnostics::Metric::Wait,
+            p.task.namespace(),
+            self.now().saturating_sub(p.diagnostic_wait),
+        );
         self.abandon_join(p);
         p.state = ProcessState::Live;
         p.pending = None;
@@ -85,6 +92,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                     super::async_io::AsyncTransfer::Handled(result) => result,
                 },
                 Pending::Network(call) => super::sockets::retry(self, p.pid, call, io),
+                Pending::Diagnostics(call) => super::diagnostics::retry(self, p.pid, call, io),
                 Pending::Device => continue,
                 Pending::Sleep(deadline) if now >= deadline => SysResult::Return(0),
                 Pending::Sleep(_) => continue,
@@ -102,6 +110,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 continue;
             }
             self.scheduler.wake(p.task).map_err(|_| Errno::Invalid)?;
+            let _ = crate::diagnostics::METRICS.observe_domain(
+                crate::diagnostics::Metric::Wait,
+                p.task.namespace(),
+                now.saturating_sub(p.diagnostic_wait),
+            );
             p.state = ProcessState::Live;
             p.pending = None;
             p.resume = Some(result.abi());
@@ -130,6 +143,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 }
             }
             Pending::Network(call) => super::sockets::execute(self, pid, call, io),
+            Pending::Diagnostics(call) => super::diagnostics::execute(self, pid, call, io),
             Pending::Device => SysResult::Error(Errno::Interrupted),
             Pending::Sleep(deadline) => {
                 if self.now() >= deadline {

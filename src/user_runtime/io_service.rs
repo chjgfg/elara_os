@@ -2,7 +2,7 @@
 use super::{Error, Pid, ProcessState, Runtime};
 use crate::{
     memory::Backend,
-    task_runtime::policy::{IoAdmission, IoError, TaskKey},
+    task_runtime::policy::{DeferredIoPermit, IoAdmission, IoCompletion, IoError, TaskKey},
 };
 use core::matches;
 
@@ -35,9 +35,46 @@ pub enum ServiceIo<T> {
     },
     Denied(ServiceIoError),
 }
+#[derive(Debug, PartialEq, Eq)]
+pub struct ServiceIoLease(DeferredIoPermit);
+impl ServiceIoLease {
+    pub const fn bytes(&self) -> u64 {
+        self.0.bytes()
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum ServiceIoStart {
+    Admitted(ServiceIoLease),
+    Wait { until: u64 },
+    Denied(ServiceIoError),
+}
 impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     Runtime<B, F, V, M, C>
 {
+    /// Admit under Runtime serialization, then release it for bounded backend I/O.
+    /// An admitted operation may finish after owner exit; no new work is allowed.
+    pub fn begin_service_io(&mut self, owner: IoOwner, reservation: u64) -> ServiceIoStart {
+        if let Err(error) = self.validate_io_owner(owner) {
+            return ServiceIoStart::Denied(error);
+        }
+        match self.io.admit(owner.task, reservation, self.scheduler.now()) {
+            IoAdmission::Permit(permit) => match self.io.defer(permit) {
+                Ok(proof) => ServiceIoStart::Admitted(ServiceIoLease(proof)),
+                Err(error) => ServiceIoStart::Denied(ServiceIoError::Admission(error)),
+            },
+            IoAdmission::Wait { until } => ServiceIoStart::Wait { until },
+            IoAdmission::Denied(error) => ServiceIoStart::Denied(ServiceIoError::Admission(error)),
+        }
+    }
+    pub fn complete_service_io(
+        &mut self,
+        lease: ServiceIoLease,
+        completed: u64,
+    ) -> Result<IoCompletion, ServiceIoError> {
+        self.io
+            .complete_deferred(lease.0, completed)
+            .map_err(ServiceIoError::Admission)
+    }
     /// Restricted device-owned allocation in this Runtime's original memory pool.
     /// Live task/VMA page tokens, mappings and the backend remain private.
     pub fn dma_memory(&mut self) -> &mut impl crate::memory::DmaMemory {
