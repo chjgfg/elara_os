@@ -1,5 +1,67 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-05：公共 getent/curl DNS 事务 ID 受权熵接线正式验收通过
+
+继续复用 codex/network-tcp-attachment-controls-integrated 和 D 盘主工作区，未新增分支、
+worktree 或构建缓存根。本条及唯一正式回执改判 docs/network.md 顶部本批冻结契约的
+待验收状态，不回写冻结输入，也不把这一批外推为整个网络完成。
+
+唯一正式回执为 [network-cli-dns-entropy-mainline-acceptance-2026-12-05.json](network-cli-dns-entropy-mainline-acceptance-2026-12-05.json)，
+SHA256 152d560c57b1e77dfb98582b6b1917ff5ed40cacd99ce409aa0b07aff3242e3f。
+aggregate 与另一 agent 另进程 verify 均实际退出 0，完整输出为
+CLI_DNS_ENTROPY_MAINLINE_OK shared=1096 retained=1094 added=2 guest_boots=17 network=13 entropy=4 fresh_boots=0 windows_network_changes=0。
+独立记录 target/network-cli-dns-entropy-mainline-2026-12-05-r2/verification.json，
+SHA256 4273881ce1ff542ebdfc22623822f44372dd99c5b8a6bdeb06c9104083562954。
+
+公共 dispatcher 到 fixed/DHCP helper 的实际 DNS 分支均经 syscall50 请求完整16B ERS1
+种子，完整校验后才取首两字节 LE16；0和重复ID合法。literal/hosts零seed，完整VFS
+load先行；mode0000先拒权。时钟/PID nonce已删除，seed失败无回退，AGAIN和成功返回
+均检查原绝对deadline。原显式nonce SDK、固定UDP53000、原Runtime/IoShaper、pin/usercopy
+和304B最坏准入保持，不证明随机源端口或完整抗DNS伪造。
+
+fresh native保留原1094精确身份并新增spawn/exec熵能力两项，共1096通过；3个no_std、
+14组C（含原11组及SDK37）、34项严格编译后指定C失败（原25+新9）、严格Clippy、格式
+和差异检查通过。此批未重跑上一批15个Rust摘门，不将历史控制混计为本批执行。
+独立生产/工具逐文件审查、另进程native重放、selector完整内核门及selected真实query
+nonce核对均无阻断，详见 target/network-cli-dns-entropy-development-2026-12-05-r1 下
+五份 review JSON。仅替换旧nonce仍读取seed的隔离变体已编译0/运行1指定失败，属于
+补充开发证据；正式C控制数仍为34，不加算为35。
+
+网络13次真实boot：fixed/DHCP各approved冷暖两次及denied/unapproved/unsupported/partial
+各一次，另fixed VFS mode0000一次。全13次完整kernel33，四次approved每次DNS2/HTTP1，
+seed与query ID独立逐帧绑定，HTTP及双FIN/反向ACK完整；其余全boot DNS0/HTTP0。
+每次均独立受权UDP echo两轮、真实close及完整资源回收，两个approved warm的before
+逐字节等于对应cold.after；四次approved三段管道及输入输出重定向均通过。
+VFS四命令均error10/status1且seed0；partial仅取到一个真实word，完整16B原子失败，
+未发布部分nonce，DNS/HTTP各等满原8000ticks。另fresh重跑原独立entropy四种场景，
+approved/unapproved/真实CPUID禁RDSEED/partial全部kernel33，均-net none，合计17次。
+
+重放保留每网络boot37项完整内核破坏控制（合481）、6项raw控制、wire合90项；fixture14、
+guest receipt13、原entropy11及正式外层16项回执拒绝均通过。r1在第七次DHCP启动后因
+工具误用fixed完整PASS名单中止，原启动kernel33不等于该阶段通过；r1保留
+abandoned_not_delivered。r2按selector恢复各自原完整身份门后重新冻结并fresh重跑全部
+阶段，未借用r1成功记录，也未放宽37项内核门或生产超时。
+
+966份原字节源码共11153965B，SHA256 471bd41abe21b8e65117dd9f6ac3c9ad27711d19eaed96c8ae740c9f5c464a7a；
+frozen-sources.zip共3105387B，SHA256 e0fd653d1da703305498cbae7b039ac67f697f407dc80b5126e99db8e4a74c9c。
+逐成员原字节往返通过；另进程复验前后源码、ZIP、11份Shell、正式回执及858份/
+574561409B完整产物manifest零漂移。不把源码ZIP冒称完整relocated replay。
+DHCP helper保留严格编译和原ALLOC/PHDR/入口/LOAD全部属性及字节，只在第二次链接
+删非装载.comment及section元数据，16576B降为16296B；原ELF≤16384、归档容量及W^X门
+均保持，正式来宾执行的是逐字节装载等价的最终ELF。
+
+共享平台CPU provider保留显式批准和无替代源；QEMU证据不证明物理熵强度或通用CSPRNG。
+网络Shell UART读写合为object3 duplex token，加entropy仍常驻两槽，八槽上限不变；
+显式继承stdout的子程序同时获得该UART读权。result/http不传entropy环境数据，generic
+exec仍可能保留原capability，均不冒称已做缩权或撤权。
+
+证据根 target/network-cli-dns-entropy-mainline-2026-12-05-r2；网络仅127.0.0.1 QEMU私有
+Ethernet fixture，公网验收连接0、Windows网络配置修改0，仅既有D盘network-guest-build-cache。
+不证明公网DNS、TLS/HTTPS、DNSSEC、DHCP全生命周期重跑/NSS自动发布、网络SMP/多队列
+及其余覆盖矩阵。提交、main快进和双远端实核以本批delivery.json为准；旧三个残留目录
+继续保留前述策略拒绝及原件边界，本批删除0、释放0B，完整网络goal仍active。
+
+
 ## 2026-12-05：旧网络候选的公共 CLI VFS 拒权与独立 UDP 共存正式验收通过
 
 从旧 network-nss-mainline / DNS 分支审计收取最后一项真实组合验收，继续复用

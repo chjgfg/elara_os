@@ -14,7 +14,9 @@ mod allocator;
 mod cpu;
 #[cfg(feature = "entropy-probe")]
 mod entropy_probe;
-#[cfg(feature = "entropy-probe")]
+#[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+mod platform_entropy;
+#[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
 pub use user_runtime::entropy::seed as entropy;
 #[cfg(all(feature = "network-irq-probe", not(feature = "network-external-probe")))]
 #[path = "network.rs"]
@@ -132,8 +134,8 @@ static mut STACKS: [Stack; 16] = [Stack([0; 65536]); 16];
 static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
 static mut SIGNAL_CONTEXTS: [Option<(TaskKey, memory::SpaceId, Context)>; 16] = [None; 16];
 struct Io {
-    #[cfg(feature = "entropy-probe")]
-    entropy: entropy_probe::Probe,
+    #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+    entropy: platform_entropy::Platform,
     #[cfg(feature = "network-irq-probe")]
     network: network_probe::Probe,
     #[cfg(feature = "device-async")]
@@ -176,7 +178,7 @@ impl Io {
     }
 }
 impl DeviceIo for Io {
-    #[cfg(feature = "entropy-probe")]
+    #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
     fn read_entropy(&mut self, object: u64, output: &mut [u8]) -> IoResult {
         self.entropy.read(object, output)
     }
@@ -312,7 +314,7 @@ impl DeviceIo for Io {
             self.pressure_mask |= 1 << (object - 100);
             return IoResult::Complete(bytes.len());
         }
-        assert_eq!(object, 1);
+        assert!(object == 1 || (cfg!(feature = "network-shell-probe") && object == 3));
         self.writes += 1;
         for (completed, b) in bytes.iter().enumerate() {
             let mut ready = false;
@@ -775,8 +777,8 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         async_probe: false,
         runtime: r,
         io: Io {
-            #[cfg(feature = "entropy-probe")]
-            entropy: entropy_probe::Probe::new(),
+            #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+            entropy: platform_entropy::Platform::new(),
             #[cfg(feature = "network-irq-probe")]
             network,
             #[cfg(feature = "device-async")]
@@ -1208,6 +1210,8 @@ fn finish(k: &mut Kernel) -> usize {
         return launch_file(k, "/bin/shell", &[b"shell"]);
     }
     if k.shell_probe {
+        #[cfg(feature = "network-shell-probe")]
+        k.io.entropy.finish();
         assert_eq!(
             k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
             Exit::Code(47),
@@ -1708,10 +1712,52 @@ fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
         path,
         "/bin/shell" | "/bin/sdk" | "/bin/kthreads" | "/bin/exec_threads"
     ) {
-        let input = k.runtime.grant(parent.pid, 3, true, false).unwrap();
-        let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
+        // A network Shell already owns UART input and output authority. Sharing
+        // that endpoint leaves one slot for its explicit read-only seed grant.
+        let duplex = cfg!(feature = "network-shell-probe") && path == "/bin/shell";
+        let input = k.runtime.grant(parent.pid, 3, true, duplex).unwrap();
+        let output = if duplex {
+            input
+        } else {
+            k.runtime.grant(parent.pid, 1, false, true).unwrap()
+        };
         let env_in = format!("ELARA_STDIN={input}");
         let env_out = format!("ELARA_STDOUT={output}");
+        #[cfg(feature = "network-shell-probe")]
+        if path == "/bin/shell" {
+            let entropy = k
+                .runtime
+                .grant(parent.pid, k.io.entropy.identity().object, true, false)
+                .expect("explicit Shell read-only entropy capability");
+            let env_entropy = format!("ELARA_ENTROPY={entropy}");
+            let identity = k.io.entropy.identity();
+            machine::print(format_args!("NETWORK_CLI_UART_DUPLEX object=3 token={} stream_handles=1\n", input));
+            machine::print(format_args!("NETWORK_CLI_ENTROPY_GRANT instance={} generation={} object={} token={} readable=true inherited={}\n",
+                identity.instance, identity.generation, identity.object, entropy, !cfg!(feature = "network-cli-entropy-denied-control")));
+            let inherited: &[u64] = if cfg!(feature = "network-cli-entropy-denied-control") {
+                &[input]
+            } else {
+                &[input, entropy]
+            };
+            k.runtime.spawn_path(
+                parent.pid,
+                path,
+                args,
+                &[env_in.as_bytes(), env_out.as_bytes(), env_entropy.as_bytes()],
+                inherited,
+                &mut k.io,
+            )
+        } else {
+            k.runtime.spawn_path(
+                parent.pid,
+                path,
+                args,
+                &[env_in.as_bytes(), env_out.as_bytes()],
+                &[input, output],
+                &mut k.io,
+            )
+        }
+        #[cfg(not(feature = "network-shell-probe"))]
         k.runtime.spawn_path(
             parent.pid,
             path,

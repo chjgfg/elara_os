@@ -48,11 +48,12 @@ static int http_exec(const el_net_arguments *args,el_u64 ip,el_u64 deadline){
 }
 int el_main(el_u64 argc,char **argv,char **env){
     output=error_output=0;
-    el_u64 inherited_deadline=0;unsigned deadline_count=0;
+    el_u64 inherited_deadline=0,entropy=0;unsigned deadline_count=0,entropy_count=0;
     for(;env&&*env;env++){
         if(prefix(*env,"ELARA_STDOUT="))output=decimal_value(*env+13);
         if(prefix(*env,"ELARA_STDERR="))error_output=decimal_value(*env+13);
         if(prefix(*env,"ELARA_NET_DEADLINE=")){inherited_deadline=decimal_value(*env+19);deadline_count++;if(!inherited_deadline)return 2;}
+        if(prefix(*env,"ELARA_ENTROPY=")){if(entropy_count++)return 2;entropy=decimal_value(*env+14);}
     }
     if(!output)return 1;if(!error_output)error_output=output;
     el_net_arguments args;
@@ -63,13 +64,12 @@ int el_main(el_u64 argc,char **argv,char **env){
     if(deadline_count>1)return 2;
     el_u64 deadline=inherited_deadline?inherited_deadline:now+8000,ip=0;
     if(deadline<=now||deadline-now>8000)return 28;
-    const el_net_dns_config transport={0,53000,0,deadline,
-        (unsigned)((el_ticks()^el_getpid())&65535),EL_NET_DNS_UDP_ONLY};
+    const el_net_dns_config transport={0,53000,0,deadline,0,EL_NET_DNS_UDP_ONLY};
     el_net_nss_report report;
     el_net_result result=el_net_nss_load(&transport,&names,response,4096,&report);
     if(result!=EL_NET_OK)return failed("dns",result);
     if(el_ticks()>=deadline)return failed("dns",EL_NET_TIMEOUT);
-    result=el_net_nss_resolve_udp_only(args.host,&names,response,sizeof(response),&ip,&report);
+    result=el_net_nss_resolve_udp_only_seeded(args.host,&names,response,sizeof(response),&ip,&report,entropy);
     if(result!=EL_NET_OK)return failed("dns",result);
     if(args.command==EL_NET_COMMAND_HOSTS){
         if(!address(ip)||!emit(output," ")||!emit(output,args.host)||!emit(output,"\n"))return 23;return 0;

@@ -35,4 +35,8 @@ el_net_result el_net_nss_selected_resolve_udp_only(const char *,const el_net_nss
 /* Bounded DHCP worker entry: explicitly rejects a fixed-mode configuration. */
 el_net_result el_net_nss_selected_resolve_dhcp(const char *,const el_net_nss_selected_config *,
     unsigned char *,el_u64,el_u64 *,el_net_nss_selected_report *);
+/* Same DHCP-only source order; the DNS branch alone consumes the authorized
+ * atomic 16-byte seed, sharing the original absolute deadline. */
+el_net_result el_net_nss_selected_resolve_dhcp_seeded(const char *,const el_net_nss_selected_config *,
+    unsigned char *,el_u64,el_u64 *,el_net_nss_selected_report *,el_u64);
 #endif

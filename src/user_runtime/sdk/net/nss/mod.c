@@ -1,4 +1,5 @@
 #include "../net.h"
+#include "../../entropy/entropy.h"
 typedef struct {const unsigned char *p;el_u64 n;} span;
 static int blank(unsigned c){return c==' '||c=='\t'||c=='\r';}
 static int same(span s,const char *t){el_u64 i=0;while(i<s.n&&t[i]&&s.p[i]==(unsigned char)t[i])i++;return i==s.n&&!t[i];}
@@ -46,7 +47,7 @@ static el_net_result failure(el_i64 e,el_net_nss_report *r){r->system_error=e;re
 static __attribute__((noinline)) el_net_result close_file(el_i64 fd,el_net_result result,el_net_nss_report *r){
     el_i64 e=el_close((el_u64)fd);return e<0?failure(e,r):result;
 }
-static int wait_file(el_u64 deadline){el_u64 now=el_ticks();return now<deadline&&el_sleep_until(now+1)==0;}
+static __attribute__((noinline)) int wait_file(el_u64 deadline){el_u64 now=el_ticks();return now<deadline&&el_sleep_until(now+1)==0;}
 static el_net_result read_file(const char *path,el_net_nss_file which,unsigned char *p,
     el_u64 cap,el_u64 *used,el_u64 deadline,el_net_nss_report *r){
     r->config_file=which;el_i64 fd;*used=0;
@@ -115,14 +116,18 @@ el_net_result el_net_nss_read_selection(unsigned char *p,el_u64 *used,
     el_u64 deadline,el_net_nss_report *r){
     return read_file("/etc/nss-dns.conf",EL_NET_NSS_SELECT_FILE,p,64,used,deadline,r);
 }
+__attribute__((noinline)) int el_net_nss_transport_valid(const el_net_dns_config *transport,const unsigned char *p,el_u64 cap){
+    return transport&&p&&cap>=512&&cap<=4096&&!transport->server
+        &&transport->udp_port&&transport->udp_port<=65535&&transport->nonce<=65535
+        &&(transport->fallback==EL_NET_DNS_UDP_ONLY||transport->fallback==EL_NET_DNS_TCP_ON_TC)
+        &&(transport->fallback!=EL_NET_DNS_TCP_ON_TC||(transport->tcp_port&&transport->tcp_port<=65535));
+}
 static __attribute__((always_inline)) inline el_net_result load_sources(const el_net_dns_config *transport,el_net_nss_config *c,
     unsigned char *p,el_u64 cap,el_net_nss_report *r,
     el_net_result (*resolv)(const unsigned char *,el_u64,el_net_nss_config *)){
     if(!r)return EL_NET_INVALID;*r=(el_net_nss_report){0};
     if(!c)return EL_NET_INVALID;el_memset(c,0,sizeof(*c));
-    if(!transport||!p||cap<512||cap>4096||transport->server||!transport->udp_port||transport->udp_port>65535
-       ||transport->nonce>65535||(transport->fallback!=EL_NET_DNS_UDP_ONLY&&transport->fallback!=EL_NET_DNS_TCP_ON_TC)
-       ||(transport->fallback==EL_NET_DNS_TCP_ON_TC&&(!transport->tcp_port||transport->tcp_port>65535)))return EL_NET_INVALID;
+    if(!el_net_nss_transport_valid(transport,p,cap))return EL_NET_INVALID;
     c->dns=*transport;el_u64 size;
     el_net_result result=read_file("/etc/nsswitch.conf",EL_NET_NSS_SWITCH_FILE,p,cap,&size,transport->deadline,r);
     if(result==EL_NET_OK)result=switches(p,size,c);if(result!=EL_NET_OK)return result;
@@ -148,41 +153,28 @@ el_net_result el_net_nss_load(const el_net_dns_config *transport,el_net_nss_conf
     unsigned char *p,el_u64 cap,el_net_nss_report *r){
     return el_net_nss_load_sources(transport,c,p,cap,r,1);
 }
-typedef struct nss_dns nss_dns;
-struct nss_dns {
-    el_net_result (*resolve)(const char *,const el_net_dns_config *,unsigned char *,el_u64,
-        el_u64 *,el_net_nss_report *,const nss_dns *,el_net_dns_edns_reply *);
-    /* Each resolver uses exactly one transport-specific argument variant. */
-    union {
-        el_net_dns_edns edns;
-        struct {
-            el_net_result (*callback)(void *,const char *,const el_net_dns_config *,
-                unsigned char *,el_u64,el_u64 *,el_net_nss_report *);
-            void *context;
-        } selected;
-    } args;
-};
-static el_net_result nss_legacy_resolve_for(const char *host,const el_net_dns_config *c,
-    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
-    const nss_dns *dns,el_net_dns_edns_reply *reply){
-    (void)dns;(void)reply;return el_net_resolve_config(host,c,p,cap,ip,&r->dns);
+typedef el_net_result (*nss_resolver)(void *,const char *,const el_net_dns_config *,
+    unsigned char *,el_u64,el_u64 *,el_net_nss_report *);
+typedef struct {el_net_dns_edns edns;el_net_dns_edns_reply *reply;} nss_edns_context;
+static el_net_result nss_legacy_resolve_for(void *context,const char *host,const el_net_dns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
+    (void)context;return el_net_resolve_config(host,c,p,cap,ip,&r->dns);
 }
-static el_net_result nss_udp_resolve_for(const char *host,const el_net_dns_config *c,
-    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
-    const nss_dns *dns,el_net_dns_edns_reply *reply){
-    (void)dns;(void)reply;return el_net_resolve_udp_only_config(host,c,p,cap,ip,&r->dns);
+static el_net_result nss_udp_resolve_for(void *context,const char *host,const el_net_dns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
+    (void)context;return el_net_resolve_udp_only_config(host,c,p,cap,ip,&r->dns);
 }
-static el_net_result nss_edns_resolve_for(const char *host,const el_net_dns_config *c,
-    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
-    const nss_dns *dns,el_net_dns_edns_reply *reply){
-    const el_net_dns_edns_config config={*c,dns->args.edns};
+static el_net_result nss_edns_resolve_for(void *opaque,const char *host,const el_net_dns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
+    const nss_edns_context *context=opaque;
+    const el_net_dns_edns_config config={*c,context->edns};
     el_net_dns_edns_report report;
     el_net_result result=el_net_resolve_edns_config(host,&config,p,cap,ip,&report);
-    r->dns=report.transport;*reply=report.edns;return result;
+    r->dns=report.transport;*context->reply=report.edns;return result;
 }
 static el_net_result resolve_for(const char *host,const el_net_nss_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
-    const nss_dns *dns,el_net_dns_edns_reply *reply){
+    nss_resolver callback,void *context){
     if(!r)return EL_NET_INVALID;*r=(el_net_nss_report){0};
     if(!host||!c||!c->ready||!p||!ip||cap<512||cap>65535||!c->sources||c->sources>2||c->names>EL_NET_NSS_NAMES)return EL_NET_INVALID;
     el_u64 length=0;while(host[length])if(++length>=EL_NET_NSS_NAME_BYTES)return EL_NET_INVALID;
@@ -196,7 +188,7 @@ static el_net_result resolve_for(const char *host,const el_net_nss_config *c,
         if(c->order[i]==EL_NET_NSS_FILES){
             for(unsigned j=0;j<c->names;j++)if(el_equal(key,c->hosts[j].name)){*ip=c->hosts[j].ipv4;return EL_NET_OK;}
         }else if(c->order[i]==EL_NET_NSS_DNS){
-            result=dns->resolve(key,&c->dns,p,cap,ip,r,dns,reply);
+            result=callback(context,key,&c->dns,p,cap,ip,r);
             r->system_error=r->dns.system_error;
             if(result!=EL_NET_NO_ADDRESS)return result;
         }else return EL_NET_INVALID;
@@ -204,15 +196,13 @@ static el_net_result resolve_for(const char *host,const el_net_nss_config *c,
 }
 el_net_result el_net_nss_resolve(const char *host,const el_net_nss_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
-    const nss_dns dns={.resolve=nss_legacy_resolve_for};el_net_dns_edns_reply ignored={0};
-    return resolve_for(host,c,p,cap,ip,r,&dns,&ignored);
+    return resolve_for(host,c,p,cap,ip,r,nss_legacy_resolve_for,0);
 }
 el_net_result el_net_nss_resolve_udp_only(const char *host,const el_net_nss_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
     if(!r)return EL_NET_INVALID;*r=(el_net_nss_report){0};
     if(!c||c->dns.fallback!=EL_NET_DNS_UDP_ONLY)return EL_NET_INVALID;
-    const nss_dns dns={.resolve=nss_udp_resolve_for};el_net_dns_edns_reply ignored={0};
-    return resolve_for(host,c,p,cap,ip,r,&dns,&ignored);
+    return resolve_for(host,c,p,cap,ip,r,nss_udp_resolve_for,0);
 }
 static int nss_edns_valid(const el_net_dns_edns *edns){
     return edns->udp_payload>=512&&edns->udp_payload<=EL_NET_DNS_EDNS_MAX_UDP
@@ -232,19 +222,64 @@ el_net_result el_net_nss_edns_resolve(const char *host,const el_net_nss_edns_con
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_edns_report *r){
     if(!r)return EL_NET_INVALID;*r=(el_net_nss_edns_report){0};
     if(!c||!nss_edns_valid(&c->edns))return EL_NET_INVALID;
-    const nss_dns dns={.resolve=nss_edns_resolve_for,.args.edns=c->edns};
-    return resolve_for(host,&c->sources,p,cap,ip,&r->transport,&dns,&r->edns);
-}
-static el_net_result nss_selected_resolve_for(const char *host,const el_net_dns_config *c,
-    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
-    const nss_dns *dns,el_net_dns_edns_reply *reply){
-    (void)reply;return dns->args.selected.callback(dns->args.selected.context,host,c,p,cap,ip,r);
+    nss_edns_context context={c->edns,&r->edns};
+    return resolve_for(host,&c->sources,p,cap,ip,&r->transport,nss_edns_resolve_for,&context);
 }
 el_net_result el_net_nss_resolve_custom(const char *host,const el_net_nss_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
     el_net_result (*callback)(void *,const char *,const el_net_dns_config *,
         unsigned char *,el_u64,el_u64 *,el_net_nss_report *),void *context){
     if(!callback)return EL_NET_INVALID;
-    const nss_dns dns={.resolve=nss_selected_resolve_for,.args.selected={callback,context}};
-    el_net_dns_edns_reply ignored={0};return resolve_for(host,c,p,cap,ip,r,&dns,&ignored);
+    return resolve_for(host,c,p,cap,ip,r,callback,context);
+}
+typedef struct {
+    el_net_result (*callback)(void *,const char *,const el_net_dns_config *,
+        unsigned char *,el_u64,el_u64 *,el_net_nss_report *);
+    void *context;
+    el_u64 handle;
+} nss_seeded_context;
+/* Only a selected DNS source reaches this callback. The complete atomic ERS1
+ * response is validated before the local transport receives its LE16 nonce. */
+el_net_result el_net_nss_seed_nonce(el_u64 handle,el_u64 deadline,unsigned *nonce,el_net_nss_report *r){
+    unsigned char seed[16];el_entropy_info info;el_u64 now=el_ticks();
+    for(;;){
+        if(now>=deadline)return EL_NET_TIMEOUT;
+        el_i64 status=el_entropy_seed(handle,seed,sizeof(seed),&info);
+        now=el_ticks();if(now>=deadline)return EL_NET_TIMEOUT;
+        if(status==(el_i64)sizeof(seed))break;
+        if(status!=-EL_AGAIN){
+            r->dns.system_error=status;
+            return status==-9||status==-13?EL_NET_PERMISSION:status==-38?EL_NET_UNSUPPORTED:
+                status==-EL_INVALID?EL_NET_INVALID:EL_NET_IO;
+        }
+        status=el_sleep_until(now+1);
+        now=el_ticks();if(now>=deadline)return EL_NET_TIMEOUT;
+        if(status){r->dns.system_error=status;return EL_NET_IO;}
+    }
+    *nonce=(unsigned)seed[0]|((unsigned)seed[1]<<8);return EL_NET_OK;
+}
+static el_net_result nss_seeded_dns(void *opaque,const char *host,const el_net_dns_config *config,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
+    const nss_seeded_context *context=opaque;el_net_dns_config transport=*config;
+    el_net_result result=el_net_nss_seed_nonce(context->handle,config->deadline,&transport.nonce,r);
+    if(result!=EL_NET_OK)return result;
+    return context->callback(context->context,host,&transport,p,cap,ip,r);
+}
+el_net_result el_net_nss_resolve_custom_seeded(const char *host,const el_net_nss_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
+    el_net_result (*callback)(void *,const char *,const el_net_dns_config *,
+        unsigned char *,el_u64,el_u64 *,el_net_nss_report *),void *context,el_u64 handle){
+    if(!callback)return EL_NET_INVALID;
+    nss_seeded_context seeded={callback,context,handle};
+    return el_net_nss_resolve_custom(host,c,p,cap,ip,r,nss_seeded_dns,&seeded);
+}
+static el_net_result nss_seeded_udp(void *context,const char *host,const el_net_dns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
+    (void)context;return el_net_resolve_udp_only_config(host,c,p,cap,ip,&r->dns);
+}
+el_net_result el_net_nss_resolve_udp_only_seeded(const char *host,const el_net_nss_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,el_u64 handle){
+    if(!r)return EL_NET_INVALID;*r=(el_net_nss_report){0};
+    if(!c||c->dns.fallback!=EL_NET_DNS_UDP_ONLY)return EL_NET_INVALID;
+    return el_net_nss_resolve_custom_seeded(host,c,p,cap,ip,r,nss_seeded_udp,0,handle);
 }

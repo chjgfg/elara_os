@@ -4,6 +4,10 @@
 用户适配器位于 `../user_runtime/entropy/mod.rs`，C SDK 位于
 `../user_runtime/sdk/entropy/entropy.h`。网络总能力以 `../../docs/network.md` 为权威；
 本模块为显式授权的可信内核提供器和用户态种子服务；不表示 TLS、HTTPS 或系统默认密码随机数服务已完成。
+共享的真实平台提供器位于 `../user_runtime/baremetal/platform_entropy.rs`，原独立熵 probe
+仍保留自己的启动及验收流程。公共 getent/curl 的 DNS-only 受权种子接线与独立 provider
+共存验收以网络总账本顶部及本批正式回执为准；缺少正式回执时仍是开发中的增量，不能用
+原独立熵回执替代公共 DNS 的 wire 证据。
 共享策略由用户适配器装载一次，库和用户内核仅重导出同一模块；独立及动态生成的
 Runtime 根无需额外定义全局熵模块，也不会产生第二份身份计数器。
 

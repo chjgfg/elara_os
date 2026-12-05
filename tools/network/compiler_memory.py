@@ -4,6 +4,102 @@ import hashlib
 import struct
 import nic_acceptance as n
 
+DISCARD_COMMENTS_SCRIPT = 'src/user_runtime/apps/net_cli/discard_comments.ld'
+DISCARD_COMMENTS_SOURCE = 'SECTIONS { /DISCARD/ : { *(.comment) } } INSERT AFTER .bss;\n'
+COMMENT_METADATA_SCHEMA = 'elara.net-cli-dhcp-comment-metadata.v1'
+
+
+def _comment_elf(data):
+    n.require(len(data) >= 64 and data[:7] == b'\x7fELF\x02\x01\x01',
+              'comment comparison requires ELF64 little endian')
+    header = struct.unpack_from('<16sHHIQQQIHHHHHH', data)
+    n.require(header[1:3] == (3, 62) and header[8] == 64
+              and header[9] == 56 and header[11] == 64
+              and 0 < header[10] < 64 and 0 < header[12] < 256
+              and header[13] < header[12], 'bounded original ELF metadata layout')
+    phend = header[5] + header[9] * header[10]
+    shend = header[6] + header[11] * header[12]
+    n.require(64 <= header[5] < phend <= len(data)
+              and 64 <= header[6] < shend == len(data), 'complete ELF tables and no hidden trailer')
+    rows = [struct.unpack_from('<IIQQQQIIQQ', data, header[6] + i * 64)
+            for i in range(header[12])]
+    names = rows[header[13]]
+    n.require(names[1] == 3 and names[4] + names[5] <= len(data), 'complete section name table')
+    strings = data[names[4]:names[4] + names[5]]
+    sections = {}
+    for index, row in enumerate(rows):
+        n.require(row[0] < len(strings) and b'\0' in strings[row[0]:], 'terminated section name')
+        name = strings[row[0]:].split(b'\0', 1)[0].decode('ascii')
+        n.require(name not in sections and (row[1] == 8 or row[4] + row[5] <= len(data)),
+                  'unique bounded comparison section')
+        at = header[6] + index * 64
+        sections[name] = dict(row=row, header=data[at:at + 64],
+            payload=b'' if row[1] == 8 else data[row[4]:row[4] + row[5]])
+    programs = [struct.unpack_from('<IIQQQQQQ', data, header[5] + i * 56)
+                for i in range(header[10])]
+    n.require(all(p[2] + p[5] <= len(data) and p[5] <= p[6] for p in programs),
+              'bounded complete program segments')
+    return header, data[header[5]:phend], programs, sections
+
+
+def comment_metadata_compare(original, compact):
+    """Pure-byte proof that only nonloaded compiler/linker comments disappeared."""
+    n.require(len(original) > 16 * 1024 and len(compact) <= 16 * 1024,
+              'metadata omission reproduces the unchanged 16-KiB limit')
+    before, old_ph, programs, old = _comment_elf(original)
+    after, new_ph, _, new = _comment_elf(compact)
+    allowed = {6, 12, 13}
+    n.require(all(a == b for i, (a, b) in enumerate(zip(before, after)) if i not in allowed)
+              and after[12] == before[12] - 1, 'only section-table ELF header metadata changes')
+    n.require(old_ph == new_ph and before[4] == after[4], 'identical complete program headers and entry')
+    n.require(set(old) - set(new) == {'.comment'} and not set(new) - set(old),
+              'only compiler comment section removed')
+    allocated = {name: item for name, item in old.items() if item['row'][2] & 2}
+    n.require(len(allocated) == 9 and {name for name, item in new.items() if item['row'][2] & 2}
+              == set(allocated), 'all nine original allocated sections retained')
+    for name in old.keys() & new.keys():
+        if name != '.shstrtab':
+            n.require(old[name] == new[name], 'identical full section header and contents: ' + name)
+    n.require({name for name, item in old.items() if not item['row'][2] & 2}
+              == {'', '.comment', '.shstrtab'} and old['.comment']['row'][1:4] == (1, 48, 0)
+              and all(item['row'][1:4] == (3, 0, 0) for item in (old['.shstrtab'], new['.shstrtab'])),
+              'only nonallocated comment and section-name metadata changes')
+    loads = []
+    for segment in programs:
+        if segment[0] != 1:
+            continue
+        at, size = segment[2], segment[5]
+        a, b = bytearray(original[at:at + size]), bytearray(compact[at:at + size])
+        for start, end in ((40, 48), (60, 64)):
+            for offset in range(max(at, start), min(at + size, end)):
+                a[offset - at] = b[offset - at] = 0
+        n.require(a == b, 'identical complete loaded bytes including padding')
+        loads.append(dict(offset=at, bytes=size, sha256=hashlib.sha256(a).hexdigest()))
+    n.require(loads and len(compact) < len(original), 'real metadata reduction preserves loaded image')
+    return dict(schema=COMMENT_METADATA_SCHEMA + '.comparison', original_bytes=len(original),
+        compact_bytes=len(compact), saved_bytes=len(original) - len(compact), entry=before[4],
+        program_headers_sha256=hashlib.sha256(old_ph).hexdigest(), load_segments=loads,
+        allocated_sections={name: dict(header_sha256=hashlib.sha256(item['header']).hexdigest(),
+            sha256=hashlib.sha256(item['payload']).hexdigest(), bytes=item['row'][5])
+            for name, item in allocated.items()}, removed_section='.comment',
+        removed_comment_bytes=old['.comment']['row'][5],
+        header_changes={name: [before[index], after[index]] for name, index in
+            (('e_shoff', 6), ('e_shnum', 12), ('e_shstrndx', 13))})
+
+
+def dhcp_link_command(root, output, zig, *, comments):
+    objects = [output/'users'/('net-cli-dhcp-' + str(i) + '.o')
+               for i in range(len(dhcp_cli_sources(root)))]
+    extra = [] if comments else ['-Wl,-T,' + str(root/DISCARD_COMMENTS_SCRIPT)]
+    name = 'net_cli_dhcp_with_comments' if comments else 'net_cli_dhcp'
+    return [*flags(zig), '-Wl,--version-script=' + str(root/'src/script/contract/shell-exports.ld'),
+            *objects, *extra, '-o', output/'users'/name]
+
+
+def _comment_ref(root, path):
+    return dict(path=path.relative_to(root).as_posix(), bytes=path.stat().st_size,
+                sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
 
 def flags(zig):
     return [zig, 'cc', '-target', 'x86_64-linux-musl', '-nostdlib', '-ffreestanding',
@@ -90,8 +186,16 @@ def build(capture, root, output, zig):
             compile_flags.extend(['-fno-inline-functions', '-finline-hint-functions'])
         capture([*compile_flags, '-c', source, '-o', obj])
         dhcp_objects.append(obj)
-    capture([*common, '-Wl,--version-script='+str(root/'src/script/contract/shell-exports.ld'),
-             *dhcp_objects, '-o', output/'users/net_cli_dhcp'])
+    script = root/DISCARD_COMMENTS_SCRIPT
+    n.require(script.read_text(encoding='ascii') == DISCARD_COMMENTS_SOURCE,
+              'exact nonallocated compiler-comment discard script')
+    original_link = capture(dhcp_link_command(root, output, zig, comments=True))
+    final_link = capture(dhcp_link_command(root, output, zig, comments=False))
+    original, compact = output/'users/net_cli_dhcp_with_comments', output/'users/net_cli_dhcp'
+    comment_metadata = dict(schema=COMMENT_METADATA_SCHEMA, script=_comment_ref(root, script),
+        original_artifact=_comment_ref(root, original), artifact=_comment_ref(root, compact),
+        original_link=original_link, final_link=final_link,
+        comparison=comment_metadata_compare(original.read_bytes(), compact.read_bytes()))
     capture([*common, sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
              sdk/'net/dns/mod.c', root/'src/user_runtime/apps/net_cli/result.c', '-o', output/'users/net_cli_result'])
     capture(http_command(root, output, zig))
@@ -110,6 +214,7 @@ def build(capture, root, output, zig):
                   'no unrelated compiler runtime dynamic exports: '+name)
         images[name] = {'bytes': path.stat().st_size, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
                         'dynamic_symbols': dynamic}
+        if name == 'net_cli_dhcp': images[name]['comment_metadata'] = comment_metadata
         if name == 'net_http': images[name]['tcp_port_profile'] = tcp_profile
         if name == 'net_http_dhcp': images[name]['tcp_port_profile'] = dhcp_tcp_profile
     return images

@@ -1,73 +1,7 @@
 //! Real-provider Ring3 acceptance; failure injection is feature-selected only.
-use super::{context_for, device_hardware, format, machine, pass, resume, Kernel, Spawn};
-use crate::entropy::{Approval, Descriptor, Error, Provider, Quality, Service, Source, WordResult};
-use crate::user_runtime::{Exit, IoResult};
+use super::{context_for, format, machine, pass, resume, Kernel, Spawn};
+use crate::user_runtime::Exit;
 use core::format_args;
-struct Cpu {
-    source: device_hardware::entropy::CpuRdseed,
-    calls: usize,
-    words: usize,
-}
-impl Provider for Cpu {
-    fn descriptor(&self) -> Descriptor {
-        let capabilities = self.source.capabilities();
-        Descriptor {
-            source: Source::CpuRdseed,
-            quality: Quality::HardwareSeed,
-            supported: capabilities.supported,
-            virtualized: capabilities.virtualized,
-        }
-    }
-    fn try_word(&mut self) -> Result<WordResult, Error> {
-        self.calls += 1;
-        if cfg!(feature = "entropy-partial-control") && self.words >= 1 {
-            return Ok(WordResult::Retry);
-        }
-        match self.source.try_word().map_err(|_| Error::Unsupported)? {
-            device_hardware::entropy::WordResult::Ready(word) => {
-                self.words += 1;
-                Ok(WordResult::Ready(word))
-            }
-            device_hardware::entropy::WordResult::Retry => Ok(WordResult::Retry),
-        }
-    }
-}
-pub struct Probe {
-    service: Service<Cpu>,
-    reads: usize,
-}
-impl Probe {
-    pub fn new() -> Self {
-        let source = device_hardware::entropy::CpuRdseed::detect();
-        let mut service = Service::new(Cpu {
-            source,
-            calls: 0,
-            words: 0,
-        })
-        .expect("entropy source identity");
-        if cfg!(feature = "entropy-unsupported-control") {
-            assert!(
-                !service.descriptor().supported,
-                "unsupported control requires RDSEED disabled in CPUID"
-            );
-            assert_eq!(
-                service.approve(Approval::TrustCpuRdseed),
-                Err(Error::Unsupported)
-            );
-        } else if !cfg!(feature = "entropy-unapproved-control") {
-            service
-                .approve(Approval::TrustCpuRdseed)
-                .expect("explicit platform CPU entropy approval");
-        }
-        machine::print(format_args!("ENTROPY_SOURCE source=rdseed quality=hardware-seed supported={} virtualized={} instance={} generation={} object={}\n",
-            service.descriptor().supported, service.descriptor().virtualized, service.identity().instance, service.identity().generation, service.identity().object));
-        Self { service, reads: 0 }
-    }
-    pub fn read(&mut self, object: u64, output: &mut [u8]) -> IoResult {
-        self.reads += 1;
-        crate::user_runtime::entropy::read(&mut self.service, object, output)
-    }
-}
 fn expected() -> i64 {
     if cfg!(feature = "entropy-unapproved-control") {
         -13
@@ -84,12 +18,7 @@ pub fn launch(k: &mut Kernel) -> usize {
     k.io.volume.bind(parent.pid).unwrap();
     let entropy = k
         .runtime
-        .grant(
-            parent.pid,
-            k.io.entropy.service.identity().object,
-            true,
-            false,
-        )
+        .grant(parent.pid, k.io.entropy.identity().object, true, false)
         .unwrap();
     let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
     let input = format!("ELARA_ENTROPY={entropy}");
@@ -119,11 +48,11 @@ pub fn finish(k: &mut Kernel) {
         Exit::Code(83),
         "Ring3 entropy syscall result, source provenance and atomic output"
     );
-    assert_eq!(k.io.entropy.reads, 1);
+    assert_eq!(k.io.entropy.reads(), 1);
     assert_eq!(k.io.volume.open_descriptions(), 0);
     assert_eq!(k.io.volume.bound_processes(), 0);
     assert_eq!(k.runtime.stats().physical.free, k.free);
-    let stats = k.io.entropy.service.stats();
+    let stats = k.io.entropy.stats();
     if expected() == 32 {
         assert_eq!(stats.words, 4);
     } else if cfg!(feature = "entropy-partial-control") {

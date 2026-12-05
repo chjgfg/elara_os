@@ -49,6 +49,11 @@ el_net_result el_net_nss_resolve(const char *,const el_net_nss_config *,
  * literal/hosts lookup. Uses the same source-order and configuration worker. */
 el_net_result el_net_nss_resolve_udp_only(const char *,const el_net_nss_config *,
     unsigned char *,el_u64,el_u64 *,el_net_nss_report *);
+/* Opt-in syscall50 seed: only the actual DNS source requests a complete 16-byte
+ * ERS1 seed through the caller's real read capability. First two bytes form
+ * LE16; zero/collisions are valid. No clock/PID/PRNG fallback or extra grant. */
+el_net_result el_net_nss_resolve_udp_only_seeded(const char *,const el_net_nss_config *,
+    unsigned char *,el_u64,el_u64 *,el_net_nss_report *,el_u64);
 typedef struct {
     unsigned status;
     el_u64 header_bytes, content_bytes;

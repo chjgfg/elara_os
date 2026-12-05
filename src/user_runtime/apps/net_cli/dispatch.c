@@ -47,9 +47,11 @@ static int read_selector(el_u64 deadline,int *mode){
 }
 int el_main(el_u64 argc,char **argv,char **env){
     output=error_output=0;unsigned out_count=0,err_count=0;
+    const char *entropy_env=0;
     for(;env&&*env;env++){
         if(prefix(*env,"ELARA_STDOUT=")){if(out_count++)return 2;output=decimal(*env+13);}
         else if(prefix(*env,"ELARA_STDERR=")){if(err_count++)return 2;error_output=decimal(*env+13);if(!error_output)return 2;}
+        else if(prefix(*env,"ELARA_ENTROPY=")){if(entropy_env)return 2;entropy_env=*env;}
     }
     if(out_count!=1||!output)return 1;if(err_count>1)return 2;if(!error_output)error_output=output;
     el_net_arguments parsed;if(!el_net_cli_arguments(argc,argv,&parsed)){emit(error_output,"usage: /bin/getent hosts NAME | /bin/curl [--http1.1] [-i] http://NAME/PATH\nHTTP only; HTTPS/TLS is unavailable.\n");return 2;}
@@ -58,7 +60,7 @@ int el_main(el_u64 argc,char **argv,char **env){
     if(el_ticks()>=deadline)return failed("dns",EL_NET_TIMEOUT);
     char deadline_env[48],out_env[40],err_env[40];
     el_string arguments[8];for(el_u64 i=0;i<argc;i++)arguments[i]=(el_string){argv[i],el_strlen(argv[i])};
-    el_string settings[]={number_env(out_env,"ELARA_STDOUT=",output),number_env(err_env,"ELARA_STDERR=",error_output),number_env(deadline_env,"ELARA_NET_DEADLINE=",deadline)};
+    el_string settings[4]={number_env(out_env,"ELARA_STDOUT=",output),number_env(err_env,"ELARA_STDERR=",error_output),number_env(deadline_env,"ELARA_NET_DEADLINE=",deadline)};
     const char *path=mode==1?"/lib/net-cli-fixed":"/lib/net-cli-dhcp";
     el_u64 count=argc,settings_count=3;
     if(mode==2){
@@ -68,6 +70,8 @@ int el_main(el_u64 argc,char **argv,char **env){
             {parsed.http11?"1":"0",1},{"0",1},{deadline_env+19,el_strlen(deadline_env+19)}};
         for(unsigned i=0;i<8;i++)arguments[i]=selected[i];count=8;settings_count=2;
     }
+    /* A numeric environment value carries data, never capability authority. */
+    if(entropy_env)settings[settings_count++]=(el_string){entropy_env,el_strlen(entropy_env)};
     const el_launch request={{path,el_strlen(path)},arguments,count,settings,settings_count,0,0};
     for(;;){if(el_ticks()>=deadline)return failed("exec",EL_NET_TIMEOUT);el_i64 status=el_exec(&request);
         if(status!=-EL_AGAIN)return status<0?failed("exec",status==-13?EL_NET_PERMISSION:EL_NET_IO):(int)status;

@@ -1,5 +1,19 @@
 # Ring3 Shell 网络命令
 
+## 2026-12-05 开发中：公共 DNS 受权种子接线
+
+本批为公共 dispatcher 的 fixed/DHCP helper 增加 lazy seeded NSS API，只有实际
+选择 DNS source 时才经 syscall50 请求完整 16B，原 ERS1 校验全部通过后取 LE16
+事务 ID。literal/hosts 不读取种子；完整 VFS 配置加载仍先执行。失败不回退至
+时钟/PID或固定 nonce，AGAIN 重试沿最初的绝对 deadline，源端口仍为53000。
+环境变量 ELARA_ENTROPY 只携带 token 数据，能力必须实际继承；不把变量存在当授权。
+原显式 nonce SDK API 继续保留，通用 exec 仍可能保留 token，不能宣称自动撤权。
+
+当前开发包含 C/SDK 测试和公共 Ring3 验收工具，正式状态以
+[网络账本](../../../../docs/network.md) 顶部契约及唯一正式回执为准。未生成正式
+回执并通过独立复验前不算交付；也不证明公网、随机源端口、DNSSEC 或 TLS。
+
+
 `arguments.c` 负责有界参数解析。`getent` 和 `curl` 使用同一个
 multicall dispatcher，由真实 `argv[0]` 区分；它严格读取只读启动卷
 `/etc/nss-dns.conf`，再将命令交给固定 NSS 或 DHCP NSS helper。两者沿用
@@ -55,7 +69,7 @@ DHCP助手仅请求原54000至54001区间，从中选择仍未使用的TCP源端
 配置末次close返回后额外检查截止。原
 8192字节响应缓冲串行复用为4096字节配置 scratch、解析 scratch 和
 HTTP前端解析；exec后由助手的8192字节缓冲承接HTTP响应。默认仍为原普通 DNS、UDP-only，不启用 EDNS、DNSSEC 或
-TCP fallback。固定 helper 显式调用 `el_net_nss_resolve_udp_only`，其策略门在
+TCP fallback。固定 helper 显式调用 `el_net_nss_resolve_udp_only_seeded`，其策略门在
 literal/files/DNS 之前拒绝 `TCP_ON_TC`；直接 UDP-only resolver 也先
 拒绝该策略。通用 NSS/resolver API 仍保留原 TCP fallback 与显式 EDNS
 能力。HTTP 仍仅 GET/80，默认 body，`-i` 输出完整 response。
@@ -81,7 +95,7 @@ python -X utf8 -B -u tools/network/dhcp_shell_nss_acceptance.py --help
 ```
 
 bridge 直接编译生产 dispatcher/DHCP/result 和真实 DNS encoder，
-selected load/lookup 仍为模型。当前开发运行 73 场景、33162 次断言；
+selected load/lookup 仍为模型。原开发运行 73 场景、33162 次断言；
 真实 selected SDK 原生运行 104 场景、2273 次断言，保留原 adapter
 58 场景、1076 次断言。八个必要性对照均须先严格编译，再命中各自指定业务断言，
 不能用编译失败或无关 mock 失败冒充机制必要性。

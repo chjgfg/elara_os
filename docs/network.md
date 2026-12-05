@@ -1,5 +1,81 @@
 # 网络子系统能力与验收账本
 
+## 公共 getent/curl 的 DNS 事务 ID 接入受权熵服务（2026-12-05，开发中验收契约）
+
+在已交付公共 CLI VFS 组合之后，继续覆盖矩阵的 DNS 可信熵缺口。本节先定义本批边界和
+验收门，不预写成功。唯一正式回执为待生成的
+docs/network-cli-dns-entropy-mainline-acceptance-2026-12-05.json；缺少真实适用验收、
+另一进程独立 verify、提交及双远端实核时，仍是开发中的增量。继续复用现有整合分支和
+既有 D 盘 network-guest-build-cache，不新增分支、worktree 或构建缓存根。
+
+公共 /bin/getent、/bin/curl 经过原 dispatcher 和 fixed/DHCP helper，仅在 NSS 实际选择
+DNS 源时，通过 syscall50 和真实继承的只读 capability 请求完整 16 字节种子。使用原
+ERS1 SDK 校验来源、身份、长度及保留字后，才以首两字节 LE16 生成本次事务 ID；0 和
+重复 ID 都合法，不以“随机值必不相同”判定成功。保留 SDK 原有显式 nonce 接口，不把
+此接线外推为所有 DNS 调用方均已使用可信熵。固定 UDP 源端口 53000 和原 DHCP
+applied-DNS ticket/binding 授权门保持，不声称已实现随机源端口或完整抗 DNS 伪造。
+
+完整 VFS load 仍先于解析；literal、hosts 命中不读取种子。mode0000 的 resolv.conf
+须继续使公共 fixed CLI 的 literal、hosts 和 DNS 请求先拒权，不能由熵错误覆盖。
+真正 DNS 分支在取种子前、成功后及 AGAIN 重试均受原绝对 deadline 限制；失败不以
+时钟、PID、固定值或自制 PRNG 回退，不发送 DNS。只返回完整成功后才发布 nonce。
+16 字节请求沿原 Runtime/IoShaper、pin/usercopy 和 304 字节最坏费用准入；不能另建
+Runtime 或免费重试。句柄环境变量只是数据，必须同时有真实授权及 fork/exec 继承。
+
+平台实现从已有独立 entropy probe 提取真实 CPU provider/Service，使其与 network Shell
+共存，保留默认未批准、显式平台 TrustCpuRdseed 和无替代源语义。独立 entropy-probe
+的原 launch/finish 流程不扩展成网络场景。公共 helper 只传必需环境数据，不因变量存在
+就宣称获得权限；result/http 不接收熵变量，通用 exec 是否仍保留既有 capability 须据
+实际实现如实记录，不能冒称已撤销。日志仅在验收镜像审计身份、次数、结果及 DNS ID，
+不输出完整种子。QEMU 的 CPU provider 证据不证明物理熵强度、通用 CSPRNG 或 TLS 可用。
+
+网络验收平台的 Shell 将原 UART 读、写授权合并为一个明确的 duplex object3 token，
+加上熵 token 后仍常驻两槽；每进程八槽上限和 Shell 源码不变。approved 启动还须真实
+运行三段管道加输入、输出双重定向，验证新增服务没有挤掉原可用组合。合并后显式继承
+stdout token 的子程序同时继承 UART 读取权；现有 spawn API 不做按位缩权，不能把此
+token 冒称 write-only，也不把本批验收外推为通用子进程最小权限模型完成。
+
+正式矩阵至少包含 fixed 和 DHCP 两种不可变 selector，各 approved、denied、unapproved、
+user-provider unsupported、partial 五种公共 Shell 场景，并对 approved 各做一次真正同盘
+重启。每次无条件依次执行 literal、hosts、getent DNS、curl DNS，逐命令核真实 status。
+approved 的每次 DNS seed 成功须与独立逐帧解析的 query ID 绑定，HTTP payload 和原
+双 FIN/反向 ACK、资源回收门完整。失败场景的 literal/hosts 成功且零 seed，后两个命令
+失败且全 boot 零 DNS/HTTP；用独立受权 UDP echo 保留原真实 NIC 和完整内核退出门。
+partial 必须先取得一个真实 u64 再 Retry，完整 16 字节失败不公布部分 nonce。
+unsupported 只注入用户态所选 provider，不改 TCP 启动 seed，不把 Shell 启动前的
+NETWORK_STARTUP_REFUSED 当成 CLI 失败反例。
+
+另做 fixed/resolv mode0000 一次完整 boot，四条 CLI 全部 VFS Permission、零 seed、
+零 DNS/HTTP；保留独立 UDP 和内核完整性。上述网络矩阵为 13 次真实启动，另完整重跑
+原独立 entropy 的 approved、unapproved、CPUID 禁 RDSEED、partial 四次无 NIC 启动，
+合计 17 次；实际结果只以原始 UART、磁盘身份、命令和正式回执为准，不预先算通过。
+
+本批正式入口为 [cli_dns_entropy_mainline.py](../tools/network/cli_dns_entropy_mainline.py)，
+阶段为 freeze/native/guest/entropy/aggregate/verify；输出根为全新
+target/network-cli-dns-entropy-mainline-2026-12-05-r2。aggregate 和另进程 verify 都须
+指定上文唯一正式回执；guest 与 entropy 分别保留网络和原独立熵场景，不能重复计数。
+首批 r1 在第七次 DHCP 启动后因验收工具误用 fixed 场景的完整 PASS 名单而中止；
+该启动真实退出 33，但未形成完整 guest 阶段或正式回执。原始记录与 abandoned.json
+保留供复核；修正为按 selector 复用各自原完整内核门后，r2 必须重新冻结并 fresh 重跑，
+不得借用 r1 的六次 fixed 启动或 native 结果计算本批正式通过。
+
+同源 native 逐名保留已交付基线 1094 个共享测试，再核本批精确新增身份、3 个 no_std、
+原 11 组 C、25 个严格编译后指定 C 失败，以及熵 SDK 原 37 项和新增 seeded NSS/C CLI
+测试、相关机制反例、严格 Clippy、格式和 diff。不得复用旧回执冒充 fresh 重跑，也不得
+因新增行为而放宽 ELF≤16384、普通成员≤32、归档≤1MiB、W^X 或原预算门。
+DHCP helper 保留原各编译单元和严格编译选项；仅在第二次链接显式 discard 非装载
+.comment 编译器标识。每组保留第一次原始链接产物和两条命令，逐字节比较全部
+SHF_ALLOC section 属性/内容、program headers 和入口；允许的差异只限非装载
+.comment、section 名表及相关 section-table header。代码或装载结构变化须拒绝，
+不得以只减文件大小代替等价证明；正式来宾实际执行剥离后的 ELF，原容量门仍保持。
+正式聚合须绑定完整原字节源码 ZIP、命令、原始记录和完整 manifest；独立 verify 只读重放，检验
+遗漏、错 ID、缺授权、部分发布和伪造来源等回执拒绝。冻结前可以修实现和验收工具，
+冻结后若变更源码须使用新批次，不能回写已执行阶段的输入。
+
+本批只用 127.0.0.1 QEMU 私有 Ethernet fixture；Windows 网络配置修改 0、公网验收
+连接 0。它不证明公网 DNS、TLS/HTTPS、DNSSEC、DHCP 全生命周期重跑、自动 NSS 发布、
+网络 SMP/多队列、其余覆盖矩阵或整个网络完成。旧三目录清理策略拒绝仍单独保留。
+
 ## 公共 CLI 的 VFS 拒权与独立有权 UDP 共存（2026-12-05，正式验收门）
 
 先收取旧网络目录审计保留的最后一项组合验收，再推进覆盖矩阵的后续能力。

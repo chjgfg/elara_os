@@ -11,12 +11,22 @@ static __attribute__((noinline)) int internal_failure(el_u64 fd,const char *stag
     if(!internal_emit(fd,label)||el_write_all(fd,value,used)!=(el_i64)used)return 23;
     return result==EL_NET_TIMEOUT?28:result==EL_NET_NO_ADDRESS?6:result==EL_NET_TOO_BIG?63:1;
 }
-static inline int internal_environment(char **env,el_string settings[2],el_u64 *out,el_u64 *err){
-    if(!env||!env[0]||!env[1]||env[2])return 0;
+static inline int internal_streams(char **env,el_string settings[2],el_u64 *out,el_u64 *err){
+    if(!env||!env[0]||!env[1])return 0;
     unsigned swap=internal_prefix(env[0],"ELARA_STDERR=");const char *a=env[swap],*b=env[1-swap];
     if(!internal_prefix(a,"ELARA_STDOUT=")||!internal_prefix(b,"ELARA_STDERR="))return 0;
     *out=internal_decimal(a+13);*err=internal_decimal(b+13);
     settings[0]=(el_string){a,el_strlen(a)};settings[1]=(el_string){b,el_strlen(b)};return *out&&*err;
+}
+static inline int internal_environment(char **env,el_string settings[2],el_u64 *out,el_u64 *err){
+    return env&&env[0]&&env[1]&&!env[2]&&internal_streams(env,settings,out,err);
+}
+/* DHCP alone accepts one optional entropy handle after the exact two stream
+ * settings. Result/HTTP retain internal_environment's original two-entry gate. */
+static inline int internal_dns_environment(char **env,el_string settings[2],el_u64 *out,el_u64 *err,el_u64 *entropy){
+    if(!env||!env[0]||!env[1])return 0;*entropy=0;
+    if(env[2]){if(env[3]||!internal_prefix(env[2],"ELARA_ENTROPY="))return 0;*entropy=internal_decimal(env[2]+14);}
+    return internal_streams(env,settings,out,err);
 }
 static inline int internal_target(char **argv){
     for(unsigned i=3;i<6;i++)if((argv[i][0]!='0'&&argv[i][0]!='1')||argv[i][1])return 0;

@@ -4,7 +4,7 @@ use super::{
 use crate::user_runtime::entropy::seed::{
     Approval, Descriptor, Error, Provider, Quality, Service, Source, WordResult,
 };
-use std::{assert, assert_eq, cell::Cell, rc::Rc};
+use std::{assert, assert_eq, cell::Cell, panic, rc::Rc};
 struct Seeds {
     calls: Rc<Cell<usize>>,
     limit: usize,
@@ -33,6 +33,7 @@ struct Io {
     source: Service<Seeds>,
     calls: Rc<Cell<usize>>,
     broken: u8,
+    image: std::vec::Vec<u8>,
 }
 impl Io {
     fn new(approved: bool, limit: usize) -> Self {
@@ -50,6 +51,7 @@ impl Io {
             source,
             calls,
             broken: 0,
+            image: elf(),
         }
     }
 }
@@ -87,6 +89,20 @@ impl DeviceIo for Io {
 impl crate::user_runtime::FileServices for Io {
     fn key(&self) -> &crate::user_runtime::ServiceKey {
         &self.key
+    }
+    fn executable(
+        &mut self,
+        _: crate::user_runtime::Pid,
+        path: &str,
+        limit: usize,
+    ) -> Result<&[u8], Errno> {
+        if path != "/bin/entropy_client" {
+            return Err(Errno::NotFound);
+        }
+        if self.image.len() > limit {
+            return Err(Errno::TooBig);
+        }
+        Ok(&self.image)
     }
     fn inherit(
         &mut self,
@@ -289,6 +305,112 @@ fn syscall50_fork_inherits_only_granted_handle_and_releases_all_pages() {
         -(Errno::Stale as i64)
     );
     r.exit(child.pid, Exit::Code(0)).unwrap();
+    r.dispatch().unwrap();
+    assert_eq!(r.stats().physical.free, 128);
+}
+
+#[test]
+fn syscall50_spawn_path_inherits_only_explicit_read_capability() {
+    let mut r = runtime();
+    let parent = r.spawn(&elf(), Spawn::default()).unwrap();
+    let mut io = Io::new(true, usize::MAX);
+    let fd = r
+        .grant(parent.pid, io.source.identity().object, true, false)
+        .unwrap();
+    let unshared = r
+        .grant(parent.pid, io.source.identity().object, false, true)
+        .unwrap();
+    assert_eq!(
+        r.spawn_path(
+            parent.pid,
+            "/bin/entropy_client",
+            &[],
+            &[],
+            &[fd + 999],
+            &mut io
+        ),
+        Err(Errno::BadHandle),
+        "spawn cannot manufacture an entropy grant"
+    );
+    let missing = r
+        .spawn_path(parent.pid, "/bin/entropy_client", &[], &[], &[], &mut io)
+        .unwrap();
+    assert_eq!(
+        r.spawn_path(parent.pid, "/bin/entropy_client", &[], &[], &[fd], &mut io),
+        Err(Errno::Again),
+        "the existing image-load reservation must not be replenished by spawn"
+    );
+    assert_eq!(io.calls.get(), 0);
+    r.tick().unwrap();
+    let inherited = r
+        .spawn_path(parent.pid, "/bin/entropy_client", &[], &[], &[fd], &mut io)
+        .unwrap();
+    r.exit(parent.pid, Exit::Code(0)).unwrap();
+    assert_eq!(r.dispatch().unwrap().unwrap().pid, missing.pid);
+    assert_eq!(
+        invoke(&mut r, &mut io, 50, [fd, missing.stack - 128, 64]),
+        SysResult::Error(Errno::BadHandle)
+    );
+    assert_eq!(io.calls.get(), 0, "missing grant touched the provider");
+    r.exit(missing.pid, Exit::Code(0)).unwrap();
+    assert_eq!(r.dispatch().unwrap().unwrap().pid, inherited.pid);
+    let pointer = inherited.stack - 128;
+    assert_eq!(
+        invoke(&mut r, &mut io, 1, [fd, pointer, 1]),
+        SysResult::Error(Errno::Permission),
+        "spawn broadened the inherited read-only grant"
+    );
+    assert_eq!(
+        invoke(&mut r, &mut io, 50, [unshared, pointer, 64]),
+        SysResult::Error(Errno::BadHandle)
+    );
+    assert_eq!(io.calls.get(), 0);
+    assert_eq!(
+        invoke(&mut r, &mut io, 50, [fd, pointer, 64]),
+        SysResult::Return(64)
+    );
+    assert_eq!(io.calls.get(), 2);
+    r.exit(inherited.pid, Exit::Code(0)).unwrap();
+    r.dispatch().unwrap();
+    assert_eq!(r.stats().physical.free, 128);
+}
+
+#[test]
+fn syscall50_exec_preserves_read_only_grant_without_requiring_token_environment() {
+    let (mut r, boot, mut io, fd, _) = prepare(true, usize::MAX);
+    let before = r.io_totals();
+    let crate::user_runtime::ExecOutcome::Replaced(replaced) = r
+        .exec_path(boot.pid, "/bin/entropy_client", &[], &[], &mut io)
+        .unwrap()
+    else {
+        panic!("single-thread entropy client exec was deferred");
+    };
+    assert_eq!((replaced.pid, replaced.task), (boot.pid, boot.task));
+    assert!(replaced.space != boot.space);
+    assert!(
+        r.io_totals().0 > before.0,
+        "exec reset the shared I/O account"
+    );
+    let pointer = replaced.stack - 128;
+    assert_eq!(
+        invoke(&mut r, &mut io, 1, [fd, pointer, 1]),
+        SysResult::Error(Errno::Permission),
+        "exec broadened the retained read-only grant"
+    );
+    assert_eq!(io.calls.get(), 0);
+    assert_eq!(
+        invoke(&mut r, &mut io, 50, [fd, pointer, 64]),
+        SysResult::Error(Errno::Again),
+        "exec must retain the exhausted original I/O budget"
+    );
+    assert_eq!(io.calls.get(), 0);
+    r.tick().unwrap();
+    assert_eq!(
+        invoke(&mut r, &mut io, 50, [fd, pointer, 64]),
+        SysResult::Return(64)
+    );
+    assert_eq!(io.calls.get(), 2);
+    r.exit(replaced.pid, Exit::Code(0)).unwrap();
     r.dispatch().unwrap();
     assert_eq!(r.stats().physical.free, 128);
 }

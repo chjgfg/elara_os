@@ -7,13 +7,13 @@ int el_main(el_u64 argc,char **argv,char **env){
     if(argc!=8||!argv||!argv[0]||!el_equal(argv[0],"/lib/net-cli-dhcp"))return 2;
     for(unsigned i=0;i<8;i++)if(!argv[i])return 2;
     if(!internal_target(argv)||!el_equal(argv[6],"0"))return 2;
-    el_u64 deadline=internal_decimal(argv[7]),now=el_ticks(),out,err;
-    el_string settings[2];if(!deadline||!internal_environment(env,settings,&out,&err))return 2;
+    el_u64 deadline=internal_decimal(argv[7]),now=el_ticks(),out,err,entropy;
+    el_string settings[2];if(!deadline||!internal_dns_environment(env,settings,&out,&err,&entropy))return 2;
     if(deadline<=now||deadline-now>8000)return internal_failure(err,"dns",EL_NET_TIMEOUT);
-    const el_net_nss_selected_transport transport={{0,53000,0,deadline,(unsigned)(now^el_getpid())&65535,EL_NET_DNS_UDP_ONLY},3,10};
+    const el_net_nss_selected_transport transport={{0,53000,0,deadline,0,EL_NET_DNS_UDP_ONLY},3,10};
     el_net_nss_selected_report report;el_u64 ip=0;
     el_net_result result=el_net_nss_selected_load_dhcp(&transport,&names,scratch,sizeof(scratch),&report);
-    if(result==EL_NET_OK)result=el_ticks()>=deadline?EL_NET_TIMEOUT:el_net_nss_selected_resolve_dhcp(argv[1],&names,scratch,sizeof(scratch),&ip,&report);
+    if(result==EL_NET_OK)result=el_ticks()>=deadline?EL_NET_TIMEOUT:el_net_nss_selected_resolve_dhcp_seeded(argv[1],&names,scratch,sizeof(scratch),&ip,&report,entropy);
     if(result==EL_NET_OK&&el_ticks()>=deadline)result=EL_NET_TIMEOUT;
     if(result!=EL_NET_OK)return internal_failure(err,"dns",result);
     char address[24];const char *path="/lib/net-cli-result";
