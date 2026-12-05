@@ -51,6 +51,7 @@ network-cli-entropy-unsupported-control = ["network-shell-probe"]
 network-cli-entropy-partial-control = ["network-shell-probe"]
 network-cli-entropy-denied-control = ["network-shell-probe"]
 network-ping-probe = ["network-shell-probe"]
+network-echo-rx-probe = ["network-ping-probe"]
 # Independent read-only socket diagnostics, with the original static TCP pool.
 network-diagnostic-probe = ["network-shell-probe"]
 network-diagnostic-query-control = ["network-diagnostic-probe"]

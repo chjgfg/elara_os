@@ -57,6 +57,8 @@ use dns_binding::Binding as DnsBinding;
 pub use dns_publication::{
     DnsBlocked, DnsPublication, DnsSnapshot, DnsUnavailable, DnsUpdate, DnsValidation,
 };
+pub(crate) use echo::rx::EchoRxControl;
+pub use echo::rx::EchoRxState;
 use echo::Description as EchoDescription;
 pub use fair::{
     BlockedFlow, FairAttempt, FairBlock, FairError, FairIdle, FairStateUpdate, FairTransmit,
@@ -220,6 +222,20 @@ struct Description {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RxAttribution {
+    Echo {
+        object: u64,
+        interface: InterfaceId,
+        local: Ipv4,
+        peer: Ipv4,
+        identifier: u16,
+        sequence: u16,
+        owner: IoOwner,
+        inherited: bool,
+    },
+    EchoControl {
+        owner: IoOwner,
+        reason: EchoRxControl,
+    },
     Datagram6 {
         object: u64,
         socket: SocketId,
@@ -283,7 +299,9 @@ pub(crate) enum RxAttribution {
 impl RxAttribution {
     pub(crate) fn owner(self) -> IoOwner {
         match self {
-            Self::Datagram6 { owner, .. }
+            Self::Echo { owner, .. }
+            | Self::EchoControl { owner, .. }
+            | Self::Datagram6 { owner, .. }
             | Self::Control6 { owner, .. }
             | Self::Creator { owner, .. }
             | Self::Inherited { owner, .. }
@@ -695,6 +713,26 @@ impl<'a> Service<'a> {
         }
         if let Ok(Some(candidate)) = self.network.preview_udp6_ingress(interface, bytes) {
             return self.udp6_rx_attribution(runtime, candidate, control);
+        }
+        match self.network.preview_echo4_ingress(interface, bytes) {
+            Ok(crate::network::ingress::Echo4Preview::Candidate(ingress)) => {
+                return self.echo_rx_attribution(runtime, ingress, control);
+            }
+            Ok(crate::network::ingress::Echo4Preview::Worker(
+                crate::network::ingress::Echo4Skip::NotEcho,
+            )) => {}
+            Ok(crate::network::ingress::Echo4Preview::Worker(reason)) => {
+                return RxAttribution::EchoControl {
+                    owner: control,
+                    reason: EchoRxControl::Transport(reason),
+                };
+            }
+            Err(error) => {
+                return RxAttribution::EchoControl {
+                    owner: control,
+                    reason: EchoRxControl::PreviewError(error),
+                };
+            }
         }
         let Ok(Some((socket, local, peer))) = self.network.preview_udp_ingress(interface, bytes)
         else {

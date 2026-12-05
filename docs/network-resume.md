@@ -1,5 +1,105 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-05：IPv4 Echo Reply reader 归属 r2 正式验收与独立复验通过
+
+本条以 r2 实际结果改判下方 r2 待运行及 r1 开发记录；不回写 docs/network.md 的冻结契约。
+唯一正式回执 docs/network-echo-rx-mainline-acceptance-2026-12-05-r2.json，milestone_passed，
+3188624B，SHA256 457a78214e33a5d9332c2478ee3c4cb2d871205fd8bc1a91e01e3630122cdf34。
+独立进程 verify 实际 exit0：ECHO_RX_VERIFY_OK shared=1169 boots=10 controls=26；
+验证原件 target/network-echo-rx-mainline-2026-12-05-r2/verification.json，
+independent_replay_passed，SHA256 60709ce93a24e6fe379d74fc4bbb0f323640266684d081a8cc8e4f800aafe58b。
+
+原1154项Rust逐身份保留并新增15项，共1169通过；3个no_std、15组C、46项C必要性控制、
+严格Clippy、局部格式及diff通过。26项Rust摘门对照均严格编译0且指定exact业务101。
+十次真实来宾为Echo四正例、两项指定失败和ping四次回归；Echo是INTx/MSI-X配置各冷暖，
+ping四次均独立新盘。两项反例真实kernel35并命中指定断言，不能将预期失败计作正常启动。
+正式回执26项破坏控制全部指定拒绝；精确docs正例、五种正式路径拒绝及原target-only
+artifact门均独立重放，未因r1引用路径错误放宽原证据门。r1失败原件继续保留，未获交付。
+
+唯一正式输出根 target/network-echo-rx-mainline-2026-12-05-r2；1010文件冻结source SHA256
+6ff95d46b2cf5bb48ee46e133051a4707d0d7068e62d3cc1f01c95f6729859e6，ZIP 3307685B，
+SHA256 b1e541c8852668656de380e216203fef7eec5b83c7824d950ffa3b662a6d1504；2086项artifact。
+重放命令（先恢复本批冻结源码）：python -X utf8 -B -u tools/network/echo_rx_mainline.py
+--stage verify --output target/network-echo-rx-mainline-2026-12-05-r2
+--receipt docs/network-echo-rx-mainline-acceptance-2026-12-05-r2.json。
+
+本批仅证明未分片本地单播IPv4 Echo Reply的reader归属与实际wire收费；不证明全部ICMP、
+IPv6 Echo、分片重组归属、多队列或网络SMP。fixture仅127.0.0.1，ping仅QEMU内部网关，
+不是公网验收；本批验收Windows网络配置修改0、公网连接0。复用既有D盘构建缓存，
+其他会话11份Shell原SHA保护。提交/main快进/分别推送和双远端核对仅以
+target/network-echo-rx-final-review-r2/delivery.json真实终态为准；截至本条这些Git动作尚未执行。
+
+旧目录已按授权保留必要证据后清理：network-stack与network-ra完整删除，network-nss-mainline
+普通文件已清，仅空elara_os及父目录因旧进程cwd占用保留；不强杀其他会话。C盘同期空闲
+增加22088105984B。归档与恢复入口 target/network-old-worktree-cleanup-2026-12-05-r1/README.md。
+22份历史JSON已恢复；预先缺失的dhcp-dns-resolver-root-r3/dhcp-dns-lookup.json精确原件
+仍未找到，不宣称历史证据已全部恢复；不删除D盘现用构建缓存。
+
+## 2026-12-05：Echo r1 复验失败改判与 r2 完整重跑
+
+r1 原生与十次来宾已真实完成，但独立 verify 最后一步报 evidence below current target，
+因此 r1 未提交、未合入、未推送；原正式 JSON 的 milestone_passed 不能单独认作交付。
+原件及 SHA 在 target/network-echo-rx-final-review-r2/r1-formal-receipt.json、r1-rejection.json；
+原 r1 冻结/acceptance/artifact 均保留，errata 仅准备及自检，没有执行完整复验。
+
+现已修 tools/network/echo_rx_mainline.py 的精确正式回执引用，原 target-only 门不扩大。
+新的唯一正式目标为 docs/network-echo-rx-mainline-acceptance-2026-12-05-r2.json；
+输出根 target/network-echo-rx-mainline-2026-12-05-r2，重新执行完整同源原生及 4+2+4 来宾，
+另进程原源码 verify；正式回执与独立复验尚未生成，不提前认领。此条改判下方旧冻结措辞。
+
+旧目录清理已按用户明确授权执行：stack/ra 全删，nss 文件全清、仅空 cwd 目录被旧进程占用；
+删除前后 C 空闲增加 22088105984B。归档/恢复/删除回读入口为
+target/network-old-worktree-cleanup-2026-12-05-r1/README.md。保留历史原件并恢复22份JSON，
+此前缺失的 dhcp-dns-resolver-root-r3/dhcp-dns-lookup.json 精确 SHA 原件仍未找到，
+不宣称历史证据已全部恢复。D盘现用缓存、其他会话11份Shell和Git refs均未改；Windows网络修改0。
+
+## 2026-12-05：IPv4 Echo Reply reader 归属进入正式冻结准备
+
+继续使用原整合分支和主工程，上一批 ss 的实际交付提交为
+8b483e85b74ccb980dd4725dd3882542d43464fa；不将当前 Echo 增量称为已交付。
+权威能力边界与十次来宾验收契约见 docs/network.md 顶部。正式入口为
+tools/network/echo_rx_mainline.py，唯一正式回执目标为
+docs/network-echo-rx-mainline-acceptance-2026-12-05.json；截至本条仍未生成。
+
+当前核心八项、Service 七项新增守卫，共十五项；开发级严格共享 harness 实际
+1169 passed、0 failed。Service 八项必要性对照均严格编译0、指定 exact 业务101；
+其中保留预测 owner、只将实际 admission 改回 worker 的控制在真正 Complete callback
+owner 断言处失败。并行开发导致整树 byte-freeze 末门失败的记录保留，已重新核对
+八个实际展开 harness SHA 与当前一致，但它仍不是正式同源验收。核心九项开发控制
+另行完成；正式必须冻结后统一重跑保留九项 ss 加核心九项、Service 八项，共26项。
+分片开发对照首轮严格编译0、业务101，但实际仍为 Err(Packet(Fragment))：控制声明
+只摘上层 fragmented 与 direct ip，遗漏原 filter::frame 内复用的 wire::ip 拒绝门。
+生产路径正确；只修控制声明，摘相同底层 fragmented 门并保留其他 IPv4/filter/local
+校验，不改测试期望或放宽生产。首轮原件保留，修后控制仍须严格编译和指定断言复验。
+修后 fragment/local/full-interface 三项均严格编译0、指定101且双侧断言命中，
+core开发累计9/9成立；跨开发快照不充作正式同源26项，生产与断言未降级。
+
+开发 INTx 来宾实际 kernel33，18个74B帧、creator/dup/inherited/creator-exit、原读者
+信用耗尽 Wait 与同帧 Retry、实际 callback owner/费用、孤儿原 Runtime reap 通过。
+首个独立 wire 判据把正常请求 DF=0x4000 误判为分片；仅按原 wire 格式修判据，
+保留原件后重放通过，生产 fragment 拒绝门没有放宽。独立 wire 六项内存篡改均拒绝，
+包括完整 actual owner 代际、实际费用、Wait、reap 和 backend 原帧。MSI-X 与两项
+源码摘门来宾仍在开发检查，不借开发结果认领正式十次矩阵。
+
+源码摘门在 target 内 source_copy，仅改生产选择或实际收费门；最终 guest 产物须
+位于候选树内部以满足原 DHCP metadata 路径门，Cargo/Zig 仍只复用既有 D 盘
+network-guest-build-cache。保留原链接、14对象、comment metadata 与16KiB ELF门；
+重放只显式重定位候选相对 artifact 路径，不放宽原路径与链接等价校验。
+独立审查后补齐 Echo 正反例的工具来源门：限定既有 platform Zig/QEMU 实际路径，
+每个反例工具须与顶层一致；真实开发回执的六项内存工具篡改均按指定门拒绝。
+正式回执保留原20项破坏控制并增加这六项，共26项；Echo README也纳入源码冻结。
+
+正式冻结目标为 target/network-echo-rx-mainline-2026-12-05-r1，顺序为
+check/freeze/native/controls/guest/aggregate，再由独立进程 verify。原1154测试须
+逐身份保留；三组 no_std、15组C、46项C控制、严格Clippy、格式/diff、十次真实
+启动、源码ZIP往返、全artifact与回执破坏门全部适用。原ping四次均是独立新盘，
+不能把 ordinal1 叫暖启动；Echo四正例才是各配置 cold/warm。
+
+其他会话11份Shell SHA原样保护；未正式通过前不提交或合main。三个旧残留目录
+已重新核对无src/.git且不在Git worktree登记，仍按用户确认规则保留，删除0。
+Windows网络配置修改0；新fixture仅127.0.0.1，原ping仅QEMU内部网关，公网验收0。
+本批不证明所有ICMP、IPv6 Echo、分片归属、NIC多队列、网络SMP或整个网络完成。
+
 ## 2026-12-05：受权 IPv4 ss -tun 正式验收与独立复验通过
 
 本条与唯一正式回执改判 docs/network.md 顶部的开发中冻结契约，不回写该冻结输入。

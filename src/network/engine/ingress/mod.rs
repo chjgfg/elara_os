@@ -5,7 +5,13 @@ use smoltcp::{
     phy::ChecksumCapabilities,
     wire::{IpAddress, TcpPacket, TcpRepr},
 };
+mod echo4;
 mod ipv6;
+
+pub(super) enum LocalIpv4Ingress<'a> {
+    Candidate(wire::Ip<'a>),
+    Worker(crate::network::ingress::Echo4Skip),
+}
 
 impl Network {
     /// TCP4 data and pure ACK/window observations only. SYN/FIN/RST, missing ACK,

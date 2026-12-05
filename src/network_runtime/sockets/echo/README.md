@@ -2,7 +2,7 @@
 
 实现入口为 [mod.rs](mod.rs)，配置生命周期为 [lifecycle/mod.rs](lifecycle/mod.rs)，普通与真实 Runtime/syscall49 组合测试为 [tests.rs](tests.rs)，真实 DHCP 解析组合为 [dhcp_tests.rs](dhcp_tests.rs)。权威能力状态归 [网络账本](../../../../docs/network.md)；本目录不将开发分支、原生编译或局部测试冒充已合主线的完整网络交付。
 
-Echo 使用独立 Protocol/Policy 与 syscall49 family9，只能向已授权 IPv4 前缀发 Echo Request、读取精确 peer/identifier/sequence 的 Echo Reply；UDP/TCP grant 不授予此权限，也没有 raw socket。读写继续走原 Runtime 的用户拷贝、pin、对象/服务身份、预算与退出清退。实际发送沿原 Network 队列和 wire attribution；dup/fork 共用原描述符和当前持有者归属。接收端仍按现有控制流收费，不宣称已完成 ICMP RX 逐 socket 归属。
+Echo 使用独立 Protocol/Policy 与 syscall49 family9，只能向已授权 IPv4 前缀发 Echo Request、读取精确 peer/identifier/sequence 的 Echo Reply；UDP/TCP grant 不授予此权限，也没有 raw socket。读写继续走原 Runtime 的用户拷贝、pin、对象/服务身份、预算与退出清退。实际发送沿原 Network 队列和 wire attribution；dup/fork 共用原描述符和当前持有者归属。IPv4 未分片、本地单播 Echo Reply 的 RX reader 归属见 [rx/mod.rs](rx/mod.rs)，原 family9/Runtime 守卫见 [rx_tests.rs](rx_tests.rs)。它只读核对完整接口、binding、Waiting tuple、read/ref 与原 Runtime 的 live readable owner，实际 wire 收费仍由原 ingest/Runtime/IoShaper 完成；Wait 不消费原 NIC 帧，receive copyout 不重复收帧费。正式交付状态以网络账本和同源正式回执为准，不外推到其他 ICMP、IPv6 Echo、分片重组、多队列或网络 SMP。
 
 ## 配置撤销
 

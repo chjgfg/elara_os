@@ -1376,40 +1376,60 @@ impl Network {
         interface: InterfaceId,
         bytes: &'a [u8],
     ) -> Result<Option<wire::Ip<'a>>, Error> {
+        Ok(
+            match self.preview_local_ipv4_ingress_typed(interface, bytes)? {
+                ingress::LocalIpv4Ingress::Candidate(ip) => Some(ip),
+                ingress::LocalIpv4Ingress::Worker(_) => None,
+            },
+        )
+    }
+    fn preview_local_ipv4_ingress_typed<'a>(
+        &self,
+        interface: InterfaceId,
+        bytes: &'a [u8],
+    ) -> Result<ingress::LocalIpv4Ingress<'a>, Error> {
+        use super::ingress::Echo4Skip;
+        use ingress::LocalIpv4Ingress::{Candidate, Worker};
         let at = self.interface_index(interface)?;
         let state = self.interface(at);
-        if !state.up || bytes.len() > FRAME_BYTES {
-            return Ok(None);
+        if !state.up {
+            return Ok(Worker(Echo4Skip::InterfaceDown));
+        }
+        if bytes.len() > FRAME_BYTES {
+            return Ok(Worker(Echo4Skip::Oversized));
         }
         let config = state.config;
         let (ip_bytes, source_mac) = match config.link {
             Link::Loopback => match wire::network_payload(config.link, bytes)? {
                 wire::NetworkPayload::Ipv4(packet) => (packet, None),
-                _ => return Ok(None),
+                _ => return Ok(Worker(Echo4Skip::NotEcho)),
             },
             Link::Ethernet(mac) => {
                 let frame = wire::ethernet(bytes)?;
-                if frame.protocol != 0x0800 || frame.destination != mac {
-                    return Ok(None);
+                if frame.protocol != 0x0800 {
+                    return Ok(Worker(Echo4Skip::NotEcho));
+                }
+                if frame.destination != mac {
+                    return Ok(Worker(Echo4Skip::WrongDestination));
                 }
                 (frame.data, Some(frame.source))
             }
         };
         let header = wire::ip_header(ip_bytes)?;
         if header.fragmented() {
-            return Ok(None);
+            return Ok(Worker(Echo4Skip::Fragmented));
         }
         let decision = state
             .filter
             .decide(Direction::Ingress, filter::frame(config.link, bytes)?);
         if decision.action == Action::Drop {
-            return Ok(None);
+            return Ok(Worker(Echo4Skip::Filtered));
         }
         let ip = wire::ip(ip_bytes)?;
         if !self.validate_ip(at, &ip, source_mac)? {
-            return Ok(None);
+            return Ok(Worker(Echo4Skip::NotLocal));
         }
-        Ok(Some(ip))
+        Ok(Candidate(ip))
     }
     fn udp_ingress_binding<'a>(
         &self,

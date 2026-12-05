@@ -1,5 +1,59 @@
 //! Read-only ingress observations, never admission permits or user capabilities.
-use super::{ipv6::addressing::AddressId6, Endpoint, Endpoint6, InterfaceId};
+use super::{ipv6::addressing::AddressId6, Endpoint, Endpoint6, InterfaceId, Ipv4};
+
+/// A validated local, unfragmented IPv4 Echo reply observation. It carries
+/// the original complete interface identity and wire tuple, never a reader
+/// authorization, request lifecycle decision, or promise of delivery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Echo4Ingress {
+    pub(in crate::network) interface: InterfaceId,
+    pub(in crate::network) local: Ipv4,
+    pub(in crate::network) peer: Ipv4,
+    pub(in crate::network) identifier: u16,
+    pub(in crate::network) sequence: u16,
+}
+impl Echo4Ingress {
+    pub fn interface(self) -> InterfaceId {
+        self.interface
+    }
+    pub fn local(self) -> Ipv4 {
+        self.local
+    }
+    pub fn peer(self) -> Ipv4 {
+        self.peer
+    }
+    pub fn identifier(self) -> u16 {
+        self.identifier
+    }
+    pub fn sequence(self) -> u16 {
+        self.sequence
+    }
+}
+
+/// Explicit worker fallbacks. `NotEcho` preserves other transports' original
+/// ownership paths; every other variant describes observed IPv4 ICMP input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Echo4Skip {
+    NotEcho,
+    InterfaceDown,
+    Oversized,
+    WrongDestination,
+    Fragmented,
+    Filtered,
+    NotLocal,
+    NotReply,
+    InvalidCode,
+    Truncated,
+    Checksum,
+}
+
+/// Read-only classification before the original serialized ingest and charge.
+/// A candidate still needs the original service binding and Waiting tuple.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Echo4Preview {
+    Candidate(Echo4Ingress),
+    Worker(Echo4Skip),
+}
 
 /// A validated local, unfragmented TCP4 ACK/data observation. The exact
 /// interface instance/generation and active TCP epoch accompany its tuple.

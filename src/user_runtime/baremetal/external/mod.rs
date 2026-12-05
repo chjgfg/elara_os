@@ -1,4 +1,6 @@
 //! Explicit QEMU guest adapter. No host network configuration or APIs.
+#[cfg(feature = "network-echo-rx-probe")]
+mod echo_rx;
 #[cfg(all(
     feature = "network-diagnostic-query-control",
     feature = "network-diagnostic-only-control"
@@ -48,6 +50,8 @@ pub struct Probe {
     rx: u64,
     dropped: u64,
     tx_waiting: Option<Error>,
+    #[cfg(feature = "network-echo-rx-probe")]
+    echo_rx: echo_rx::Probe,
     #[cfg(feature = "network-dhcp-dns-probe")]
     dhcp_bound: bool,
     #[cfg(feature = "network-dhcp-dns-probe")]
@@ -83,6 +87,25 @@ impl Probe {
                 .unwrap()
         };
         let interface = network.add_interface(config).unwrap();
+        #[cfg(feature = "network-echo-rx-probe")]
+        {
+            use crate::network::{Action, Direction, Matcher, Policy, Prefix, Rule};
+            let mut filter = Policy::new(Action::Allow, Action::Allow);
+            filter
+                .push(Rule {
+                    direction: Direction::Ingress,
+                    matcher: Matcher::Ipv4 {
+                        source: Some(Prefix::new(Ipv4([10, 0, 2, 102]), 32).unwrap()),
+                        destination: None,
+                        protocol: Some(1),
+                        source_port: None,
+                        destination_port: None,
+                    },
+                    action: Action::Drop,
+                })
+                .unwrap();
+            network.set_filter(interface, filter).unwrap();
+        }
         if !cfg!(any(
             feature = "network-config-probe",
             feature = "network-dhcp-dns-probe"
@@ -157,6 +180,8 @@ impl Probe {
             rx: 0,
             dropped: 0,
             tx_waiting: None,
+            #[cfg(feature = "network-echo-rx-probe")]
+            echo_rx: echo_rx::Probe::new(),
             #[cfg(feature = "network-dhcp-dns-probe")]
             dhcp_bound: false,
             #[cfg(feature = "network-dhcp-dns-probe")]
@@ -381,6 +406,8 @@ impl Probe {
     }
     pub fn poll(&mut self, _: &Processes) {}
     pub fn service(&mut self, runtime: &mut Processes) {
+        #[cfg(feature = "network-echo-rx-probe")]
+        self.echo_rx.reap(runtime);
         let Some(owner) = self.owner else {
             return;
         };
@@ -499,6 +526,8 @@ impl Probe {
                                 "ECHO_ACTUAL_WIRE_OWNER"
                             );
                             if matches!(sent.outcome, Transmit::Accepted { .. }) {
+                                #[cfg(feature = "network-echo-rx-probe")]
+                                self.echo_rx.transmitted(sent.attribution);
                                 machine::print(format_args!(
                                     "ECHO_WIRE socket=1 bytes={}\n",
                                     sent.egress.wire_bytes
@@ -556,11 +585,20 @@ impl Probe {
                 Receive::Empty => break,
                 Receive::Frame(n) => n,
             };
-            match self
-                .service
-                .ingest(runtime, owner, self.interface, &bytes[..len], &mut budget)
-                .unwrap()
-            {
+            #[cfg(feature = "network-echo-rx-probe")]
+            let ingested = self.echo_rx.ingest(
+                &mut self.service,
+                runtime,
+                owner,
+                self.interface,
+                &bytes[..len],
+                &mut budget,
+            );
+            #[cfg(not(feature = "network-echo-rx-probe"))]
+            let ingested =
+                self.service
+                    .ingest(runtime, owner, self.interface, &bytes[..len], &mut budget);
+            match ingested.unwrap() {
                 Ingest::Processed { result, .. } => {
                     machine::print(format_args!("EXTERNAL_NIC_RX hex="));
                     for byte in &bytes[..len] {
@@ -579,6 +617,8 @@ impl Probe {
         }
     }
     pub fn socket_done(&mut self) {
+        #[cfg(feature = "network-echo-rx-probe")]
+        self.echo_rx.done();
         let stats = self.service.stats();
         assert_eq!(
             (stats.actors, stats.sockets, stats.references),

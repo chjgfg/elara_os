@@ -1,6 +1,8 @@
 use super::*;
 use crate::network_runtime::sockets::{PolicySet, WireCharge};
 use crate::user_runtime::{EchoOpen, Pid, STACK_BASE};
+#[path = "rx_tests.rs"]
+mod rx_tests;
 
 fn request() -> EchoOpen {
     EchoOpen {

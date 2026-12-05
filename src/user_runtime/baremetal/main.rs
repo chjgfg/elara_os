@@ -1227,7 +1227,9 @@ fn finish(k: &mut Kernel) -> usize {
         #[cfg(feature = "network-shell-probe")]
         if !cfg!(feature = "network-shell-denied-control") {
             k.io.network.socket_done();
-            pass(if cfg!(feature = "network-diagnostic-only-control") {
+            pass(if cfg!(feature = "network-echo-rx-probe") {
+                "ring3_echo4_rx_actual_reader_wait_inheritance_and_control"
+            } else if cfg!(feature = "network-diagnostic-only-control") {
                 "ring3_shell_ss_diagnostic_only_no_socket_or_query"
             } else if cfg!(feature = "network-diagnostic-query-control") {
                 "ring3_shell_ss_query_without_diagnostic"

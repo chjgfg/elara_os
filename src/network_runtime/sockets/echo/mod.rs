@@ -1,6 +1,7 @@
 //! Separately authorized bounded ICMP Echo descriptions, never raw sockets.
 use super::*;
 mod lifecycle;
+pub(super) mod rx;
 use lifecycle::Revocation;
 
 static IDENTIFIERS: AtomicU64 = AtomicU64::new(1);
