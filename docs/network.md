@@ -1,5 +1,87 @@
 # 网络子系统能力与验收账本
 
+## TCP6 FinWait1 纯 ACK 与 FinWait2 data 的 RX reader 归属（2026-12-05，开发中验收契约）
+
+上一批 Established 首个纯 FIN+ACK 已由 ecbb40f4f2984d4a313e72c693c4dcdb4ee7b138
+单提交交付，本地 main、Gitee 和 GitHub main 已逐个 ls-remote 实核。唯一正式回执为
+[network-tcp6-fin-rx-mainline-acceptance-2026-12-05.json](network-tcp6-fin-rx-mainline-acceptance-2026-12-05.json)，
+真实1115项共享测试及16次来宾、另进程独立verify和Git交付见 network-resume。
+下面历史冻结契约中的“待生成/开发中”由该正式回执和交付记录改判，不重开旧批。
+当前仍复用原整合分支、主工程和既有D盘network-guest-build-cache，不新增分支、
+worktree或缓存根；旧三个残留目录按当前要求保留，不绕过既有清理拒绝。
+
+本批只新增两个精确组合：实际原TCP socket处于FinWait1时的空payload、低12位0x010
+纯ACK；实际处于FinWait2时的非空payload、低12位0x010或0x018数据。FinWait1/data、
+FinWait2/纯ACK、两状态的FIN和其余flags/NS/保留位均保持worker；不把两状态全部包
+放开。既有Established data/ACK和首个纯FIN门保持，CloseWait/Closing/LastAck/TimeWait、
+监听/pending/RST、歧义、旧epoch/address及extension/fragment不在新增reader范围。
+
+只读preview将原报文分类为typed kind；原Pool验证实际state、唯一active channel及完整
+IPv6 tuple/地址代际，再返回ReadBinding6。旧ingress_binding6仍只投影Established。
+半关闭peer通过专用ingress_read_peer6重新读取实际state和实际peer，精确phase相等且
+peer与ingress相同后仍核原policy；不放宽全局accept6/peer6的Established/CloseWait门。
+原description读权/引用、Runtime实例、TaskKey代际及socket_read_io_owner保持；只有
+原service_io实际Complete才能回报完整IoOwner/charged，Wait/Denied/preflight不回报。
+
+Wait保留原NIC整帧、Budget、Runtime totals和协议状态，Retry仅一次实际wire收费，
+只有原poll消费原报文才能推进FW1到FW2或交付数据。协议序号/ACK合法性仍由原TCP栈
+判定，preview/归属不是接受证明；Reset、超时和ClosedUnconfirmed仍失败，不用Closed
+放宽成功。半关闭之后真实receive逐字节核剩余数据、缓存尾部和EOF，保留双FIN、
+最终反向ACK及资源回收门；IPC只协调就绪，不携带payload。
+
+来宾在此前真实accepted Stream TX独立发布object之后，须从原Service/Pool独立读取
+pre-ingest实际state，绑定该object、完整tuple和原poll FIFO/raw帧；不得从ReadBinding6.phase
+或生产RxAttribution自证阶段。发布前只能有精确配对的NoPublishedStreamObject见证，
+它仅说明尚未观察到该Stream TX，不证明description不存在；发布后缺查询、查询失败、
+额外UNBOUND或FW1/FW2使用UNBOUND一律失败。
+新半关闭fixture分别让creator和inherited作为首closer，确认首FIN被ACK后另一侧才发送
+剩余payload，使真实FW2 data经过原NIC。原data/ACK/FIN及新增FW1 ACK/FW2 data各须有
+真实预算耗尽Wait、同帧Retry、原poll和实际完整IoOwner费用证据。blocking IPC/FIN确认
+仍依赖runner原整体180s watchdog，超时必须失败，不宣称进程内deadline已经补齐。
+
+本批正式矩阵计划为16组24次boot：保留上一批全部10组16次；新增finwait inherited和
+creator各冷暖两次共4次；FW1 preview/actual-charge、FW2 preview/actual-charge四个反例
+各一次。合计应为16次完整kernel33和8次指定kernel35；这些只是验收要求，不预写通过。
+每项反例必须严格构建成功并真实到达对应half-closed kind的原must-wait断言，不能由
+早期data/ACK/FIN错误、任意panic、编译失败或watchdog超时代替；错误实际worker收费的
+charge反例须在失败前打印完整IoOwner原始证据。cold/warm必须绑定同盘before/after。
+
+新的phase-aware probe/oracle显式升级旧FIN及实际启用RX观察的TCP6场景的FW1/ACK
+归属预期，保留旧payload、checksum、双FIN/最终ACK、EOF及资源门；tcp6-original仅启用
+原network-tcp6-probe，仍是原payload/close回归，不冒称新增phase/owner证据。不将“沿用
+旧oracle”冒称新归属已验收。历史tcp6_fin_mainline.py及tcp6_fin_wire.py保持原字节，新工具独立
+版本化。全部正式阶段必须同源冻结并fresh运行；原1115个测试逐身份保留，精确新增
+两组合10项及只读state observer3项，共1128个身份。原3个no_std、14组C/34项指定C
+控制、严格Clippy/格式/diff均重跑。原22个Rust
+必要性控制只适配准确的新源锚而保留业务断言，再加FW1/FW2 reader两项和exact peer
+phase门，共25项均须fresh严格编译后指定业务失败；开发结果不计正式通过，编译失败
+不能计摘门成功。
+
+唯一正式回执目标为docs/network-tcp6-finwait-rx-mainline-acceptance-2026-12-05.json，
+全新输出根目标为target/network-tcp6-finwait-rx-mainline-2026-12-05-r1。正式入口为[tcp6_finwait_mainline.py](../tools/network/tcp6_finwait_mainline.py)，独立wire为
+[tcp6_finwait_wire.py](../tools/network/tcp6_finwait_wire.py)；精确新增身份/控制列表在冻结前核对。
+freeze/native/controls/guest/aggregate/verify
+原FIN正例每次保留旧21项wire控制并加8项phase/publication控制，共29项；新半关闭
+正例每次为原共同10项、half-close15项和phase/publication8项，共33项。额外校验最终
+反向ACK必须由原poll在完整DONE之前消费；21项正式回执破坏控制须实际重放拒绝。
+各阶段完整通过后，再由另一进程独立重放全部原始UART/报文/磁盘身份和回执破坏控制，
+前后源码ZIP原字节、完整artifact manifest及其他会话11份Shell文件须零漂移。
+正式回执、独立verify缺少任一项都不得提交合入。开发增量继续留开发分支，不在main改码。
+
+开发修订：首轮新inherited来宾实际kernel35，原首FIN注入规则要求接收方先发过
+本地payload，与新场景服务器尚未回复的时序不符；不将它称为生产或wire验收通过。
+首轮异常未落完整raw，另用旧映像和独立新盘复现保存诊断raw，二者明确区分。
+probe只改为核此前accepted peer FIN的精确序号终点后允许首FIN预算注入，保留五类
+done全true门；正式前须重新跑开发来宾和原始wire控制。旧Established状态摘门变体
+因遮蔽新合法FW1/ACK分支被严格unreachable门拒绝，须精准只扩FW1/Data旧拒绝路径
+后重新严格编译和指定业务失败；不降低warnings，也不把编译失败记必要性通过。
+新runner须在capture异常时先保存完整实际VM结果再原样抛错，不能吞失败或改exit预期。
+
+仅QEMU私有Ethernet和127.0.0.1 fixture，Windows网络配置修改0、公网验收连接0。
+本批不证明其他TCP状态、Echo/分片归属、CPU费用、公平接收/优先级、多队列/SMP、
+公网IPv6、RA/SLAAC完整用户ABI、实体NIC、TLS/HTTPS或其余覆盖矩阵及整个网络完成。
+
+
 ## TCP6 首个纯 FIN+ACK 的 RX reader 归属（2026-12-05，开发中验收契约）
 
 前一批公共 getent/curl DNS ID 受权熵接线已正式验收、单提交并快进 main，提交
@@ -1650,10 +1732,10 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
 | TCP | 可靠流/Reno/FIN及借用缓冲已有；新增IPv4/静态IPv6/自主IPv6三CIDR持久同驻、精确AddressId6撤销和Service用户引用/缓冲收尾，限定核心及进程内验收见顶部；新增显式空闲Pool暂停/恢复、保留原SocketSet与RX/TX缓冲、验证DHCP已应用租约并切换transport epoch，边界见顶部回执；活动连接和用户引用会阻止空闲暂停；新增NAK/expiry/Stop后的IPv4家族退休与原池恢复，旧句柄不复活并保留IPv6，当前交付须满足顶部同源1027项/四正一反来宾及独立复验门；Ring3 IPv6 sibling存活与一般自动管理策略仍未由本批证明。TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
-| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；established TCP4数据/纯ACK及未分片connected UDP6的RX归属已交付，限定范围见顶部；TCP6 Established data/纯ACK 的 reader 归属及同源正式回执判据见顶部 2026-12-05 批；TCP其他状态/Echo/分片归属待接 | 部分实现 |
+| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；established TCP4数据/纯ACK及未分片connected UDP6的RX归属已交付，限定范围见顶部；TCP6 Established data/纯ACK及首个精确纯FIN+ACK已分别正式交付，首FIN为ecbb40f及16次来宾；FinWait1/纯ACK与FinWait2/data按顶部新契约开发验收中，其余TCP状态/Echo/分片归属待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/TCP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
-| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，established TCP4数据/纯ACK及未分片connected UDP6 RX收费已交付；TCP6 Established data/纯ACK 读者收费和正式回执判据见顶部 2026-12-05 批；TCP其他状态/Echo/分片、优先级及SMP待接 | 部分接入 |
+| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，established TCP4数据/纯ACK及未分片connected UDP6 RX收费已交付；TCP6 Established data/纯ACK及首个精确纯FIN+ACK读者收费已正式交付；FinWait1/纯ACK与FinWait2/data按顶部新契约开发验收中，其余TCP状态/Echo/分片、优先级及SMP待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8/netcfg和netd基础按顶部回执验收；受控真实T1/T2/NAK/到期及applied-DNS UDP旧绑定撤销恢复已有正式五启动回执；真实getent/curl通过显式selector逐命令读取applied DNS的本批正式门见顶部，未获回执前不认领；长时间常驻运行、租约持久化与NSS文件自动发布待接 | 部分实现 |

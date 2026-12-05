@@ -1,5 +1,43 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-05：TCP6 FinWait1/ACK 与 FinWait2/data 的 reader 归属正式验收通过
+
+本条及唯一正式回执改判 docs/network.md 顶部冻结契约的待验收状态，不回写冻结输入。
+提交、main快进和双远端核对以本批delivery.json实际输出为准，不把本批外推为整个网络完成。
+正式回执 docs/network-tcp6-finwait-rx-mainline-acceptance-2026-12-05.json，SHA256
+be4722685dcadb752958e63287f8fc11b88b4d0cb7d9658b76530580a9f94c5c；aggregate真实exit0。
+独立记录 target/network-tcp6-finwait-rx-mainline-2026-12-05-r1/verification.json，SHA256
+ae4e14e60ac997a889d06241cb07eec3d750bd22b95a5bc13b853ff2d23d4372。
+独立verify CLI真实exit0、318.516秒、21项回执破坏逐一指定拒绝；原包装exit1因target-only
+引用函数拒绝docs回执，恢复包装exit0。三项退出及原终端溯源分别保留，没有重跑CLI。
+原before局部散列未持久化；记录before/after明确是恢复阶段实读并对冻结值，不冒称原包装快照。
+
+可重放入口（先恢复本批冻结源码）：python -X utf8 -B -u tools/network/tcp6_finwait_mainline.py
+--stage verify --output target/network-tcp6-finwait-rx-mainline-2026-12-05-r1
+--receipt docs/network-tcp6-finwait-rx-mainline-acceptance-2026-12-05.json。
+
+仅实际FinWait1的空payload、低12位精确0x010 ACK，及实际FinWait2的非空payload、低12位
+0x010/0x018 data进入原reader收费。原Pool state与完整读者/对象独立观测；旧accept6/peer6
+仍Established-only。FinWait1/data、FinWait2/纯ACK、两状态FIN、RST、其余flags/NS/保留位、
+其他状态/歧义/撤权/旧身份及extension/fragment仍worker。Reset、超时、ClosedUnconfirmed未放宽。
+
+fresh native逐名保留原1115并新增13，共1128通过；3个no_std、14组C、34项严格编译后指定C
+失败、严格Clippy/局部格式/diff通过；25项Rust摘门均严格编译0后指定101。正式16组24次：
+新半关闭inherited/creator、原FIN inherited/creator、原TCP6/TCP4/UDP6/UDP4各冷暖，16次完整
+kernel33；data/ack、FIN preview/charge和新FW1/FW2 preview/charge八反例各指定kernel35。
+逐帧独立重建tuple/state、reader收费、Wait/Retry保持/单次费用、尾3B/全流、双EOF/双FIN/最终ACK。
+
+976份源冻结SHA256 b54b1c87b7e723a18dd638fcc82bb2a333a22708b3b9e23a3ec7bef336817963；
+ZIP3192189B，SHA256 8b6e55a2026eff771b19ca1b1e5735dd5981987d46208da4a560c999bfbd7038。
+恢复封装前后source/ZIP/receipt、7141项manifest及11份其他会话Shell实读无漂移；ZIP逐成员
+原字节往返通过，不冒称完整relocated replay。独立复验新增VM/构建0。
+
+唯一正式输出根 target/network-tcp6-finwait-rx-mainline-2026-12-05-r1；仅127.0.0.1 QEMU私有
+Ethernet fixture，公网验收连接0、Windows网络配置修改0，复用原D盘network-guest-build-cache。
+无新增分支/worktree/缓存根；旧三个残留目录保持既有策略拒绝及原件边界，删除0、释放0B。
+完整网络goal仍active，后续受权ss诊断；其他TCP状态/Echo/分片归属、多队列/SMP、TLS/HTTPS
+及其余覆盖矩阵继续未完成。
+
 ## 2026-12-05：TCP6 Established 首个纯 FIN+ACK 的 reader 归属正式验收通过
 
 继续复用 codex/network-tcp-attachment-controls-integrated 和 D 盘主工作区，未新增分支、

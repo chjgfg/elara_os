@@ -1,13 +1,79 @@
 //! Exact TCP6 address epoch and full-tuple observation, without transport work.
 use super::*;
-use crate::network::ingress::Tcp6Ingress;
+use crate::network::{
+    ingress::{Tcp6Ingress, Tcp6IngressKind},
+    Endpoint6, Error,
+};
+
+/// The actual pre-ingest transport phase; never inferred from wire flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadPhase6 {
+    Established,
+    FinWait1,
+    FinWait2,
+}
+
+/// A read-only candidate, not an admission permit or TCP sequence acceptance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadBinding6 {
+    Reader { channel: Channel, phase: ReadPhase6 },
+    TransportControl,
+    Ambiguous,
+}
 
 impl Pool<'_> {
+    /// Revalidate the actual peer in one exact read phase. This deliberately
+    /// does not broaden the historical passive-open `peer6`/`accept6` gate.
+    pub fn ingress_read_peer6(
+        &self,
+        network: &Network,
+        channel: Channel,
+        phase: ReadPhase6,
+    ) -> Result<Endpoint6, Failure> {
+        self.active(channel)?;
+        let entry = self.transport.entry(network, channel.0)?;
+        let socket = self
+            .transport
+            .sockets
+            .get::<protocol::Socket>(entry.handle()?);
+        let expected = match phase {
+            ReadPhase6::Established => State::Established,
+            ReadPhase6::FinWait1 => State::FinWait1,
+            ReadPhase6::FinWait2 => State::FinWait2,
+        };
+        if socket.state() != expected {
+            return Err(Failure::InvalidState);
+        }
+        socket
+            .remote_endpoint()
+            .map(Peer::from)
+            .and_then(Peer::v6)
+            .ok_or(Failure::Core(Error::AddressFamilyMismatch))
+    }
+
     pub fn ingress_binding6(
         &self,
         network: &Network,
         ingress: Tcp6Ingress,
     ) -> Result<IngressBinding, Failure> {
+        // Preserve the historical Established-only observer and its tests.
+        Ok(match self.ingress_read_binding6(network, ingress)? {
+            ReadBinding6::Reader {
+                channel,
+                phase: ReadPhase6::Established,
+            } => IngressBinding::Established(channel),
+            ReadBinding6::Ambiguous => IngressBinding::Ambiguous,
+            ReadBinding6::Reader { .. } | ReadBinding6::TransportControl => {
+                IngressBinding::TransportControl
+            }
+        })
+    }
+
+    pub fn ingress_read_binding6(
+        &self,
+        network: &Network,
+        ingress: Tcp6Ingress,
+    ) -> Result<ReadBinding6, Failure> {
         self.transport.validate(network)?;
         if ingress.interface != self.transport.lease.interface
             || ingress.epoch != self.transport.lease.epoch
@@ -41,15 +107,26 @@ impl Pool<'_> {
                 return Err(Failure::StaleSocket);
             }
             if found.is_some() {
-                return Ok(IngressBinding::Ambiguous);
+                return Ok(ReadBinding6::Ambiguous);
             }
-            found = Some(match *slot {
-                Slot::Active(id) if socket.state() == State::Established => {
-                    IngressBinding::Established(Channel(id))
+            found = Some(match (*slot, socket.state(), ingress.kind()) {
+                (Slot::Active(id), State::Established, _) => ReadBinding6::Reader {
+                    channel: Channel(id),
+                    phase: ReadPhase6::Established,
+                },
+                (Slot::Active(id), State::FinWait1, Tcp6IngressKind::Ack) => ReadBinding6::Reader {
+                    channel: Channel(id),
+                    phase: ReadPhase6::FinWait1,
+                },
+                (Slot::Active(id), State::FinWait2, Tcp6IngressKind::Data) => {
+                    ReadBinding6::Reader {
+                        channel: Channel(id),
+                        phase: ReadPhase6::FinWait2,
+                    }
                 }
-                _ => IngressBinding::TransportControl,
+                _ => ReadBinding6::TransportControl,
             });
         }
-        Ok(found.unwrap_or(IngressBinding::TransportControl))
+        Ok(found.unwrap_or(ReadBinding6::TransportControl))
     }
 }

@@ -234,6 +234,7 @@ impl SocketProbe {
                     probe.polled(index, report);
                 })
                 .unwrap();
+            self.tcp6_rx.after_poll(&self.service);
         }
         #[cfg(any(feature = "network-udp6-probe", feature = "network-tcp6-probe"))]
         for (index, id) in self.ids.into_iter().enumerate() {
@@ -513,9 +514,9 @@ impl SocketProbe {
                 let before_budget = budget.remaining();
                 #[cfg(any(feature = "network-rx-owner-probe", feature = "network-tcp-rx-probe"))]
                 let before_io_totals = runtime.io_totals();
-                #[cfg(feature = "network-tcp6-fin-rx-probe")]
+                #[cfg(feature = "network-tcp6-rx-probe")]
                 let mut tcp6_charge = None;
-                #[cfg(feature = "network-tcp6-fin-rx-probe")]
+                #[cfg(feature = "network-tcp6-rx-probe")]
                 let ingress = self.service.ingest_observed(
                     runtime,
                     control_owner,
@@ -529,7 +530,7 @@ impl SocketProbe {
                         );
                     },
                 );
-                #[cfg(not(feature = "network-tcp6-fin-rx-probe"))]
+                #[cfg(not(feature = "network-tcp6-rx-probe"))]
                 let ingress = self.service.ingest(
                     runtime,
                     control_owner,
@@ -537,21 +538,20 @@ impl SocketProbe {
                     &bytes[..len],
                     &mut budget,
                 );
-                #[cfg(all(
-                    feature = "network-tcp6-rx-probe",
-                    not(feature = "network-tcp6-fin-rx-probe")
-                ))]
-                let tcp6_charge = None;
                 match ingress.unwrap() {
                     Ingest::Processed { result, charged } => {
                         #[cfg(feature = "network-tcp6-rx-probe")]
                         self.tcp6_rx.processed(
+                            &self.service,
                             i,
                             owners,
                             tcp6_attribution,
                             &bytes[..len],
-                            (charged, tcp6_charge),
-                            (before_tcp6.1, runtime.io_totals()),
+                            tcp6_rx::Admission {
+                                charged,
+                                actual: tcp6_charge,
+                                totals: (before_tcp6.1, runtime.io_totals()),
+                            },
                         );
                         #[cfg(feature = "network-udp6-rx-owner-probe")]
                         self.udp6_rx
@@ -644,10 +644,11 @@ impl SocketProbe {
                         self.rx += len as u64;
                     }
                     Ingest::Wait { .. } => {
-                        #[cfg(feature = "network-tcp6-fin-rx-probe")]
+                        #[cfg(feature = "network-tcp6-rx-probe")]
                         assert!(tcp6_charge.is_none(), "TCP6_FIN_RX_WAIT_NO_COMPLETE");
                         #[cfg(feature = "network-tcp6-rx-probe")]
                         self.tcp6_rx.wait(
+                            &self.service,
                             i,
                             &bytes[..len],
                             before_tcp6,

@@ -1,6 +1,10 @@
 //! Observe locally deliverable TCP6 ACK/data and pure FIN+ACK on the original path.
 use super::*;
-use crate::network::{ingress::Tcp6Ingress, ipv6::wire as wire6, Endpoint6, Ipv6};
+use crate::network::{
+    ingress::{Tcp6Ingress, Tcp6IngressKind},
+    ipv6::wire as wire6,
+    Endpoint6, Ipv6,
+};
 
 impl Network {
     /// This never advances DAD, TCP, queues, filters, budgets or the clock.
@@ -102,9 +106,21 @@ impl Network {
         {
             return Ok(None);
         }
+        // Keep the legacy Established preview unchanged. Only exact ACK and
+        // ordinary ACK/PSH data can additionally name a half-closed reader.
+        let kind = if ip.data[12] & 0x0f == 0 {
+            match (ip.data[13], packet.payload().is_empty()) {
+                (0x10, true) => Tcp6IngressKind::Ack,
+                (0x10 | 0x18, false) => Tcp6IngressKind::Data,
+                _ => Tcp6IngressKind::EstablishedOnly,
+            }
+        } else {
+            Tcp6IngressKind::EstablishedOnly
+        };
         Ok(Some(Tcp6Ingress {
             interface,
             epoch: state.tcp_epoch,
+            kind,
             address,
             local: Endpoint6 {
                 address: ip.destination,

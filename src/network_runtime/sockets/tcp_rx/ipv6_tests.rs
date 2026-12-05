@@ -7,6 +7,10 @@ use std::{assert, assert_eq};
 
 #[path = "fin6_tests.rs"]
 mod fin;
+#[path = "finwait6_tests.rs"]
+mod finwait;
+#[path = "state_observation_tests.rs"]
+mod state_observation;
 
 struct Actual<'s, 'p> {
     service: &'s mut Service<'p>,

@@ -23,6 +23,15 @@ impl Tcp4Ingress {
     }
 }
 
+/// Exact wire classes eligible for the separately scoped half-closed reader.
+/// EstablishedOnly retains all legacy Established observations, including FIN.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tcp6IngressKind {
+    Ack,
+    Data,
+    EstablishedOnly,
+}
+
 /// Read-only IPv6 observation carrying the exact local address generation.
 /// Like `Tcp4Ingress`, this is neither admission nor TCP sequence acceptance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,10 +39,14 @@ pub struct Tcp6Ingress {
     pub(in crate::network) interface: InterfaceId,
     pub(in crate::network) epoch: u64,
     pub(in crate::network) address: AddressId6,
+    pub(in crate::network) kind: Tcp6IngressKind,
     pub(in crate::network) local: Endpoint6,
     pub(in crate::network) peer: Endpoint6,
 }
 impl Tcp6Ingress {
+    pub fn kind(self) -> Tcp6IngressKind {
+        self.kind
+    }
     pub fn interface(self) -> InterfaceId {
         self.interface
     }

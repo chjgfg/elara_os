@@ -2,7 +2,7 @@
 use super::*;
 use crate::network::{
     ingress::{Tcp4Ingress, Tcp6Ingress},
-    tcp::channels::IngressBinding,
+    tcp::channels::{IngressBinding, ReadBinding6, ReadPhase6},
 };
 #[cfg(test)]
 use core::{assert, assert_eq};
@@ -118,6 +118,17 @@ impl Service<'_> {
 }
 impl Service<'_> {
     #[cfg(test)]
+    pub(crate) fn tcp_rx_state_for_test(&self, object: u64) -> crate::network::tcp::State {
+        let d = self.tcp_descriptions[self.tcp_index(object).unwrap()].unwrap();
+        let at = self.tcp_pool_index(d.interface).unwrap();
+        self.tcp_pools[at]
+            .as_ref()
+            .unwrap()
+            .1
+            .state(&self.network, d.channel)
+            .unwrap()
+    }
+    #[cfg(test)]
     pub(crate) fn tcp_rx_debug_for_test(&self, object: u64) -> (usize, std::string::String) {
         let d = self.tcp_descriptions[self.tcp_index(object).unwrap()].unwrap();
         let at = self.tcp_pool_index(d.interface).unwrap();
@@ -225,10 +236,10 @@ impl Service<'_> {
         let Some((_, pool)) = self.tcp_pools[at].as_ref() else {
             return fallback(TcpRxControl::Transport);
         };
-        let channel = match pool.ingress_binding6(&self.network, ingress) {
-            Ok(IngressBinding::Established(channel)) => channel,
-            Ok(IngressBinding::Ambiguous) => return fallback(TcpRxControl::Ambiguous),
-            Ok(IngressBinding::TransportControl) | Err(_) => {
+        let (channel, phase) = match pool.ingress_read_binding6(&self.network, ingress) {
+            Ok(ReadBinding6::Reader { channel, phase }) => (channel, phase),
+            Ok(ReadBinding6::Ambiguous) => return fallback(TcpRxControl::Ambiguous),
+            Ok(ReadBinding6::TransportControl) | Err(_) => {
                 return fallback(TcpRxControl::Transport)
             }
         };
@@ -245,13 +256,23 @@ impl Service<'_> {
         let Some(d) = found else {
             return fallback(TcpRxControl::MissingDescription);
         };
+        // The original accept gate intentionally rejects half-closed sockets.
+        // Revalidate those peers through a separate exact-phase read gate,
+        // retaining the same actual-peer policy check without changing accept.
+        let peer_allowed = match phase {
+            ReadPhase6::Established => matches!(self.stream_peer_access(d), Ok(TcpAccess::Allowed)),
+            ReadPhase6::FinWait1 | ReadPhase6::FinWait2 => matches!(
+                pool.ingress_read_peer6(&self.network, d.channel, phase),
+                Ok(peer) if peer == ingress.peer() && d.policy.allows_endpoint6(peer)
+            ),
+        };
         if d.references == 0
             || !d.read
             || d.policy.protocol != Protocol::Tcp6
             || !matches!(d.access, TcpAccess::Allowed)
             || !d.policy.allows_endpoint6(ingress.peer())
             || !(d.policy.local[0]..=d.policy.local[1]).contains(&ingress.local().port)
-            || !matches!(self.stream_peer_access(d), Ok(TcpAccess::Allowed))
+            || !peer_allowed
         {
             return fallback(TcpRxControl::IneligibleDescription);
         }

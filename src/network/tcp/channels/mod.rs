@@ -4,7 +4,7 @@ mod listeners;
 mod ipv6;
 mod wire;
 mod ingress;
-pub use ingress::IngressBinding;
+pub use ingress::{IngressBinding, ReadBinding6, ReadPhase6};
 mod lifecycle;
 mod ports;
 use super::{

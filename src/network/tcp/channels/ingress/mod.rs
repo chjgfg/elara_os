@@ -12,6 +12,7 @@ pub enum IngressBinding {
     Ambiguous,
 }
 mod ipv6;
+pub use ipv6::{ReadBinding6, ReadPhase6};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -1192,6 +1192,8 @@ fn finish(k: &mut Kernel) -> usize {
             "ring3_tcp6_backlog_accept_and_independent_stream_lifetimes"
         } else if cfg!(feature = "network-listener-probe") {
             "ring3_tcp_backlog_accept_and_independent_stream_lifetimes"
+        } else if cfg!(feature = "network-tcp6-finwait-rx-probe") {
+            "ring3_tcp6_finwait_exact_phase_actual_owner_and_payload"
         } else if cfg!(feature = "network-tcp6-fin-rx-probe") {
             "ring3_tcp6_first_fin_rx_wait_actual_owner_and_eof"
         } else if cfg!(feature = "network-tcp6-rx-probe") {

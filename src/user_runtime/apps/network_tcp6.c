@@ -131,7 +131,65 @@ int el_main(el_u64 argc,char **argv,char **envp){
      * The server publishes readiness only after its third ACK was polled. */
     if(el_tcp_send((el_u64)copy,"",0,1)!=0)return 235;
     if(!gate(ready,side,'E'))return 236;
-#ifdef ELARA_TCP6_FIN_RX_PROBE
+#ifdef ELARA_TCP6_FINWAIT_RX_PROBE
+#ifdef ELARA_TCP6_FINWAIT_CREATOR
+    const unsigned first_side=1;
+#else
+    const unsigned first_side=0;
+#endif
+    /* The first FIN receiver retains its original three-byte cached tail.
+     * Q is sent only after the first closer sees the original FIN ACK; R
+     * follows the complete post-FIN payload read, before the second FIN. */
+    const unsigned initial=side?(first_side?128:253):(first_side?12:0);
+    if(!side){
+        el_i64 first=el_tcp_send((el_u64)copy,request,sizeof(request),1);
+        if(first!=128)return 211;
+        trace("RING3_TCP6_PARTIAL_WRITE first=128 total=256\n");
+        if(!first_side&&!send_all((el_u64)copy,request+128,128))return 212;
+        if(initial&&(!receive_all((el_u64)copy,out,initial,3)||el_memcmp(out,reply,initial)))return 213;
+    }else{
+        if(!receive_all((el_u64)copy,out,initial,13)||el_memcmp(out,request,initial))return 215;
+        if(first_side&&!send_all((el_u64)copy,reply,sizeof(reply)-1))return 217;
+    }
+    if(!established_barrier(ready,side))return 234;
+    trace(side?"RING3_TCP6_ESTABLISHED_BARRIER side=1 rounds=32\n":"RING3_TCP6_ESTABLISHED_BARRIER side=0 rounds=32\n");
+    if(side==first_side){
+        trace(side?"RING3_TCP6_HALF_DIRECTION first=server closer=creator\n":"RING3_TCP6_HALF_DIRECTION first=client closer=inherited\n");
+        if(el_tcp_shutdown_write((el_u64)copy)||!fin_confirmed((el_u64)copy))return 237;
+        trace(side?"RING3_TCP6_HALF_FIN_ACK_READY side=1\n":"RING3_TCP6_HALF_FIN_ACK_READY side=0\n");
+        if(!gate(ready,1,'Q'))return 238;
+        trace(side?"RING3_TCP6_HALF_BARRIER side=1 event=Q_sent\n":"RING3_TCP6_HALF_BARRIER side=0 event=Q_sent\n");
+        if(side){
+            if(!receive_all((el_u64)copy,out+128,128,13)||el_memcmp(out,request,256))return 241;
+            trace("RING3_TCP6_HALF_DATA_READ side=1 bytes=128 request=256 chunks=13\n");
+        }else{
+            if(!receive_all((el_u64)copy,out,sizeof(reply)-1,3)||el_memcmp(out,reply,sizeof(reply)-1))return 242;
+            trace("RING3_TCP6_HALF_DATA_READ side=0 bytes=15 reply=15 chunks=3\n");
+        }
+        if(!gate(ready,1,'R'))return 243;
+        trace(side?"RING3_TCP6_HALF_BARRIER side=1 event=R_sent\n":"RING3_TCP6_HALF_BARRIER side=0 event=R_sent\n");
+        if(el_tcp_receive((el_u64)copy,out,1,1)!=0)return side?216:214;
+        trace(side?"RING3_TCP6_HALF_LAST_EOF side=1\n":"RING3_TCP6_HALF_LAST_EOF side=0\n");
+    }else{
+        if(!gate(ready,0,'Q'))return 238;
+        trace(side?"RING3_TCP6_HALF_BARRIER side=1 event=Q_received\n":"RING3_TCP6_HALF_BARRIER side=0 event=Q_received\n");
+        const unsigned char *expected=side?request:reply;
+        if(!receive_all((el_u64)copy,out+initial,3,3)||el_memcmp(out+initial,expected+initial,3))return 239;
+        trace(side?"RING3_TCP6_TAIL_READ side=1 bytes=3 hex=a7a4a5\n":"RING3_TCP6_TAIL_READ side=0 bytes=3 hex=454f46\n");
+        if(el_memcmp(out,expected,initial+3))return 240;
+        if(el_tcp_receive((el_u64)copy,out,1,1)!=0)return side?216:214;
+        trace(side?"RING3_TCP6_FIN_EOF side=1\n":"RING3_TCP6_FIN_EOF side=0\n");
+        if(side){
+            if(!send_all((el_u64)copy,reply,sizeof(reply)-1))return 217;
+        }else if(!send_all((el_u64)copy,request+128,128))return 212;
+        trace(side?"RING3_TCP6_HALF_DATA_SENT side=1 bytes=15\n":"RING3_TCP6_HALF_DATA_SENT side=0 bytes=128\n");
+        if(!gate(ready,0,'R'))return 243;
+        trace(side?"RING3_TCP6_HALF_BARRIER side=1 event=R_received\n":"RING3_TCP6_HALF_BARRIER side=0 event=R_received\n");
+        if(el_tcp_shutdown_write((el_u64)copy))return 212;
+    }
+    if(el_close(ready))return 234;
+    trace(side?"RING3_TCP6_SERVER_EOF request=256 chunks=13\n":"RING3_TCP6_CLIENT_OK request=256 reply=15 eof=true chunks=3\n");
+#elif defined(ELARA_TCP6_FIN_RX_PROBE)
 #ifdef ELARA_TCP6_FIN_CREATOR
     const unsigned first_side=0;
 #else

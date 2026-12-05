@@ -1,5 +1,22 @@
 # TCP4/TCP6 接收 wire 费用归属
 
+## TCP6 FinWait 两组合增量（2026-12-05，开发中）
+
+上一批Established首个纯FIN+ACK已正式交付，提交ecbb40f；回执、独立verify和双远端
+实核见[接续账本](../../../../docs/network-resume.md)。下方是旧批冻结契约历史范围，
+其中待生成状态由已交付记录改判；当前唯一范围见[网络账本](../../../../docs/network.md)。
+
+当前只新增实际FinWait1/精确空纯ACK，以及实际FinWait2/精确非空ACK或PSH+ACK数据。
+交叉组合、半关闭FIN、其他状态仍worker。typed kind/ReadBinding6不代替原协议接受，
+旧ingress_binding6保持Established-only投影，专用ingress_read_peer6重验actual state/peer
+而不扩大原accept6。原policy、description、Runtime和socket_read_io_owner保持；Wait
+不消费原帧/预算/状态，实际Complete observer报告完整收费owner。来宾phase须经独立
+Service/Pool查询并绑定此前实际Stream TX独立发布的object/raw tuple/原poll FIFO，不从
+production attribution推断。发布前只有精确配对的NoPublishedStreamObject见证；它不
+证明description不存在，发布后缺state、查询失败及FW1/FW2的UNBOUND均失败。
+正式24boot矩阵、C/no_std/Clippy及摘门/独立verify尚须按顶部契约执行，开发测试不是交付。
+
+
 ## TCP6 首个纯 FIN+ACK 增量（2026-12-05，开发中）
 
 当前只扩展唯一 active Established channel 的空 payload、低12位精确0x0011 FIN+ACK，

@@ -338,6 +338,18 @@ pub struct Service<'a> {
     fair: fair::State,
 }
 impl<'a> Service<'a> {
+    /// Observe the original protocol state without previewing or advancing I/O.
+    pub fn tcp_state(&self, object: u64) -> Result<crate::network::tcp::State, Errno> {
+        let at = self.tcp_index(object)?;
+        let description = self.tcp_descriptions[at].ok_or(Errno::Invalid)?;
+        let pool_at = self.tcp_pool_index(description.interface)?;
+        self.tcp_pools[pool_at]
+            .as_ref()
+            .map(|(_, pool)| pool)
+            .ok_or(Errno::NotImplemented)?
+            .state(&self.network, description.channel)
+            .map_err(tcp_errno)
+    }
     pub fn new(network: Network) -> Result<Self, Errno> {
         Ok(Self {
             key: ServiceKey::new()?,
