@@ -45,6 +45,7 @@ network-tcp6-finwait-creator-probe = ["network-tcp6-finwait-rx-probe"]
 network-listener6-probe = ["network-listener-probe", "network-tcp6-probe"]
 network-external-probe = ["network-socket-probe"]
 network-shell-probe = ["network-external-probe"]
+network-nss-edns-seeded-probe = ["network-shell-probe"]
 # Independent CLI-provider controls preserve the original TCP startup seed.
 network-cli-entropy-unapproved-control = ["network-shell-probe"]
 network-cli-entropy-unsupported-control = ["network-shell-probe"]

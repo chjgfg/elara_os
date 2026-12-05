@@ -116,11 +116,15 @@ def scenarios():
     return values
 
 
+CANDIDATE_OVERRIDES={}
+
 def native_source(overrides=None):
-    overrides=dict(overrides or {})
+    selected=dict(CANDIDATE_OVERRIDES);selected.update(overrides or {});overrides=selected
     def read(path):return overrides.get(path.relative_to(ROOT).as_posix(),path.read_text(encoding='utf-8'))
     resolver=read(NET/'resolver/mod.c').replace('#include "../net.h"','')
     nss=read(NET/'nss/mod.c').replace('#include "../net.h"','')
+    entropy=read(ROOT/'src/user_runtime/sdk/entropy/entropy.h').replace('#include "../elara.h"','')
+    nss=nss.replace('#include "../../entropy/entropy.h"',entropy)
     tests=read(NET/'nss/tests.c').replace('#include "../net.h"','')
     # Preserve the actual SDK path-normalizing open wrapper, not a fake direct VFS open.
     runtime=read(ROOT/'src/user_runtime/sdk/runtime.c')

@@ -1,4 +1,21 @@
 //! Explicit QEMU guest adapter. No host network configuration or APIs.
+#[cfg(all(
+    feature = "network-nss-edns-seeded-probe",
+    any(
+        feature = "network-config-probe",
+        feature = "network-dhcp-dns-probe",
+        feature = "network-ping-probe",
+        feature = "network-diagnostic-probe",
+        feature = "network-shell-denied-control",
+        feature = "network-tcp-single-port-control",
+        feature = "network-tcp-ports-probe",
+        feature = "network-cli-entropy-unapproved-control",
+        feature = "network-cli-entropy-unsupported-control",
+        feature = "network-cli-entropy-partial-control",
+        feature = "network-cli-entropy-denied-control",
+    )
+))]
+core::compile_error!("seeded EDNS acceptance requires its exact static UDP53/TCP53 profile");
 #[cfg(feature = "network-echo-rx-probe")]
 mod echo_rx;
 #[cfg(all(
@@ -318,6 +335,11 @@ impl Probe {
         #[cfg(not(feature = "network-config-probe"))]
         {
             self.authorize(runtime, pid);
+            #[cfg(feature = "network-nss-edns-seeded-probe")]
+            machine::print(format_args!(
+                "SHELL_NSS_EDNS_GRANT udp_server=10.0.2.3 udp_remote=53 udp_local=53000 tcp_server=10.0.2.3 tcp_remote=53 tcp_local=54000 inherited=true\n"
+            ));
+            #[cfg(not(feature = "network-nss-edns-seeded-probe"))]
             machine::print(format_args!(
                 "SHELL_NETWORK_GRANT explicit_udp53_tcp80 inherited=true\n"
             ));
@@ -363,7 +385,20 @@ impl Probe {
             [true; 2],
         )
         .unwrap();
-        #[cfg(not(feature = "network-dhcp-dns-probe"))]
+        #[cfg(feature = "network-nss-edns-seeded-probe")]
+        let tcp = Policy::tcp(
+            self.interface,
+            [54000; 2],
+            Ipv4([10, 0, 2, 3]),
+            32,
+            [53; 2],
+            [true; 2],
+        )
+        .unwrap();
+        #[cfg(all(
+            not(feature = "network-dhcp-dns-probe"),
+            not(feature = "network-nss-edns-seeded-probe")
+        ))]
         let tcp = Policy::tcp(
             self.interface,
             if cfg!(feature = "network-shell-probe")

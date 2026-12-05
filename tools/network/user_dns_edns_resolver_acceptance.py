@@ -10,6 +10,7 @@ sys.dont_write_bytecode=True
 import user_dns_acceptance as old
 import user_dns_edns_acceptance as parser
 import user_dns_pipeline_ring3_acceptance as fixture
+import user_dns_records as candidate_records
 
 n,u,ROOT=old.n,old.u,old.ROOT
 NET=ROOT/'src/user_runtime/sdk/net'
@@ -19,8 +20,10 @@ SCHEMA='elara.network-user-dns-edns-resolver.v1'
 MARK='USER_DNS_EDNS_RESOLVER_NATIVE_OK cases=57 checks=15787 transport=modeled_only dnssec_validated=0'
 
 
+CANDIDATE_OVERRIDES={}
+
 def native_source(overrides=None):
-    overrides=dict(overrides or {})
+    selected=dict(CANDIDATE_OVERRIDES);selected.update(overrides or {});overrides=selected
     def read(name):return overrides.get(name,(ROOT/name).read_text(encoding='utf-8')).replace('#include "../net.h"','')
     source=read('src/user_runtime/sdk/net/resolver/mod.c')
     tests=read('src/user_runtime/sdk/net/resolver/edns_tests.c')
@@ -31,8 +34,8 @@ def native_source(overrides=None):
 def execute(zig,name,source,expected=0):
     exe=OUT/(name+'.exe')
     build=n.run([zig,'cc','-std=c11','-Wall','-Wextra','-Werror','-O1','-x','c','-','-o',exe],
-                source=source,env=n.environment())
-    return dict(build=build,tests=n.run([exe],expected=expected,env=n.environment()))
+                source=source,env=candidate_records.environment())
+    return dict(build=build,tests=n.run([exe],expected=expected,env=candidate_records.environment()))
 
 
 def native(zig):
@@ -139,7 +142,7 @@ int el_main(el_u64 argc,char **argv,char **env){
         '-fPIC','-ffunction-sections','-fdata-sections','-fvisibility=hidden','-shared',
         '-Wl,-e,_start,--gc-sections,--no-undefined,-s,--hash-style=sysv,-z,now,-z,relro,--build-id=none,-z,max-page-size=4096']
     build=n.run([*flags,'-I',NET,SDK/'start.S',runtime,SDK/'threads.c',SDK/'thread.S',
-        NET/'dns/mod.c',NET/'resolver/mod.c','-x','c','-','-o',elf],source=probe,env=n.environment())
+        NET/'dns/mod.c',NET/'resolver/mod.c','-x','c','-','-o',elf],source=probe,env=candidate_records.environment())
     raw=elf.read_bytes()
     return dict(build=build,artifact=elf.relative_to(ROOT).as_posix(),elf=fixture.elf_audit(raw),
         elf_controls=fixture.elf_controls(raw),probe_source_sha256=hashlib.sha256(probe.encode()).hexdigest(),

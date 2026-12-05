@@ -283,3 +283,10 @@ el_net_result el_net_nss_resolve_udp_only_seeded(const char *host,const el_net_n
     if(!c||c->dns.fallback!=EL_NET_DNS_UDP_ONLY)return EL_NET_INVALID;
     return el_net_nss_resolve_custom_seeded(host,c,p,cap,ip,r,nss_seeded_udp,0,handle);
 }
+el_net_result el_net_nss_edns_resolve_seeded(const char *host,const el_net_nss_edns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_edns_report *r,el_u64 handle){
+    if(!r)return EL_NET_INVALID;*r=(el_net_nss_edns_report){0};
+    if(!c||!nss_edns_valid(&c->edns))return EL_NET_INVALID;
+    nss_edns_context context={c->edns,&r->edns};
+    return el_net_nss_resolve_custom_seeded(host,&c->sources,p,cap,ip,&r->transport,nss_edns_resolve_for,&context,handle);
+}

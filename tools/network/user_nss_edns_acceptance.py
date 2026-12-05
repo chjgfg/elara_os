@@ -55,9 +55,9 @@ def execute(zig, name, source, expected=0):
     exe = OUT / (name + ".exe")
     build = n.run(
         [zig, "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1",
-         "-x", "c", "-", "-o", exe], source=source, env=n.environment(),
+         "-x", "c", "-", "-o", exe], source=source, env=legacy.environment(),
     )
-    tests = n.run([exe], expected=expected, env=n.environment())
+    tests = n.run([exe], expected=expected, env=legacy.environment())
     return dict(build=build, tests=tests, artifact={
         "path": exe.relative_to(ROOT).as_posix(),
         "bytes": exe.stat().st_size, "sha256": digest(exe.read_bytes()),
@@ -91,18 +91,18 @@ def control_cases():
          "reset(NORMAL);CHECK(load()==EL_NET_OK);"
          "CHECK(config.edns.dnssec_ok==1);",
          "config.edns.dnssec_ok==1"),
-        ("fixed-config-peer-authority", "transport->server||",
-         "(transport->server&&0)||",
+        ("fixed-config-peer-authority", "!transport->server",
+         "(1||transport->server)",
          "reset(NORMAL);input.transport.server=0x08080808;"
          "CHECK(load()==EL_NET_INVALID&&!open_calls);",
          "load()==EL_NET_INVALID&&!open_calls"),
-        ("explicit-edns-dispatch", ".resolve=nss_edns_resolve_for",
-         ".resolve=((void)nss_edns_resolve_for,nss_legacy_resolve_for)",
+        ("explicit-edns-dispatch", "return resolve_for(host,&c->sources,p,cap,ip,&r->transport,nss_edns_resolve_for,&context);",
+         "return resolve_for(host,&c->sources,p,cap,ip,&r->transport,((void)nss_edns_resolve_for,nss_legacy_resolve_for),&context);",
          "reset(NORMAL);CHECK(load()==EL_NET_OK);"
          "CHECK(lookup(\"www.baidu.com\")==EL_NET_OK);",
          "size==used+(plain_query?0:11)&&be16(p+10)==(plain_query?0:1)"),
-        ("report-opt-ownership", "*reply=report.edns;",
-         "*reply=(el_net_dns_edns_reply){0};",
+        ("report-opt-ownership", "*context->reply=report.edns;",
+         "*context->reply=(el_net_dns_edns_reply){0};",
          "reset(NORMAL);CHECK(load()==EL_NET_OK);"
          "CHECK(lookup(\"www.baidu.com\")==EL_NET_OK);"
          "CHECK(report.edns.opt_present&&report.edns.udp_payload==1232);",
@@ -116,8 +116,8 @@ def control_cases():
          "report.transport.dns.transport==EL_NET_DNS_TCP"
          "&&report.transport.dns.fallback_attempted"),
         ("lookup-validates-edns-config",
-         "if(!c||!nss_edns_valid(&c->edns))return EL_NET_INVALID;",
-         "if(!c)return EL_NET_INVALID;",
+         'el_net_result el_net_nss_edns_resolve(const char *host,const el_net_nss_edns_config *c,\n    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_edns_report *r){\n    if(!r)return EL_NET_INVALID;*r=(el_net_nss_edns_report){0};\n    if(!c||!nss_edns_valid(&c->edns))return EL_NET_INVALID;',
+         'el_net_result el_net_nss_edns_resolve(const char *host,const el_net_nss_edns_config *c,\n    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_edns_report *r){\n    if(!r)return EL_NET_INVALID;*r=(el_net_nss_edns_report){0};\n    if(!c)return EL_NET_INVALID;',
          "reset(NORMAL);CHECK(load()==EL_NET_OK);"
          "config.edns.udp_payload=1233;"
          "CHECK(lookup(\"local.elara\")==EL_NET_INVALID&&!udp_opens);",
@@ -270,7 +270,7 @@ int el_main(el_u64 argc,char **argv,char **env){
         [*flags, "-I", NET, SDK / "start.S", runtime, SDK / "threads.c",
          SDK / "thread.S", NET / "dns/mod.c", NET / "resolver/mod.c",
          NET / "nss/mod.c", "-x", "c", "-", "-o", path],
-        source=probe, env=n.environment(),
+        source=probe, env=legacy.environment(),
     )
     raw = path.read_bytes()
     return dict(build=build, artifact=path.relative_to(ROOT).as_posix(),

@@ -1,5 +1,61 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-05：seeded NSS/EDNS r3 尾流判据失败与 r4 同源重跑
+
+r3 native 已实际通过 Rust1169、3 no_std、distinct C199 和45项指定业务控制；
+首个 INTx cold 来宾 kernel33、两次 RESULT0、各677B DNS回复，但后验全帧窗口门失败。
+根因是把异步 TCP 生命周期强塞同步业务窗，并把 UART 与 socket 两方向观察当成共同全序。
+既有 close 为 AbortUnconfirmed；本批只认领完整 DNS 结果和本地关闭，不认领 FIN 确认或 quiescence，
+原 close 失败的 EL_NET_IO/-16 语义保持。r2/r3 失败原件与本次审查全部保留。
+
+修复按 TX/RX 各自完整字节序列建立一一映射，业务使用 BEGIN 到 RESULT 内的精确 ordinal 集合；
+其余帧只能是第二次 RESULT 后同 TCP53 流的原字节重传、精确空 FIN/ACK 及有先前 RX 原因的 RST。
+沿原 fixture 初发1加重试12，primary/tail 合计计数；ACK 消费已确认原因，不能据旧原因再发 RST。
+确认 FIN 的 ACK 必须在 backend 与 UART 两侧均晚于真实同流 FIN，包含 FIN/ACK 在业务窗内的情形。
+独立挑战发现的旧候选反因果漏洞已单列保存；新候选另经独立审查，未改 SDK、fixture 或协议行为。
+
+r4 将全新冻结并重跑全部 native、INTx/MSI-X 各同盘 cold/warm 四次完整内核启动，
+输出 ../target/network-nss-edns-seeded-mainline-2026-12-05-r4/；不搬用 r2/r3 测试作为同源结果。
+正式入口 tools/network/nss_edns_mainline.py；唯一正式回执目标仍为
+network-nss-edns-seeded-mainline-acceptance-2026-12-05.json。正式验收、独立 verify、逐文件审查、
+单提交、合 main 及双远端核对齐备才算本批交付。仅 QEMU 私有 fixture，Windows 网络配置修改0。
+
+## 2026-12-05：seeded NSS/EDNS r2 判据失败与 r3 完整重跑
+
+r2 原生已实际通过 Rust1169、3 no_std、C199 与45项指定业务控制，但首个 INTx cold
+来宾后的 helper_records 将合法 NSS_EDNS_CLIENT_BEGIN/END Shell 控制行误判为业务记录。
+来宾真实 kernel33、两种查询 RESULT0、各677B DNS回复，仍因 audit 失败而不计正式通过。
+最小修复只精确跳过这两条完整控制行；未知前缀、带额外字符的标记及原业务/wire/deadline
+门保持。真实观察重放、摘掉修复及四项业务/非法标记拒绝已单列保存，不冒称新启动。
+r2 全部原件保留于 ../target/network-nss-edns-seeded-mainline-2026-12-05-r2/。
+
+r3 将在修后同源冻结后重新运行全部 native 与 INTx/MSI-X 各冷暖四次完整启动，
+输出根 ../target/network-nss-edns-seeded-mainline-2026-12-05-r3/；不搬用 r2 结果计正式通过。
+唯一正式回执仍为 network-nss-edns-seeded-mainline-acceptance-2026-12-05.json，必须连同
+独立 verify 及真实 Git 交付终态审查，当前尚未交付。Windows网络配置修改0。
+
+## 2026-12-05：Echo r2 已交付；seeded NSS/EDNS 进入正式验收准备
+
+Echo r2 已单提交 2f61ca3ff59ba9356ed14e1001f549cabca0d4fb、合入 main、分别推送 Gitee/GitHub，
+并用 git ls-remote 实核两个 main；终态 ../target/network-echo-rx-final-review-r2/delivery.json
+已回读为 merged_main_both_remotes_verified。本条改判下方“Git动作尚未执行”，保留旧冻结及历史原件。
+测试 source 6ff95d46b2cf5bb48ee46e133051a4707d0d7068e62d3cc1f01c95f6729859e6 与交付 source
+362bbefcd96458b61e32ee11717946aa53df3d8f23d0fd29326a5b72204eace5 只差 echo_rx_mainline.py
+末尾一个 LF；同目录 format-equivalence.json 证明完整 AST/marshal 相等，fresh tests/boots=0。
+历史 r2 测试仅绑定测试 source；不把格式等价核验说成新测试或新启动，原 ZIP/回执继续保留。
+
+下一批以该 Echo 提交为基线，契约单一权威见 network.md 顶部。仅两个私有成功 profile：seeded
+EDNS UDP 大回复与 TC→TCP53，INTx/MSI-X 各同盘冷暖共4 boots；NIC 仍 INTx。实际 DNS 回复>512
+的独立 wire 硬门已补入候选；新 API 完整 build/boot/validate 尚未正式通过。必须新跑 C199
+（60+42+57+40；旧159为CASE计数，新40为具名stdout；重复60不重计）、49编译程序/45指定业务
+摘门、Rust1169/3no_std/strictClippy。入口 tools/network/nss_edns_mainline.py，顺序
+check/freeze/native/guest/aggregate/verify；正式回执目标
+docs/network-nss-edns-seeded-mainline-acceptance-2026-12-05.json，当前尚未生成正式通过结果。
+
+只用既有 D 盘缓存，保护其他会话Shell，Windows网络配置修改0；不认领默认CLI、DHCP自动NSS
+发布、DNSSEC、TLS/HTTPS、熵质量或网络全完。验收通过后按逐文件审查、中文单提交、合main、
+双远端推送并 ls-remote 核对的顺序交付；旧工作树仅按既有授权在已交付后处理。
+
 ## 2026-12-05：IPv4 Echo Reply reader 归属 r2 正式验收与独立复验通过
 
 本条以 r2 实际结果改判下方 r2 待运行及 r1 开发记录；不回写 docs/network.md 的冻结契约。

@@ -103,6 +103,9 @@ el_net_result el_net_nss_edns_load(const el_net_dns_edns_config *,
     el_net_nss_edns_config *,unsigned char *,el_u64,el_net_nss_edns_report *);
 el_net_result el_net_nss_edns_resolve(const char *,const el_net_nss_edns_config *,
     unsigned char *,el_u64,el_u64 *,el_net_nss_edns_report *);
+/* Seed is requested only for a selected DNS source; local answers need no handle. */
+el_net_result el_net_nss_edns_resolve_seeded(const char *,const el_net_nss_edns_config *,
+    unsigned char *,el_u64,el_u64 *,el_net_nss_edns_report *,el_u64);
 /* Explicit caller-owned TCP53 connection; serialize calls, initialize with {0}.
  * Four pending/unconsumed answers, strictly increasing IDs per connection.
  * run borrows scratch only for the call; no worker, reconnect or grant fallback. */
