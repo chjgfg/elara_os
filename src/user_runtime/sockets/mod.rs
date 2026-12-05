@@ -4,6 +4,7 @@ use crate::memory::{Access, Backend, PAGE_SIZE};
 use crate::task_runtime::policy::IoAdmission;
 use core::matches;
 mod dhcp_control;
+mod diagnostic;
 mod dns_query;
 mod listeners;
 mod ownership;
@@ -11,6 +12,7 @@ mod query;
 mod tcp6;
 mod tcp_ports;
 mod udp6;
+pub use diagnostic::{DIAGNOSTIC_BYTES, DIAGNOSTIC_RECORDS, DIAGNOSTIC_RECORD_BYTES};
 pub use dns_query::{
     DnsBindingOpenError, DnsBindingReason, DnsBindingRetirement, DnsBindingStatus, DnsBoundOpen,
     DnsExpectation, DnsIdentity, DnsQuery, DnsQueryState, DNS_BINDING_STATUS_BYTES,
@@ -126,6 +128,15 @@ pub trait SocketServices {
         &mut self,
         _caller: Pid,
         _output: &mut [u8; QUERY_BYTES],
+    ) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
+    /// Independent privileged interface-scoped diagnostics. Query/socket grants
+    /// confer no authority; implementations must only observe original state.
+    fn diagnostic_sockets(
+        &mut self,
+        _caller: Pid,
+        _output: &mut [u8; DIAGNOSTIC_BYTES],
     ) -> Result<(), Errno> {
         Err(Errno::NotImplemented)
     }
@@ -311,7 +322,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     block: bool,
 ) -> SysResult {
     let mut header = [0; 64];
-    if call.args[0] > 12 || call.args[2] != 64 {
+    if call.args[0] > 13 || call.args[2] != 64 {
         return SysResult::Error(Errno::Invalid);
     }
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
@@ -337,6 +348,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
         10 => dns_query::open(r, pid, &header, io),
         11 => dns_query::status(r, pid, &header, io),
         12 => tcp_ports::execute(r, pid, &header, io),
+        13 => diagnostic::execute(r, pid, &header, io),
         _ => unreachable!("operation range checked"),
     };
     if block

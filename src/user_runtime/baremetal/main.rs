@@ -1227,7 +1227,13 @@ fn finish(k: &mut Kernel) -> usize {
         #[cfg(feature = "network-shell-probe")]
         if !cfg!(feature = "network-shell-denied-control") {
             k.io.network.socket_done();
-            pass(if cfg!(feature = "network-config-probe") {
+            pass(if cfg!(feature = "network-diagnostic-only-control") {
+                "ring3_shell_ss_diagnostic_only_no_socket_or_query"
+            } else if cfg!(feature = "network-diagnostic-query-control") {
+                "ring3_shell_ss_query_without_diagnostic"
+            } else if cfg!(feature = "network-diagnostic-probe") {
+                "ring3_shell_ss_ipv4_live_descriptions"
+            } else if cfg!(feature = "network-config-probe") {
                 "ring3_shell_ip_dhcp_control_inherited_network"
             } else {
                 "ring3_shell_getent_curl_inherited_network"

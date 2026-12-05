@@ -185,6 +185,15 @@ impl<'a> Pool<'a> {
         self.slots[at] = Slot::Active(id);
         Ok(Channel(id))
     }
+    /// Read-only observation of this exact active channel; no polling or reaping.
+    pub fn diagnostic4(
+        &self,
+        network: &Network,
+        channel: Channel,
+    ) -> Result<super::Diagnostic4, Failure> {
+        self.active(channel)?;
+        self.transport.diagnostic4(network, channel.0)
+    }
     pub fn state(&self, network: &Network, channel: Channel) -> Result<State, Failure> {
         self.active(channel)?;
         self.transport.state(network, channel.0)

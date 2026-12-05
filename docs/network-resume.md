@@ -1,5 +1,104 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-05：受权 IPv4 ss -tun 正式验收与独立复验通过
+
+本条与唯一正式回执改判 docs/network.md 顶部的开发中冻结契约，不回写该冻结输入。
+正式回执 docs/network-cli-socket-diagnostic-mainline-acceptance-2026-12-05.json，状态
+milestone_passed，SHA256 98904d094d2fb6137a69d6f5dd90d65e05709f3429ddb997182c477b30555bee。
+另进程 verify 真实 exit0：CLI_SOCKET_DIAGNOSTIC_VERIFY_OK shared=1154 boots=6 controls=24；
+verification.json 状态 independent_replay_passed，SHA256 89a64053e29191bf688882ce114a5780f93ed6f58644e516adb0ae55ce2af479。
+
+真实原生逐身份保留1128并新增26，共1154通过；3个no_std、15组C、46项严格编译后指定C失败、
+严格Clippy/局部格式/diff通过。9项Rust必要性控制均严格编译0、指定exact业务101；不得把
+编译失败或历史结果算控制通过。六次真实来宾均完整kernel33：allow/INTx与allow/块设备MSI-X
+各冷暖，query-only及diag-only各一次。前者真实DNS/TCP和ss两行tuple与独立wire相符，
+父close后两行消失；query-only真实网络成功而ss精确Permission/exit1；diag-only的socket
+open和op7均Permission，ss仅表头成功，实际NIC TX/RX均0。MSI-X配置实际fxsave-sse与RDSEED
+门通过，只证明原块设备共存，不认领NIC MSI-X。只读查询不消费payload或驱动DNS退休协调。
+
+唯一正式输出根 target/network-cli-socket-diagnostic-mainline-2026-12-05-r3；995文件源码冻结
+SHA256 23d1fdec41b51e7639cbbedfcd920ea89c24f4f11f243519e86d5661ed3deba2，ZIP 3254928B，
+SHA256 d470cb63b14787eb6a3cb61c2b88a62583046bee4f726e1861f13c479c6a1f2f。377项artifact manifest、源码ZIP
+逐成员原字节、原31/32成员及1MiB/每ELF16KiB镜像界限、原固定NSS字节/权限、HTTP构建
+profile、DHCP原14对象及链接等价证明均独立核验；24项回执破坏均指定拒绝。
+
+重放入口（先恢复本批冻结源码）：python -X utf8 -B -u tools/network/cli_socket_diagnostic_mainline.py
+--stage verify --output target/network-cli-socket-diagnostic-mainline-2026-12-05-r3
+--receipt docs/network-cli-socket-diagnostic-mainline-acceptance-2026-12-05.json。
+本批逐文件清单、独立Git index补丁往返及提交/main/双远端交付，以
+target/network-cli-socket-diagnostic-final-review-r3/review.json和delivery.json实际终态为准，
+不提前认领尚未执行的Git动作。11份其他会话Shell文件原SHA保护、不进入网络提交。
+
+旧三个残留目录按用户清单确认规则保留，删除0。仅从旧nss树按原SHA恢复两份历史原件至D盘
+原相对target路径，共391013B；逐字节往返记录在同final-review目录的
+historical-artifact-restoration.json，不冒称完整历史可重放。另一份历史DHCP查询回执在
+三个旧根的精确位置未找到，缺失单独保留，不借本批ss结果补认。仅127.0.0.1 QEMU私有
+Ethernet fixture，www.baidu.com只映射私有地址，非公网验收；Windows网络配置修改0、
+公网验收连接0。复用既有D盘缓存及原整合分支，无新增worktree/分支/缓存根。
+本批仅数值IPv4 connected UDP4/active TCP4诊断，不证明IPv6/listener/PID/队列统计/抓包、
+完整ss、TLS/HTTPS或完整网络；下一项继续Echo RX归属/实际收费，其余覆盖矩阵缺口仍active。
+
+## 2026-12-05：ss 第二轮暴露 CPU 夹具错误和回执身份漏门
+
+r2 native 正式阶段真实 exit0，1154/3no_std/15C/46C 均通过；allow/INTx 冷暖两次 kernel33，
+检查点分别保存成功。MSI-X/core2duo 冷启动真实 kernel35，原 UART 为
+NETWORK_STARTUP_REFUSED trusted_entropy=Unsupported，guest session71962 终态 exit1。
+原 Probe::open 和 cpu::trusted_network_seed 的 RDSEED 拒绝正确；仅修验收 CPU 为
+core2duo,+rdseed，仍要求实际 fxsave-sse 和可信硬件种子见证，不放宽生产门或预期退出。
+独立只读 agent 对真实 r2 冷暖原件做纯内存篡改，证明原 UART 清单删项、执行根、缓存根和
+缓存环境可在旧 group_guard 被接受；现改为分别对当前原构建器清单、ROOT、checked_cache 和
+cache_environment 独立核对，并加指定拒绝控制；固定 NSS 的字节和权限也对原 FIXED_NSS 核对。
+原 builder 已产生的 fixed/DHCP HTTP 两份严格 profile，以及 DHCP comment metadata 的
+原/最终 link、14 个 object、脚本及 ALLOC/PHDR/入口/load 字节等价证明均保存并复用原门重审。
+前两轮原件全部保留，新正式输出为 target/network-cli-socket-diagnostic-mainline-2026-12-05-r3，
+重新冻结并完整 native/controls/六来宾，不复用 r2 结果。独立 verify 和 Git 交付仍待完成。
+
+## 2026-12-05：ss 正式首轮检查点失败，修复保存路径后重新冻结
+
+r1 的 native/native.json 实读为 native_development_passed：1154 项共享测试、3 个 no_std、
+15 组 C 正例和 46 项 C 必要性控制；它不是整个里程碑通过。guest/progress.json 仅记首个
+启动，第二次 allow/INTx 的原始观察虽已生成，但 guest.json 和 controls.json 均不存在。
+根因已用实际 guest.save 绑定复现：config_ring3_acceptance.save 使用独占创建，相同
+progress.json 第二次保存抛 FileExistsError，首份字节保持；不是 TCP 或 ss 输出业务失败。
+仅把 guest 的检查点改成 progress-{mode}-{irq}-{boot}.json；mainline.save 原有覆盖语义
+不变。r1 全部原件保留，正式改用全新 target/network-cli-socket-diagnostic-mainline-2026-12-05-r2，
+从 freeze 重跑 native、9 Rust 控制和全部六次来宾，再 aggregate、独立 verify、逐文件审查交付。
+旧三个残留目录尚未获本次清单确认，删除 0；11 份其他会话 Shell 原字节保护继续有效，
+不修改 Windows 网络配置、不新增公网连接、分支、worktree 或缓存根。
+
+## 2026-12-05：进入有限受权 IPv4 ss -tun 正式验收准备
+
+前批def5f5cd3ef633b99314d5b6ba2c4f93d4591707已完成单提交、main快进及两远端main实核。
+本批生产补丁已应用，当前仍开发中；唯一范围和六boot契约见docs/network.md顶部。
+复用原整合分支、主工程和既有D盘缓存，三agent分别负责Rust、C/镜像及fixture/正式工具。
+C原生2006断言及真实helper/用户镜像构建通过属于开发证据，不能替代六次Ring3正式验收。
+第12 C摘门原预设marker被更早usage输出失败门截获，原结果保留；读真实测试顺序后仅
+修正精确预期，不修改生产/测试/阈值，不能把首次判据不符抹成首次即全过。
+Rust开发严格1154及3no_std通过后Clippy发现测试fixture重复加载；原失败保留，修根因后
+仍须完整同源正式构建、必要性控制、六boots、aggregate及另进程verify，当前没有正式回执。
+其他会话11份Shell改动保护；Windows网络配置修改0，公网验收连接0。完整网络goal仍active。
+后续开发结果：修正共享测试fixture后r4的1154、3no_std与严格Clippy均通过，9项本批Rust
+摘门均严格编译0后指定业务101。工具开发r1在VM前被独立PIE的DT_NEEDED门正确拒绝，
+原因是枚举混入原共享库，保留wrapper-failure原件；修正应点名独立可执行镜像而非放宽
+ELF门。来宾错误退出须保存原完整result再传播原异常，纯内存包装测试不能计为真实VM。
+开发来宾r2真实kernel35：fixture先将TCP SYN交给只接受UDP的解析器，真实UDP成功而TCP未回包；
+修正协议分发顺序并加入纯内存完整TCP握手/GET/X控制，未放宽原协议或内核门。r3真实kernel33
+及18.61秒退出，但helper219且缺CLOSED_END/DONE，仍由独立wire门拒绝；UDP/TCP往返、
+首个ss真实两行和父close后snapshot0已观察到，不能据此认领整批通过。r3完整UART/raw及
+独立backend/events均留在ss-tools-allow-r3；helper随后新增失败phase/call/有符号result见证，
+用于区分第二次spawn与wait的具体错误，未把219或缺DONE改判为成功。正式工具审查另发现
+缺失原严格Cargo构建/Clippy完整命令门，已补门及八项命令变异独立复验；正式回执破坏控制
+仍待正式阶段。r4真实kernel33/15.375秒，精确记录首次LIVE的spawn返回-11，helper215，
+仍拒绝为未通过。读取原spawn_path确认原EXEC_SET_BYTES准入Wait在分配Pid前返回Again；
+helper仅对该合法Again沿同一1200tick绝对截止yield后重试，不改原Runtime、预算、容量
+或永久错误门；首次和第二次spawn共用同一处理，不叠第二个局部补丁。以上仅开发证据，正式六次来宾及独立复验
+仍未完成。r5修后单次allow/INTx/cold开发来宾runner0、kernel33/12.625秒，真实live两行、
+close后仅表头、两子进程status0、DONE及Shell status0和原完整门通过；这一次仅开发验证，
+不计入正式六次。各开发目录均在target/network-cli-dns-entropy-development-2026-12-05-r1/fin-draft-runtime。
+账本修订：独立复核原accept6/peer6后，更正前批接续记录中误写的Established-only，
+实际原门为Established/CloseWait；不改变生产门或扩大该批reader范围。
+
+
 ## 2026-12-05：TCP6 FinWait1/ACK 与 FinWait2/data 的 reader 归属正式验收通过
 
 本条及唯一正式回执改判 docs/network.md 顶部冻结契约的待验收状态，不回写冻结输入。
@@ -18,7 +117,7 @@ ae4e14e60ac997a889d06241cb07eec3d750bd22b95a5bc13b853ff2d23d4372。
 
 仅实际FinWait1的空payload、低12位精确0x010 ACK，及实际FinWait2的非空payload、低12位
 0x010/0x018 data进入原reader收费。原Pool state与完整读者/对象独立观测；旧accept6/peer6
-仍Established-only。FinWait1/data、FinWait2/纯ACK、两状态FIN、RST、其余flags/NS/保留位、
+仍保留Established/CloseWait门。FinWait1/data、FinWait2/纯ACK、两状态FIN、RST、其余flags/NS/保留位、
 其他状态/歧义/撤权/旧身份及extension/fragment仍worker。Reset、超时、ClosedUnconfirmed未放宽。
 
 fresh native逐名保留原1115并新增13，共1128通过；3个no_std、14组C、34项严格编译后指定C

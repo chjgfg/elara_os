@@ -69,10 +69,12 @@ impl Service<'_> {
         runtime.bind_socket_service(pid, &self.key)?;
         let policies = self.domains[at].and_then(|d| d.policies);
         let dhcp = self.domains[at].and_then(|d| d.dhcp);
+        let diagnostic = self.domains[at].and_then(|d| d.diagnostic);
         self.domains[at] = Some(Domain {
             pid,
             policies,
             query: Some(grant),
+            diagnostic,
             dhcp,
         });
         Ok(())

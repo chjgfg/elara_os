@@ -3,6 +3,7 @@
 use super::{Ingest, OpenError, Session, Transmit};
 mod dhcp;
 mod dhcp_control;
+mod diagnostic;
 mod dns_binding;
 mod dns_publication;
 mod dns_query;
@@ -20,6 +21,9 @@ mod tcp_rx;
 pub use tcp_lifecycle::TcpLifecycleError;
 pub use tcp_ports::{CLI_TCP_PORTS, DHCP_CLI_TCP_PORTS};
 pub(crate) use tcp_rx::TcpRxControl;
+#[cfg(test)]
+#[path = "tcp_lifecycle/fixture.rs"]
+mod tcp_lifecycle_fixture;
 #[cfg(test)]
 #[path = "tcp_lifecycle/tests.rs"]
 mod tcp_lifecycle_tests;
@@ -199,6 +203,7 @@ struct Domain {
     pid: Pid,
     policies: Option<PolicySet>,
     query: Option<query::Grant>,
+    diagnostic: Option<diagnostic::Grant>,
     dhcp: Option<InterfaceId>,
 }
 #[derive(Clone, Copy)]
@@ -206,6 +211,7 @@ struct Description {
     id: u64,
     creator: wire::Creator,
     socket: SocketId,
+    interface: InterfaceId,
     peer: Peer,
     references: usize,
     read: bool,
@@ -443,10 +449,12 @@ impl<'a> Service<'a> {
         runtime.bind_socket_service(pid, &self.key)?;
         let query = self.domains[at].and_then(|d| d.query);
         let dhcp = self.domains[at].and_then(|d| d.dhcp);
+        let diagnostic = self.domains[at].and_then(|d| d.diagnostic);
         self.domains[at] = Some(Domain {
             pid,
             policies: Some(policies),
             query,
+            diagnostic,
             dhcp,
         });
         Ok(())
@@ -904,6 +912,13 @@ impl SocketServices for Service<'_> {
     ) -> Result<(), Errno> {
         self.query_snapshot(caller, output)
     }
+    fn diagnostic_sockets(
+        &mut self,
+        caller: Pid,
+        output: &mut [u8; crate::user_runtime::sockets::DIAGNOSTIC_BYTES],
+    ) -> Result<(), Errno> {
+        self.diagnostic_snapshot(caller, output)
+    }
     fn control_dhcp(
         &mut self,
         caller: Pid,
@@ -933,6 +948,7 @@ impl SocketServices for Service<'_> {
             id,
             creator: wire::Creator::Process(caller),
             socket,
+            interface: policy.interface,
             peer: Peer::V4(Endpoint {
                 address: Ipv4(request.peer.ipv4),
                 port: request.peer.port,
@@ -1251,6 +1267,7 @@ impl SocketServices for Service<'_> {
                 pid: child,
                 policies: parent.policies,
                 query: parent.query,
+                diagnostic: parent.diagnostic,
                 dhcp: parent.dhcp,
             });
         }

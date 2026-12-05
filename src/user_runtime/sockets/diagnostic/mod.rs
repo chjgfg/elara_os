@@ -1,0 +1,89 @@
+//! Syscall49 op13: one atomic IPv4 diagnostic table under the original I/O gate.
+use super::*;
+
+pub const DIAGNOSTIC_BYTES: usize = 1024;
+pub const DIAGNOSTIC_RECORDS: usize = 16;
+pub const DIAGNOSTIC_RECORD_BYTES: usize = 40;
+
+pub(super) fn execute<
+    B: Backend,
+    const F: usize,
+    const V: usize,
+    const M: usize,
+    const C: usize,
+>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    header: &[u8; 64],
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    if word(header, 0) != 1
+        || word(header, 2) != DIAGNOSTIC_BYTES as u64
+        || header[24..].iter().any(|b| *b != 0)
+    {
+        return SysResult::Error(Errno::Invalid);
+    }
+    let p = match r.process(pid) {
+        Ok(p) => p,
+        Err(e) => return SysResult::Error(super::super::program::as_errno(e)),
+    };
+    let (space, task, address) = (p.space, p.task, word(header, 1));
+    if address < super::super::USER_BASE
+        || address
+            .checked_add(DIAGNOSTIC_BYTES as u64)
+            .is_none_or(|end| end > super::super::USER_END)
+        || r.memory
+            .check_access(space, address, DIAGNOSTIC_BYTES, Access::Write)
+            .is_err()
+    {
+        return SysResult::Error(Errno::Fault);
+    }
+    let pages = [
+        address & !(PAGE_SIZE - 1),
+        (address + DIAGNOSTIC_BYTES as u64 - 1) & !(PAGE_SIZE - 1),
+    ];
+    let mut pinned = 0;
+    for page in pages
+        .into_iter()
+        .take(if pages[0] == pages[1] { 1 } else { 2 })
+    {
+        if r.memory.pin_access(space, page, Access::Write).is_err() {
+            for old in pages.into_iter().take(pinned) {
+                r.memory.unpin(space, old).expect("diagnostic pin");
+            }
+            return SysResult::Error(Errno::Fault);
+        }
+        pinned += 1;
+    }
+    let result = (|| {
+        let sockets = io.sockets().ok_or(Errno::NotImplemented)?;
+        if r.network_service != Some(sockets.key().raw()) {
+            return Err(Errno::Permission);
+        }
+        let permit = match r.io.admit(task, DIAGNOSTIC_BYTES as u64, r.now()) {
+            IoAdmission::Permit(p) => p,
+            IoAdmission::Wait { .. } => return Err(Errno::Again),
+            _ => return Err(Errno::Permission),
+        };
+        let mut bytes = [0; DIAGNOSTIC_BYTES];
+        let observed = sockets.diagnostic_sockets(pid, &mut bytes);
+        r.io.complete(
+            permit,
+            if observed.is_ok() {
+                DIAGNOSTIC_BYTES as u64
+            } else {
+                0
+            },
+        )
+        .expect("original diagnostic bucket");
+        observed?;
+        r.memory
+            .write(space, address, &bytes)
+            .map_err(|_| Errno::Fault)?;
+        Ok(DIAGNOSTIC_BYTES as i64)
+    })();
+    for page in pages.into_iter().take(pinned) {
+        r.memory.unpin(space, page).expect("diagnostic pin");
+    }
+    result.map_or_else(SysResult::Error, SysResult::Return)
+}

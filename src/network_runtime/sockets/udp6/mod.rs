@@ -77,6 +77,7 @@ impl Service<'_> {
             id,
             creator: super::wire::Creator::Process(caller),
             socket,
+            interface: policy.interface,
             peer: Peer::V6(Endpoint6 {
                 address: Ipv6(request.peer.ipv6),
                 port: request.peer.port,

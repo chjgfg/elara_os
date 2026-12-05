@@ -114,6 +114,7 @@ impl Service<'_> {
             id,
             creator: wire::Creator::Process(caller),
             socket,
+            interface,
             peer: Peer::V4(Endpoint {
                 address: server,
                 port: 53,

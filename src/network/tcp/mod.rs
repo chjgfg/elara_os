@@ -1,6 +1,8 @@
 //! Reliable IPv4 and exact-epoch IPv6 streams through the existing core gates.
 //! No host backend, allocation, hidden clock, worker or Runtime is created.
 pub mod channels;
+mod diagnostic;
+pub use diagnostic::{Diagnostic4, DiagnosticExcluded4};
 mod quiescence;
 pub use quiescence::Quiescence;
 mod device;

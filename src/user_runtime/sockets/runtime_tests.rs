@@ -1,5 +1,7 @@
 #[path = "dhcp_control/tests.rs"]
 mod dhcp_control_tests;
+#[path = "diagnostic/tests.rs"]
+mod diagnostic_tests;
 #[path = "dns_query/tests.rs"]
 mod dns_query_tests;
 #[path = "isolation/tests.rs"]

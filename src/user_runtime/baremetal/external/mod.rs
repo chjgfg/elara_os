@@ -1,4 +1,18 @@
 //! Explicit QEMU guest adapter. No host network configuration or APIs.
+#[cfg(all(
+    feature = "network-diagnostic-query-control",
+    feature = "network-diagnostic-only-control"
+))]
+core::compile_error!("diagnostic query-only and diagnostic-only controls are exclusive");
+#[cfg(all(
+    feature = "network-diagnostic-probe",
+    any(
+        feature = "network-config-probe",
+        feature = "network-dhcp-dns-probe",
+        feature = "network-shell-denied-control"
+    )
+))]
+core::compile_error!("diagnostic acceptance uses the original static Shell TCP profile");
 use super::{cpu, device_hardware, machine, Processes};
 #[cfg(feature = "network-dhcp-dns-probe")]
 use crate::network::dhcp::{Config as DhcpConfig, Progress as DhcpProgress};
@@ -19,7 +33,7 @@ use crate::{
     user_runtime::{IoOwner, Pid},
 };
 use alloc::boxed::Box;
-use core::{format_args, matches};
+use core::{assert, assert_eq, format_args, matches};
 use device_hardware::net::{Receive, Stack};
 
 pub const DMA_PAGES: usize = 3;
@@ -159,7 +173,43 @@ impl Probe {
     pub fn socket_start(&mut self, runtime: &mut Processes, pids: [Pid; 2]) {
         self.authorize(runtime, pids[0]);
     }
-    #[cfg(feature = "network-shell-probe")]
+    #[cfg(feature = "network-diagnostic-probe")]
+    pub fn shell_start(&mut self, runtime: &mut Processes, pid: Pid) {
+        if cfg!(feature = "network-diagnostic-only-control") {
+            assert!(self.owner.is_none());
+            self.service
+                .authorize_diagnostic(runtime, pid, [self.interface])
+                .unwrap();
+            self.owner = Some(runtime.io_owner(pid).unwrap());
+            self.started = runtime.now();
+            machine::print(format_args!(
+                "SHELL_DIAGNOSTIC_GRANT mode=diag-only socket=false query=false diagnostic=true inherited=true\n"
+            ));
+        } else {
+            // Keep the original explicit socket policies and live TCP pool.
+            // Children inherit these policies; only stdio handles are passed.
+            self.authorize(runtime, pid);
+            if cfg!(feature = "network-diagnostic-query-control") {
+                self.service
+                    .authorize_query(runtime, pid, [self.interface])
+                    .unwrap();
+                machine::print(format_args!(
+                    "SHELL_DIAGNOSTIC_GRANT mode=query-only socket=true query=true diagnostic=false inherited=true\n"
+                ));
+            } else {
+                self.service
+                    .authorize_diagnostic(runtime, pid, [self.interface])
+                    .unwrap();
+                machine::print(format_args!(
+                    "SHELL_DIAGNOSTIC_GRANT mode=allow socket=true query=false diagnostic=true inherited=true\n"
+                ));
+            }
+        }
+    }
+    #[cfg(all(
+        feature = "network-shell-probe",
+        not(feature = "network-diagnostic-probe")
+    ))]
     pub fn shell_start(&mut self, runtime: &mut Processes, pid: Pid) {
         if cfg!(feature = "network-shell-denied-control") {
             machine::print(format_args!("SHELL_NETWORK_GRANT denied\n"));
@@ -535,11 +585,21 @@ impl Probe {
             (0, 0, 0),
             "EXTERNAL_NETWORK_REFERENCES"
         );
-        assert!(self.tx > 240 && self.rx > 240, "EXTERNAL_NETWORK_REAL_WIRE");
+        if cfg!(feature = "network-diagnostic-only-control") {
+            assert_eq!(
+                (self.tx, self.rx, self.dropped),
+                (0, 0, 0),
+                "DIAGNOSTIC_ONLY_NO_WIRE"
+            );
+        } else {
+            assert!(self.tx > 240 && self.rx > 240, "EXTERNAL_NETWORK_REAL_WIRE");
+        }
         #[cfg(feature = "network-dhcp-dns-probe")]
         assert!(self.dhcp_bound && self.dhcp_stopped, "DHCP_RING3_LIFECYCLE");
         let irqs = self.stack.interrupt_count(0).unwrap();
-        assert!(irqs > 0, "EXTERNAL_NETWORK_IRQ");
+        if !cfg!(feature = "network-diagnostic-only-control") {
+            assert!(irqs > 0, "EXTERNAL_NETWORK_IRQ");
+        }
         machine::print(format_args!("EXTERNAL_NETWORK_LIFECYCLE actors=0 sockets=0 references=0 tx={} rx={} dropped={} irq={}\n",self.tx,self.rx,self.dropped,irqs));
         self.owner = None;
     }

@@ -1,5 +1,84 @@
 # 网络子系统能力与验收账本
 
+## 受权 IPv4 socket 诊断 ss -tun（2026-12-05，开发中验收契约）
+
+上一批 TCP6 FinWait1/纯 ACK 与 FinWait2/data 已由 def5f5cd3ef633b99314d5b6ba2c4f93d4591707
+单提交、快进 main 并逐个核对 Gitee/GitHub main。唯一正式回执为
+[network-tcp6-finwait-rx-mainline-acceptance-2026-12-05.json](network-tcp6-finwait-rx-mainline-acceptance-2026-12-05.json)，
+1128 项共享测试、25 项 Rust 必要性控制和 24 次来宾的实际交付、独立复验边界见 network-resume。
+下面 FinWait 的开发措辞是旧冻结契约，不再代表当前交付状态，也不重开旧批。
+
+当前增量只提供独立 /bin/ss 的 ss -tun：数值 IPv4、原 Service 的 connected UDP4 与 active
+TCP4，排除 Closed/Listen；不含 IPv6、listener、-l/-p、PID、TaskKey、对象号、原始句柄或队列长度。
+输出列固定为 Netid State LocalAddress:Port PeerAddress:Port Interface，不伪造 Recv-Q/Send-Q。
+每行一次原 el_write；partial、AGAIN、0 或 INTR 立即 exit23，不重试后续行。其他参数在
+诊断查询 syscall 前输出 usage 并 exit2；输出失败仍 exit23。SDK 必须在输出首行前验证完整响应，拒绝未知
+protocol/state、Closed/Listen、坏头、宽计数、零端口、非零 reserved/unused/tail。
+
+独立 syscall49 op13 不扩大原 op7。原 Domain 的 diagnostic grant 绑定完整 InterfaceId 集合；
+socket/query/DHCP 均不授 diagnostic，diagnostic 也不授 socket/op7/DHCP。所有授权顺序及
+inherit 保留独立 grant，核 Runtime、ServiceKey、Pid 和接口实例/代际；空/重复/超容量/
+foreign/stale grant 原子拒绝，Busy 不替换。allow 子进程继承原 socket policies 但不继承
+cloexec socket handles；只能用 diag-only 场景证明无 socket/open 与 op7 权限。
+
+snapshot 先验证全 grant，再按完整接口身份过滤 UDP description，之后才读原 backend 并
+核接口一致；未授权接口的陈旧对象不能毒化表。TCP 经过原 lease/channel/entry generation/
+IPv4 binding 门，读原真实 tuple/state；Closed/Listen 是 typed exclusion，错误不吞成空表。
+重复引用只输出原 description 一行，最后 close 后消失。UDP 锁存 Revoked 排除；其余只证明
+原 backend 存在，不宣称当前 DNS 发布或发送可用。查询不 poll、不做 deny/reconcile、
+DNS revalidate/validate 或退休协调，不消费 payload/改变 TCP 状态；撤权生命周期仍属原入口。
+
+op13 请求为 64B 八个 little-endian u64：[1, output_ptr, 1024, 0,0,0,0,0]。
+响应固定 1024B，64B 头为 [1,1024,count,40,16,4,0,0]，count<=16；40B 记录依次为
+protocol u64、state u64、interface 显示序号 u64、local IPv4[4]、peer IPv4[4]、两端口
+LEu16、reserved[4]。protocol 为 UDP4=1/TCP4=2；UDP state=1，TCP稳定码3..11依次为
+SYN-SENT/SYN-RECV/ESTAB/FIN-WAIT-1/FIN-WAIT-2/CLOSE-WAIT/CLOSING/LAST-ACK/TIME-WAIT。
+未用记录及尾部全零；IPv4 字节不额外强加非零约束，原未配置 UDP 可为 0.0.0.0。
+完整 Write uaccess 后最多两页 pin，失败回滚；inner provider ServiceKey 匹配后，复用原
+IoShaper 的 1024B 准入。Wait 不进 provider/不写，provider 失败 reserved1024/completed0；
+成功 completed1024 并一次完整 copyout 后 unpin；错误不暴露部分表或旧缓冲字节。
+
+正式 native 必须逐身份保留原1128并精确新增26共1154，重跑3个no_std、15组C正例、
+46项C必要性控制、9项本批Rust必要性控制、严格Clippy、局部格式和diff；Rust/C控制均须
+严格编译0后精确业务失败，
+不能借编译错误、任意panic或历史开发结果计通过。开发期Clippy曾发现重复#[path]加载
+测试fixture，应共享同一测试模块修根因，不能新增allow或复制fixture掩盖；正式须用修后同源。
+
+正式来宾只规划六次：allow 在 INTx/MSI-X 配置各冷/暖共四次，query-only一次、diag-only一次。
+MSI-X 配置沿原块设备共存场景，CPU 显式 core2duo,+rdseed 保留 fxsave-sse 且满足原可信熵门；
+INTx 使用 max/xsave-avx。仅来宾 CPU 夹具变化，不认领 NIC MSI-X 或多核。allow/query-only 先真实 DNS UDP
+问答，再 TCP GET /ss HTTP/1.0 收单字节 X，对端保持 Established；独立 wire 从原握手/
+GET/ACK 推实际 tuple，并逐字段核真实 ss 输出。allow 真 ss 后父 close 两 fd，再真 ss 核
+两行消失；close 只证明本地 description 退休，不证明 FIN 已确认。query-only保留真实
+往返与op7而真ss精确Permission/exit1；diag-only须socket open及op7均Permission、真ss
+仅表头成功且NIC零帧。fixture只绑定127.0.0.1，域名www.baidu.com只映射私有地址，非公网验收。
+
+helper 网络及spawn返回AGAIN的轮询共用原 ticks 的绝对1200tick deadline及yield，不重置截止；
+blocking wait及完整helper生命周期仍依赖runner原整体watchdog。来宾沿原Shell
+完成门、IRQ/预算/清退门；只有diag-only采用精确零wire门。用户镜像保留原generic29成员
+全部原字节，追加ss与helper成31，维持原32成员/1MiB卷及每ELF16KiB上限、原磁盘窗口外和
+末尾fixture往返。TCP源端口取实际tcp_port_profile编译宏，不设默认54000。
+
+正式分阶段入口为[cli_socket_diagnostic_mainline.py](../tools/network/cli_socket_diagnostic_mainline.py)，
+顺序为check/freeze/native/controls/guest/aggregate，最后另进程verify；
+独立逐帧及输出判据为[cli_socket_diagnostic_wire.py](../tools/network/cli_socket_diagnostic_wire.py)。
+唯一正式回执目标为 docs/network-cli-socket-diagnostic-mainline-acceptance-2026-12-05.json；
+全新正式输出根目标为 target/network-cli-socket-diagnostic-mainline-2026-12-05-r3。
+首轮 r1 原生通过，但来宾检查点错误复用独占创建的 progress.json，第二次启动后中断；
+保留全部 r1 原件且不计正式通过。检查点按 mode/irq/boot 唯一命名，r2 已重新冻结，
+不复用 r1 的 native 或两次 allow/INTx 观察认领修后同源验收。
+r2 原生通过且 allow/INTx 冷暖通过；旧 core2duo 无 RDSEED，MSI-X 冷启动被原熵门正确拒绝。
+保留失败 UART/raw/完整 result，不改生产熵门；修正来宾 CPU，并独立核对原 UART 清单、
+执行根、既有缓存及环境、固定 NSS 配置/权限。r3 重跑全部阶段，前两轮不计正式通过。
+原镜像的 fixed/DHCP HTTP 构建 profile、严格命令及镜像身份，DHCP comment metadata 的
+两次链接、14 个原对象、脚本和可执行字节等价证明一并保留并独立复验，不另编替代产物。
+完整同源冻结native/controls/六boots/aggregate后，另进程独立verify原始wire、UART、磁盘、
+源码ZIP、artifact manifest及回执破坏控制；正式回执和独立复验缺一不可，当前未认领通过。
+复用原整合分支及既有D盘network-guest-build-cache，不新建分支/worktree/缓存根；其他会话
+11份Shell文件不入网络提交。仅私有fixture，Windows网络配置修改0、公网验收连接0。
+本批不证明完整ss、受权抓包、其他覆盖矩阵能力或整个网络完成。
+
+
 ## TCP6 FinWait1 纯 ACK 与 FinWait2 data 的 RX reader 归属（2026-12-05，开发中验收契约）
 
 上一批 Established 首个纯 FIN+ACK 已由 ecbb40f4f2984d4a313e72c693c4dcdb4ee7b138
@@ -1732,10 +1811,10 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
 | TCP | 可靠流/Reno/FIN及借用缓冲已有；新增IPv4/静态IPv6/自主IPv6三CIDR持久同驻、精确AddressId6撤销和Service用户引用/缓冲收尾，限定核心及进程内验收见顶部；新增显式空闲Pool暂停/恢复、保留原SocketSet与RX/TX缓冲、验证DHCP已应用租约并切换transport epoch，边界见顶部回执；活动连接和用户引用会阻止空闲暂停；新增NAK/expiry/Stop后的IPv4家族退休与原池恢复，旧句柄不复活并保留IPv6，当前交付须满足顶部同源1027项/四正一反来宾及独立复验门；Ring3 IPv6 sibling存活与一般自动管理策略仍未由本批证明。TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
-| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；established TCP4数据/纯ACK及未分片connected UDP6的RX归属已交付，限定范围见顶部；TCP6 Established data/纯ACK及首个精确纯FIN+ACK已分别正式交付，首FIN为ecbb40f及16次来宾；FinWait1/纯ACK与FinWait2/data按顶部新契约开发验收中，其余TCP状态/Echo/分片归属待接 | 部分实现 |
+| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；established TCP4数据/纯ACK及未分片connected UDP6的RX归属已交付，限定范围见顶部；TCP6 Established data/纯ACK及首个精确纯FIN+ACK已分别正式交付，首FIN为ecbb40f及16次来宾；FinWait1/纯ACK与FinWait2/data已由def5f5c正式交付并有24次来宾证据，其余TCP状态/Echo/分片归属待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/TCP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
-| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，established TCP4数据/纯ACK及未分片connected UDP6 RX收费已交付；TCP6 Established data/纯ACK及首个精确纯FIN+ACK读者收费已正式交付；FinWait1/纯ACK与FinWait2/data按顶部新契约开发验收中，其余TCP状态/Echo/分片、优先级及SMP待接 | 部分接入 |
+| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，established TCP4数据/纯ACK及未分片connected UDP6 RX收费已交付；TCP6 Established data/纯ACK及首个精确纯FIN+ACK读者收费已正式交付；FinWait1/纯ACK与FinWait2/data已由def5f5c正式交付并有24次来宾证据，其余TCP状态/Echo/分片、优先级及SMP待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8/netcfg和netd基础按顶部回执验收；受控真实T1/T2/NAK/到期及applied-DNS UDP旧绑定撤销恢复已有正式五启动回执；真实getent/curl通过显式selector逐命令读取applied DNS的本批正式门见顶部，未获回执前不认领；长时间常驻运行、租约持久化与NSS文件自动发布待接 | 部分实现 |
@@ -1745,7 +1824,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |
 | HTTP 等应用协议 | 原Ring3 TCP4有界HTTP/1.0 GET、Content-Length/EOF及指定站点出网已接；HTTP/1.1 chunked、成功FIN/EOF/ACK及同次启动有界连续请求按顶部新同源正式门交付，开发回执不计完成；TLS、重定向、keep-alive及长期端口安全重用待补 | 部分实现 |
-| Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl、受权ip link/ip -4 addr/ip -4 route和netcfg dhcp已接入；命令固定NSS及有限IPv4静态私有网关ping已有正式回执；交互命令显式DHCP NSS的本批门见顶部；IPv6/public ping、ss与受权抓包待补 | 部分实现，正式交付以顶部Shell和配置回执为准 |
+| Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl、受权ip link/ip -4 addr/ip -4 route和netcfg dhcp已接入；命令固定NSS及有限IPv4静态私有网关ping已有正式回执；交互命令显式DHCP NSS的本批门见顶部；有限IPv4 ss -tun按顶部契约开发验收中，完整ss、IPv6/public ping与受权抓包待补 | 部分实现，正式交付以顶部Shell和配置回执为准 |
 
 ## 后续连续接入顺序
 

@@ -1,4 +1,5 @@
 //! Actual Service and Runtime ownership gates for idle transport transitions.
+use super::tcp_lifecycle_fixture::*;
 use super::*;
 use crate::network::tcp::channels::{Attachment, Lifecycle, LifecycleBusy};
 use crate::network::{
@@ -9,8 +10,6 @@ use crate::user_runtime::ServiceIo;
 use crate::user_runtime::{Call, DeviceIo, Exit, IoResult, SysResult, STACK_BASE};
 use core::{assert, assert_eq, matches};
 use std::boxed::Box;
-mod fixture;
-use fixture::*;
 
 fn run(test: impl FnOnce(&mut Service<'_>, &mut TestRuntime, InterfaceId, Pid) + Send + 'static) {
     std::thread::Builder::new()

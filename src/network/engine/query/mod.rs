@@ -10,6 +10,20 @@ pub struct InterfaceSnapshot {
     pub ipv6: Option<(Ipv6Config, AddressState6)>,
 }
 impl Network {
+    /// Observe the exact original UDP4 socket and interface without polling,
+    /// DNS publication updates, retirement, queue access or data authorization.
+    pub fn udp_snapshot4(&self, id: SocketId) -> Result<(InterfaceId, Endpoint), Error> {
+        let at = self.udp_family_index(id, AddressFamily::Ipv4)?;
+        let socket = self.sockets[at].as_ref().expect("validated UDP4 socket");
+        let interface = self.interface(self.interface_index(socket.interface)?);
+        Ok((
+            socket.interface,
+            Endpoint {
+                address: interface.config.address,
+                port: socket.port,
+            },
+        ))
+    }
     /// The complete instance/slot/generation is checked on every observation.
     /// This accessor neither advances the clock nor changes DAD or DHCP state.
     pub fn interface_snapshot(&self, id: InterfaceId) -> Result<InterfaceSnapshot, Error> {

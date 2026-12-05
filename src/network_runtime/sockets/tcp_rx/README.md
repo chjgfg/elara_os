@@ -1,5 +1,15 @@
 # TCP4/TCP6 接收 wire 费用归属
 
+## 已交付状态改判（2026-12-05）
+
+TCP6 FinWait1/纯ACK与FinWait2/data已由def5f5c正式交付：1128共享测试、25项Rust摘门、
+24次真实来宾及独立verify，通过后main与两个远端逐个ls-remote核对。唯一正式回执为
+[FinWait正式回执](../../../../docs/network-tcp6-finwait-rx-mainline-acceptance-2026-12-05.json)，
+具体范围与证据包装限制见[接续账本](../../../../docs/network-resume.md)。
+下方开发中/待生成均为历史冻结契约，由本条和正式记录改判；不扩大其他状态或SMP范围。
+当前新批为有限受权IPv4 ss -tun，见[网络账本](../../../../docs/network.md)。
+
+
 ## TCP6 FinWait 两组合增量（2026-12-05，开发中）
 
 上一批Established首个纯FIN+ACK已正式交付，提交ecbb40f；回执、独立verify和双远端
