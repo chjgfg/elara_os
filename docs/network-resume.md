@@ -1,5 +1,51 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-05：TCP6 Established 首个纯 FIN+ACK 的 reader 归属正式验收通过
+
+继续复用 codex/network-tcp-attachment-controls-integrated 和 D 盘主工作区，未新增分支、
+worktree 或构建缓存根。本条及唯一正式回执改判 docs/network.md 顶部冻结契约的待验收
+状态，不回写冻结输入，也不把这一批外推为整个网络完成。
+
+唯一正式回执为 [network-tcp6-fin-rx-mainline-acceptance-2026-12-05.json](network-tcp6-fin-rx-mainline-acceptance-2026-12-05.json)，
+SHA256 38dd4c858bee1ec0a03cd5eadf29de9b6e13b98459f65d20cd1ca97ffdcfd0de。
+aggregate 与另一 agent 另进程 verify 均真实退出 0，汇总输出为
+TCP6_FIN_MAINLINE_RECEIPT_OK shared=1115 retained=1096 added=19 guest_boots=16 success=12 designated_failures=4 fresh_boots=0 windows_network_changes=0。
+独立记录 target/network-tcp6-fin-rx-mainline-2026-12-05-r2/verification.json，
+SHA256 1b4a04dc0dbe54f36e2bb4a309882d70ea2ae45d4a5b16888de3510d619c28c2。
+可重放命令：python -X utf8 -B -u tools/network/tcp6_fin_mainline.py --stage verify --output target/network-tcp6-fin-rx-mainline-2026-12-05-r2 --receipt docs/network-tcp6-fin-rx-mainline-acceptance-2026-12-05.json。
+
+仅唯一 active Established TCP6 channel、空 payload、TCP 低12位精确0x0011纳入原reader
+归属。data+FIN、混合flags/NS/保留位、CloseWait重复FIN、其他状态、listener/pending/RST、
+歧义、撤权、旧身份/epoch/address和extension/fragment仍走worker。preview只读，复用原
+Runtime/IoShaper整帧准入；Wait保持预算、状态及NIC原帧，Retry只收费一次。新增observer
+仅在原service_io Complete回报实际完整IoOwner/charged，Wait/Denied/preflight不回调。
+
+fresh native逐名保留1096并精确新增19，共1115通过；3个no_std、14组C及34项严格编译后
+指定C失败、严格Clippy/格式/diff均通过；22项Rust摘门均先严格编译0，再命中指定业务断言。
+来宾16次：FIN inherited/creator各冷暖两次、原TCP6/TCP4/UDP6/UDP4各冷暖两次，共12次
+kernel33；原data/ack及新FIN preview/charge四个必要性对照各指定kernel35。
+
+逐帧独立重建双向流、checksum/tuple、reader实际收费、Wait/Retry保持与单次计费，接收侧
+末3B先保留未读；首closer严格等FinAcknowledged再IPC readiness，真实读尾/memcmp核全流，
+receive0证明EOF，双FIN及最终反向ACK完整。charge反例打印实际worker IoOwner整帧74B，
+在RX/poll/EOF前仅指定MUST_WAIT失败；未用data先失败冒充FIN对照。Reset、timeout与
+ClosedUnconfirmed语义未放宽；blocking IPC/fin_confirmed依赖原runner全局180s watchdog。
+
+r1因fin6_tests.rs常量运行期断言被严格Clippy拒绝，已保留abandoned.json；修复仅改为
+编译期const断言，未移除或放宽容量门。r2重新冻结并fresh重跑全阶段，未借r1成功记录。
+970份原字节源码SHA256 e19e7e59bc7bbbbba7feb532f303b1e6fda85ff2773c85c4b09002d690a274f1；
+frozen-sources.zip为3141527B，SHA256 b07def75e97b4756b2363180b250d2e2bbd4b57d6ab26ce8c5d49efc38292ff0。
+逐成员原字节往返通过；独立复验前后970源码/ZIP、正式回执、3720项产物manifest及11份
+其他会话Shell逐字节零漂移；15项正式回执破坏拒绝通过，独立重放新增VM启动0。
+逐文件生产/测试/工具审查及本地引用存在性均通过，不将源码ZIP冒称完整relocated replay。
+
+证据根 target/network-tcp6-fin-rx-mainline-2026-12-05-r2；仅127.0.0.1 QEMU私有Ethernet
+fixture，公网验收连接0、Windows网络配置修改0，仅既有D盘network-guest-build-cache。
+不证明TCP其他状态/Echo/分片归属、多队列/SMP、公网IPv6、TLS/HTTPS或整个网络完成。
+提交、main快进及双远端实核以本批delivery.json为准。旧三个残留目录继续保留前述策略
+拒绝及原件边界，本批删除0、释放0B；完整网络goal仍active，下一批接续半关闭接收归属。
+
+
 ## 2026-12-05：公共 getent/curl DNS 事务 ID 受权熵接线正式验收通过
 
 继续复用 codex/network-tcp-attachment-controls-integrated 和 D 盘主工作区，未新增分支、

@@ -1,5 +1,16 @@
 # TCP4/TCP6 接收 wire 费用归属
 
+## TCP6 首个纯 FIN+ACK 增量（2026-12-05，开发中）
+
+当前只扩展唯一 active Established channel 的空 payload、低12位精确0x0011 FIN+ACK，
+沿原只读 preview、真实 Runtime/IoShaper、实际可读 holder 准入和逐帧收费。其他FIN、
+CloseWait后重复FIN及原所有保护条件保持worker语义。新Service observer只在实际准入
+Complete报告完整IoOwner，不在Wait/Denied/preflight失败回调。
+唯一当前契约与16次来宾矩阵见[网络账本](../../../../docs/network.md)，正式入口为
+tools/network/tcp6_fin_mainline.py，独立wire与formal复验为tcp6_fin_wire.py。
+回执待生成，当前仍开发中；下节是已交付data/ACK批次的历史范围，不能将其中FIN排除
+误读为新纯FIN批次已经验收。blocking IPC及FIN确认只由runner整体超时约束。
+
 ## TCP6 当前增量（2026-12-05，正式验收门）
 
 TCP6 Established data/纯 ACK 的生产实现和真实 Ring3 fixture 复用本目录入口。

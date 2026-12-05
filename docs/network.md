@@ -1,5 +1,61 @@
 # 网络子系统能力与验收账本
 
+## TCP6 首个纯 FIN+ACK 的 RX reader 归属（2026-12-05，开发中验收契约）
+
+前一批公共 getent/curl DNS ID 受权熵接线已正式验收、单提交并快进 main，提交
+e6ce01b37b9c48ec7e4c8df8003082900bb36c45；Gitee/GitHub 的 main 均经 git ls-remote
+实核一致。完整验收与限制见下节及 network-resume；该交付不等于整个网络完成。
+当前继续复用原整合分支、主工程和既有 D 盘 network-guest-build-cache，不新增分支、
+worktree 或缓存根。旧三残留目录继续保留，不能因推进新批而绕过既有清理拒绝。
+
+本批仅把唯一 active Established TCP6 channel 收到的首个空 payload、低12位精确
+0x0011 的纯 FIN+ACK 纳入原 socket_read_io_owner；data+FIN、混合 flags、保留位/NS、
+非 Established、重复 FIN 在 CloseWait 后、listener/pending、RST、歧义 tuple、撤权、
+旧接口/epoch/address generation、IPv6 extension/fragment 仍保留原 worker 规则。
+完整 IPv6/TCP checksum、header length/options、filter、权限与原唯一候选门均保留。
+preview 只读，原 preflight/Runtime/IoShaper 先完整准入；Wait 不消费预算、不推进
+协议、不释放原 NIC 帧，同一帧 Retry 后只收一次真实 wire 费用。Service 新 observer
+仅在实际 service_io Complete 处回报真实完整 IoOwner/charged，Wait/Denied/preflight
+失败均无 observer，不以预览对象自证实际收费。
+
+来宾继续保留原双向256/15B payload、fork/exec、data/ACK 各一次真实 Wait/Retry。
+默认 server 先 shutdown_write，使继承 reader 收首 FIN；creator 模式 client 先关，
+由 creator 收首 FIN。接收侧保留最后3B未读，先让首 FIN 接收预算不足、原帧保持，再
+实际按 reader 准入、poll、反向 ACK；发起侧只接受 FinAcknowledged 后通过原 IPC 发
+readiness。另一侧真实读取并 memcmp 尾3B、核全流，下一次 receive==0 才是 EOF，
+再关闭本端并完成第二 FIN/最终 ACK。IPC 不传应用 payload，不放宽 Reset、timeout
+或 ClosedUnconfirmed 的失败语义。现有 blocking IPC 和 FIN 确认没有进程内 deadline，
+32轮只限定交换次数；正式 runner 整体超时必须保持，超时只能判失败。
+
+唯一正式回执为待生成的 docs/network-tcp6-fin-rx-mainline-acceptance-2026-12-05.json。
+正式入口 [tcp6_fin_mainline.py](../tools/network/tcp6_fin_mainline.py) 的阶段为
+freeze/native/controls/guest/aggregate/verify；guest 必须逐项执行全部 KINDS。
+拟输出根 target/network-tcp6-fin-rx-mainline-2026-12-05-r2，冻结后不得修改源码或工具；
+首轮 r1 的严格 all-targets Clippy 因测试对常量 QUEUE_DEPTH 使用运行期断言而失败；
+其1115项共享、三组已跑来宾及原始日志仅留诊断，abandoned.json 明确未交付。
+容量门改为编译期断言后，r2 必须重新冻结并完整执行全部阶段，不借用 r1 通过项。
+开发验证不计入正式矩阵。逐名保留已提交1096身份，再核精确新增19身份、3个no_std、
+原14组C/34项严格编译后指定C失败/SDK37、严格Clippy/格式/diff；旧15项Rust摘门保留
+原业务断言，仅两项适配 flags 源锚，再增加7项FIN机制摘门。失败必须发生于指定业务
+断言，不能用编译失败或任意panic代替。fin-actual-reader-charge 只错误计纯FIN到worker，
+保留data/ACK正常，避免以早期data失败冒充FIN必要性。
+
+正式来宾共16次：inherited INTx/max 冷暖2、creator MSI-X/core2duo 冷暖2，原
+TCP6/TCP4/UDP6/UDP4 各冷暖2共8，再做原data/ACK和新增FIN preview/实际charge四个
+指定失败。MSI-X 是块设备共存，不声称 NIC MSI-X。正例必须完整kernel33，反例必须
+编译及真实到达指定 must-wait 业务断言；cold/warm沿用同盘身份。新FIN正例不冒充另跑
+旧tcp6-rx INTx/MSI-X全部矩阵；所有数字须以本批原始UART/帧/磁盘/命令核实。
+
+独立 [tcp6_fin_wire.py](../tools/network/tcp6_fin_wire.py) 保留原10项wire拒绝并加11项
+FIN拒绝；逐帧独立证明FIFO阶段、实际full IoOwner、FNV64、Wait/Complete/Retry、
+首FIN反向ACK被原poll消费后才READY、尾数据→EOF→第二FIN→最终ACK，最终ACK原poll
+早于DONE。正式聚合与另一进程verify必须绑定源码ZIP原字节、全部实际构建命令和
+产物manifest；复验不重新启动VM。正式回执及独立verify缺少任一项时不得合入main。
+
+仅使用QEMU私有Ethernet与127.0.0.1 fixture，Windows网络配置修改0、公网验收连接0。
+本批不证明其他TCP状态、data+FIN、Echo、分片重组、优先级/多队列/SMP、公网IPv6、
+实体NIC、RA/SLAAC完整用户ABI、TLS/HTTPS或其余覆盖矩阵完成。
+
 ## 公共 getent/curl 的 DNS 事务 ID 接入受权熵服务（2026-12-05，开发中验收契约）
 
 在已交付公共 CLI VFS 组合之后，继续覆盖矩阵的 DNS 可信熵缺口。本节先定义本批边界和
@@ -1602,7 +1658,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8/netcfg和netd基础按顶部回执验收；受控真实T1/T2/NAK/到期及applied-DNS UDP旧绑定撤销恢复已有正式五启动回执；真实getent/curl通过显式selector逐命令读取applied DNS的本批正式门见顶部，未获回执前不认领；长时间常驻运行、租约持久化与NSS文件自动发布待接 | 部分实现 |
 | 网络配置服务 | 已有独立受权op7只读查询/ip及op8 DHCP管理/netcfg；真实Shell同源执行以顶部正式配置回执为准。netd基础已接；独立服务监督、接口事件、NSS自动发布、手工配置及统一回滚未完成 | 部分实现 |
-| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已有显式native入口；resolver与持久pipeline的真实Ring3 wire已通过顶部同源正式回执，EDNS NSS接线与DNSSEC验签仍待验收；固定配置交互NSS已接；applied DHCP DNS绑定UDP已有正式验收，交互命令显式选择applied DNS的本批门见顶部；NSS文件自动发布/更新、DNSSEC、DNS可信随机接线及完整配置权限待接 | 部分实现 |
+| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已有显式native入口；resolver与持久pipeline的真实Ring3 wire已通过顶部同源正式回执，EDNS NSS接线与DNSSEC验签仍待验收；固定配置交互NSS已接；applied DHCP DNS绑定UDP已有正式验收，交互命令显式选择applied DNS的本批门见顶部；公共getent/curl的DNS事务ID已由e6ce01b及正式17次来宾回执接入受权熵种子；固定源端口53000、其余DNS调用方可信熵、通用CSPRNG、NSS文件自动发布/更新、DNSSEC及完整配置权限仍待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |

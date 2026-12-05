@@ -29,6 +29,17 @@ static int quiesce(el_u64 fd){
         if(el_sleep_until(el_ticks()+1))return 0;
     }
 }
+#ifdef ELARA_TCP6_FIN_RX_PROBE
+/* The first closer must prove peer ACK, never accept local retirement alone. */
+static int fin_confirmed(el_u64 fd){
+    for(;;){
+        el_i64 state=el_tcp_quiescence(fd);
+        if(state==EL_TCP_FIN_ACKNOWLEDGED)return 1;
+        if(state!=-EL_AGAIN&&state!=EL_TCP_PENDING)return 0;
+        if(el_sleep_until(el_ticks()+1))return 0;
+    }
+}
+#endif
 #ifdef ELARA_TCP6_RX_PROBE
 /* Readiness only: both real payload reads precede the finite barrier. Each
  * round crosses both processes and advances the existing network timer. The
@@ -120,6 +131,46 @@ int el_main(el_u64 argc,char **argv,char **envp){
      * The server publishes readiness only after its third ACK was polled. */
     if(el_tcp_send((el_u64)copy,"",0,1)!=0)return 235;
     if(!gate(ready,side,'E'))return 236;
+#ifdef ELARA_TCP6_FIN_RX_PROBE
+#ifdef ELARA_TCP6_FIN_CREATOR
+    const unsigned first_side=0;
+#else
+    const unsigned first_side=1;
+#endif
+    const int receiver=side!=first_side;
+    const unsigned initial=side?(receiver?253:256):(receiver?12:15);
+    if(!side){
+        el_i64 first=el_tcp_send((el_u64)copy,request,sizeof(request),1);
+        if(first!=128)return 211;
+        trace("RING3_TCP6_PARTIAL_WRITE first=128 total=256\n");
+        if(!send_all((el_u64)copy,request+(unsigned)first,256-(unsigned)first))return 212;
+        if(!receive_all((el_u64)copy,out,initial,3)||el_memcmp(out,reply,initial))return 213;
+    }else{
+        if(!receive_all((el_u64)copy,out,initial,13)||el_memcmp(out,request,initial))return 215;
+        if(!send_all((el_u64)copy,reply,sizeof(reply)-1))return 217;
+        trace("RING3_TCP6_SERVER_OK reply=15 before_eof=true\n");
+    }
+    if(!established_barrier(ready,side))return 234;
+    trace(side?"RING3_TCP6_ESTABLISHED_BARRIER side=1 rounds=32\n":"RING3_TCP6_ESTABLISHED_BARRIER side=0 rounds=32\n");
+    if(!receiver){
+        trace(side?"RING3_TCP6_FIN_DIRECTION first=server receiver=inherited\n":"RING3_TCP6_FIN_DIRECTION first=client receiver=creator\n");
+        if(el_tcp_shutdown_write((el_u64)copy)||!fin_confirmed((el_u64)copy))return 237;
+        trace(side?"RING3_TCP6_FIN_ACK_READY side=1\n":"RING3_TCP6_FIN_ACK_READY side=0\n");
+        if(!gate(ready,1,'Q'))return 238;
+        if(el_tcp_receive((el_u64)copy,out,1,1)!=0)return side?216:214;
+    }else{
+        if(!gate(ready,0,'Q'))return 238;
+        const unsigned char *expected=side?request:reply;
+        if(!receive_all((el_u64)copy,out+initial,3,3)||el_memcmp(out+initial,expected+initial,3))return 239;
+        trace(side?"RING3_TCP6_TAIL_READ side=1 bytes=3 hex=a7a4a5\n":"RING3_TCP6_TAIL_READ side=0 bytes=3 hex=454f46\n");
+        if(el_memcmp(out,expected,initial+3))return 240;
+        if(el_tcp_receive((el_u64)copy,out,1,1)!=0)return side?216:214;
+        trace(side?"RING3_TCP6_FIN_EOF side=1\n":"RING3_TCP6_FIN_EOF side=0\n");
+        if(el_tcp_shutdown_write((el_u64)copy))return 212;
+    }
+    if(el_close(ready))return 234;
+    trace(side?"RING3_TCP6_SERVER_EOF request=256 chunks=13\n":"RING3_TCP6_CLIENT_OK request=256 reply=15 eof=true chunks=3\n");
+#else
     if(!side){
         el_i64 first=el_tcp_send((el_u64)copy,request,sizeof(request),1);
         if(first!=128)return 211;
@@ -136,6 +187,7 @@ int el_main(el_u64 argc,char **argv,char **envp){
     if(el_tcp_shutdown_write((el_u64)copy))return 212;
     if(el_tcp_receive((el_u64)copy,out,1,1)!=0)return side?216:214;
     trace(side?"RING3_TCP6_SERVER_EOF request=256 chunks=13\n":"RING3_TCP6_CLIENT_OK request=256 reply=15 eof=true chunks=3\n");
+#endif
 #else
     if(!side){
         el_i64 first=el_tcp_send((el_u64)copy,request,sizeof(request),1);

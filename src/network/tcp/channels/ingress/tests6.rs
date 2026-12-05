@@ -9,6 +9,7 @@ use crate::network::{
 use core::{assert, assert_eq, assert_ne};
 
 mod addresses;
+mod fin;
 
 fn credit() -> Budget {
     Budget::new(1_000_000, 1_000_000, 1000)

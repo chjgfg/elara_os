@@ -1,4 +1,4 @@
-//! Independent real-wire witnesses for Established TCP6 receive ownership.
+//! Independent real-wire witnesses for Established TCP6 receive ownership and first FIN.
 use super::{machine, Processes};
 use crate::{
     network::{tcp::PollReport, BudgetRemaining, InterfaceId, Receive, QUEUE_DEPTH},
@@ -7,9 +7,17 @@ use crate::{
 };
 use core::format_args;
 
+const KINDS: usize = if cfg!(feature = "network-tcp6-fin-rx-probe") {
+    3
+} else {
+    2
+};
+
 #[derive(Clone, Copy)]
 pub(super) struct Packet {
     flags: u8,
+    #[cfg(feature = "network-tcp6-fin-rx-probe")]
+    low_header_bits: u8,
     seq: u32,
     ack: u32,
     payload: usize,
@@ -19,7 +27,9 @@ impl Packet {
         match (self.flags, self.payload) {
             (0x10 | 0x18, 1..) => 0,
             (0x10, 0) => 1,
-            _ => 2,
+            #[cfg(feature = "network-tcp6-fin-rx-probe")]
+            (0x11, 0) if self.low_header_bits == 0 => 2,
+            _ => KINDS,
         }
     }
 }
@@ -40,14 +50,16 @@ pub(super) struct Probe {
     peer_fin: [bool; 2],
     pending: [[Option<Packet>; QUEUE_DEPTH]; 2],
     pending_len: [usize; 2],
-    injected: [bool; 2],
-    retried: [bool; 2],
+    injected: [bool; KINDS],
+    retried: [bool; KINDS],
     waiting: Option<Waiting>,
-    bytes: [u64; 2],
-    frames: [u64; 2],
+    bytes: [u64; KINDS],
+    frames: [u64; KINDS],
     creator: (u64, u64),
     inherited: (u64, u64),
     control: u64,
+    #[cfg(feature = "network-tcp6-fin-rx-probe")]
+    fin_receivers: [bool; 2],
 }
 fn hash(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
@@ -58,6 +70,8 @@ fn label(kind: usize) -> &'static str {
     match kind {
         0 => "data",
         1 => "ack",
+        #[cfg(feature = "network-tcp6-fin-rx-probe")]
+        2 => "fin",
         _ => "control",
     }
 }
@@ -72,14 +86,16 @@ impl Probe {
             peer_fin: [false; 2],
             pending: [[None; QUEUE_DEPTH]; 2],
             pending_len: [0; 2],
-            injected: [false; 2],
-            retried: [false; 2],
+            injected: [false; KINDS],
+            retried: [false; KINDS],
             waiting: None,
-            bytes: [0; 2],
-            frames: [0; 2],
+            bytes: [0; KINDS],
+            frames: [0; KINDS],
             creator: (0, 0),
             inherited: (0, 0),
             control: 0,
+            #[cfg(feature = "network-tcp6-fin-rx-probe")]
+            fin_receivers: [false; 2],
         }
     }
     /// Parse fixture bytes independently of all production preview/attribution.
@@ -110,6 +126,8 @@ impl Probe {
         }
         Some(Packet {
             flags: bytes[67],
+            #[cfg(feature = "network-tcp6-fin-rx-probe")]
+            low_header_bits: bytes[66] & 0x0f,
             seq: u32::from_be_bytes(bytes[58..62].try_into().unwrap()),
             ack: u32::from_be_bytes(bytes[62..66].try_into().unwrap()),
             payload: payload - tcp_header,
@@ -200,7 +218,7 @@ impl Probe {
         self.established[index]
             && !self.local_fin[index]
             && !self.peer_fin[index]
-            && packet.kind() < 2
+            && packet.kind() < KINDS
     }
     pub(super) fn prepare(
         &mut self,
@@ -272,6 +290,15 @@ impl Probe {
                     index,
                     bytes.len()
                 ));
+                #[cfg(feature = "network-tcp6-fin-rx-probe")]
+                if wait.kind == 2 {
+                    machine::print(format_args!(
+                        "TCP6_FIN_RX_WAIT index={} bytes={} hash={} preserved=1 witness=0\n",
+                        index,
+                        bytes.len(),
+                        hash(bytes)
+                    ));
+                }
             }
             wait.observed = true;
         }
@@ -282,9 +309,25 @@ impl Probe {
         owners: [IoOwner; 2],
         attribution: RxAttribution,
         bytes: &[u8],
-        charged: u64,
+        charge: (u64, Option<(IoOwner, u64)>),
         totals: ((u64, u64), (u64, u64)),
     ) {
+        let (charged, actual) = charge;
+        #[cfg(feature = "network-tcp6-fin-rx-probe")]
+        let actual_owner =
+            {
+                let (owner, actual_charged) = actual.expect("TCP6_FIN_RX_COMPLETE_WITNESS");
+                assert_eq!(actual_charged, charged, "TCP6_FIN_RX_ACTUAL_CHARGE");
+                // Before must-wait: both negative controls retain evidence of the
+                // wrong actual admission while still failing the original gate.
+                machine::print(format_args!(
+                "TCP6_FIN_RX_CHARGE index={} bytes={} charged={} hash={} task={} owner={owner:?}\n",
+                index, bytes.len(), actual_charged, hash(bytes), owner.task().slot()
+            ));
+                owner
+            };
+        #[cfg(not(feature = "network-tcp6-fin-rx-probe"))]
+        let _ = actual;
         assert_eq!(charged, bytes.len() as u64, "TCP6_RX_EXACT_WIRE_CHARGE");
         assert_eq!(
             totals.1,
@@ -312,8 +355,16 @@ impl Probe {
                 bytes.len()
             ));
         }
+        #[cfg(feature = "network-tcp6-fin-rx-probe")]
+        assert_eq!(
+            actual_owner,
+            attribution.owner(),
+            "TCP6_FIN_RX_FULL_ADMISSION_OWNER"
+        );
+        #[cfg(not(feature = "network-tcp6-fin-rx-probe"))]
+        let actual_owner = attribution.owner();
         let packet = Self::packet(1 - index, bytes);
-        let kind = packet.map_or(2, Packet::kind);
+        let kind = packet.map_or(KINDS, Packet::kind);
         let expected = self.readers[index].unwrap_or(owners[index]);
         let candidate = self.candidate(index, packet);
         let class = match attribution {
@@ -333,6 +384,10 @@ impl Probe {
                 );
                 assert_eq!(inherited, index == 0, "TCP6_RX_INHERITANCE");
                 assert_eq!(owner == owners[index], !inherited, "TCP6_RX_ORIGIN_READER");
+                #[cfg(feature = "network-tcp6-fin-rx-probe")]
+                if kind == 2 {
+                    self.fin_receivers[index] = true;
+                }
                 self.frames[kind] += 1;
                 self.bytes[kind] += charged;
                 if inherited {
@@ -365,7 +420,7 @@ impl Probe {
             machine::print(format_args!("{:02x}", byte));
         }
         machine::print(format_args!("\nTCP6_RX_FRAME index={} bytes={} charged={} kind={} class={} task={} creator={} reader={}\n",
-            index, bytes.len(), charged, label(kind), class, attribution.owner().task().slot(),
+            index, bytes.len(), charged, label(kind), class, actual_owner.task().slot(),
             owners[index].task().slot(), expected.task().slot()));
     }
     pub(super) fn done(&self, total: u64) {
@@ -373,8 +428,11 @@ impl Probe {
         assert_eq!(self.local_fin, [true; 2], "TCP6_RX_REAL_LOCAL_FINS");
         assert_eq!(self.peer_fin, [true; 2], "TCP6_RX_REAL_PEER_FINS");
         assert_eq!(self.pending_len, [0; 2], "TCP6_RX_NO_PENDING_RAW_TCP");
-        assert_eq!(self.injected, [true; 2], "TCP6_RX_DATA_ACK_WAIT_INJECTED");
-        assert_eq!(self.retried, [true; 2], "TCP6_RX_DATA_ACK_WAIT_RETRIED");
+        assert_eq!(
+            self.injected, [true; KINDS],
+            "TCP6_RX_DATA_ACK_WAIT_INJECTED"
+        );
+        assert_eq!(self.retried, [true; KINDS], "TCP6_RX_DATA_ACK_WAIT_RETRIED");
         assert!(self.waiting.is_none(), "TCP6_RX_NO_PENDING_WAIT");
         assert!(
             self.frames[0] >= 3 && self.frames[1] >= 2,
@@ -385,17 +443,37 @@ impl Probe {
             "TCP6_RX_CREATOR_INHERITED"
         );
         assert_eq!(
-            self.bytes[0] + self.bytes[1] + self.control,
+            self.bytes.iter().sum::<u64>() + self.control,
             total,
             "TCP6_RX_TOTAL_WIRE"
         );
         assert_eq!(
             self.creator.1 + self.inherited.1,
-            self.bytes[0] + self.bytes[1],
+            self.bytes.iter().sum::<u64>(),
             "TCP6_RX_CLASS_TOTAL"
         );
+        #[cfg(not(feature = "network-tcp6-fin-rx-probe"))]
         machine::print(format_args!("TCP6_RX_RESULT data_frames={} data_bytes={} ack_frames={} ack_bytes={} control_bytes={} creator_frames={} creator_bytes={} inherited_frames={} inherited_bytes={} data_wait=1 ack_wait=1\n",
             self.frames[0], self.bytes[0], self.frames[1], self.bytes[1], self.control,
             self.creator.0, self.creator.1, self.inherited.0, self.inherited.1));
+        #[cfg(feature = "network-tcp6-fin-rx-probe")]
+        {
+            #[cfg(feature = "network-tcp6-fin-creator-probe")]
+            let (fin_index, direction) = (1, "creator");
+            #[cfg(not(feature = "network-tcp6-fin-creator-probe"))]
+            let (fin_index, direction) = (0, "inherited");
+            let mut receivers = [false; 2];
+            receivers[fin_index] = true;
+            assert_eq!(self.fin_receivers, receivers, "TCP6_FIN_RX_RECEIVER");
+            assert_eq!(self.frames[2], 1, "TCP6_FIN_RX_ONE_FIRST_FIN");
+            assert!(self.bytes[2] >= 74, "TCP6_FIN_RX_COMPLETE_WIRE");
+            machine::print(format_args!("TCP6_FIN_RX_RESULT data_frames={} data_bytes={} ack_frames={} ack_bytes={} fin_frames={} fin_bytes={} control_bytes={} creator_frames={} creator_bytes={} inherited_frames={} inherited_bytes={} data_wait=1 ack_wait=1 fin_wait=1\n",
+                self.frames[0], self.bytes[0], self.frames[1], self.bytes[1], self.frames[2], self.bytes[2], self.control,
+                self.creator.0, self.creator.1, self.inherited.0, self.inherited.1));
+            machine::print(format_args!(
+                "TCP6_FIN_RX_DONE direction={} fin_index={} fin_frames=1 fin_wait=1 actual_owner=1 pending=0\n",
+                direction, fin_index
+            ));
+        }
     }
 }

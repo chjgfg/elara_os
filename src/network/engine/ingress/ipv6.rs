@@ -1,10 +1,10 @@
-//! Observe only locally deliverable TCP6 ACK/data on the original ingress path.
+//! Observe locally deliverable TCP6 ACK/data and pure FIN+ACK on the original path.
 use super::*;
 use crate::network::{ingress::Tcp6Ingress, ipv6::wire as wire6, Endpoint6, Ipv6};
 
 impl Network {
     /// This never advances DAD, TCP, queues, filters, budgets or the clock.
-    /// Control packets and extension headers retain the worker's ownership.
+    /// Other control packets and extension headers retain the worker's ownership.
     pub fn preview_tcp6_ingress(
         &self,
         interface: InterfaceId,
@@ -92,7 +92,14 @@ impl Network {
             &ChecksumCapabilities::default(),
         )
         .map_err(|_| PacketError::Tcp)?;
-        if packet.syn() || packet.fin() || packet.rst() || !packet.ack() {
+        if packet.syn() || packet.rst() || !packet.ack() {
+            return Ok(None);
+        }
+        // Only an empty, exact FIN+ACK may share an established reader's path.
+        // Binding still checks the socket state; poll alone validates sequence.
+        if packet.fin()
+            && (!packet.payload().is_empty() || ip.data[12] & 0x0f != 0 || ip.data[13] != 0x11)
+        {
             return Ok(None);
         }
         Ok(Some(Tcp6Ingress {

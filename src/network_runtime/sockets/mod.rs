@@ -741,6 +741,24 @@ impl<'a> Service<'a> {
         bytes: &[u8],
         budget: &mut Budget,
     ) -> Result<Ingest, OpenError> {
+        self.ingest_observed(runtime, owner, interface, bytes, budget, |_, _| {})
+    }
+    /// Witness the same full IoOwner passed to the original Runtime admission.
+    pub fn ingest_observed<
+        B: Backend,
+        const F: usize,
+        const V: usize,
+        const M: usize,
+        const C: usize,
+    >(
+        &mut self,
+        runtime: &mut Runtime<B, F, V, M, C>,
+        owner: IoOwner,
+        interface: InterfaceId,
+        bytes: &[u8],
+        budget: &mut Budget,
+        on_charge: impl FnOnce(IoOwner, u64),
+    ) -> Result<Ingest, OpenError> {
         self.egress_gate(interface).map_err(OpenError::DnsBinding)?;
         let now = self.now_ms;
         runtime.validate_io_owner(owner).map_err(OpenError::Owner)?;
@@ -749,7 +767,7 @@ impl<'a> Service<'a> {
             .rx_attribution(runtime, interface, bytes, owner)
             .owner();
         let result = Session::open(runtime, &mut self.network, charged_owner, interface)?
-            .ingest_attributed(charged_owner, bytes, budget, now)
+            .ingest_attributed_observed(charged_owner, bytes, budget, now, on_charge)
             .map_err(OpenError::Network);
         self.refresh_dns_publications();
         result

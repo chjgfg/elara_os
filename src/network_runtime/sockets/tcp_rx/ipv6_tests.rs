@@ -5,6 +5,9 @@ use crate::user_runtime::{Exit, ServiceIo, Tcp6Open};
 use core::matches;
 use std::{assert, assert_eq};
 
+#[path = "fin6_tests.rs"]
+mod fin;
+
 struct Actual<'s, 'p> {
     service: &'s mut Service<'p>,
     fixture: Vec<u8>,
