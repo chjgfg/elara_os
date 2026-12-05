@@ -95,6 +95,10 @@ typedef struct { el_net_dns_config transport; el_net_dns_edns edns; } el_net_dns
 typedef struct { el_net_dns_report transport; el_net_dns_edns_reply edns; } el_net_dns_edns_report;
 el_net_result el_net_resolve_edns_config(const char *,const el_net_dns_edns_config *,
     unsigned char *,el_u64,el_u64 *,el_net_dns_edns_report *);
+/* Explicit EDNS UDP-only entry: rejects TCP_ON_TC instead of downgrading;
+ * shares all validation, retries, close handling and absolute deadline. */
+el_net_result el_net_resolve_edns_udp_only_config(const char *,const el_net_dns_edns_config *,
+    unsigned char *,el_u64,el_u64 *,el_net_dns_edns_report *);
 /* Explicit NSS EDNS: source configuration still comes from the original fixed
  * VFS files. No legacy-EDNS downgrade or extra socket authority is implied. */
 typedef struct { el_net_nss_config sources;el_net_dns_edns edns; } el_net_nss_edns_config;
@@ -105,6 +109,10 @@ el_net_result el_net_nss_edns_resolve(const char *,const el_net_nss_edns_config 
     unsigned char *,el_u64,el_u64 *,el_net_nss_edns_report *);
 /* Seed is requested only for a selected DNS source; local answers need no handle. */
 el_net_result el_net_nss_edns_resolve_seeded(const char *,const el_net_nss_edns_config *,
+    unsigned char *,el_u64,el_u64 *,el_net_nss_edns_report *,el_u64);
+/* Explicit seeded EDNS UDP-only NSS: rejects other transport policies
+ * before literal/files lookup or entropy access; uses the shared workers. */
+el_net_result el_net_nss_edns_resolve_udp_only_seeded(const char *,const el_net_nss_config *,const el_net_dns_edns *,
     unsigned char *,el_u64,el_u64 *,el_net_nss_edns_report *,el_u64);
 /* Explicit caller-owned TCP53 connection; serialize calls, initialize with {0}.
  * Four pending/unconsumed answers, strictly increasing IDs per connection.

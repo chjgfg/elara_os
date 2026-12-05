@@ -48,6 +48,10 @@ static el_net_result answer_edns_for(const char *host,unsigned id,const dns_wire
         ?el_net_dns_answer_tcp_edns(host,id,&wire->edns,p,size,ip,reply)
         :el_net_dns_answer_edns(host,id,&wire->edns,p,size,ip,reply);
 }
+static el_net_result answer_udp_edns_for(const char *host,unsigned id,const dns_wire *wire,
+    el_net_dns_transport transport,const unsigned char *p,el_u64 size,el_u64 *ip,el_net_dns_edns_reply *reply){
+    (void)transport;return el_net_dns_answer_edns(host,id,&wire->edns,p,size,ip,reply);
+}
 static el_net_result truncated_legacy_for(const char *host,unsigned id,const dns_wire *wire,
     const unsigned char *p,el_u64 size){
     (void)wire;return el_net_dns_truncated(host,id,p,size);
@@ -184,4 +188,18 @@ el_net_result el_net_resolve_udp_only_config(const char *host,const el_net_dns_c
     const dns_wire wire={DNS_WIRE_LEGACY,{0,0},query_legacy_for,answer_udp_for,0,0};
     el_net_dns_edns_reply ignored={0};
     return resolve_wire(host,c,p,cap,ip,r,&wire,&ignored);
+}
+/* Private shared destination: NSS borrows its existing transport/reply fields. */
+el_net_result el_net_resolve_edns_udp_only_into(const char *host,const el_net_dns_config *c,
+    const el_net_dns_edns *edns,unsigned char *p,el_u64 cap,el_u64 *ip,
+    el_net_dns_report *r,el_net_dns_edns_reply *reply){
+    if(!c||!edns||c->fallback!=EL_NET_DNS_UDP_ONLY)return EL_NET_INVALID;
+    const dns_wire wire={DNS_WIRE_EDNS,*edns,query_edns_for,answer_udp_edns_for,0,0};
+    return resolve_wire(host,c,p,cap,ip,r,&wire,reply);
+}
+el_net_result el_net_resolve_edns_udp_only_config(const char *host,const el_net_dns_edns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_dns_edns_report *r){
+    if(!r)return EL_NET_INVALID;*r=(el_net_dns_edns_report){0};
+    if(!c)return EL_NET_INVALID;
+    return el_net_resolve_edns_udp_only_into(host,&c->transport,&c->edns,p,cap,ip,&r->transport,&r->edns);
 }

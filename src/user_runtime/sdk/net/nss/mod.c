@@ -172,6 +172,13 @@ static el_net_result nss_edns_resolve_for(void *opaque,const char *host,const el
     el_net_result result=el_net_resolve_edns_config(host,&config,p,cap,ip,&report);
     r->dns=report.transport;*context->reply=report.edns;return result;
 }
+el_net_result el_net_resolve_edns_udp_only_into(const char *,const el_net_dns_config *,
+    const el_net_dns_edns *,unsigned char *,el_u64,el_u64 *,el_net_dns_report *,el_net_dns_edns_reply *);
+static el_net_result nss_edns_udp_resolve_for(void *opaque,const char *host,const el_net_dns_config *c,
+    unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r){
+    const nss_edns_context *context=opaque;
+    return el_net_resolve_edns_udp_only_into(host,c,&context->edns,p,cap,ip,&r->dns,context->reply);
+}
 static el_net_result resolve_for(const char *host,const el_net_nss_config *c,
     unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_report *r,
     nss_resolver callback,void *context){
@@ -289,4 +296,12 @@ el_net_result el_net_nss_edns_resolve_seeded(const char *host,const el_net_nss_e
     if(!c||!nss_edns_valid(&c->edns))return EL_NET_INVALID;
     nss_edns_context context={c->edns,&r->edns};
     return el_net_nss_resolve_custom_seeded(host,&c->sources,p,cap,ip,&r->transport,nss_edns_resolve_for,&context,handle);
+}
+el_net_result el_net_nss_edns_resolve_udp_only_seeded(const char *host,const el_net_nss_config *c,
+    const el_net_dns_edns *edns,unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_edns_report *r,el_u64 handle){
+    if(!r)return EL_NET_INVALID;*r=(el_net_nss_edns_report){0};
+    if(!c||c->dns.fallback!=EL_NET_DNS_UDP_ONLY||!edns||!nss_edns_valid(edns))return EL_NET_INVALID;
+    nss_edns_context context={*edns,&r->edns};
+    nss_seeded_context seeded={nss_edns_udp_resolve_for,&context,handle};
+    return resolve_for(host,c,p,cap,ip,&r->transport,nss_seeded_dns,&seeded);
 }

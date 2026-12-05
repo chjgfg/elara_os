@@ -65,11 +65,12 @@ int el_main(el_u64 argc,char **argv,char **env){
     el_u64 deadline=inherited_deadline?inherited_deadline:now+8000,ip=0;
     if(deadline<=now||deadline-now>8000)return 28;
     const el_net_dns_config transport={0,53000,0,deadline,0,EL_NET_DNS_UDP_ONLY};
-    el_net_nss_report report;
-    el_net_result result=el_net_nss_load(&transport,&names,response,4096,&report);
+    const el_net_dns_edns edns={1232,0};
+    el_net_nss_edns_report report;
+    el_net_result result=el_net_nss_load(&transport,&names,response,4096,&report.transport);
     if(result!=EL_NET_OK)return failed("dns",result);
     if(el_ticks()>=deadline)return failed("dns",EL_NET_TIMEOUT);
-    result=el_net_nss_resolve_udp_only_seeded(args.host,&names,response,sizeof(response),&ip,&report,entropy);
+    result=el_net_nss_edns_resolve_udp_only_seeded(args.host,&names,&edns,response,sizeof(response),&ip,&report,entropy);
     if(result!=EL_NET_OK)return failed("dns",result);
     if(args.command==EL_NET_COMMAND_HOSTS){
         if(!address(ip)||!emit(output," ")||!emit(output,args.host)||!emit(output,"\n"))return 23;return 0;
