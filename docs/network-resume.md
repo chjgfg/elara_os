@@ -1,5 +1,29 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-06：Echo6 r9 已合 main 和双远端，native 构建 profile 专项通过
+
+Echo6 当前交付提交为 `33f6c780db7e35cb81864600cfe891d3dafa857e`，main、Gitee、
+GitHub 已按真实 push 日志及双轮 ls-remote 核对一致。r9 正式回执、独立
+verification 与 delivery 位于 `target/network-echo6-rx-mainline-2026-12-05-r9/`；
+docs 中正式回执为 `network-echo6-rx-mainline-acceptance-2026-12-05.json`。
+共享 Rust 实跑 1228 项，3 个 no_std 和 20 次私有来宾通过相应原门
+（16 成功、4 指定失败），十项回执篡改拒绝；Shell11 原字节保持。
+r7/r8 失败原件保留，不改判。完整网络继续 in_progress。
+
+随后仅修 native 环境两个入口：统一 dev/test debug=0，并使 DNS/NSS/EDNS
+调用链实际经过 helper。专项 run-r3 的两次离线 Cargo 与真实测试 1/0、
+三项摘门、三个根外拒绝和独立 verify 均通过，固定根 rlib 未变化；正式
+回执见 `docs/network-native-cache-profile-acceptance-2026-12-06.json`。
+run 与 run-r2 保存工具调用名及跨进程环境比较错误的开发失败，详情统一
+见 network.md 顶部。复核命令：
+`python -X utf8 -B -u tools/network/build_cache_profile_acceptance.py --stage verify --output target/network-native-cache-profile-2026-12-06-r1/run-r3`。
+本专项只控制后续 native 构建设置，不清理、不宣称已节省 GiB，不代替协议验收。
+
+下一网络能力仍为现有 ping6 候选；旧执行 route 绑定失败 Echo6 r7，须在
+本轮实际交付后以真实新 baseline 和两远端身份最小重绑定，再走原 30 次
+来宾与独立复验，不能直接执行旧 route。不得新建缓存根或 worktree。
+旧目录清理仍须按已列清单等用户确认；不修改 Windows 网络配置。
+
 ## 2026-12-06：Echo6 r8 来宾全通过，汇总环境键误判修复后重新冻结
 
 r8 的共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式及 216 条 C 编译/执行

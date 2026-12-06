@@ -27,7 +27,7 @@ def environment(cache_root=build_cache.CACHE_ROOT):
     n.require(native.is_dir() and native.resolve().parent == root
               and temporary.is_dir() and temporary.resolve().parent == native.resolve(),
               'existing native compiler cache and temporary directory inside original D cache')
-    return dict(os.environ, CARGO_TARGET_DIR=str(native), CARGO_INCREMENTAL='0',
+    return dict(build_cache.native_environment(os.environ, root),
                 TEMP=str(temporary), TMP=str(temporary), TMPDIR=str(temporary),
                 ZIG_GLOBAL_CACHE_DIR=str(native), ZIG_LOCAL_CACHE_DIR=str(native))
 

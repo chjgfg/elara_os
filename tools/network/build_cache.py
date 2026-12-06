@@ -22,7 +22,8 @@ def checked_cache(path):
 
 def native_environment(environment, cache_root):
     return dict(environment, CARGO_TARGET_DIR=str(checked_cache(cache_root) / 'native'),
-                CARGO_INCREMENTAL='0')
+                CARGO_INCREMENTAL='0', CARGO_PROFILE_DEV_DEBUG='0',
+                CARGO_PROFILE_TEST_DEBUG='0')
 
 
 def _lock_byte(handle, *, release=False):

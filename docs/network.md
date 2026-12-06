@@ -1,5 +1,34 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-06：Echo6 r9 已交付，native 构建关闭调试信息
+
+Echo6 r9 已由 `33f6c780db7e35cb81864600cfe891d3dafa857e` 单提交合入 main，
+Gitee、GitHub 分别推送并经两轮 `git ls-remote` 核对一致。正式原件为
+[Echo6 回执](network-echo6-rx-mainline-acceptance-2026-12-05.json)，独立复验位于
+`target/network-echo6-rx-mainline-2026-12-05-r9/verification.json`，状态
+`independent_replay_passed`，十项指定回执篡改均被原门拒绝。共享 Rust 实跑
+1228 项、3 个 no_std、严格 Clippy、格式及原业务门通过；20 次来宾包括
+16 次成功和 4 次指定失败。仅 QEMU 私有 fixture，Windows 网络配置修改和
+新增公网验收连接均为 0，不证明公网 IPv6、交互 ping6 或整个网络完成。
+下方 r7/r8 失败记录保留原判，不能与 r9 拼接为一次验收。
+
+为限制后续 native 构建体积，`build_cache.native_environment()` 统一设置
+`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0`，DNS/NSS/EDNS 入口
+经该 helper 构造环境。原唯一 D 盘缓存根、incremental=0、TEMP/TMP/TMPDIR、
+Zig 字段与目录边界保持。专项[验收器](../tools/network/build_cache_profile_acceptance.py)
+真实离线构建无依赖小程序的 dev/test 两种 profile，原始 Cargo JSON 均确认
+debuginfo=0，测试程序 1/0；3 项摘门和 3 个根外路径拒绝成立，固定根 rlib
+前后字节不变。[专项回执](network-native-cache-profile-acceptance-2026-12-06.json)
+与独立复验通过。原件位于 `target/network-native-cache-profile-2026-12-06-r1/run-r3/`。
+复核命令：`python -X utf8 -B -u tools/network/build_cache_profile_acceptance.py --stage verify --output target/network-native-cache-profile-2026-12-06-r1/run-r3`。
+
+开发修订：首次工具启动把 Cargo 链接解析为 rustup，现保留 Cargo 启动名并
+继续核对实际文件字节；r2 独立复验错误要求跨进程的整个父环境哈希相同，
+现每次调用各自证明父环境不变，并跨进程比较全部九个实际构建字段、摘门
+与拒绝根。失败原件保留 run/、run-r2/，r2 对外回执原字节移存于其
+`receipt-before-verify-failure.json`。未修改 Windows 网络配置，未启动来宾；
+本专项不清理旧产物，不承诺已释放 GiB，也不认领新的网络协议能力。
+
 ## 2026-12-06：Echo6 r8 来宾全通过，汇总环境键误判修复后重新冻结
 
 r8 的共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式及 216 条 C 编译/执行
