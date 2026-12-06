@@ -3,13 +3,15 @@
 //! is created here. The caller supplies monotonic time, I/O credit and frames.
 pub mod dhcp;
 pub mod dns;
+pub mod echo6;
+pub use echo6::{Echo6Binding, EchoInfo6};
 pub mod egress;
-pub mod ingress;
 mod engine;
 mod filter;
 mod fragment;
 mod history;
 mod icmp;
+pub mod ingress;
 pub mod ipv6;
 mod queue;
 pub mod tcp;

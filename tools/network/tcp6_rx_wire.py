@@ -640,6 +640,8 @@ def audit_guest(value, directory, source):
     import rx_mainline_evidence as evidence
     require = n.require
     kind = value['kind']
+    selected = (m.guest_oracle(value.get('wire_semantics', 'legacy_established_v1'))
+                if kind.startswith('tcp6') and kind != 'tcp6-original' else None)
     features, mode, cpu, failure = m.settings(kind)
     require(value['schema'] == m.SCHEMA+'.guest' and value['source'] == source
             and value['features'] == features and value['windows_network_changes'] == value['public_connections'] == 0,
@@ -686,6 +688,16 @@ def audit_guest(value, directory, source):
                     and failure in text and 'FAIL ' in text and 'USER_ACCEPTANCE_OK' not in text,
                     'compiled actual designated hardware assertion failure')
             continue
+        if selected is not None:
+            semantics = value.get('wire_semantics', 'legacy_established_v1')
+            if semantics == 'legacy_established_v1':
+                require('TCP6_RX_SEMANTICS' not in text,
+                        'legacy TCP6 evidence cannot hide current wire semantics')
+            else:
+                require(re.findall(r'^TCP6_RX_SEMANTICS (.+)$', text, re.M)
+                        == ['phase_exact_v2']
+                        and text.count('TCP6_RX_SEMANTICS') == 1,
+                        'current TCP6 receipt and raw semantics agree exactly')
         require(value['status'] == 'development_guest_passed' and raw['exit_code'] == 33
                 and 'USER_ACCEPTANCE_OK' in text and not app.kernel_failed(text)
                 and raw['uart_commands'] == app.UART_COMMANDS
@@ -698,7 +710,7 @@ def audit_guest(value, directory, source):
                         'DATA_CREATED' if index == 0 else 'DATA_RETAINED']:
             require(witness in text, 'original guest witness '+witness)
         expected = (m.old6.oracle.wire(text) if kind == 'tcp6-original' else
-                    dict(wire=wire(text), controls=controls(text))) if kind.startswith('tcp6') else {
+                    dict(wire=selected.wire(text), controls=selected.controls(text))) if kind.startswith('tcp6') else {
                         'tcp4': lambda: m.rx.tcp.wire(text),
                         'udp6': lambda: dict(udp6_rx=m.rx.udp.wire(text), oracle_controls=m.rx.udp.oracle_controls(text)),
                         'udp4': lambda: m.rx.tcp.rx.wire(text)}[kind]()

@@ -248,6 +248,7 @@ impl Service<'_> {
         }
         self.refresh_bindings();
         self.refresh_echoes();
+        self.refresh_echoes6();
     }
 }
 #[cfg(test)]

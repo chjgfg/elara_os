@@ -270,7 +270,7 @@ impl Network {
                 if ip.data.len() + 40 > self.interface(at).config.mtu {
                     return Err(PacketError::Oversize.into());
                 }
-                if ip.protocol == 58 {
+                if ip.protocol == 58 && !matches!(ip.data.first(), Some(128 | 129)) {
                     return self.receive_nd(at, &ip, source_mac, now);
                 }
                 if !ip.source.unicast()
@@ -292,6 +292,9 @@ impl Network {
                     ));
                 }
             }
+        }
+        if ip.protocol == 58 && matches!(ip.data.first(), Some(128 | 129)) {
+            return self.receive_echo6_frame(at, id, &ip);
         }
         if ip.protocol == 6 {
             wire6::tcp(&ip)?;

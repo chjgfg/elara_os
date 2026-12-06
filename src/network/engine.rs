@@ -16,6 +16,7 @@ use core::{
 };
 mod deferred;
 mod dhcp;
+mod echo6;
 mod egress;
 mod history;
 mod ingress;
@@ -102,6 +103,8 @@ struct Interface {
     up: bool,
     transmit: Queue<Outbound, QUEUE_DEPTH>,
     echoes: Queue<Echo, QUEUE_DEPTH>,
+    echoes6: Queue<super::echo6::Queued, QUEUE_DEPTH>,
+    echo6_epoch: Option<u64>,
     neighbors: [Option<Neighbor>; NEIGHBORS],
     stats: InterfaceStats,
 }
@@ -244,6 +247,8 @@ impl Network {
             up: true,
             transmit: Queue::new(),
             echoes: Queue::new(),
+            echoes6: Queue::new(),
+            echo6_epoch: Some(1),
             neighbors: [None; NEIGHBORS],
             stats: InterfaceStats::default(),
         });
@@ -276,6 +281,7 @@ impl Network {
     pub fn set_link(&mut self, id: InterfaceId, up: bool) -> Result<(), Error> {
         let at = self.interface_index(id)?;
         if !up {
+            self.retire_echo6(at);
             self.sent_history.revoke(id, |_| true, false);
             self.revoke_deferred(id, icmp::ErrorRevocation::LinkDown);
             self.revoke_errors(at);

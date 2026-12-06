@@ -1,5 +1,7 @@
 //! Read-only ingress observations, never admission permits or user capabilities.
+mod echo6;
 use super::{ipv6::addressing::AddressId6, Endpoint, Endpoint6, InterfaceId, Ipv4};
+pub use echo6::{Echo6Ingress, Echo6Preview, Echo6Skip};
 
 /// A validated local, unfragmented IPv4 Echo reply observation. It carries
 /// the original complete interface identity and wire tuple, never a reader

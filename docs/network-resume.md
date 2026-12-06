@@ -1,5 +1,244 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-06：Echo6 r8 来宾全通过，汇总环境键误判修复后重新冻结
+
+r8 的共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式及 216 条 C 编译/执行
+均符合预期；20 次来宾全部执行，16 次成功与 4 次指定失败均经原门接受。
+最终 aggregate exit1，失败门为 echo6-fresh-stage-evidence-closure:native；
+没有正式回执、独立复验或交付，r8 原件不改判成功。
+
+首个误判位于 native/dependency-build-request.json 的 behavior_environment
+字典键 TARGET，其值为 null。Windows 上该名称被路径解析为项目 target 目录，
+原闭包遍历因此把环境元数据键误作阶段外文件引用。修复只区分明确的环境
+标识映射与文件路径映射；真实证据路径、传递引用、重解析点和原环境身份
+核对保持严格，不将共享缓存加入证据白名单，不修改网络生产语义。
+
+候选及 107 项正反对照见接续根 stage-env-key-repair-r15/；早期角色过宽及弱身份
+候选均已撤销，不作为安装或验收依据。安装前使用 r8 全部
+原始证据完成内存候选聚合预检及十项回执篡改对照，仅为开发诊断，未写正式
+回执。原 r8 frozen、源码 ZIP、native/guest/aggregate 日志保持原字节。
+修后 r9 必须重新冻结并完整执行 native、20 次来宾、聚合、独立复验和终审，
+再中文单提交、合 main、分别推送并核对两远端。59 候选/60 交付、Shell11、
+既有 D 盘缓存根和资源规格保持；Windows 网络配置修改 0，公网新增连接 0。
+整个网络子系统仍 in_progress，不将有限 Echo6 外推为公网 IPv6 或完整网络。
+
+## 2026-12-06：Echo6 r7 停在旧 TCP6 FIN 判据，当前语义修复待验收
+
+r7 的完整 native 已通过：共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式及
+216 条 C 编译/执行。前 18 次来宾符合预期（14 次成功、4 次指定失败）；第 19 次
+TCP6 冷启动收到合法空 FIN+ACK 后在 TCP6_RX_ESTABLISHED_RAW_STAGE 失败，
+暖启动、聚合、独立复验和交付均未执行，不能认领本批正式通过或合入。
+
+失败原件保留 target/network-echo6-rx-mainline-2026-12-05-r7/ 及接续根的
+formal-execution-r7/guest-result.json。独立解码确认 74 字节完整校验和有效、
+flags=0x011、无 payload，实际 Established reader 已正确承担整帧费用。旧
+观察器只识别 data/ACK，FIN 被当成范围外；旧 wire 同时仍要求 FIN 走 worker。
+这不支持回退已交付引擎行为或延长 barrier。修前 7 源和失败状态保存在接续根
+retained-tcp6-repair-r13/。
+
+修复候选分开报文统计容量和必需 Wait 集合；原 256/15 字节、32 轮同步、
+data/ACK 各一次 Wait、冷暖启动和完整原始报文保持。新执行明确记录
+phase_exact_v2，逐帧核实际 Pool 状态、原始 FIFO 和完整实际 IoOwner；历史
+无版本回执仍按原 v1 审计，v2 不允许降级。须先真实 TCP6 开发冷暖复验，再
+重新冻结运行完整 native、20 次来宾、独立复验和交付，不拼接 r7 为正式成功。
+Windows 网络配置修改 0，构建仍用原 D 盘缓存；Shell11 原字节保持。
+
+
+## 2026-12-06：Echo6 r6 主动停止于重复源码扫描，审核去重后完整重跑 r7
+
+r6 已实跑共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式和差异门；216 条 C
+编译/执行均符合各自预期。native 总回执尚未生成，正式来宾 0 次。本批为主动
+停止的性能修复前批，不改判成功，不用于认领正式验收或交付。原件及真实非零
+退出记录保留于 target/network-echo6-rx-mainline-2026-12-05-r6/ 和接续阶段日志。
+
+根因是只读 C 回执审核对同一冻结源码重复执行 432 次全树快照；修复仅将单次
+审核内重复扫描改为入口快照与 finally 出口逐字节一致门。216 条记录仍逐条核对
+完整 source map、raw 字典、命令、stdin、环境、引用、退出及超时。Rust 审核和
+所有命令执行前的 fresh 快照不减；不跨审核复用旧快照。前提为审核期间源码
+稳定，不宣称可发现两次边界读取之间改写后又原样恢复的外部修改。
+
+独立 Python 诊断使用真实 216 条原件：原 15 项比较反例、逐条 source 篡改、
+入口/出口漂移及摘门对照均须通过；这些不代替新批正式执行。修复源码、证明及
+三源原件见 target/next-echo6-c-audit-snapshot-r1/ 和接续根的 c-audit-repair-r12/。
+r7 须完整 native、20 次真实来宾、聚合及独立复验，再逐文件终审、中文单提交、
+合 main、分别推送和 git ls-remote 双远端核对。Shell11 原字节、Windows 网络
+配置和原 D 盘缓存根保持不变；整个网络子系统仍 in_progress。
+
+
+## 2026-12-06：Echo6 r5 在 C 编译输入归属回执门失败，须重跑 r6
+
+r5 自 2026-12-05 启动，正式 native 最终 exit1，失败门为
+echo6-C-environment-receipts-bind-exact-aggregate-commands-and-stdin-source。
+共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式和差异门已实跑；
+216 条 C 记录为 108 次编译、108 次执行，129 条预期 0、87 条预期 1 均符合。
+native 总回执未生成，正式来宾 0 次；本轮不能认领验收、合入或双远端交付。
+
+按原 CLI 编译门及实际原件逐条复核，216 份 raw 字典完全一致，唯一差异为
+entropy-sdk 的编译输入：原命令直接编译具名 entropy-sdk-input/entropy/tests.c，
+没有 stdin，执行请求正确记录 None；本轮汇总适配器却无条件期待生成源的 stdin
+SHA256。修复边界仅为原 cli_suites/entropy-sdk 路由保留 None，其余 stdin
+编译、所有 raw 字段及原具名文件的内容和命令核对均保持严格；须先做旧错新对
+及 stdin/字典篡改反例，再新冻结完整重跑，不借 r5 单项结果冒充 r6 正式通过。
+
+r5 原件保留于 ../target/network-echo6-rx-mainline-2026-12-05-r5/，修前三源
+备份位于 next-echo6-plan/integration-root-r1/stdin-route-repair-r11/；
+接续根仍为 ../target/network-nss-edns-integration-r1/next-cli-edns/。
+下一正式批 r6 仍须完整 native、20 次真实来宾、聚合、独立复验、逐文件终审、
+中文单提交、合 main、分别推送和 git ls-remote 双远端核对。Shell11 原字节、
+Windows 网络配置及原 D 盘缓存根保持不变；整个网络子系统仍 in_progress。
+
+## 2026-12-05：Echo6 r4 主动停止于已复现的自回执源码闭包缺陷
+
+r4 已实跑共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式和差异门；
+Echo6 SDK 与原 C20/87 共 216 条编译/执行记录均符合指定退出值。native 总回执
+尚未生成，未启动正式来宾，不能将这些单项结果认领为本批正式通过。
+
+独立诊断复用真实 shared-build 和 C 环境记录：原审计先通过，仅虚拟枚举未来
+自身权威回执后，内部 nss.snapshot 多出该 JSON，触发原源码身份门，而外层
+Echo6 冻结闭包保持不变。根因是本轮 adapter 的请求、通用审计及 C 环境审计
+三处直接使用含自身输出的上游扫描；不是网络业务失败或 Windows 网络配置问题。
+
+本次仅在 Echo6 native adapter 集中排除精确自身回执路径并重算闭包，三处调用
+共同使用该入口；保留上游原覆盖范围内其余源码和历史 JSON 的逐字节身份门。自身回执存在与否的
+正例、无关 JSON/历史内容变化反例和漏修第三处的指定反例均须独立验证。
+保留 r4 全部原件及 source-closure-receipt-r10/stop.json，不改判为成功。
+
+接续根为 target/network-nss-edns-integration-r1/next-cli-edns/next-echo6-plan/。
+修复后以新 r5 冻结重跑完整 native、20 次真实来宾、聚合及独立复验，再逐文件
+终审、中文单提交、合 main 和双远端核对。Shell11 原字节不变，不修改 Windows
+网络配置，不增加公网验收连接；整个网络子系统仍 in_progress。
+
+## 2026-12-05：Echo6 r3 在 SDK 断言构建处停止，修复后重跑 r4
+
+r3 已实跑共享 Rust 1228/0、3 个 no_std、严格 Clippy、完整 rustfmt 和差异门；
+独立 src/lib 仅执行测试身份列表，不算全库运行。随后 Echo6 SDK 的 Zig -O1
+严格编译因 assert 内变量未使用 exit1，尚未执行 C20/87 或正式 20 次来宾。
+原件保留 target/network-echo6-rx-mainline-2026-12-05-r3/native/ 及对应阶段日志。
+
+真实预处理证明该命令定义 NDEBUG，导致标准 assert 连同其中 SDK 调用消失。
+仅在新增 Echo6 native_tests.c 的 assert.h 之前沿用原 entropy-sdk 的 undef
+NDEBUG 保护，不改 SDK 实现、优化参数、严格告警或业务预期。修复后的实际源
+已严格编译并执行成功；真实协议号 10→9 摘门也先编译成功，再命中指定断言。
+原 C20/87 的 107 份生成源已另做同根审查，结果由独立审查原件记录。
+
+修复及三源原字节 ZIP 位于 next-echo6-plan/integration-root-r1/sdk-assert-repair-r9/；
+完整前缀为 target/network-nss-edns-integration-r1/next-cli-edns/。须用新 r4 冻结
+重跑完整 native、20 次来宾及独立复验，再终审、单提交、合 main 和双远端核对。
+r1/r2/r3 均保留各自失败，不认领正式通过。Shell11 和 Windows 网络配置不变。
+
+## 2026-12-05：Echo6 r2 正式 native 在格式门停止，修复后重跑 r3
+
+r2 的 1181 文件源码冻结、共享 Rust 1228/0、3 个 no_std 和严格 Clippy 均实跑
+通过；随后 rustfmt --check 在 5 份 Rust 文件的排版或 use 次序处 exit1。
+未执行后续 C20/87/SDK，也未进入正式 20 次来宾，不能认领本批正式通过。
+原始失败位于 target/network-echo6-rx-mainline-2026-12-05-r2/native/failures/，
+阶段结果位于 next-echo6-plan/integration-root-r1/formal-execution-r2/。
+
+仅对报错的 5 文件运行同参数 rustfmt，保留旧 7 源字节 ZIP（含两账本）；
+完整候选 Rust 文件列表的原 rustfmt --check 已重新实跑 exit0。正式验收仍须在
+新的 r3 输出完整重跑 native 和 20 次来宾并独立复验；先前 r1/r2 均保留为失败
+历史，不重写成成功。修复记录位于该 integration-root-r1/formatting-repair-r8/；
+完整前缀为 target/network-nss-edns-integration-r1/next-cli-edns/。
+保护其他会话 11 份 Shell 原字节，Windows 网络配置修改 0，公网验收连接 0。
+
+## 2026-12-05：Echo6 首次正式冻结失败及索引比较修复
+
+正式输出 target/network-echo6-rx-mainline-2026-12-05-r1 在 freeze 阶段 exit1，
+失败门为 echo6-current-candidate-exact-index-blob:src/network/egress/mod.rs。
+该源码保留 94 个 CRLF；独立 hash-object --path 的规范化结果与 Git add 实际
+保留的历史 CRLF blob 不同，不能据此判业务源码漂移。本次未进入正式 native，
+也未启动正式 VM；此前 1228 项和四启动仍仅为开发证据。
+
+诊断过程中，Git diff 在原 r1 index 刷新 stat，即使 GIT_OPTIONAL_LOCKS=0
+仍改变其字节 SHA；path/mode/blob 未变，但原封存字节完整性已不成立。r1 的
+frozen.json、源码 ZIP、失败日志及 index 现状继续保留，不修补旧回执冒充通过。
+索引原始预期和诊断记录见 next-echo6-plan/candidate-index-native-diff-independent-r1/
+proof.json；入口位于 target/network-nss-edns-integration-r1/next-cli-edns/。
+
+当前工具改为只向 target 内独占临时 index 副本运行 Git 原生内容比较，保留
+完整 tree/path/mode/blob、当前源码原字节与 ZIP 往返、封存 index 前后 SHA 门；
+失败时 finally 亦核原封存 index。副本允许 Git 更新 stat，不允许 stage 条目改变。
+修复须通过真实内容篡改反例和独立复验，再以新的 r2 输出重冻结、执行完整 native
+和 20 次来宾验收；此记录不认领正式通过、提交或交付。Windows 网络配置修改 0。
+
+## Echo6 本批状态判定与冻结记录（2026-12-05）
+
+本批唯一正式回执名为 network-echo6-rx-mainline-acceptance-2026-12-05.json。
+仅当其实际存在、status=milestone_passed，且对应输出根独立 verification.json
+为 independent_replay_passed 时，才认领有限 Echo6、1228 项共享测试及 20 次
+真实来宾的完整同源验收。回执生成前，下面四启动与共享测试只算开发证据。
+验收完成也不等于交付：还须逐文件终审、中文单提交、快进 main、分别推送两远端
+并用 git ls-remote 核对；对应 delivery.json 只有全部成功才记录
+merged_main_both_remotes_verified。开发期间不预填提交号或宣称这些步骤完成。
+
+本节及下方带日期的开发失败、成功、未提交措辞均为本批源码冻结前历史快照；
+本批最终验收和交付状态按上述真实回执与交付记录判定，历史原件不反填。
+整个网络子系统仍 in_progress，覆盖矩阵中的其余缺项继续推进；有限 Echo6 不证明
+ping6、公网 IPv6、完整 ICMPv6/PMTU、TLS/HTTPS、多队列或 SMP 网络分工。
+
+## 2026-12-05：Echo6 开发阻塞已越过，等待正式冻结和完整验收
+
+network.md 顶部新记录为当前状态，下方 r2/r3 失败保留为历史。21MiB scoped profile
+真实四开发启动均 exit33，原 OOM 门实际触发，每次 Echo6 6 请求/18 回复、1700B
+收费；另进程完整重放及封版 wire 重放均通过。原件为
+../target/network-echo6-rx-dev-four-r4/guest.json。共享 Rust 1228/0 已真实通过，
+不是完整 native 或正式 20 启动通过；2150 根库仅 listing。
+
+接续根 ../target/network-nss-edns-integration-r1/next-cli-edns/next-echo6-plan/
+中的 native-candidate-r3/repaired-shared-stack4m-r1/shared-development.json
+和 resource-contract-independent-r1/ 下两份 guest-dev4 审计保存开发成功证据。
+完整 native 接续被跨进程环境完整 hash 误比拒绝，原件为
+../target/echo6-native-dev-r3/attempt-failure.json；两个新独立进程实证仅
+CODEX_TOOL_CALL_ID 变化，旧 request 缺逐 key map，不能反推旧历史变化。
+native-candidate-r4 正处理 request/result 全环境自洽、父前后不变与跨进程行为
+环境投影，须独立正反例通过后重封，不能安装旧 native35ad 版本即宣布通过。
+
+HEAD/main 仍 99c75d89435c6c3543d6500781948d1c68be127f，本批未提交/合入/推送。
+先统一安装 54 源、freeze、正式 native、20 boots、aggregate 和独立 verify，
+再逐文件终审和中文单提交、合 main、双推/双 ls-remote。Windows 配置及代理不动，
+仅用既有 D 盘缓存，11 份 Shell 保持；旧空壳删除的策略拒绝继续遵守。
+
+## 2026-12-05：Echo6 当前阻塞与恢复入口
+
+Echo6仍未正式交付，HEAD/main基线99c75d89435c6c3543d6500781948d1c68be127f不变。
+network.md顶部已记录真实失败，不得把开发构建或资源证明当20启动通过。统一网络堆
+已从固定64页修为实际类型预算75页，非网络配置仍64页，独立真实Heap四次编译/执行
+通过。r3越过单笔271424B分配故障，仍在第三压力任务spawn以Copy(Evict)退出35：
+镜像17页加堆11页共增长28页，lows1019距1023需求差4页。新Echo6 scoped21MiB及
+两10752KiB NUMA节点候选待实测，保留原压力/OOM门，不改旧共享driver。20MiB失败
+原件在../target/network-echo6-rx-dev-four-r2/及../target/network-echo6-rx-dev-four-r3/。
+
+共享Rust应核1169+59=1228。默认宿主测试栈溢出已独立定位，后续仅子进程4MiB并
+逐命令记环境；4MiB实跑1227/1，唯一失败为新增Ethernet反例分层预期，仅修测试，
+禁止放宽协议门。旧full-lib开发进程实读存活后已取消，保留579通过及完整输出和
+cancelled-stale-development.json；不把取消当业务失败或必要性成功。
+
+接续根../target/network-nss-edns-integration-r1/next-cli-edns/next-echo6-plan/：
+integration-root-r1/strict-heap-repair-r3/、heap-resource-independent-r1/、
+native-candidate-r1/host-stack-audit-r1/和native-candidate-r3/。正式八源r1未安装，
+须待新资源profile/native修复封版生成新不可变包，再安装、freeze及完整同源验收。
+不新增分支/worktree，不碰Windows网络配置/宿主代理，保护11份Shell；旧目录策略
+拒绝仍保持，不换工具删除。整个网络goal active，当前增量不是网络整体完成。
+
+## 2026-12-05：CLI EDNS 正式交付完成；接续有限 Echo6
+
+本地HEAD/main及已实核Gitee/GitHub main均99c75d89435c6c3543d6500781948d1c68be127f。
+CLI正式回执network-cli-edns-mainline-acceptance-2026-12-05.json、独立verify及16文件终审
+已通过；交付终态为../target/network-nss-edns-integration-r1/next-cli-edns/delivery.json，
+状态merged_main_both_remotes_verified。下方CLI“待验收/未交付”保留为原冻结历史。
+
+下一批Echo6仍开发中，未正式验收/提交/合main/推送。唯一能力账本为network.md顶部
+Echo6契约；当前接续入口为../target/network-nss-edns-integration-r1/next-cli-edns/
+next-echo6-plan/integration-root-r1/。开发仍在既有codex/network-tcp-attachment-controls-integrated，
+不建新分支/worktree；只用既有D盘network-guest-build-cache。先核精确候选映射及
+两项integrated typecheck，备份原字节后安装，再跑真实主工程full native及20启动矩阵。
+原source-only/leaf/native开发结果不能充当本批正式来宾或公网验收。
+
+原guest wire r2的合成挑战证明缺因果门，原件保留于next-echo6-plan/wire-independent-review-r1/；
+先完成独立因果修复审和原控制重放，再纳入正式冻结，不改协议分流迁就fixture。
+11份其他会话Shell保持原字节。Windows网络配置/宿主代理修改始终0，整个网络goal未完成。
+
+
 ## 2026-12-05：fixed CLI EDNS r3 方向映射失败；r4 完整同源重跑
 
 r3 native 已实际通过 Rust1169、3 no_std、严格Clippy/格式/diff及20套件/87指定控制。

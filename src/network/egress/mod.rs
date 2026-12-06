@@ -53,6 +53,12 @@ pub enum Origin {
         identifier: u16,
         sequence: u16,
     },
+    Echo6 {
+        binding: super::Echo6Binding,
+        destination: super::Ipv6,
+        identifier: u16,
+        sequence: u16,
+    },
     Control(ControlOrigin),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

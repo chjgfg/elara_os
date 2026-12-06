@@ -1,3 +1,5 @@
+#[path = "echo6/runtime_tests.rs"]
+mod echo6_tests;
 #[path = "dhcp_control/tests.rs"]
 mod dhcp_control_tests;
 #[path = "diagnostic/tests.rs"]

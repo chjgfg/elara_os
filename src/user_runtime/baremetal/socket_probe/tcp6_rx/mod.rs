@@ -14,8 +14,13 @@ use phase::Observation;
 
 const KINDS: usize = if cfg!(feature = "network-tcp6-finwait-rx-probe") {
     5
-} else if cfg!(feature = "network-tcp6-fin-rx-probe") {
+} else {
     3
+};
+// The current engine also owns a first FIN and eligible half-close traffic.
+// Classify every supported frame without enlarging this fixture's Wait roster.
+const WAIT_KINDS: usize = if cfg!(feature = "network-tcp6-fin-rx-probe") {
+    KINDS
 } else {
     2
 };
@@ -23,7 +28,6 @@ const KINDS: usize = if cfg!(feature = "network-tcp6-finwait-rx-probe") {
 #[derive(Clone, Copy)]
 pub(super) struct Packet {
     flags: u8,
-    #[cfg(feature = "network-tcp6-fin-rx-probe")]
     low_header_bits: u8,
     seq: u32,
     ack: u32,
@@ -32,14 +36,12 @@ pub(super) struct Packet {
 }
 impl Packet {
     fn kind(self) -> usize {
-        #[cfg(feature = "network-tcp6-fin-rx-probe")]
         if self.low_header_bits != 0 {
             return KINDS;
         }
         match (self.flags, self.payload) {
             (0x10 | 0x18, 1..) => 0,
             (0x10, 0) => 1,
-            #[cfg(feature = "network-tcp6-fin-rx-probe")]
             (0x11, 0) if self.low_header_bits == 0 => 2,
             _ => KINDS,
         }
@@ -73,8 +75,8 @@ pub(super) struct Probe {
     peer_fin: [bool; 2],
     pending: [[Option<Packet>; QUEUE_DEPTH]; 2],
     pending_len: [usize; 2],
-    injected: [bool; KINDS],
-    retried: [bool; KINDS],
+    injected: [bool; WAIT_KINDS],
+    retried: [bool; WAIT_KINDS],
     waiting: Option<Waiting>,
     bytes: [u64; KINDS],
     frames: [u64; KINDS],
@@ -93,7 +95,6 @@ fn label(kind: usize) -> &'static str {
     match kind {
         0 => "data",
         1 => "ack",
-        #[cfg(feature = "network-tcp6-fin-rx-probe")]
         2 => "fin",
         #[cfg(feature = "network-tcp6-finwait-rx-probe")]
         3 => "fin_ack",
@@ -119,8 +120,8 @@ impl Probe {
             peer_fin: [false; 2],
             pending: [[None; QUEUE_DEPTH]; 2],
             pending_len: [0; 2],
-            injected: [false; KINDS],
-            retried: [false; KINDS],
+            injected: [false; WAIT_KINDS],
+            retried: [false; WAIT_KINDS],
             waiting: None,
             bytes: [0; KINDS],
             frames: [0; KINDS],
@@ -159,7 +160,6 @@ impl Probe {
         }
         Some(Packet {
             flags: bytes[67],
-            #[cfg(feature = "network-tcp6-fin-rx-probe")]
             low_header_bits: bytes[66] & 0x0f,
             seq: u32::from_be_bytes(bytes[58..62].try_into().unwrap()),
             ack: u32::from_be_bytes(bytes[62..66].try_into().unwrap()),
@@ -291,7 +291,10 @@ impl Probe {
             // A window-update/older ACK is still established traffic. For the
             // budget injection additionally require prior data from its own
             // sender, independently witnessed at accepted NIC TX.
-            if !self.injected[kind] && self.injection_ready(index, packet, kind) {
+            if kind < WAIT_KINDS
+                && !self.injected[kind]
+                && self.injection_ready(index, packet, kind)
+            {
                 self.injected[kind] = true;
                 let expected = self.readers[index].unwrap_or(owners[index]);
                 runtime.validate_io_owner(expected).unwrap();
@@ -374,7 +377,6 @@ impl Probe {
                 assert_eq!(actual_charged, charged, "TCP6_FIN_RX_ACTUAL_CHARGE");
                 // Before must-wait: both negative controls retain evidence of the
                 // wrong actual admission while still failing the original gate.
-                #[cfg(feature = "network-tcp6-fin-rx-probe")]
                 machine::print(format_args!(
                 "TCP6_FIN_RX_CHARGE index={} bytes={} charged={} hash={} task={} owner={owner:?}\n",
                 index, bytes.len(), actual_charged, hash(bytes), owner.task().slot()
@@ -481,10 +483,13 @@ impl Probe {
         assert_eq!(self.peer_fin, [true; 2], "TCP6_RX_REAL_PEER_FINS");
         assert_eq!(self.pending_len, [0; 2], "TCP6_RX_NO_PENDING_RAW_TCP");
         assert_eq!(
-            self.injected, [true; KINDS],
+            self.injected, [true; WAIT_KINDS],
             "TCP6_RX_DATA_ACK_WAIT_INJECTED"
         );
-        assert_eq!(self.retried, [true; KINDS], "TCP6_RX_DATA_ACK_WAIT_RETRIED");
+        assert_eq!(
+            self.retried, [true; WAIT_KINDS],
+            "TCP6_RX_DATA_ACK_WAIT_RETRIED"
+        );
         assert!(self.waiting.is_none(), "TCP6_RX_NO_PENDING_WAIT");
         assert!(
             self.frames[0] + self.frames.get(4).copied().unwrap_or(0) >= 3 && self.frames[1] >= 2,
@@ -505,9 +510,21 @@ impl Probe {
             "TCP6_RX_CLASS_TOTAL"
         );
         #[cfg(not(feature = "network-tcp6-fin-rx-probe"))]
-        machine::print(format_args!("TCP6_RX_RESULT data_frames={} data_bytes={} ack_frames={} ack_bytes={} control_bytes={} creator_frames={} creator_bytes={} inherited_frames={} inherited_bytes={} data_wait=1 ack_wait=1\n",
-            self.frames[0], self.bytes[0], self.frames[1], self.bytes[1], self.control,
-            self.creator.0, self.creator.1, self.inherited.0, self.inherited.1));
+        {
+            machine::print(format_args!("TCP6_RX_SEMANTICS phase_exact_v2\n"));
+            machine::print(format_args!(
+                "TCP6_RX_RESULT data_frames={} data_bytes={} ack_frames={} ack_bytes={}",
+                self.frames[0], self.bytes[0], self.frames[1], self.bytes[1]
+            ));
+            if self.frames[2] != 0 {
+                machine::print(format_args!(
+                    " fin_frames={} fin_bytes={}",
+                    self.frames[2], self.bytes[2]
+                ));
+            }
+            machine::print(format_args!(" control_bytes={} creator_frames={} creator_bytes={} inherited_frames={} inherited_bytes={} data_wait=1 ack_wait=1\n",
+                self.control, self.creator.0, self.creator.1, self.inherited.0, self.inherited.1));
+        }
         #[cfg(feature = "network-tcp6-fin-rx-probe")]
         {
             let (fin_index, direction) = if cfg!(feature = "network-tcp6-finwait-rx-probe") {

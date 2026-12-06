@@ -155,6 +155,18 @@ impl Service<'_> {
                 }
                 Ok(WireDescription::Control(WireControl::Transport(origin)))
             }
+            Origin::Echo6 { binding, destination, identifier, sequence } => {
+                if let Some(d) = self.echoes6.iter().flatten().find(|d| {
+                    d.binding == binding && binding.interface() == egress.interface
+                        && d.peer == destination && d.identifier == identifier
+                        && self.network.validate_echo6_binding(binding).is_ok()
+                        && matches!(d.state, echo6::description::State::Waiting { sequence: expected } if expected == sequence)
+                }) {
+                    Ok(WireDescription::Socket { object: d.id, kind: SocketIoKind::Echo, creator: d.creator })
+                } else {
+                    Ok(WireDescription::Control(WireControl::Protocol(ControlOrigin::Icmp6 { kind: 128 })))
+                }
+            }
             Origin::Echo {
                 source,
                 destination,

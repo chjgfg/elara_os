@@ -6,6 +6,7 @@ use smoltcp::{
     wire::{IpAddress, TcpPacket, TcpRepr},
 };
 mod echo4;
+mod echo6;
 mod ipv6;
 
 pub(super) enum LocalIpv4Ingress<'a> {

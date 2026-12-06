@@ -178,7 +178,9 @@ fn data_frame<'a>(
         return Ok(None);
     }
     let ip = wire6::packet(ethernet.data)?;
-    if !matches!(ip.protocol, 6 | 17) {
+    if !(matches!(ip.protocol, 6 | 17)
+        || ip.protocol == 58 && matches!(ip.data.first(), Some(128 | 129)))
+    {
         return Ok(None);
     }
     Ok(Some((ip, ethernet)))

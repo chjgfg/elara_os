@@ -4,6 +4,7 @@ use crate::memory::{Access, Backend, PAGE_SIZE};
 use crate::task_runtime::policy::IoAdmission;
 use core::matches;
 mod dhcp_control;
+mod echo6;
 mod diagnostic;
 mod dns_query;
 mod listeners;
@@ -18,6 +19,7 @@ pub use dns_query::{
     DnsExpectation, DnsIdentity, DnsQuery, DnsQueryState, DNS_BINDING_STATUS_BYTES,
     DNS_CONFIG_BYTES,
 };
+pub use echo6::Echo6Open;
 pub use ownership::{SocketIoKind, SocketIoOwner, SocketOwnerError};
 pub use tcp6::Tcp6Open;
 pub use tcp_ports::{TcpBoundedError, TcpBoundedOpen, TcpPorts};
@@ -142,6 +144,10 @@ pub trait SocketServices {
     }
     fn open_udp(&mut self, caller: Pid, request: UdpOpen) -> Result<u64, Errno>;
     fn open_echo(&mut self, _caller: Pid, _request: EchoOpen) -> Result<u64, Errno> {
+        Err(Errno::NotImplemented)
+    }
+    /// Opt-in independent Echo6 capability; default does not create a socket.
+    fn open_echo6(&mut self, _caller: Pid, _request: Echo6Open) -> Result<u64, Errno> {
         Err(Errno::NotImplemented)
     }
     fn open_udp6(&mut self, _caller: Pid, _request: Udp6Open) -> Result<u64, Errno> {
@@ -365,6 +371,18 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     }
 }
 
+fn handle_kind(protocol: u64) -> super::ipc::Kind {
+    if matches!(protocol, 9 | 10) {
+        super::ipc::Kind::NetworkEcho
+    } else if matches!(protocol, 1 | 5) {
+        super::ipc::Kind::Network
+    } else if matches!(protocol, 4 | 8) {
+        super::ipc::Kind::NetworkListener
+    } else {
+        super::ipc::Kind::NetworkStream
+    }
+}
+
 fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>(
     r: &mut Runtime<B, F, V, M, C>,
     pid: Pid,
@@ -373,8 +391,8 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
 ) -> SysResult {
     let result = (|| {
         let protocol = word(header, 0);
-        if !(1..=9).contains(&protocol)
-            || (protocol != 9 && !(1..=65535).contains(&word(header, 1)))
+        if !(1..=10).contains(&protocol)
+            || (!matches!(protocol, 9 | 10) && !(1..=65535).contains(&word(header, 1)))
             || !(1..=3).contains(&word(header, 4))
             || word(header, 5) > 1
             || (matches!(protocol, 4 | 8) && !(1..=4).contains(&word(header, 6)))
@@ -405,6 +423,7 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
                     port: 0,
                 })
             }
+            10 if word(header, 1) == 0 && word(header, 6) == 0 && word(header, 7) == 0 => None,
             _ => return Err(Errno::Invalid),
         };
         r.handle_capacity(pid)?;
@@ -426,6 +445,7 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
                 },
             ),
             5 => sockets.open_udp6(pid, udp6::request(header)),
+            10 => sockets.open_echo6(pid, echo6::request(header)),
             9 => sockets.open_echo(
                 pid,
                 EchoOpen {
@@ -487,15 +507,7 @@ fn open<B: Backend, const F: usize, const V: usize, const M: usize, const C: usi
             .flatten()
             .find(|h| h.token == token)
             .expect("new handle")
-            .kind = if protocol == 9 {
-            super::ipc::Kind::NetworkEcho
-        } else if matches!(protocol, 1 | 5) {
-            super::ipc::Kind::Network
-        } else if matches!(protocol, 4 | 8) {
-            super::ipc::Kind::NetworkListener
-        } else {
-            super::ipc::Kind::NetworkStream
-        };
+            .kind = handle_kind(protocol);
         Ok(token as i64)
     })();
     match result {

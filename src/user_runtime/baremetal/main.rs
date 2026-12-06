@@ -75,6 +75,45 @@ use user_runtime::{
 global_asm!(include_str!("context.S"));
 #[global_allocator]
 static ALLOCATOR: allocator::KernelAllocator = allocator::KernelAllocator::new();
+// Size the shared heap for the complete resident network state and TCP pools.
+// Both external and two-interface socket probes use the same Service type.
+const KERNEL_HEAP_PAGE_BYTES: usize = memory::PAGE_SIZE as usize;
+#[cfg(feature = "network-socket-probe")]
+const NETWORK_HEAP_WORKING_BYTES: usize = 16 * 1024;
+#[cfg(feature = "network-socket-probe")]
+const NETWORK_TCP_HEAP_BYTES: usize = {
+    use core::mem::{align_of, size_of};
+    type Storage = crate::network::tcp::SocketStorage<'static>;
+    type Buffers = Option<crate::network::tcp::channels::Buffers<'static>>;
+    let metadata = size_of::<Storage>() + size_of::<Buffers>() + align_of::<Storage>() - 1
+        + align_of::<Buffers>()
+        - 1;
+    // Existing profiles use at most two 4KiB RX/TX pairs, or eight 128B pairs.
+    let streams = 2 * (metadata + 2 * 4096);
+    let listeners = 8 * (metadata + 2 * 128);
+    if streams > listeners {
+        streams
+    } else {
+        listeners
+    }
+};
+#[cfg(feature = "network-socket-probe")]
+const KERNEL_HEAP_PAGES: usize = {
+    use core::mem::{align_of, size_of};
+    type Service = crate::network_runtime::sockets::Service<'static>;
+    let bytes = size_of::<Service>() + align_of::<Service>() - 1
+        + NETWORK_TCP_HEAP_BYTES
+        + NETWORK_HEAP_WORKING_BYTES;
+    let pages = bytes.div_ceil(KERNEL_HEAP_PAGE_BYTES);
+    if pages > 64 {
+        pages
+    } else {
+        64
+    }
+};
+#[cfg(not(feature = "network-socket-probe"))]
+const KERNEL_HEAP_PAGES: usize = 64;
+const KERNEL_HEAP_BYTES: usize = KERNEL_HEAP_PAGES * KERNEL_HEAP_PAGE_BYTES;
 #[cfg(feature = "device-model")]
 type BootDisk = device_hardware::DiskHandle;
 #[cfg(not(feature = "device-model"))]
@@ -693,9 +732,18 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     cpu::initialize(0);
     let backend = Swapping::new(paging, SwapStore::new(open_disk(), 16).unwrap());
     let mut memory = MemoryManager::new(pool, backend);
-    let arena = memory.kernel_allocate(64, 1).unwrap();
+    let arena = memory.kernel_allocate(KERNEL_HEAP_PAGES, 1).unwrap();
     let address = memory.kernel_address(&arena).unwrap();
-    ALLOCATOR.initialize(address as usize, 64 * 4096);
+    ALLOCATOR.initialize(address as usize, KERNEL_HEAP_BYTES);
+    #[cfg(feature = "network-socket-probe")]
+    machine::print(format_args!(
+        "NETWORK_KERNEL_HEAP pages={} bytes={} service={} tcp_reserve={} working={}\n",
+        KERNEL_HEAP_PAGES,
+        KERNEL_HEAP_BYTES,
+        core::mem::size_of::<crate::network_runtime::sockets::Service<'static>>(),
+        NETWORK_TCP_HEAP_BYTES,
+        NETWORK_HEAP_WORKING_BYTES
+    ));
     {
         let v = alloc::vec![1u64;64];
         assert_eq!(v[63], 1);
@@ -1227,7 +1275,9 @@ fn finish(k: &mut Kernel) -> usize {
         #[cfg(feature = "network-shell-probe")]
         if !cfg!(feature = "network-shell-denied-control") {
             k.io.network.socket_done();
-            pass(if cfg!(feature = "network-echo-rx-probe") {
+            pass(if cfg!(feature = "network-echo6-rx-probe") {
+                "ring3_echo6_rx_actual_reader_wait_inheritance_and_control"
+            } else if cfg!(feature = "network-echo-rx-probe") {
                 "ring3_echo4_rx_actual_reader_wait_inheritance_and_control"
             } else if cfg!(feature = "network-diagnostic-only-control") {
                 "ring3_shell_ss_diagnostic_only_no_socket_or_query"

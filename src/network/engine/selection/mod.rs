@@ -75,6 +75,7 @@ fn same_flow(a: Origin, b: Origin) -> bool {
         (Origin::Udp { socket: a, .. }, Origin::Udp { socket: b, .. }) => a == b,
         (Origin::Tcp(a), Origin::Tcp(b)) => a == b,
         (Origin::Echo { .. }, Origin::Echo { .. }) => true,
+        (Origin::Echo6 { binding: a, .. }, Origin::Echo6 { binding: b, .. }) => a == b,
         // Keep all control frames in one conservative FIFO flow per interface.
         (Origin::Control(_), Origin::Control(_)) => true,
         _ => false,

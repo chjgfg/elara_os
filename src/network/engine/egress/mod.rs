@@ -92,6 +92,19 @@ impl Network {
                             },
                         )
                     }
+                    58 if ip.data.first() == Some(&128) => {
+                        let message = crate::network::ipv6::echo::parse(&ip)?;
+                        let binding = self.echo6_binding(id)?;
+                        if ip.source != binding.local() {
+                            return Err(Error::StaleTransport);
+                        }
+                        Origin::Echo6 {
+                            binding,
+                            destination: ip.destination,
+                            identifier: message.identifier,
+                            sequence: message.sequence,
+                        }
+                    }
                     58 => Origin::Control(ControlOrigin::Icmp6 {
                         kind: *ip.data.first().ok_or(PacketError::Truncated)?,
                     }),

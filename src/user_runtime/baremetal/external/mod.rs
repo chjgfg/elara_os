@@ -18,6 +18,26 @@
 core::compile_error!("seeded EDNS acceptance requires its exact static UDP53/TCP53 profile");
 #[cfg(feature = "network-echo-rx-probe")]
 mod echo_rx;
+#[cfg(feature = "network-echo6-rx-probe")]
+mod echo6_rx;
+#[cfg(all(
+    feature = "network-echo6-rx-probe",
+    any(
+        feature = "network-config-probe",
+        feature = "network-dhcp-dns-probe",
+        feature = "network-ping-probe",
+        feature = "network-diagnostic-probe",
+        feature = "network-nss-edns-seeded-probe",
+        feature = "network-shell-denied-control",
+        feature = "network-tcp-single-port-control",
+        feature = "network-tcp-ports-probe",
+        feature = "network-cli-entropy-unapproved-control",
+        feature = "network-cli-entropy-unsupported-control",
+        feature = "network-cli-entropy-partial-control",
+        feature = "network-cli-entropy-denied-control",
+    )
+))]
+core::compile_error!("Echo6 RX acceptance requires its independent static IPv6 profile");
 #[cfg(all(
     feature = "network-diagnostic-query-control",
     feature = "network-diagnostic-only-control"
@@ -69,6 +89,8 @@ pub struct Probe {
     tx_waiting: Option<Error>,
     #[cfg(feature = "network-echo-rx-probe")]
     echo_rx: echo_rx::Probe,
+    #[cfg(feature = "network-echo6-rx-probe")]
+    echo6_rx: echo6_rx::Probe,
     #[cfg(feature = "network-dhcp-dns-probe")]
     dhcp_bound: bool,
     #[cfg(feature = "network-dhcp-dns-probe")]
@@ -123,6 +145,8 @@ impl Probe {
                 .unwrap();
             network.set_filter(interface, filter).unwrap();
         }
+        #[cfg(feature = "network-echo6-rx-probe")]
+        echo6_rx::configure(&mut network, interface);
         if !cfg!(any(
             feature = "network-config-probe",
             feature = "network-dhcp-dns-probe"
@@ -199,6 +223,8 @@ impl Probe {
             tx_waiting: None,
             #[cfg(feature = "network-echo-rx-probe")]
             echo_rx: echo_rx::Probe::new(),
+            #[cfg(feature = "network-echo6-rx-probe")]
+            echo6_rx: echo6_rx::Probe::new(),
             #[cfg(feature = "network-dhcp-dns-probe")]
             dhcp_bound: false,
             #[cfg(feature = "network-dhcp-dns-probe")]
@@ -416,7 +442,17 @@ impl Probe {
         .unwrap();
         #[cfg(feature = "network-dhcp-dns-probe")]
         let policies = PolicySet::single(udp);
-        #[cfg(not(feature = "network-dhcp-dns-probe"))]
+        #[cfg(feature = "network-echo6-rx-probe")]
+        let policies = PolicySet::triple(
+            udp,
+            tcp,
+            Policy::echo6(self.interface, echo6_rx::address(2), 128, [true; 2]).unwrap(),
+        )
+        .unwrap();
+        #[cfg(all(
+            not(feature = "network-dhcp-dns-probe"),
+            not(feature = "network-echo6-rx-probe")
+        ))]
         let policies = if cfg!(feature = "network-ping-probe") {
             PolicySet::triple(
                 udp,
@@ -443,6 +479,8 @@ impl Probe {
     pub fn service(&mut self, runtime: &mut Processes) {
         #[cfg(feature = "network-echo-rx-probe")]
         self.echo_rx.reap(runtime);
+        #[cfg(feature = "network-echo6-rx-probe")]
+        self.echo6_rx.reap(runtime);
         let Some(owner) = self.owner else {
             return;
         };
@@ -501,6 +539,12 @@ impl Probe {
         self.service
             .advance(runtime.now().checked_mul(10).unwrap())
             .unwrap();
+        #[cfg(feature = "network-echo6-rx-probe")]
+        echo6_rx::poll_dad(
+            &mut self.service,
+            self.interface,
+            runtime.now().checked_mul(10).unwrap(),
+        );
         #[cfg(feature = "network-netd-tcp-recovery-probe")]
         if matches!(
             self.service.tcp_pool_attachment(self.interface).unwrap(),
@@ -535,7 +579,10 @@ impl Probe {
                 Ok(device_hardware::net::Transmit::Backpressured) => TransmitStatus::Backpressured,
                 Err(error) => TransmitStatus::Rejected(error),
             };
-            let outcome = if cfg!(feature = "network-ping-probe") {
+            let outcome = if cfg!(any(
+                feature = "network-ping-probe",
+                feature = "network-echo6-rx-probe"
+            )) {
                 match self
                     .service
                     .transmit_owned(runtime, owner, self.interface, &mut budget, send)
@@ -565,6 +612,34 @@ impl Probe {
                                 self.echo_rx.transmitted(sent.attribution);
                                 machine::print(format_args!(
                                     "ECHO_WIRE socket=1 bytes={}\n",
+                                    sent.egress.wire_bytes
+                                ));
+                            }
+                        }
+                        #[cfg(feature = "network-echo6-rx-probe")]
+                        if matches!(
+                            sent.egress.origin,
+                            crate::network::egress::Origin::Echo6 { .. }
+                        ) {
+                            use crate::network_runtime::sockets::WireCharge;
+                            use crate::user_runtime::sockets::SocketIoKind;
+                            assert!(
+                                matches!(
+                                    sent.attribution,
+                                    WireCharge::Creator {
+                                        kind: SocketIoKind::Echo,
+                                        ..
+                                    } | WireCharge::Inherited {
+                                        kind: SocketIoKind::Echo,
+                                        ..
+                                    }
+                                ),
+                                "ECHO6_ACTUAL_WIRE_OWNER"
+                            );
+                            if matches!(sent.outcome, Transmit::Accepted { .. }) {
+                                self.echo6_rx.transmitted(sent.attribution);
+                                machine::print(format_args!(
+                                    "ECHO6_WIRE socket=1 bytes={}\n",
                                     sent.egress.wire_bytes
                                 ));
                             }
@@ -629,7 +704,19 @@ impl Probe {
                 &bytes[..len],
                 &mut budget,
             );
-            #[cfg(not(feature = "network-echo-rx-probe"))]
+            #[cfg(feature = "network-echo6-rx-probe")]
+            let ingested = self.echo6_rx.ingest(
+                &mut self.service,
+                runtime,
+                owner,
+                self.interface,
+                &bytes[..len],
+                &mut budget,
+            );
+            #[cfg(not(any(
+                feature = "network-echo-rx-probe",
+                feature = "network-echo6-rx-probe"
+            )))]
             let ingested =
                 self.service
                     .ingest(runtime, owner, self.interface, &bytes[..len], &mut budget);
@@ -654,6 +741,11 @@ impl Probe {
     pub fn socket_done(&mut self) {
         #[cfg(feature = "network-echo-rx-probe")]
         self.echo_rx.done();
+        #[cfg(feature = "network-echo6-rx-probe")]
+        {
+            echo6_rx::dad_done(&self.service, self.interface);
+            self.echo6_rx.done();
+        }
         let stats = self.service.stats();
         assert_eq!(
             (stats.actors, stats.sockets, stats.references),

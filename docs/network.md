@@ -1,5 +1,283 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-06：Echo6 r8 来宾全通过，汇总环境键误判修复后重新冻结
+
+r8 的共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式及 216 条 C 编译/执行
+均符合预期；20 次来宾全部执行，16 次成功与 4 次指定失败均经原门接受。
+最终 aggregate exit1，失败门为 echo6-fresh-stage-evidence-closure:native；
+没有正式回执、独立复验或交付，r8 原件不改判成功。
+
+首个误判位于 native/dependency-build-request.json 的 behavior_environment
+字典键 TARGET，其值为 null。Windows 上该名称被路径解析为项目 target 目录，
+原闭包遍历因此把环境元数据键误作阶段外文件引用。修复只区分明确的环境
+标识映射与文件路径映射；真实证据路径、传递引用、重解析点和原环境身份
+核对保持严格，不将共享缓存加入证据白名单，不修改网络生产语义。
+
+候选及 107 项正反对照见接续根 stage-env-key-repair-r15/；早期角色过宽及弱身份
+候选均已撤销，不作为安装或验收依据。安装前使用 r8 全部
+原始证据完成内存候选聚合预检及十项回执篡改对照，仅为开发诊断，未写正式
+回执。原 r8 frozen、源码 ZIP、native/guest/aggregate 日志保持原字节。
+修后 r9 必须重新冻结并完整执行 native、20 次来宾、聚合、独立复验和终审，
+再中文单提交、合 main、分别推送并核对两远端。59 候选/60 交付、Shell11、
+既有 D 盘缓存根和资源规格保持；Windows 网络配置修改 0，公网新增连接 0。
+整个网络子系统仍 in_progress，不将有限 Echo6 外推为公网 IPv6 或完整网络。
+
+## 2026-12-06：Echo6 r7 停在旧 TCP6 FIN 判据，当前语义修复待验收
+
+r7 的完整 native 已通过：共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式及
+216 条 C 编译/执行。前 18 次来宾符合预期（14 次成功、4 次指定失败）；第 19 次
+TCP6 冷启动收到合法空 FIN+ACK 后在 TCP6_RX_ESTABLISHED_RAW_STAGE 失败，
+暖启动、聚合、独立复验和交付均未执行，不能认领本批正式通过或合入。
+
+失败原件保留 target/network-echo6-rx-mainline-2026-12-05-r7/ 及接续根的
+formal-execution-r7/guest-result.json。独立解码确认 74 字节完整校验和有效、
+flags=0x011、无 payload，实际 Established reader 已正确承担整帧费用。旧
+观察器只识别 data/ACK，FIN 被当成范围外；旧 wire 同时仍要求 FIN 走 worker。
+这不支持回退已交付引擎行为或延长 barrier。修前 7 源和失败状态保存在接续根
+retained-tcp6-repair-r13/。
+
+修复候选分开报文统计容量和必需 Wait 集合；原 256/15 字节、32 轮同步、
+data/ACK 各一次 Wait、冷暖启动和完整原始报文保持。新执行明确记录
+phase_exact_v2，逐帧核实际 Pool 状态、原始 FIFO 和完整实际 IoOwner；历史
+无版本回执仍按原 v1 审计，v2 不允许降级。须先真实 TCP6 开发冷暖复验，再
+重新冻结运行完整 native、20 次来宾、独立复验和交付，不拼接 r7 为正式成功。
+Windows 网络配置修改 0，构建仍用原 D 盘缓存；Shell11 原字节保持。
+
+
+## 2026-12-06：Echo6 r6 主动停止于重复源码扫描，审核去重后完整重跑 r7
+
+r6 已实跑共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式和差异门；216 条 C
+编译/执行均符合各自预期。native 总回执尚未生成，正式来宾 0 次。本批为主动
+停止的性能修复前批，不改判成功，不用于认领正式验收或交付。原件及真实非零
+退出记录保留于 target/network-echo6-rx-mainline-2026-12-05-r6/ 和接续阶段日志。
+
+根因是只读 C 回执审核对同一冻结源码重复执行 432 次全树快照；修复仅将单次
+审核内重复扫描改为入口快照与 finally 出口逐字节一致门。216 条记录仍逐条核对
+完整 source map、raw 字典、命令、stdin、环境、引用、退出及超时。Rust 审核和
+所有命令执行前的 fresh 快照不减；不跨审核复用旧快照。前提为审核期间源码
+稳定，不宣称可发现两次边界读取之间改写后又原样恢复的外部修改。
+
+独立 Python 诊断使用真实 216 条原件：原 15 项比较反例、逐条 source 篡改、
+入口/出口漂移及摘门对照均须通过；这些不代替新批正式执行。修复源码、证明及
+三源原件见 target/next-echo6-c-audit-snapshot-r1/ 和接续根的 c-audit-repair-r12/。
+r7 须完整 native、20 次真实来宾、聚合及独立复验，再逐文件终审、中文单提交、
+合 main、分别推送和 git ls-remote 双远端核对。Shell11 原字节、Windows 网络
+配置和原 D 盘缓存根保持不变；整个网络子系统仍 in_progress。
+
+
+## 2026-12-06：Echo6 r5 在 C 编译输入归属回执门失败，须重跑 r6
+
+r5 自 2026-12-05 启动，正式 native 最终 exit1，失败门为
+echo6-C-environment-receipts-bind-exact-aggregate-commands-and-stdin-source。
+共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式和差异门已实跑；
+216 条 C 记录为 108 次编译、108 次执行，129 条预期 0、87 条预期 1 均符合。
+native 总回执未生成，正式来宾 0 次；本轮不能认领验收、合入或双远端交付。
+
+按原 CLI 编译门及实际原件逐条复核，216 份 raw 字典完全一致，唯一差异为
+entropy-sdk 的编译输入：原命令直接编译具名 entropy-sdk-input/entropy/tests.c，
+没有 stdin，执行请求正确记录 None；本轮汇总适配器却无条件期待生成源的 stdin
+SHA256。修复边界仅为原 cli_suites/entropy-sdk 路由保留 None，其余 stdin
+编译、所有 raw 字段及原具名文件的内容和命令核对均保持严格；须先做旧错新对
+及 stdin/字典篡改反例，再新冻结完整重跑，不借 r5 单项结果冒充 r6 正式通过。
+
+r5 原件保留于 ../target/network-echo6-rx-mainline-2026-12-05-r5/，修前三源
+备份位于 next-echo6-plan/integration-root-r1/stdin-route-repair-r11/；
+接续根仍为 ../target/network-nss-edns-integration-r1/next-cli-edns/。
+下一正式批 r6 仍须完整 native、20 次真实来宾、聚合、独立复验、逐文件终审、
+中文单提交、合 main、分别推送和 git ls-remote 双远端核对。Shell11 原字节、
+Windows 网络配置及原 D 盘缓存根保持不变；整个网络子系统仍 in_progress。
+
+## 2026-12-05：Echo6 r4 主动停止于已复现的自回执源码闭包缺陷
+
+r4 已实跑共享 Rust 1228/0、3 个 no_std、严格 Clippy、格式和差异门；
+Echo6 SDK 与原 C20/87 共 216 条编译/执行记录均符合指定退出值。native 总回执
+尚未生成，未启动正式来宾，不能将这些单项结果认领为本批正式通过。
+
+独立诊断复用真实 shared-build 和 C 环境记录：原审计先通过，仅虚拟枚举未来
+自身权威回执后，内部 nss.snapshot 多出该 JSON，触发原源码身份门，而外层
+Echo6 冻结闭包保持不变。根因是本轮 adapter 的请求、通用审计及 C 环境审计
+三处直接使用含自身输出的上游扫描；不是网络业务失败或 Windows 网络配置问题。
+
+本次仅在 Echo6 native adapter 集中排除精确自身回执路径并重算闭包，三处调用
+共同使用该入口；保留上游原覆盖范围内其余源码和历史 JSON 的逐字节身份门。自身回执存在与否的
+正例、无关 JSON/历史内容变化反例和漏修第三处的指定反例均须独立验证。
+保留 r4 全部原件及 source-closure-receipt-r10/stop.json，不改判为成功。
+
+接续根为 target/network-nss-edns-integration-r1/next-cli-edns/next-echo6-plan/。
+修复后以新 r5 冻结重跑完整 native、20 次真实来宾、聚合及独立复验，再逐文件
+终审、中文单提交、合 main 和双远端核对。Shell11 原字节不变，不修改 Windows
+网络配置，不增加公网验收连接；整个网络子系统仍 in_progress。
+
+## 2026-12-05：Echo6 r3 在 SDK 断言构建处停止，修复后重跑 r4
+
+r3 已实跑共享 Rust 1228/0、3 个 no_std、严格 Clippy、完整 rustfmt 和差异门；
+独立 src/lib 仅执行测试身份列表，不算全库运行。随后 Echo6 SDK 的 Zig -O1
+严格编译因 assert 内变量未使用 exit1，尚未执行 C20/87 或正式 20 次来宾。
+原件保留 target/network-echo6-rx-mainline-2026-12-05-r3/native/ 及对应阶段日志。
+
+真实预处理证明该命令定义 NDEBUG，导致标准 assert 连同其中 SDK 调用消失。
+仅在新增 Echo6 native_tests.c 的 assert.h 之前沿用原 entropy-sdk 的 undef
+NDEBUG 保护，不改 SDK 实现、优化参数、严格告警或业务预期。修复后的实际源
+已严格编译并执行成功；真实协议号 10→9 摘门也先编译成功，再命中指定断言。
+原 C20/87 的 107 份生成源已另做同根审查，结果由独立审查原件记录。
+
+修复及三源原字节 ZIP 位于 next-echo6-plan/integration-root-r1/sdk-assert-repair-r9/；
+完整前缀为 target/network-nss-edns-integration-r1/next-cli-edns/。须用新 r4 冻结
+重跑完整 native、20 次来宾及独立复验，再终审、单提交、合 main 和双远端核对。
+r1/r2/r3 均保留各自失败，不认领正式通过。Shell11 和 Windows 网络配置不变。
+
+## 2026-12-05：Echo6 r2 正式 native 在格式门停止，修复后重跑 r3
+
+r2 的 1181 文件源码冻结、共享 Rust 1228/0、3 个 no_std 和严格 Clippy 均实跑
+通过；随后 rustfmt --check 在 5 份 Rust 文件的排版或 use 次序处 exit1。
+未执行后续 C20/87/SDK，也未进入正式 20 次来宾，不能认领本批正式通过。
+原始失败位于 target/network-echo6-rx-mainline-2026-12-05-r2/native/failures/，
+阶段结果位于 next-echo6-plan/integration-root-r1/formal-execution-r2/。
+
+仅对报错的 5 文件运行同参数 rustfmt，保留旧 7 源字节 ZIP（含两账本）；
+完整候选 Rust 文件列表的原 rustfmt --check 已重新实跑 exit0。正式验收仍须在
+新的 r3 输出完整重跑 native 和 20 次来宾并独立复验；先前 r1/r2 均保留为失败
+历史，不重写成成功。修复记录位于该 integration-root-r1/formatting-repair-r8/；
+完整前缀为 target/network-nss-edns-integration-r1/next-cli-edns/。
+保护其他会话 11 份 Shell 原字节，Windows 网络配置修改 0，公网验收连接 0。
+
+## 2026-12-05：Echo6 首次正式冻结失败及索引比较修复
+
+正式输出 target/network-echo6-rx-mainline-2026-12-05-r1 在 freeze 阶段 exit1，
+失败门为 echo6-current-candidate-exact-index-blob:src/network/egress/mod.rs。
+该源码保留 94 个 CRLF；独立 hash-object --path 的规范化结果与 Git add 实际
+保留的历史 CRLF blob 不同，不能据此判业务源码漂移。本次未进入正式 native，
+也未启动正式 VM；此前 1228 项和四启动仍仅为开发证据。
+
+诊断过程中，Git diff 在原 r1 index 刷新 stat，即使 GIT_OPTIONAL_LOCKS=0
+仍改变其字节 SHA；path/mode/blob 未变，但原封存字节完整性已不成立。r1 的
+frozen.json、源码 ZIP、失败日志及 index 现状继续保留，不修补旧回执冒充通过。
+索引原始预期和诊断记录见 next-echo6-plan/candidate-index-native-diff-independent-r1/
+proof.json；入口位于 target/network-nss-edns-integration-r1/next-cli-edns/。
+
+当前工具改为只向 target 内独占临时 index 副本运行 Git 原生内容比较，保留
+完整 tree/path/mode/blob、当前源码原字节与 ZIP 往返、封存 index 前后 SHA 门；
+失败时 finally 亦核原封存 index。副本允许 Git 更新 stat，不允许 stage 条目改变。
+修复须通过真实内容篡改反例和独立复验，再以新的 r2 输出重冻结、执行完整 native
+和 20 次来宾验收；此记录不认领正式通过、提交或交付。Windows 网络配置修改 0。
+
+## Echo6 本批状态判定与冻结记录（2026-12-05）
+
+本批唯一正式回执名为 network-echo6-rx-mainline-acceptance-2026-12-05.json。
+仅当其实际存在、status=milestone_passed，且对应输出根独立 verification.json
+为 independent_replay_passed 时，才认领有限 Echo6、1228 项共享测试及 20 次
+真实来宾的完整同源验收。回执生成前，下面四启动与共享测试只算开发证据。
+验收完成也不等于交付：还须逐文件终审、中文单提交、快进 main、分别推送两远端
+并用 git ls-remote 核对；对应 delivery.json 只有全部成功才记录
+merged_main_both_remotes_verified。开发期间不预填提交号或宣称这些步骤完成。
+
+本节及下方带日期的开发失败、成功、未提交措辞均为本批源码冻结前历史快照；
+本批最终验收和交付状态按上述真实回执与交付记录判定，历史原件不反填。
+整个网络子系统仍 in_progress，覆盖矩阵中的其余缺项继续推进；有限 Echo6 不证明
+ping6、公网 IPv6、完整 ICMPv6/PMTU、TLS/HTTPS、多队列或 SMP 网络分工。
+
+## 2026-12-05：Echo6 开发四启动与 1228 项共享测试通过，正式验收尚未完成
+
+本条更新下方失败恢复记录的当前结论，原失败原件和历史措辞保留。仅新 Echo6
+验收使用 21MiB、两个 10752KiB NUMA 节点，真实开发 INTx/max 与块设备 MSI-X/
+core2duo,+rdseed 各 cold/warm 四次均 exit33。每次低优先级可用页 1275、高优先级
+260，victim=1、retry=1；原工作集、OOM、stop/off-CPU、ELF、Shell、磁盘冷暖与
+DMA 清退门未放宽。每次 6 请求、18 回复、1700 字节实际收费，creator3、继承
+reader2、worker13，Wait/retry1。来宾原件为
+../target/network-echo6-rx-dev-four-r4/guest.json，状态 development_guest_passed。
+
+另进程完整重放四份真实原件，以及注入封版 wire 后重放均通过，证据在接续根
+resource-contract-independent-r1/guest-dev4-review.json 与
+resource-contract-independent-r1/guest-dev4-sealed-wire-review.json。此处仅重放，
+没有新增 VM，不能当作再次四启动或正式二十启动。
+
+仅修正新增 Ethernet 反例的分层预期后，真实共享 Rust 1228 passed / 0 failed，
+身份为保留 1169 加新增 59；子进程栈限定 4MiB，父环境不改。证据为接续根
+native-candidate-r3/repaired-shared-stack4m-r1/shared-development.json，
+状态 repaired_exact_and_shared_development_passed_not_formal。根库 2150 仅作
+listing 与身份映射，不冒充全部执行。
+
+完整 native 接续曾被跨进程完整环境 hash 门拒绝，尚未进入后续 no_std/Clippy/C
+矩阵。原件 ../target/echo6-native-dev-r3/attempt-failure.json 保留。两个新独立
+进程逐 key 哈希实测，仅 CODEX_TOOL_CALL_ID 变化，其余 103 key 相同；旧 request
+未保存逐 key map，无法反推历史具体变化。修复要求执行时 request/result 全环境
+证据自洽、同次父环境前后不变，跨进程复验明确比较编译/缓存/栈行为环境并保存
+所有元数据留痕；必须通过独立进程正反例后才能正式封版，不删除原环境门证据。
+
+接续根为 ../target/network-nss-edns-integration-r1/next-cli-edns/next-echo6-plan/。
+正式 54 源码冻结、完整 native、20 次真实来宾、聚合及独立复验仍待完成；本批尚未
+提交、合 main 或推送。Windows 网络配置/宿主代理修改 0、公网验收连接 0；仅用
+既有 D 盘构建缓存，11 份其他会话 Shell 原字节保持，整个网络目标仍未完成。
+
+## 2026-12-05：Echo6 堆预算修复与开发验收失败恢复（尚未交付）
+
+真实开发来宾r2在Echo6执行前因单笔Service分配271424B超过原262144B堆退出35。
+生产main.rs现按实际Service、TCP池metadata/对齐及16KiB工作余量计算统一网络堆，
+为75页/307200B；无network-socket-probe的配置仍64页。未缩减网络队列；原
+PhysicalMemory、OOM/stop/off-CPU/retry及DMA回收门保持。真实类型与原Heap独立
+证明四次严格编译及四次执行通过、12种布局分配/释放通过，最坏305280B；旧64页
+对实际Service精确Exhausted且统计不变。开发入口下strict-heap-repair-r3/repair.json
+及../heap-resource-independent-r1/proof.json保留修复和证明，均不是来宾正式验收。
+
+r3实际内核构建和严格Clippy通过，INTx cold越过原堆失败，但在原压力场景第三任务
+装载时以Copy(Evict)退出35，仍未进入Echo6业务，不能算四启动通过。固定镜像增加
+17页、堆增加11页；原lows1047变1019，而两个506页工作集、8页reserve及第三任务
+3页装载至少需要1023页。20MiB失败原件在../target/network-echo6-rx-dev-four-r2/及
+../target/network-echo6-rx-dev-four-r3/。仅新Echo6验收拟采用21MiB、两个10752KiB
+NUMA节点；仍待实测，不改变原压力工作集和断言。兼容场景须明确实际profile，严格
+核三个RAM字段后复用原完整命令及业务门；不改旧共享driver、不混用20MiB原件。
+
+共享Rust实际listing为1169保留+59新增=1228。默认宿主测试线程栈在原DHCP测试溢出；
+独立同binary实测2MiB失败、2162688B成功。后续仅对子进程限定4MiB并逐命令复验环境，
+不改全局环境或来宾栈。4MiB实跑1227通过/1失败：新增源MAC反例被原Ethernet parser
+更早以Packet(Ethernet)拒绝，却期待后层Worker(InvalidSource)。修复只强化真实分层
+测试判据，不绕过/放宽原协议门。过期全根库开发任务实读存活后已明确取消，保留579项
+通过、完整输出及取消记录；异常退出不是业务反例或正式通过，2150根库listing不混作1228。
+
+正式同源native、20次来宾、聚合及独立复验仍未完成，本批未提交、未合main、未推送。
+Windows网络配置及宿主代理修改0、公网验收连接0；复用既有D盘network-guest-build-cache，
+11份其他会话Shell原字节受保护。旧目录策略拒绝仍保持，不换工具删除。
+
+## 2026-12-05：CLI seeded EDNS 已交付；有限 Echo6 端到端增量开发中
+
+公共 fixed CLI 的 seeded EDNS 已由单提交 99c75d89435c6c3543d6500781948d1c68be127f
+合入 main，分别推送 Gitee/GitHub，并实际以 git ls-remote 核对两端 main 一致。
+正式回执 network-cli-edns-mainline-acceptance-2026-12-05.json 为 milestone_passed；
+独立进程复验通过20项指定回执篡改控制，16文件终审通过。实际同源 Rust1169、
+3 no_std、原NSS/CLI共20套件及87指定控制、6次完整来宾均通过。交付终态见
+../target/network-nss-edns-integration-r1/next-cli-edns/delivery.json。此条改判下方
+旧CLI待验收措辞，保留原冻结契约和三轮失败原件；不认领DHCP自动NSS/EDNS。
+
+下一批以该已交付提交为基线，补有限静态/loopback本地单播IPv6 Echo能力及RX reader
+实际全帧计费。独立Echo6授权槽与syscall49/op0的protocol10复用原NetworkEcho对象
+和原Runtime/IoShaper/usercopy/owned handle/dup/fork/exit链，原协议编号不变。
+MTU1500下payload1452、4字节LE元数据；identifier不回绕复用、sequence严格递增，
+短缓冲不消费，last-close/exit清退。完整接口身份与独立epoch保护link-down永久退休，
+耗尽失败关闭；wire本身不含epoch，不把tuple匹配当作对端认证。
+
+preview只读，逐项核固定IPv6头、local/filter、type129/code0、完整长度及伪首部
+checksum；合法唯一Waiting可读description再选真实creator或inherited reader。
+不匹配或不支持路径保留typed worker原因，extension case17沿原generic Control。
+实际admission callback必须证明完整IoOwner及94/102字节全帧收费；真实Wait保持
+同一帧/hash、协议状态、Budget/totals和callback/consume不变，恢复后各发生一次。
+ND/RA/DAD控制路径保留，真实静态DAD等待和NS/NA为前置；filter仅屏蔽::4，
+错peer ::3仍须穿过filter后由tuple门拒绝。不会自动响应收到的Echo Request。
+
+正式计划20次完整启动：新Echo6四正例、两项真实源码摘门；原Echo4完整十启动；
+原UDP6与TCP6 Established各同盘cold/warm两次。两项摘门必须严格构建/Clippy通过
+后撞原callback指定业务断言，不能用编译失败或超时替代。全部保留原Shell、pipeline、
+IRQ/内存/ELF/磁盘冷暖链/归档容量/DMA清退门。native保留原1169项Rust身份，
+新增身份单列核对，另跑原3 no_std、strict Clippy/format及受影响C与机制反例。
+独立wire分别比较UART及backend内部因果，不把两种观察混成一个时间序。
+
+当前仅开发和验收契约，尚无本批正式回执、合入或推送。开发入口见
+../target/network-nss-edns-integration-r1/next-cli-edns/next-echo6-plan/integration-root-r1/。
+必须完成真实适用验收及独立复验、逐文件终审后，才单提交、合main、双推并核对。
+仅127.0.0.1 QEMU私有Ethernet fixture；Windows网络配置/宿主代理修改0。
+不认领ping6、公网IPv6、自动地址用户ABI、完整ICMPv6/PMTU、extension/fragment、
+多播、多队列/SMP、TLS/HTTPS或整个网络完成。保护其他会话11份Shell，复用既有D盘缓存。
+
+
 ## 2026-12-05：fixed CLI EDNS r3 方向映射失败；r4 完整同源重跑
 
 r3 native 已实际通过 Rust1169、3 no_std、严格Clippy/格式/diff及20套件/87指定控制。
@@ -2024,18 +2302,18 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | ARP / IPv6 邻居发现 | ARP重试/到期及共享8槽的有限IPv6 NS/NA已有；新增显式RA/RS、单候选SLAAC和静态/自主地址DAD核心，限定验收见顶部；完整NUD/MLD、自主地址用户ABI/NIC和默认自动配置策略待接 | 部分实现 |
 | IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6固定头/完整伪首部、::1、静态Ethernet UDP/TCP和显式激活的自主地址UDP/TCP核心已接；自主地址Ring3/NIC与公网IPv6尚未验收，通用多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
 | 路由与转发 | IPv4静态最长前缀及IPv6静态前缀/显式网关已有；新增显式RA学习的最多2路由器/4个on-link前缀、寿命撤销及原队列最终路由复核；通用IPv6路由管理、转发与跳数/MTU错误待实现 | 部分实现 |
-| ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；安全错误应用、PMTU、redirect及ICMPv6待实现 | 部分实现 |
+| ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；有限静态/loopback单播Echo6 Request/Reply按顶部本批正式回执与独立复验门认领；安全错误应用、PMTU、redirect及其余ICMPv6待实现 | 部分实现 |
 | TCP | 可靠流/Reno/FIN及借用缓冲已有；新增IPv4/静态IPv6/自主IPv6三CIDR持久同驻、精确AddressId6撤销和Service用户引用/缓冲收尾，限定核心及进程内验收见顶部；新增显式空闲Pool暂停/恢复、保留原SocketSet与RX/TX缓冲、验证DHCP已应用租约并切换transport epoch，边界见顶部回执；活动连接和用户引用会阻止空闲暂停；新增NAK/expiry/Stop后的IPv4家族退休与原池恢复，旧句柄不复活并保留IPv6，当前交付须满足顶部同源1027项/四正一反来宾及独立复验门；Ring3 IPv6 sibling存活与一般自动管理策略仍未由本批证明。TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
-| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；established TCP4数据/纯ACK及未分片connected UDP6的RX归属已交付，限定范围见顶部；TCP6 Established data/纯ACK及首个精确纯FIN+ACK已分别正式交付，首FIN为ecbb40f及16次来宾；FinWait1/纯ACK与FinWait2/data已由def5f5c正式交付并有24次来宾证据，Echo4 Reply的RX归属与费用已由2f61ca3及正式r2回执/10次来宾交付；其余TCP状态/IPv6 Echo/分片归属待接 | 部分实现 |
+| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；established TCP4数据/纯ACK及未分片connected UDP6的RX归属已交付，限定范围见顶部；TCP6 Established data/纯ACK及首个精确纯FIN+ACK已分别正式交付，首FIN为ecbb40f及16次来宾；FinWait1/纯ACK与FinWait2/data已由def5f5c正式交付并有24次来宾证据，Echo4 Reply的RX归属与费用已由2f61ca3及正式r2回执/10次来宾交付；有限Echo6 Reply reader归属与全帧计费按顶部本批正式门认领；其余TCP状态/分片归属待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/TCP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
-| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，established TCP4数据/纯ACK及未分片connected UDP6 RX收费已交付；TCP6 Established data/纯ACK及首个精确纯FIN+ACK读者收费已正式交付；FinWait1/纯ACK与FinWait2/data已由def5f5c正式交付并有24次来宾证据，Echo4 Reply的RX归属与费用已由2f61ca3及正式r2回执/10次来宾交付；其余TCP状态/IPv6 Echo/分片、优先级及SMP待接 | 部分接入 |
+| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，established TCP4数据/纯ACK及未分片connected UDP6 RX收费已交付；TCP6 Established data/纯ACK及首个精确纯FIN+ACK读者收费已正式交付；FinWait1/纯ACK与FinWait2/data已由def5f5c正式交付并有24次来宾证据，Echo4 Reply的RX归属与费用已由2f61ca3及正式r2回执/10次来宾交付；有限Echo6 Reply reader收费按顶部本批正式门认领；其余TCP状态/分片、优先级及SMP待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8/netcfg和netd基础按顶部回执验收；受控真实T1/T2/NAK/到期及applied-DNS UDP旧绑定撤销恢复已有正式五启动回执；真实getent/curl通过显式selector逐命令读取applied DNS的本批正式门见顶部，未获回执前不认领；长时间常驻运行、租约持久化与NSS文件自动发布待接 | 部分实现 |
 | 网络配置服务 | 已有独立受权op7只读查询/ip及op8 DHCP管理/netcfg；真实Shell同源执行以顶部正式配置回执为准。netd基础已接；独立服务监督、接口事件、NSS自动发布、手工配置及统一回滚未完成 | 部分实现 |
-| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已有显式native入口；resolver与持久pipeline的真实Ring3 wire已通过顶部同源正式回执，seeded EDNS NSS已由c6e7759及正式4次来宾回执交付；默认CLI EDNS本批待验收，DNSSEC验签待实现；固定配置交互NSS已接；applied DHCP DNS绑定UDP已有正式验收，交互命令显式选择applied DNS的本批门见顶部；公共getent/curl的DNS事务ID已由e6ce01b及正式17次来宾回执接入受权熵种子；固定源端口53000、其余DNS调用方可信熵、通用CSPRNG、NSS文件自动发布/更新、DNSSEC及完整配置权限仍待接 | 部分实现 |
+| DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已有显式native入口；resolver与持久pipeline的真实Ring3 wire已通过顶部同源正式回执，seeded EDNS NSS已由c6e7759及正式4次来宾回执交付；默认CLI seeded EDNS已由99c75d8及正式6次来宾/独立复验交付，DNSSEC验签待实现；固定配置交互NSS已接；applied DHCP DNS绑定UDP已有正式验收，交互命令显式选择applied DNS的本批门见顶部；公共getent/curl的DNS事务ID已由e6ce01b及正式17次来宾回执接入受权熵种子；固定源端口53000、其余DNS调用方可信熵、通用CSPRNG、NSS文件自动发布/更新、DNSSEC及完整配置权限仍待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |

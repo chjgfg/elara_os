@@ -8,6 +8,7 @@ mod dns_binding;
 mod dns_publication;
 mod dns_query;
 mod echo;
+mod echo6;
 mod fair;
 mod listeners;
 mod policy_set;
@@ -22,6 +23,9 @@ pub use tcp_lifecycle::TcpLifecycleError;
 pub use tcp_ports::{CLI_TCP_PORTS, DHCP_CLI_TCP_PORTS};
 pub(crate) use tcp_rx::TcpRxControl;
 #[cfg(test)]
+#[path = "retirement/tests.rs"]
+mod retirement_tests;
+#[cfg(test)]
 #[path = "tcp_lifecycle/fixture.rs"]
 mod tcp_lifecycle_fixture;
 #[cfg(test)]
@@ -29,9 +33,6 @@ mod tcp_lifecycle_fixture;
 mod tcp_lifecycle_tests;
 mod udp6;
 mod wire;
-#[cfg(test)]
-#[path = "retirement/tests.rs"]
-mod retirement_tests;
 use crate::{
     memory::Backend,
     network::{
@@ -44,9 +45,9 @@ use crate::{
     },
     user_runtime::{
         sockets::{SocketIoKind, SocketIoOwner},
-        EchoOpen, Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, Tcp6Open, TcpAccepted,
-        TcpAccepted6, TcpBoundedError, TcpBoundedOpen, TcpListen, TcpOpen, TcpQuiescence, Udp6Open,
-        UdpOpen,
+        Echo6Open, EchoOpen, Errno, IoOwner, Pid, Runtime, ServiceKey, SocketServices, Tcp6Open,
+        TcpAccepted, TcpAccepted6, TcpBoundedError, TcpBoundedOpen, TcpListen, TcpOpen,
+        TcpQuiescence, Udp6Open, UdpOpen,
     },
 };
 use core::{
@@ -60,6 +61,9 @@ pub use dns_publication::{
 pub(crate) use echo::rx::EchoRxControl;
 pub use echo::rx::EchoRxState;
 use echo::Description as EchoDescription;
+pub(crate) use echo6::rx::Echo6RxControl;
+pub use echo6::rx::Echo6RxState;
+use echo6::Description as Echo6Description;
 pub use fair::{
     BlockedFlow, FairAttempt, FairBlock, FairError, FairIdle, FairStateUpdate, FairTransmit,
 };
@@ -75,6 +79,7 @@ enum Protocol {
     Udp6,
     Tcp6,
     Echo,
+    Echo6,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PolicyAddress {
@@ -222,6 +227,19 @@ struct Description {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RxAttribution {
+    Echo6 {
+        object: u64,
+        binding: crate::network::Echo6Binding,
+        peer: Ipv6,
+        identifier: u16,
+        sequence: u16,
+        owner: IoOwner,
+        inherited: bool,
+    },
+    Echo6Control {
+        owner: IoOwner,
+        reason: Echo6RxControl,
+    },
     Echo {
         object: u64,
         interface: InterfaceId,
@@ -299,7 +317,9 @@ pub(crate) enum RxAttribution {
 impl RxAttribution {
     pub(crate) fn owner(self) -> IoOwner {
         match self {
-            Self::Echo { owner, .. }
+            Self::Echo6 { owner, .. }
+            | Self::Echo6Control { owner, .. }
+            | Self::Echo { owner, .. }
             | Self::EchoControl { owner, .. }
             | Self::Datagram6 { owner, .. }
             | Self::Control6 { owner, .. }
@@ -353,6 +373,7 @@ pub struct Service<'a> {
     dns_publications: dns_publication::Publisher,
     descriptions: [Option<Description>; SOCKETS],
     echoes: [Option<EchoDescription>; SOCKETS],
+    echoes6: [Option<Echo6Description>; SOCKETS],
     tcp_pools: [Option<(InterfaceId, Pool<'a>)>; crate::network::INTERFACES],
     tcp_descriptions: [Option<TcpDescription>; SOCKETS],
     listeners: [Option<ListenerDescription>; SOCKETS],
@@ -383,6 +404,7 @@ impl<'a> Service<'a> {
             dns_publications: dns_publication::Publisher::new()?,
             descriptions: [None; SOCKETS],
             echoes: [None; SOCKETS],
+            echoes6: [None; SOCKETS],
             tcp_pools: [const { None }; crate::network::INTERFACES],
             tcp_descriptions: [None; SOCKETS],
             listeners: [None; SOCKETS],
@@ -501,6 +523,7 @@ impl<'a> Service<'a> {
             actors: self.domains.iter().flatten().count(),
             sockets: self.descriptions.iter().flatten().count()
                 + self.echoes.iter().flatten().count()
+                + self.echoes6.iter().flatten().count()
                 + self.tcp_descriptions.iter().flatten().count()
                 + self.listeners.iter().flatten().count(),
             references: self
@@ -509,6 +532,12 @@ impl<'a> Service<'a> {
                 .flatten()
                 .map(|s| s.references)
                 .sum::<usize>()
+                + self
+                    .echoes6
+                    .iter()
+                    .flatten()
+                    .map(|s| s.references)
+                    .sum::<usize>()
                 + self
                     .echoes
                     .iter()
@@ -714,6 +743,26 @@ impl<'a> Service<'a> {
         if let Ok(Some(candidate)) = self.network.preview_udp6_ingress(interface, bytes) {
             return self.udp6_rx_attribution(runtime, candidate, control);
         }
+        match self.network.preview_echo6_ingress(interface, bytes) {
+            Ok(crate::network::ingress::Echo6Preview::Candidate(ingress)) => {
+                return self.echo6_rx_attribution(runtime, ingress, control);
+            }
+            Ok(crate::network::ingress::Echo6Preview::Worker(
+                crate::network::ingress::Echo6Skip::NotEcho,
+            )) => {}
+            Ok(crate::network::ingress::Echo6Preview::Worker(reason)) => {
+                return RxAttribution::Echo6Control {
+                    owner: control,
+                    reason: Echo6RxControl::Transport(reason),
+                };
+            }
+            Err(error) => {
+                return RxAttribution::Echo6Control {
+                    owner: control,
+                    reason: Echo6RxControl::PreviewError(error),
+                }
+            }
+        }
         match self.network.preview_echo4_ingress(interface, bytes) {
             Ok(crate::network::ingress::Echo4Preview::Candidate(ingress)) => {
                 return self.echo_rx_attribution(runtime, ingress, control);
@@ -896,6 +945,9 @@ impl<'a> Service<'a> {
             self.tcp_descriptions[at] = None;
             return Ok(result);
         }
+        if let Some(at) = self.echo6_index(object) {
+            return self.retire_echo6(at);
+        }
         if let Some(at) = self.echo_index(object) {
             return self.retire_echo(at);
         }
@@ -997,6 +1049,13 @@ impl SocketServices for Service<'_> {
             dns_binding: DnsBinding::Plain,
         });
         Ok(id)
+    }
+    fn open_echo6(
+        &mut self,
+        caller: Pid,
+        request: crate::user_runtime::Echo6Open,
+    ) -> Result<u64, Errno> {
+        self.open_echo6_description(caller, request)
     }
     fn open_echo(&mut self, caller: Pid, request: EchoOpen) -> Result<u64, Errno> {
         self.open_echo_description(caller, request)
@@ -1120,6 +1179,14 @@ impl SocketServices for Service<'_> {
         Ok(accepted)
     }
     fn retain(&mut self, object: u64) -> Result<(), Errno> {
+        if let Some(d) = self.echoes6.iter_mut().flatten().find(|d| d.id == object) {
+            d.references = d
+                .references
+                .checked_add(1)
+                .filter(|n| *n <= 128)
+                .ok_or(Errno::TooManyFiles)?;
+            return Ok(());
+        }
         if let Some(d) = self.echoes.iter_mut().flatten().find(|d| d.id == object) {
             d.references = d
                 .references
@@ -1162,6 +1229,9 @@ impl SocketServices for Service<'_> {
         self.retire(object).expect("owned socket reference");
     }
     fn send(&mut self, object: u64, bytes: &[u8]) -> Result<usize, Errno> {
+        if let Some(at) = self.echo6_index(object) {
+            return self.send_echo6_description(at, bytes);
+        }
         if let Some(at) = self.echo_index(object) {
             return self.send_echo_description(at, bytes);
         }
@@ -1205,6 +1275,9 @@ impl SocketServices for Service<'_> {
         }
     }
     fn receive(&mut self, object: u64, bytes: &mut [u8]) -> Result<usize, Errno> {
+        if let Some(at) = self.echo6_index(object) {
+            return self.receive_echo6_description(at, bytes);
+        }
         if let Some(at) = self.echo_index(object) {
             return self.receive_echo_description(at, bytes);
         }

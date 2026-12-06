@@ -359,6 +359,7 @@ impl Network {
         }
     }
     fn duplicate_ipv6(&mut self, at: usize) {
+        self.retire_echo6(at);
         let i = self.interface_mut(at);
         i.ipv6.as_mut().expect("configured IPv6").state = AddressState6::Duplicate;
         i.router_discovery.solicitation =

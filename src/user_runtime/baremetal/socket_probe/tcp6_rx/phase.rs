@@ -50,7 +50,7 @@ impl Probe {
             Observation::Live {
                 state: State::Established,
                 ..
-            } => !self.local_fin[index] && packet.kind() < super::KINDS,
+            } => !self.local_fin[index] && matches!(packet.kind(), 0..=2),
             Observation::Live {
                 state: State::FinWait1,
                 ..

@@ -215,6 +215,7 @@ impl Service<'_> {
 
     pub(super) fn egress_gate(&mut self, interface: InterfaceId) -> Result<(), Errno> {
         self.echo_egress_gate(interface)?;
+        self.echo6_egress_gate(interface)?;
         for at in 0..self.descriptions.len() {
             if self.descriptions[at].is_some_and(|description| {
                 description

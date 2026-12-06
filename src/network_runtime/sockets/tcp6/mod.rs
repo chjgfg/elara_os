@@ -81,7 +81,9 @@ impl Service<'_> {
                 }
                 Accept6::Connected(_) => TcpAccess::Denied,
             },
-            Protocol::Udp | Protocol::Udp6 | Protocol::Echo => return Err(Errno::Invalid),
+            Protocol::Udp | Protocol::Udp6 | Protocol::Echo | Protocol::Echo6 => {
+                return Err(Errno::Invalid)
+            }
         })
     }
 

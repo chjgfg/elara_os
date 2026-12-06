@@ -2,6 +2,7 @@
 //! Ethernet uses bounded NS/NA and DAD; RA, NUD and user ABI remain separate.
 use super::{Error, MTU};
 pub mod addressing;
+pub(crate) mod echo;
 pub mod nd;
 pub mod ra;
 pub mod rs;

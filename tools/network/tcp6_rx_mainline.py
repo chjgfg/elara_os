@@ -238,9 +238,19 @@ def builder(kind):
     return app
 
 
-def guest(output, kind):
+def guest_oracle(wire_semantics):
+    """Keep historical records on v1; new execution uses explicit current phases."""
+    if wire_semantics == 'legacy_established_v1':
+        return oracle
+    check(wire_semantics == 'phase_exact_v2', 'known explicit TCP6 wire semantics')
+    import tcp6_current_rx_wire
+    return tcp6_current_rx_wire
+
+
+def guest(output, kind, *, wire_semantics='phase_exact_v2'):
     before = snapshot()
     features, mode, cpu, failure = settings(kind)
+    selected = guest_oracle(wire_semantics) if kind.startswith('tcp6') and kind != 'tcp6-original' else None
     app = build_cache.wrap_guest_capture(builder(kind), build_cache.CACHE_ROOT)
     candidate = None
     if failure:
@@ -271,7 +281,7 @@ def guest(output, kind):
     old_wire, old_marker = s.wire, s.EXTRA
     if kind.startswith('tcp6'):
         s.wire, s.EXTRA = ((old6.oracle.wire, old6.EXTRA) if kind == 'tcp6-original'
-                          else (lambda text: dict(wire=oracle.wire(text), controls=oracle.controls(text)), MARKER))
+                          else (lambda text: dict(wire=selected.wire(text), controls=selected.controls(text)), MARKER))
     elif kind == 'tcp4':
         s.wire, s.EXTRA = rx.tcp.wire, rx.tcp.MARKER
     elif kind == 'udp6':
@@ -287,6 +297,8 @@ def guest(output, kind):
                  source=before, kind=kind, features=features, result=result, raw=raw,
                  build=read(output/'kernel-build.json'), elf_layout=s.entry_layout(output/'kernel.elf'),
                  artifacts=artifacts(output), windows_network_changes=0, public_connections=0)
+    if selected is not None:
+        value['wire_semantics'] = wire_semantics
     # The retained TCP4 wire oracle returns (sequence, payload) tuples. Freeze
     # their JSON representation before the strict durable round-trip check.
     save(output/'guest.json', oracle.canonical(value))

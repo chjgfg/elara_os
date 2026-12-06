@@ -5,6 +5,8 @@ mod tcp_ports_tests;
 mod tcp_ports_dhcp_tests;
 #[path = "echo/tests.rs"]
 mod echo_tests;
+#[path = "echo6/service_tests.rs"]
+mod echo6_service_tests;
 #[path = "fair/tests.rs"]
 mod fair_tests;
 #[path = "listeners/ipv6_tests.rs"]
