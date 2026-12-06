@@ -1,5 +1,104 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-06：ping6 r6 定位跨写调用日志交错，修后待同源重验
+
+r6 首次 allowed-intx-cold 真实启动中，四次 Echo6 请求和回复及四次 DNS
+基线均完成，QEMU 退出33；但严格 wire 门 ping6-wire-real-DAD-lifecycle
+失败，不能认领正式通过。原始记录保留于
+target/network-ping6-mainline-2026-12-06-r6/guest/ping6/。
+
+Preferred 记录存在，却被插入用户错误输出的“ping6: ”与正文之间，失去独立
+行首。根因是命令把完整行拆成多次用户写，内核在写调用返回调度前 poll DAD，
+不是缺少 DAD、回包失败或 UART 丢字。修订将 ping6 的错误及成功输出逐行
+在有界栈缓冲区拼好后提交，每条正常完整 UART 写不再跨多个调用；保留
+原短写错误路径，不宣称异常 partial/Again 情况下无条件原子。SDK、内核
+DAD 日志、原时序门和 wire 行锚均不放宽。原生断言同时检查每次输出边界，
+旧分片实现须在该断言失败，修后实现及原两项业务摘门须分别符合原预期。
+
+r6 的 native 结果即使生成也只属于 r6；修后须新冻结，完整重跑 native、
+三十次来宾、聚合和独立复验。本节是失败与待验记录，不是正式回执；
+仅 QEMU 私有 fixture，Windows 网络配置未改，公网 IPv6、TLS/HTTPS
+和整个网络子系统仍未完成。
+
+## 2026-12-06：ping6 r5 三十次来宾达到预期，汇总失败，修后待完整重验
+
+r5 同源 native 全通过：共享 Rust1228、no_std3、严格 Clippy、格式与 diff、
+原 C20组/87项摘门、SDK，以及 ping6 parser46/CLI53和两项摘门。
+三十次来宾达到各自预期，其中四次为必要性失败对照，不是三十次业务成功。
+原件保留 target/network-ping6-mainline-2026-12-06-r5/；聚合退出1，
+未生成正式 acceptance、独立 verification 或交付记录，不能认领正式通过。
+
+具体失败为 echo6-fresh-stage-evidence-closure:ping6-native：
+本批原生记录的 baseline.execution_delivery 指向已交付构建配置历史身份，
+汇总误把这一引用当作本批新产物。修订仅在 ping6 层先校完整 baseline、
+freeze及精确历史引用，再从扫描副本移除这一个字段；原件不变，完整 native
+audit及通用新产物闭包门保留。同一历史引用混入 SDK、测试或命令产物仍拒绝，
+不白名单历史 target 或缓存目录。修后须重新冻结并完整执行 native、三十次
+同源来宾、聚合和独立复验；r5结果不抵充新批次。Windows网络配置未改，
+仅QEMU私有fixture，公网IPv6、TLS/HTTPS及整个网络子系统仍未完成。
+
+## 2026-12-06：ping6 r4 来宾业务通过，状态反例定位无效，修后待完整重验
+
+r4 同源 native 全通过并独立读回；首个 allowed INTx cold 来宾退出33，4次
+ping6和4次EDNS DNS回归、原内核及raw观察门均通过，fixture无错误。随后
+wire.controls因 ping6-wire-effective-control:status 退出1：旧反例假定状态码
+紧挨结束标记，未匹配真实UART中的shell>提示符。这不是正式验收通过。
+原件保留 target/network-ping6-mainline-2026-12-06-r4/guest/ping6/。
+
+只修状态反例的定位：按唯一命令区间内唯一数字状态行修改，保留提示符及
+周围字节；退出状态业务判据不变。模型同时覆盖带提示符和紧凑输出，拒绝
+缺失或重复状态及缺失区间。修后须新冻结、完整同源native、30次来宾、聚合
+和独立复验，不复用r4测试结果。Windows网络配置未改，公网IPv6及HTTPS未验收。
+
+
+
+## 2026-12-06：ping6 r2 首次来宾发现 EDNS 夹具不匹配，修后待重新验收
+
+r2 同源 native 全通过（Rust1228、no_std3、C20/87、parser46/CLI53及两项摘门）。
+首个 allowed INTx cold 来宾严格 Clippy 通过，4 次 ping6 均成功且启动退出33；
+随后4次原 getent DNS 兼容回归全部超时，夹具报 baseline-exact-A-query。
+完整原件保留 target/network-ping6-mainline-2026-12-06-r2/guest/ping6/；
+本轮来宾阶段退出1，没有正式回执，不认领通过或交付。
+
+根因为夹具、独立逐帧判据和模型仍写旧31字节普通查询，而已交付 CLI 默认
+发送42字节 EDNS 查询（1232、DO=0、ARCOUNT=1、空 OPT）。修订三处只精确
+接受实际已交付格式，保持原授权、Runtime、熵ID及无OPT的合法A响应；不关闭
+EDNS、不接受普通查询降级。四组DNS完整TX应为396字节，RX仍为416字节。
+新增普通查询降级、OPT类型/容量/版本/DO/RDLENGTH的校验和有效拒绝对照。
+
+修后必须重新冻结并完整重跑 native、30次真实来宾、聚合和独立复验；
+r2原生结果及4次成功Echo不抵充新批次。Windows网络配置未改，仅QEMU私有
+fixture，公网IPv6、TLS/HTTPS及整个网络子系统仍未完成。
+
+
+## 2026-12-06：ping6 r1 严格 Clippy 失败，r2 修订待完整验收
+
+r1 的同源 native 已通过：共享 Rust 1228、no_std 3、C 正例20组及87项摘门，
+新增解析46、CLI 53及两项摘门。来宾入口在首个内核的严格 Clippy 处退出101：
+external/mod.rs 的 PolicySet 导入在 network-ping6-probe 下未被直接使用；
+尚未启动 QEMU 来宾，r1 不认领集成通过，失败原件保留于
+target/network-ping6-mainline-2026-12-06-r1/ 及 network-nic/failures/。
+
+r2 仅将 ping6::initial_policies 的局部结果显式标为 PolicySet，保持原授权、
+返回类型和其他 feature 行为，不加 allow、不降低 Clippy 门。
+修订后必须重新冻结，并从头执行同源 native、30 次来宾、聚合和独立复验；
+不将 r1 native 抵充 r2，不宣称已合入或交付。Windows 网络配置未改，
+构建继续复用既有 D 盘缓存根。
+
+
+## 2026-12-06：有限 ping6 接续，尚未正式验收
+
+协议证据前置 E=33f6c780db7e35cb81864600cfe891d3dafa857e（Echo6 r9），
+精确执行基线 C=45d372c608cc1ab199526581f3df7e4191e846ef（native profile）。
+两类 delivery、原 sealed/1228 identities/20 boots/Shell11 均保留核验；
+旧失败 r7 route 停用。现有 r4 路由已完成14源码preimage及106项内存反例检查，
+这些检查不代表安装、本批 native 或来宾通过。
+
+本批正式 native、新增10次ping6加20次retained同源来宾、聚合与独立复验
+尚未完成，不认领合入或交付。范围为私有静态IPv6字面量 /bin/ping6 -c 1；
+公网IPv6、TLS/HTTPS及完整网络仍未完成。Windows网络配置不改，
+只复用既有D盘缓存根，不新建worktree；清理仍按清单和用户确认执行。
+
 ## 2026-12-06：Echo6 r9 已合 main 和双远端，native 构建 profile 专项通过
 
 Echo6 当前交付提交为 `33f6c780db7e35cb81864600cfe891d3dafa857e`，main、Gitee、
@@ -19,10 +118,9 @@ run 与 run-r2 保存工具调用名及跨进程环境比较错误的开发失�
 `python -X utf8 -B -u tools/network/build_cache_profile_acceptance.py --stage verify --output target/network-native-cache-profile-2026-12-06-r1/run-r3`。
 本专项只控制后续 native 构建设置，不清理、不宣称已节省 GiB，不代替协议验收。
 
-下一网络能力仍为现有 ping6 候选；旧执行 route 绑定失败 Echo6 r7，须在
-本轮实际交付后以真实新 baseline 和两远端身份最小重绑定，再走原 30 次
-来宾与独立复验，不能直接执行旧 route。不得新建缓存根或 worktree。
-旧目录清理仍须按已列清单等用户确认；不修改 Windows 网络配置。
+修订：旧 route 绑定失败 Echo6 r7，已停止使用；当前入口按本页顶部的 E 证据前置、
+C 精确执行基线及双 delivery 契约核验。正式验收和交付未完成前保留本批开发原件；
+其他旧目录清理仍按已列清单与用户确认执行，不修改 Windows 网络配置。
 
 ## 2026-12-06：Echo6 r8 来宾全通过，汇总环境键误判修复后重新冻结
 

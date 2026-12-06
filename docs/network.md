@@ -1,5 +1,115 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-06：ping6 r6 定位跨写调用日志交错，修后待同源重验
+
+r6 首次 allowed-intx-cold 真实启动中，四次 Echo6 请求和回复及四次 DNS
+基线均完成，QEMU 退出33；但严格 wire 门 ping6-wire-real-DAD-lifecycle
+失败，不能认领正式通过。原始记录保留于
+target/network-ping6-mainline-2026-12-06-r6/guest/ping6/。
+
+Preferred 记录存在，却被插入用户错误输出的“ping6: ”与正文之间，失去独立
+行首。根因是命令把完整行拆成多次用户写，内核在写调用返回调度前 poll DAD，
+不是缺少 DAD、回包失败或 UART 丢字。修订将 ping6 的错误及成功输出逐行
+在有界栈缓冲区拼好后提交，每条正常完整 UART 写不再跨多个调用；保留
+原短写错误路径，不宣称异常 partial/Again 情况下无条件原子。SDK、内核
+DAD 日志、原时序门和 wire 行锚均不放宽。原生断言同时检查每次输出边界，
+旧分片实现须在该断言失败，修后实现及原两项业务摘门须分别符合原预期。
+
+r6 的 native 结果即使生成也只属于 r6；修后须新冻结，完整重跑 native、
+三十次来宾、聚合和独立复验。本节是失败与待验记录，不是正式回执；
+仅 QEMU 私有 fixture，Windows 网络配置未改，公网 IPv6、TLS/HTTPS
+和整个网络子系统仍未完成。
+
+## 2026-12-06：ping6 r5 三十次来宾达到预期，汇总失败，修后待完整重验
+
+r5 同源 native 全通过：共享 Rust1228、no_std3、严格 Clippy、格式与 diff、
+原 C20组/87项摘门、SDK，以及 ping6 parser46/CLI53和两项摘门。
+三十次来宾达到各自预期，其中四次为必要性失败对照，不是三十次业务成功。
+原件保留 target/network-ping6-mainline-2026-12-06-r5/；聚合退出1，
+未生成正式 acceptance、独立 verification 或交付记录，不能认领正式通过。
+
+具体失败为 echo6-fresh-stage-evidence-closure:ping6-native：
+本批原生记录的 baseline.execution_delivery 指向已交付构建配置历史身份，
+汇总误把这一引用当作本批新产物。修订仅在 ping6 层先校完整 baseline、
+freeze及精确历史引用，再从扫描副本移除这一个字段；原件不变，完整 native
+audit及通用新产物闭包门保留。同一历史引用混入 SDK、测试或命令产物仍拒绝，
+不白名单历史 target 或缓存目录。修后须重新冻结并完整执行 native、三十次
+同源来宾、聚合和独立复验；r5结果不抵充新批次。Windows网络配置未改，
+仅QEMU私有fixture，公网IPv6、TLS/HTTPS及整个网络子系统仍未完成。
+
+## 2026-12-06：ping6 r4 来宾业务通过，状态反例定位无效，修后待完整重验
+
+r4 同源 native 全通过并独立读回；首个 allowed INTx cold 来宾退出33，4次
+ping6和4次EDNS DNS回归、原内核及raw观察门均通过，fixture无错误。随后
+wire.controls因 ping6-wire-effective-control:status 退出1：旧反例假定状态码
+紧挨结束标记，未匹配真实UART中的shell>提示符。这不是正式验收通过。
+原件保留 target/network-ping6-mainline-2026-12-06-r4/guest/ping6/。
+
+只修状态反例的定位：按唯一命令区间内唯一数字状态行修改，保留提示符及
+周围字节；退出状态业务判据不变。模型同时覆盖带提示符和紧凑输出，拒绝
+缺失或重复状态及缺失区间。修后须新冻结、完整同源native、30次来宾、聚合
+和独立复验，不复用r4测试结果。Windows网络配置未改，公网IPv6及HTTPS未验收。
+
+
+
+## 2026-12-06：ping6 r2 首次来宾发现 EDNS 夹具不匹配，修后待重新验收
+
+r2 同源 native 全通过（Rust1228、no_std3、C20/87、parser46/CLI53及两项摘门）。
+首个 allowed INTx cold 来宾严格 Clippy 通过，4 次 ping6 均成功且启动退出33；
+随后4次原 getent DNS 兼容回归全部超时，夹具报 baseline-exact-A-query。
+完整原件保留 target/network-ping6-mainline-2026-12-06-r2/guest/ping6/；
+本轮来宾阶段退出1，没有正式回执，不认领通过或交付。
+
+根因为夹具、独立逐帧判据和模型仍写旧31字节普通查询，而已交付 CLI 默认
+发送42字节 EDNS 查询（1232、DO=0、ARCOUNT=1、空 OPT）。修订三处只精确
+接受实际已交付格式，保持原授权、Runtime、熵ID及无OPT的合法A响应；不关闭
+EDNS、不接受普通查询降级。四组DNS完整TX应为396字节，RX仍为416字节。
+新增普通查询降级、OPT类型/容量/版本/DO/RDLENGTH的校验和有效拒绝对照。
+
+修后必须重新冻结并完整重跑 native、30次真实来宾、聚合和独立复验；
+r2原生结果及4次成功Echo不抵充新批次。Windows网络配置未改，仅QEMU私有
+fixture，公网IPv6、TLS/HTTPS及整个网络子系统仍未完成。
+
+
+## 2026-12-06：ping6 r1 严格 Clippy 失败，r2 修订待完整验收
+
+r1 的同源 native 已通过：共享 Rust 1228、no_std 3、C 正例20组及87项摘门，
+新增解析46、CLI 53及两项摘门。来宾入口在首个内核的严格 Clippy 处退出101：
+external/mod.rs 的 PolicySet 导入在 network-ping6-probe 下未被直接使用；
+尚未启动 QEMU 来宾，r1 不认领集成通过，失败原件保留于
+target/network-ping6-mainline-2026-12-06-r1/ 及 network-nic/failures/。
+
+r2 仅将 ping6::initial_policies 的局部结果显式标为 PolicySet，保持原授权、
+返回类型和其他 feature 行为，不加 allow、不降低 Clippy 门。
+修订后必须重新冻结，并从头执行同源 native、30 次来宾、聚合和独立复验；
+不将 r1 native 抵充 r2，不宣称已合入或交付。Windows 网络配置未改，
+构建继续复用既有 D 盘缓存根。
+
+
+## 2026-12-06：有限用户态 ping6 接续，正式验收待执行
+
+本批目标仅为 QEMU 私有静态 IPv6 字面量的 /bin/ping6 -c 1：
+固定头、未分片单播、显式 Echo6 授权及真实 DAD、NS/NA；成功、拒权、
+仅丢 Echo Reply、合法校验和但错误 payload 均须验收。不支持主机名 ping、
+通用多播或公网 IPv6，不扩大已交付 Echo6 的能力边界。
+
+协议前置为已交付 Echo6 r9 提交 E=33f6c780db7e35cb81864600cfe891d3dafa857e；
+安装、冻结和执行以已交付 native profile 专项提交
+C=45d372c608cc1ab199526581f3df7e4191e846ef 为精确基线。审批与冻结绑定
+E 的 sealed 证据及 C 的 execution delivery；只允许唯一父为 E、精确六文件的
+cache 后继，不接受任意后代。缓存专项不代替本批协议或来宾验收。
+
+当前尚未完成本批正式 native、30 次来宾、聚合和独立复验，不认领通过或交付。
+同一冻结源码须完整执行原 native 门（含 1228 个共享 Rust identities、3 个
+no_std、严格 C20/87 及 SDK），新增 ping6 10 次和 retained 20 次来宾全部
+重新构建、执行。历史 E 的 20 次启动只作前置，不抵充本批。全部原门通过后，
+再逐文件终审、中文单提交、合 main、分别推送并以 git ls-remote 核对双远端。
+
+只复用既有 D 盘 network-guest-build-cache，不新增缓存根或 worktree。
+私有 fixture 不代表公网；Windows 网络配置不改。公网 IPv6、TLS/HTTPS、
+证书库、DNSSEC、NAT/转发、网桥/VLAN、VPN、多队列/SMP 等仍按覆盖矩阵
+保留缺项，整个网络子系统继续 in_progress。
+
 ## 2026-12-06：Echo6 r9 已交付，native 构建关闭调试信息
 
 Echo6 r9 已由 `33f6c780db7e35cb81864600cfe891d3dafa857e` 单提交合入 main，
@@ -2331,13 +2441,13 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | ARP / IPv6 邻居发现 | ARP重试/到期及共享8槽的有限IPv6 NS/NA已有；新增显式RA/RS、单候选SLAAC和静态/自主地址DAD核心，限定验收见顶部；完整NUD/MLD、自主地址用户ABI/NIC和默认自动配置策略待接 | 部分实现 |
 | IPv4 / IPv6 | IPv4固定头本地单播及1500字节内分片收发/重组已有；IPv6固定头/完整伪首部、::1、静态Ethernet UDP/TCP和显式激活的自主地址UDP/TCP核心已接；自主地址Ring3/NIC与公网IPv6尚未验收，通用多播、options、大报文及定时安全复用ID待实现 | 部分实现 |
 | 路由与转发 | IPv4静态最长前缀及IPv6静态前缀/显式网关已有；新增显式RA学习的最多2路由器/4个on-link前缀、寿命撤销及原队列最终路由复核；通用IPv6路由管理、转发与跳数/MTU错误待实现 | 部分实现 |
-| ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；有限静态/loopback单播Echo6 Request/Reply按顶部本批正式回执与独立复验门认领；安全错误应用、PMTU、redirect及其余ICMPv6待实现 | 部分实现 |
+| ICMP 控制与诊断 | IPv4 Echo、端口/协议不可达及重组超时错误、ARP/TX/邻居满有界待发重试、后端接受历史与有界候选/歧义通知及实例内限速已有；有限静态/loopback单播Echo6 Request/Reply已由Echo6 r9（33f6c780）正式回执及独立复验交付；本批用户态ping6尚待正式验收；安全错误应用、PMTU、redirect及其余ICMPv6待实现 | 部分实现 |
 | TCP | 可靠流/Reno/FIN及借用缓冲已有；新增IPv4/静态IPv6/自主IPv6三CIDR持久同驻、精确AddressId6撤销和Service用户引用/缓冲收尾，限定核心及进程内验收见顶部；新增显式空闲Pool暂停/恢复、保留原SocketSet与RX/TX缓冲、验证DHCP已应用租约并切换transport epoch，边界见顶部回执；活动连接和用户引用会阻止空闲暂停；新增NAK/expiry/Stop后的IPv4家族退休与原池恢复，旧句柄不复活并保留IPv6，当前交付须满足顶部同源1027项/四正一反来宾及独立复验门；Ring3 IPv6 sibling存活与一般自动管理策略仍未由本批证明。TCP4 Runtime/Ring3用户能力、共享端口、1..=4 backlog与accept FIFO已实现；TCP6核心/Pool/Runtime/ABI/SDK及真实Ring3完整门条件见顶部；TCP6共享backlog核心/702项10次回归及新增Runtime/ABI/SDK的719项门见顶部；真实IPv6 backlog Ring3由d2d5f77交付，719项/20次门见顶部历史；安全熵和更广规模仍待补 | 部分实现 |
 | UDP | IPv4数据报及connected UDP4能力生命周期已有；UDP6已接原8槽、::1及静态Ethernet，原Service/用户ABI已有；真实UDP6 Ring3完整门见顶部；组播应用和通用Socket选项待接 | 部分实现 |
-| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；established TCP4数据/纯ACK及未分片connected UDP6的RX归属已交付，限定范围见顶部；TCP6 Established data/纯ACK及首个精确纯FIN+ACK已分别正式交付，首FIN为ecbb40f及16次来宾；FinWait1/纯ACK与FinWait2/data已由def5f5c正式交付并有24次来宾证据，Echo4 Reply的RX归属与费用已由2f61ca3及正式r2回执/10次来宾交付；有限Echo6 Reply reader归属与全帧计费按顶部本批正式门认领；其余TCP状态/分片归属待接 | 部分实现 |
+| Socket / Runtime / Ring3 | connected UDP4、TCP4和独立listener已接原权限、用户拷贝、可中断/重启阻塞、继承和退出清退；UDP6/TCP6共用服务/ABI及真实Ring3门；NetworkStream与IPC对象号隔离、双族来源/分片、Runtime归属、原任务桶实际wire费用和NIC DRR已接；同进程及父子进程双socket持续争用验收条件见顶部；未分片connected UDP4的RX按精确socket/活跃可读TaskKey归属已接，真实来宾状态见顶部；established TCP4数据/纯ACK及未分片connected UDP6的RX归属已交付，限定范围见顶部；TCP6 Established data/纯ACK及首个精确纯FIN+ACK已分别正式交付，首FIN为ecbb40f及16次来宾；FinWait1/纯ACK与FinWait2/data已由def5f5c正式交付并有24次来宾证据，Echo4 Reply的RX归属与费用已由2f61ca3及正式r2回执/10次来宾交付；有限Echo6 Reply reader归属与全帧计费已由Echo6 r9（33f6c780）正式回执及独立复验交付；其余TCP状态/分片归属待接 | 部分实现 |
 | 包过滤 | 已有有界规则、显式默认动作、当前ARP/IPv4及IPv6回环/静态Ethernet UDP/TCP/ND入出站、计数与旧队列清退；转发/其他协议和用户配置权限待接 | 部分实现 |
 | 连接跟踪 / NAT | 元组/代际、超时回收、地址/端口转换和校验和 | 未实现 |
-| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，established TCP4数据/纯ACK及未分片connected UDP6 RX收费已交付；TCP6 Established data/纯ACK及首个精确纯FIN+ACK读者收费已正式交付；FinWait1/纯ACK与FinWait2/data已由def5f5c正式交付并有24次来宾证据，Echo4 Reply的RX归属与费用已由2f61ca3及正式r2回执/10次来宾交付；有限Echo6 Reply reader收费按顶部本批正式门认领；其余TCP状态/分片、优先级及SMP待接 | 部分接入 |
+| QoS / 整形 | 实际socket出站沿原任务桶按真实帧/失败尝试收费；Service DRR按wire字节公平并可绕过独立受限流，已接真实NIC及同进程两socket Ring3争用/FIFO必要性对照；父子进程Creator/Inherited争用验收见顶部；未分片UDP4 RX复用原IoShaper按真实帧收费，耗尽保留原帧等待重试；控制/不确定来源仍记接口worker，established TCP4数据/纯ACK及未分片connected UDP6 RX收费已交付；TCP6 Established data/纯ACK及首个精确纯FIN+ACK读者收费已正式交付；FinWait1/纯ACK与FinWait2/data已由def5f5c正式交付并有24次来宾证据，Echo4 Reply的RX归属与费用已由2f61ca3及正式r2回执/10次来宾交付；有限Echo6 Reply reader收费已由Echo6 r9（33f6c780）正式回执及独立复验交付；其余TCP状态/分片、优先级及SMP待接 | 部分接入 |
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8/netcfg和netd基础按顶部回执验收；受控真实T1/T2/NAK/到期及applied-DNS UDP旧绑定撤销恢复已有正式五启动回执；真实getent/curl通过显式selector逐命令读取applied DNS的本批正式门见顶部，未获回执前不认领；长时间常驻运行、租约持久化与NSS文件自动发布待接 | 部分实现 |
@@ -2347,7 +2457,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
 | TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |
 | HTTP 等应用协议 | 原Ring3 TCP4有界HTTP/1.0 GET、Content-Length/EOF及指定站点出网已接；HTTP/1.1 chunked、成功FIN/EOF/ACK及同次启动有界连续请求按顶部新同源正式门交付，开发回执不计完成；TLS、重定向、keep-alive及长期端口安全重用待补 | 部分实现 |
-| Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl、受权ip link/ip -4 addr/ip -4 route和netcfg dhcp已接入；命令固定NSS及有限IPv4静态私有网关ping已有正式回执；交互命令显式DHCP NSS的本批门见顶部；有限受权IPv4 ss -tun已由8b483e8及正式6次来宾回执交付，完整ss、IPv6/public ping与受权抓包待补 | 部分实现，正式交付以顶部Shell和配置回执为准 |
+| Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl、受权ip link/ip -4 addr/ip -4 route和netcfg dhcp已接入；命令固定NSS及有限IPv4静态私有网关ping已有正式回执；交互命令显式DHCP NSS的本批门见顶部；有限受权IPv4 ss -tun已由8b483e8及正式6次来宾回执交付，有限IPv6字面量ping6本批待正式native、30次同源来宾及独立复验；完整ss、公网IPv6/更广ping与受权抓包待补 | 部分实现，正式交付以顶部Shell和配置回执为准 |
 
 ## 后续连续接入顺序
 

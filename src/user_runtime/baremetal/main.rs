@@ -1275,7 +1275,9 @@ fn finish(k: &mut Kernel) -> usize {
         #[cfg(feature = "network-shell-probe")]
         if !cfg!(feature = "network-shell-denied-control") {
             k.io.network.socket_done();
-            pass(if cfg!(feature = "network-echo6-rx-probe") {
+            pass(if cfg!(feature = "network-ping6-probe") {
+                "ring3_shell_ping6_literal_initial_grant_dad_nd_and_reader_charge"
+            } else if cfg!(feature = "network-echo6-rx-probe") {
                 "ring3_echo6_rx_actual_reader_wait_inheritance_and_control"
             } else if cfg!(feature = "network-echo-rx-probe") {
                 "ring3_echo4_rx_actual_reader_wait_inheritance_and_control"
