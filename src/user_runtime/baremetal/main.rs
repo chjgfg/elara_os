@@ -18,23 +18,9 @@ mod entropy_probe;
 mod platform_entropy;
 #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
 pub use user_runtime::entropy::seed as entropy;
-#[cfg(all(feature = "network-irq-probe", not(feature = "network-external-probe")))]
-#[path = "network.rs"]
-mod network_probe;
-#[cfg(feature = "network-external-probe")]
-#[path = "external/mod.rs"]
-mod network_probe;
-#[cfg(all(
-    feature = "network-socket-probe",
-    not(feature = "network-external-probe")
-))]
-mod socket_probe;
 #[cfg(feature = "device-model")]
 #[path = "../../device/mod.rs"]
 pub mod device;
-#[cfg(feature = "device-model")]
-#[path = "../../timekeeping/mod.rs"]
-pub mod timekeeping;
 #[cfg(feature = "device-model")]
 #[allow(dead_code)]
 #[path = "../../device/baremetal/mod.rs"]
@@ -46,18 +32,32 @@ mod disk;
 mod machine;
 #[path = "../../memory/mod.rs"]
 pub mod memory;
+#[cfg(feature = "network-socket-probe")]
+#[path = "../../network/mod.rs"]
+pub mod network;
+#[cfg(all(feature = "network-irq-probe", not(feature = "network-external-probe")))]
+#[path = "network.rs"]
+mod network_probe;
+#[cfg(feature = "network-external-probe")]
+#[path = "external/mod.rs"]
+mod network_probe;
+#[cfg(feature = "network-socket-probe")]
+#[path = "../../network_runtime/mod.rs"]
+pub mod network_runtime;
 #[allow(dead_code)]
 #[path = "../../memory/baremetal/paging.rs"]
 mod paging;
 #[allow(dead_code)]
 #[path = "../../memory/baremetal/smp.rs"]
 mod smp;
-#[cfg(feature = "network-socket-probe")]
-#[path = "../../network/mod.rs"]
-pub mod network;
-#[cfg(feature = "network-socket-probe")]
-#[path = "../../network_runtime/mod.rs"]
-pub mod network_runtime;
+#[cfg(all(
+    feature = "network-socket-probe",
+    not(feature = "network-external-probe")
+))]
+mod socket_probe;
+#[cfg(feature = "device-model")]
+#[path = "../../timekeeping/mod.rs"]
+pub mod timekeeping;
 #[path = "../mod.rs"]
 pub mod user_runtime;
 use core::{
@@ -78,6 +78,10 @@ static ALLOCATOR: allocator::KernelAllocator = allocator::KernelAllocator::new()
 // Size the shared heap for the complete resident network state and TCP pools.
 // Both external and two-interface socket probes use the same Service type.
 const KERNEL_HEAP_PAGE_BYTES: usize = memory::PAGE_SIZE as usize;
+#[cfg(feature = "large-exec")]
+const EXEC_SNAPSHOT_HEAP_PAGES: usize = user_runtime::large_exec::HEAP_PAGES;
+#[cfg(not(feature = "large-exec"))]
+const EXEC_SNAPSHOT_HEAP_PAGES: usize = 0;
 #[cfg(feature = "network-socket-probe")]
 const NETWORK_HEAP_WORKING_BYTES: usize = 16 * 1024;
 #[cfg(feature = "network-socket-probe")]
@@ -105,14 +109,11 @@ const KERNEL_HEAP_PAGES: usize = {
         + NETWORK_TCP_HEAP_BYTES
         + NETWORK_HEAP_WORKING_BYTES;
     let pages = bytes.div_ceil(KERNEL_HEAP_PAGE_BYTES);
-    if pages > 64 {
-        pages
-    } else {
-        64
-    }
+    let original = if pages > 64 { pages } else { 64 };
+    original + EXEC_SNAPSHOT_HEAP_PAGES
 };
 #[cfg(not(feature = "network-socket-probe"))]
-const KERNEL_HEAP_PAGES: usize = 64;
+const KERNEL_HEAP_PAGES: usize = 64 + EXEC_SNAPSHOT_HEAP_PAGES;
 const KERNEL_HEAP_BYTES: usize = KERNEL_HEAP_PAGES * KERNEL_HEAP_PAGE_BYTES;
 #[cfg(feature = "device-model")]
 type BootDisk = device_hardware::DiskHandle;

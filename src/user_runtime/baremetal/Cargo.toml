@@ -6,6 +6,8 @@ publish = false
 [workspace]
 [features]
 exception-probes = []
+# Bounded heap profile, not an authorization override.
+large-exec = []
 device-model = []
 entropy-probe = ["device-model"]
 entropy-unapproved-control = ["entropy-probe"]

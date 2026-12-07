@@ -18,6 +18,8 @@ mod io_service;
 pub use io_service::{IoOwner, ServiceIo, ServiceIoError};
 mod ipc;
 pub mod journal;
+#[cfg(feature = "large-exec")]
+pub mod large_exec;
 mod lifecycle;
 mod linker;
 mod process;

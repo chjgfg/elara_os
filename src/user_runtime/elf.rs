@@ -64,27 +64,54 @@ pub(super) fn word(data: &[u8], at: usize, n: usize) -> Result<u64, ElfError> {
 }
 impl<'a> Image<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, ElfError> {
-        Self::parse_at(bytes, USER_BASE, false)
+        Self::parse_at(
+            bytes,
+            USER_BASE,
+            false,
+            super::dynamic::RelocationBudget::Small,
+        )
     }
     /// Service-side metadata preflight; final spawn/exec still requires an entry.
     pub(super) fn metadata(bytes: &'a [u8]) -> Result<Self, ElfError> {
         Self::parse(bytes).or_else(|_| Self::parse_library(bytes, USER_BASE))
     }
     pub fn parse_library(bytes: &'a [u8], bias: u64) -> Result<Self, ElfError> {
-        let image = Self::parse_at(bytes, bias, true)?;
+        let image = Self::parse_at(bytes, bias, true, super::dynamic::RelocationBudget::Small)?;
         if image.interpreter.is_some() {
             return Err(ElfError::Unsupported);
         }
         Ok(image)
     }
     pub fn parse_interpreter(bytes: &'a [u8], bias: u64) -> Result<Self, ElfError> {
-        let image = Self::parse_at(bytes, bias, false)?;
+        let image = Self::parse_at(bytes, bias, false, super::dynamic::RelocationBudget::Small)?;
         if image.interpreter.is_some() || image.needed().next().is_some() {
             return Err(ElfError::Unsupported);
         }
         Ok(image)
     }
-    fn parse_at(bytes: &'a [u8], base: u64, library: bool) -> Result<Self, ElfError> {
+    /// A bounded freestanding main, not a general larger dynamic-link ABI.
+    #[cfg(feature = "large-exec")]
+    pub(super) fn parse_large(bytes: &'a [u8]) -> Result<Self, ElfError> {
+        if bytes.len() <= super::EXEC_BYTES || bytes.len() > super::large_exec::MAX_BYTES {
+            return Err(ElfError::Capacity);
+        }
+        let image = Self::parse_at(
+            bytes,
+            USER_BASE,
+            false,
+            super::dynamic::RelocationBudget::LargeRelative,
+        )?;
+        if image.interpreter.is_some() || image.needed().next().is_some() {
+            return Err(ElfError::Unsupported);
+        }
+        Ok(image)
+    }
+    fn parse_at(
+        bytes: &'a [u8],
+        base: u64,
+        library: bool,
+        relocation_budget: super::dynamic::RelocationBudget,
+    ) -> Result<Self, ElfError> {
         let kind = word(bytes, 16, 2)?;
         if bytes.get(..7) != Some(&[127, 69, 76, 70, 2, 1, 1])
             || (kind != 2 && kind != 3)
@@ -329,7 +356,7 @@ impl<'a> Image<'a> {
             }
         }
         if let Some(d) = dynamic {
-            image.dynamic = super::dynamic::Dynamic::parse(&image, d)?;
+            image.dynamic = super::dynamic::Dynamic::parse(&image, d, relocation_budget)?;
         }
         Ok(image)
     }

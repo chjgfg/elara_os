@@ -8,6 +8,7 @@ publish = false
 [features]
 default = ["memory-host"]
 memory-host = []
+large-exec = []
 
 [[bin]]
 name = "elara-host"
@@ -30,3 +31,6 @@ winapi-util = "=0.1.11"
 
 [dev-dependencies]
 portable-pty = "=0.8.1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(large_exec_m1_acceptance)"] }

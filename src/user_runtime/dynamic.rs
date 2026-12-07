@@ -3,6 +3,34 @@ use super::elf::{word, Special};
 use super::versions::{Version, Versions, VERDEF, VERDEFNUM, VERNEED, VERNEEDNUM, VERSYM};
 use super::{ElfError, Image};
 #[derive(Clone, Copy)]
+pub(super) enum RelocationBudget {
+    Small,
+    #[cfg(feature = "large-exec")]
+    LargeRelative,
+}
+impl RelocationBudget {
+    fn limit(self, ptr_tag: u64) -> Result<u64, ElfError> {
+        let _ = ptr_tag;
+        match self {
+            Self::Small => Ok(256),
+            #[cfg(feature = "large-exec")]
+            Self::LargeRelative if ptr_tag == 7 => Ok(2048),
+            #[cfg(feature = "large-exec")]
+            Self::LargeRelative => Err(ElfError::Unsupported),
+        }
+    }
+    fn check_entry(self, data: &[u8]) -> Result<(), ElfError> {
+        let _ = data;
+        match self {
+            Self::Small => Ok(()),
+            #[cfg(feature = "large-exec")]
+            Self::LargeRelative if word(data, 8, 8)? == 8 => Ok(()),
+            #[cfg(feature = "large-exec")]
+            Self::LargeRelative => Err(ElfError::Unsupported),
+        }
+    }
+}
+#[derive(Clone, Copy)]
 pub(super) struct Dynamic {
     pub needed: [Option<u64>; 4],
     pub rela: Option<(u64, usize)>,
@@ -26,7 +54,11 @@ impl Dynamic {
         fini: None,
         arrays: [None; 3],
     };
-    pub fn parse(image: &Image<'_>, s: Special) -> Result<Self, ElfError> {
+    pub fn parse(
+        image: &Image<'_>,
+        s: Special,
+        budget: RelocationBudget,
+    ) -> Result<Self, ElfError> {
         if s.bytes == 0 || !s.bytes.is_multiple_of(16) || s.bytes > 2048 {
             return Err(ElfError::Bounds);
         }
@@ -131,14 +163,17 @@ impl Dynamic {
         }
         for (ptr_tag, size_tag, slot) in [(7, 8, &mut r.rela), (23, 2, &mut r.plt)] {
             if let Some(size) = get(size_tag) {
-                if size % 24 != 0 || size / 24 > 256 {
+                if size % 24 != 0 || size / 24 > budget.limit(ptr_tag)? {
                     return Err(ElfError::Bounds);
                 }
                 if ptr_tag == 7 && get(9) != Some(24) || ptr_tag == 23 && get(20) != Some(7) {
                     return Err(ElfError::Unsupported);
                 }
                 let p = pointer(ptr_tag)?;
-                image.file(p, size as usize)?;
+                let bytes = image.file(p, size as usize)?;
+                for entry in bytes.chunks_exact(24) {
+                    budget.check_entry(entry)?;
+                }
                 *slot = Some((p, size as usize / 24));
             } else if get(ptr_tag).is_some() {
                 return Err(ElfError::Bounds);

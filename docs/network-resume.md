@@ -1,5 +1,52 @@
 # 网络任务开发与历史接续记录
 
+<!-- large-exec-M1-revision5-pending-contract -->
+## 2026-12-06：ping6 交付与 large-exec M1 冻结前验收契约
+
+ping6 的真实前置提交为 `02e4f8ed36fae2c25926dd76c067bb3f38571a2d`；正式验收、main 合入和 Gitee/GitHub 双远端核对已由该前置交付回执确认。以下旧记录中的 ping6 待验或失败描述属于历史状态，当前交付身份以本节绑定的原始回执及其完整封印为准。
+
+前置交付原件：`target/network-ping6-mainline-2026-12-06-r7/delivery.json`；SHA256 `53b31359b8bf84821bec46704415c5427b60f10607ac0ec64e9c8e65a826f7cd`。
+
+本节为 large-exec M1 冻结前验收契约，记录冻结时待验边界：runtime canonical18、guest21、双 no_std、六项原业务机制摘除、large/expanded 各 1997 扇区失败位置、六次 20M/smp2 Ring3 和全部原九阶段回归均须在同一新冻结下完成，并经独立冷核及证据导出再导入。本节不宣称 M1 已通过、已提交或已推送。最终状态须以 `docs/network-large-exec-m1-mainline-acceptance-2026-12-06.json`（若已生成）及对应 execution 目录的真实 delivery 封印和双远端读回为准；这些文件缺失即不构成交付证据。
+
+M1 是原用户装载器的有界前置能力；固定 probe 故意 read(handle0,4096) 失败并 exit1，不证明 TLS/provider/HTTPS 或网络模块全部完成。Windows 网络配置修改数必须为 0。
+
+### revision6：本地测试 allocator 的 TLS 初始化修订
+
+revision5 的默认 native 测试已有 1228 项通过；large 测试程序在执行任何业务测试前，仅运行 --list 即以 3221225725（stack overflow）退出，因而该批 M1 仍未通过正式验收。根因是 Windows GNU 的 COUNTERS 使用堆分配初始化 Rust TLS，而本地全局测试 allocator 在计费时再次访问同一 COUNTERS，形成初始化递归。
+
+revision6 仅对本地测试 allocator 增加原生 TLS bootstrap，区分初始化递归与 TLS 销毁，并在业务计数 closure 执行前释放 bootstrap guard；业务计费、分配失败注入和六项机制摘除门保留。该修改是显式源码覆盖层，随后对 canonical18 重新计算完整 rustfmt 层。旧 revision5 源码、回执和失败记录保留，不能抵充 revision6 验收。revision6 必须在新冻结下重新执行同源的全部本地测试、必要性对照、来宾场景、原九阶段回归及独立复验；当前仍未正式交付。
+
+### revision7：独立 TEST2 集成测试通道观察修订
+
+revision6 的正式 native 在 fd_cli 集成验收以 1 项通过、4 项失败停止，旧失败原件完整保留。原 P 的 fd_cli 与 execution_cli 测试存在 stdout/stderr 观察失配；本修订将两个测试列为独立integration_test_overlay，绑定实际 P 原像、最小修复候选、开发验证和独立审查原件。这两项不能混入未改支持源码，也不增加 runtime canonical18 或 guest21 的数量。TEST2 必须通过同源格式、Clippy 与原集成验收；全部原生、六对照、六来宾、九阶段回归、独立冷核和证据往返仍须在新的 revision7 冻结下完成，失败的 r5/r6 不构成通过证据。
+
+### revision8：Rust 摘门对照的线程编号格式修订
+
+revision7 的 default1228、large1247、expanded1247 以及 fd_cli5、execution_cli26、task_runtime6 正例均通过；首个 no-execute 对照真实退出101并在原断言得到 Err(Permission)，但日志含新版 Rust 的十进制线程编号，旧解析器在 designated-business-panic-location 拒绝，因此 r7 仍失败，原件保留。revision8 仅修正共用 panic 行解析并补齐两种真实格式及错误编号、重复 panic 等拒绝对照；测试身份、源码断言行范围、预期错误、退出101和无超时门保留。runtime18、guest21和TEST2原字节不变。新冻结必须重新完成全部正式验收、独立复验和证据往返，旧 r7 正例不抵充本批通过。
+
+### 2026-12-07 revision9：真实 owner 基线与用户授权计划
+
+revision8 在 leak-owner 摘门实际退出101，原断言为 left2/right1；旧工具把 right 错写成0而拒绝。计数器初值为0，但 probe() 的 std::fs::read 持有1022328字节 Vec，故观察点 owners 为1；prime 仅稳定 managed-parent，缺失路径早返，不遗留 large snapshot。摘掉 mod.rs 中 drop(snapshot)并替为 forget 后多持有一块，故必须严格 left2/right1，错误左右值均拒绝。此处修正观察契约，不改源码断言、计费机制或运行时。r8失败原件保留，新冻结重跑全部正式验收。
+
+用户已授权网络完整收尾计划与根 README 唯一入口一并交付；文档域为DOC4，候选46件，正式回执后精确47件。runtime18、guest21、TEST2原字节；Windows网络配置修改数为0。M1完整交付后先停并读取该计划，再选择后续增量；此处不宣称TLS/HTTPS已完成。
+
+### 2026-12-07 revision10：真实来宾构建与控制器窗口修订
+
+r9正式native全部通过，首个Zig控制器编译因合并-Tscript参数失败，旧原件保留。真实小编译证明必须分离-T与脚本参数；执行和冷核共用固定命令，POSIX路径单独转换不足以修复。原kernel off/on/probe及严格Clippy六命令全过，故不增加LLD线程参数。单次开发VM另暴露历史controller把info0后的256页误认合法；真实P早已保留DSO窗口，0x40720000到stack guard仅219页。显式控制器覆盖保留257页拒绝、新增256及220页拒绝，并精确验证完整219页合法map/unmap；runtime18、TEST2、512/511页授权及六机制门不改。修订后的开发allowed/max来宾已执行两spawn、失败exec与提交exec，三图像及原池/堆回收均通过，仅作开发实证，不抵充新冻结正式验收。候选46、交付47；r10仍须全部正式验收与独立复验。
+
+### 2026-12-07 revision11：Windows长命令原生包装器修订
+
+r10-r2正式native与六次Ring3均通过，原九阶段回归在Linux测试构建时因cmd.exe的8191字符限制停止，依赖smoltcp的rustc参数未完整到达编译器。旧freeze和command44失败原件保留，不能抵充本批通过。本修订将Linux的cc、ar与rustc三条包装命令改为同字节原生PE别名，以OsString逐项传递原始argv；rustc仍调用未修改的原Python业务wrapper，保留elara-os的guest环境改写。编译命令和PE身份进入正式记录，冷核仅消费已记录编译并只读核对源码及三份PE，不运行编译器，不创建目录。真实开发预检已证明旧cmd失败、新PE两种package环境与长argv通过、退出码保持、只读重放及Linux严格Clippy和测试ELF构建通过；实际Linux运行仍须在正式九阶段完成。runtime18、TEST2、根README与用户计划22件原字节不变；DOC4、候选46、交付47。九阶段业务、全部原生和六来宾、独立复验及证据往返须在新的r11冻结完整执行，当前仍未正式交付。
+
+### 2026-12-07 revision12：正式证据目录Windows路径长度修订
+
+r11正式native、六次Ring3和真实Linux398项已通过，原九阶段在completion-negative的原复制逻辑出现WinError206。旧正式freeze、原失败及Linux398 checkpoint保留为历史，不抵充r12通过。本修订将正式证据根缩短至target/m1，新执行为execution-r12，产物仍位于output/artifacts/stage；target/m1只存本次验收证据，唯一构建缓存仍为既有network-guest-build-cache，未新建构建缓存根。regression.py保持r11原字节；原12项completion-negative已在短根开发预检通过，11项Rust摘门和2次硬件VM均实跑。原复制、原内核生成、九阶段、冷核和证据往返判据保持，fresh_output另按20位时间戳及完整支持文件与生成尾路径在冻结前执行UTF16不超过239的早检。runtime18、TEST2、根README与用户计划共22件保护字节不变；DOC4、候选46、交付47。新r12冻结仍须完整正式验收与独立复验，当前没有正式交付回执。
+
+### 2026-12-07 revision13：冻结工具身份与宿主原始输出修订
+
+r12正式native与六次Ring3通过后，独立冷读发现producer按PATHEXT生成大写EXE路径，与freeze真实exe精确字符串不一致；fd_cli和task_runtime的nocapture日志又将test名称与最终ok分行，原严格逐项ok门拒绝。回归已主动停止，原freeze、日志和停止记录保留，r12未正式通过。本修订在冻结时规范真实工具路径并将精确工具表封入完整子环境；所有入口共用冻结身份，原SSH三工具及qemu-img一并冻结，拒绝未知裸命令。三项宿主集成测试改用show-output，保留完整成功日志；原严格逐项ok及零失败零忽略门前移到producer并由reader独立重算，判据不放宽。实际已有打印测试已证明nocapture必要拒绝与show-output通过；完整既有native和guest冷读只作显式开发回放，不抵充r13正式验收。runtime18、TEST2、根README和用户计划22件字节保持；短证据根target/m1和唯一既有D盘缓存保持。新r13冻结须重跑完整正式矩阵、独立复验和证据往返。
+
 ## 2026-12-06：ping6 r6 定位跨写调用日志交错，修后待同源重验
 
 r6 首次 allowed-intx-cold 真实启动中，四次 Echo6 请求和回复及四次 DNS

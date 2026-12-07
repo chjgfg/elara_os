@@ -125,6 +125,30 @@ pub trait FileServices {
     fn executable(&mut self, _caller: Pid, _path: &str, _limit: usize) -> Result<&[u8], Errno> {
         Err(Errno::NotImplemented)
     }
+    /// Execute-authorized sizing from resident metadata only; no payload I/O.
+    /// Defaults retain the original small-image service behavior.
+    #[cfg(feature = "large-exec")]
+    fn large_executable_info(
+        &mut self,
+        _caller: Pid,
+        _path: &str,
+    ) -> Result<super::large_exec::ExecutableKind, Errno> {
+        Ok(super::large_exec::ExecutableKind::Small)
+    }
+    /// Caller-reserved immutable owned snapshot. Repeat execute authorization.
+    /// Failed or short reads preserve their already-issued I/O charge.
+    #[cfg(feature = "large-exec")]
+    fn large_executable(
+        &mut self,
+        _caller: Pid,
+        _path: &str,
+        _expected: super::large_exec::ExecutableInfo,
+    ) -> super::large_exec::SnapshotRead {
+        super::large_exec::SnapshotRead {
+            outcome: Err(Errno::NotImplemented),
+            charged_bytes: 0,
+        }
+    }
     fn executable_set(
         &mut self,
         caller: Pid,

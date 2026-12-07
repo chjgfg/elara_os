@@ -282,6 +282,13 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     }
     pub fn spawn_set(&mut self, set: &ExecutableSet<'_>, config: Spawn<'_>) -> Result<Boot, Error> {
         let image = super::linker::LinkPlan::new(set)?;
+        self.spawn_plan(image, config)
+    }
+    pub(super) fn spawn_plan(
+        &mut self,
+        image: super::linker::LinkPlan<'_>,
+        config: Spawn<'_>,
+    ) -> Result<Boot, Error> {
         let loader = image.lifecycle()?;
         let stack = image.stack(config.args, config.env)?;
         let parent = match config.parent {

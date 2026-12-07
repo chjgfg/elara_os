@@ -538,6 +538,57 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
             .ok_or(Errno::BadHandle)?
             .sync(&mut self.disk)
     }
+    #[cfg(feature = "large-exec")]
+    fn large_executable_info(
+        &mut self,
+        pid: Pid,
+        path: &str,
+    ) -> Result<super::large_exec::ExecutableKind, Errno> {
+        use super::large_exec::{ExecutableInfo, ExecutableKind};
+        let e = self.entries[self.find(pid, path)?].expect("entry");
+        if e.mode & 0o111 == 0 {
+            return Err(Errno::Permission);
+        }
+        let bytes = usize::try_from(e.bytes).map_err(|_| Errno::TooBig)?;
+        if bytes <= EXEC_BYTES {
+            Ok(ExecutableKind::Small)
+        } else {
+            ExecutableInfo::new(bytes).map(ExecutableKind::Large)
+        }
+    }
+    #[cfg(feature = "large-exec")]
+    fn large_executable(
+        &mut self,
+        pid: Pid,
+        path: &str,
+        expected: super::large_exec::ExecutableInfo,
+    ) -> super::large_exec::SnapshotRead {
+        use super::large_exec::{ExecutableKind, SnapshotBuffer, SnapshotRead};
+        let mut charged_bytes = 0;
+        let outcome = (|| {
+            // The immutable boot-entry actor/mode gate is repeated after sizing.
+            // Ordinary read handles and /data never confer execute authority.
+            if self.large_executable_info(pid, path)? != ExecutableKind::Large(expected) {
+                return Err(Errno::Invalid);
+            }
+            let e = self.entries[self.find(pid, path)?].expect("entry");
+            let mut snapshot = SnapshotBuffer::new(expected)?;
+            let mut done = 0;
+            while done < expected.bytes() {
+                let mut sector = [0; 512];
+                charged_bytes += 512;
+                self.sector(e.first + done as u64 / 512, &mut sector)?;
+                let n = (expected.bytes() - done).min(512);
+                snapshot.copy_at(done, &sector[..n])?;
+                done += n;
+            }
+            snapshot.seal()
+        })();
+        SnapshotRead {
+            outcome,
+            charged_bytes,
+        }
+    }
     fn executable(&mut self, pid: Pid, path: &str, limit: usize) -> Result<&[u8], Errno> {
         let at = self.find(pid, path)?;
         let e = self.entries[at].expect("entry");
