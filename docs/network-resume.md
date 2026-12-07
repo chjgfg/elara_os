@@ -1,5 +1,13 @@
 # 网络任务开发与历史接续记录
 
+## 当前接续入口（2026-12-08）
+
+当前状态与 M1 回执解释统一见 [网络账本顶部的历史交付核对节](network.md#2026-12-08m1-历史交付核对与主线接续) 和 [机器可读核对回执](network-large-exec-m1-delivery-reconciliation-2026-12-08.json)。M1 的 46 件功能提交已在 main 及双远端历史内；原精确 47 件交付事务未执行，旧阶段封印保持原字节，不能将阶段字段解释为当前 Git 状态，也不能重复提交 M1 功能。复验入口为 `python -X utf8 -B -u tools/network/m1_delivery_reconciliation.py --verify-receipt`，它会核对历史 Git blob、全部 10,895 个证据包成员及当前双远端 main。
+
+2026-12-08 现场 main 为 `c32e1782a3a8dda2227f7c408fc23eba1e47b5f8`，已包含 service-manager 与 system-diagnostics 的集成；对应实现和权限边界分别以 [服务管理账本](service-manager.md)、[系统诊断账本](diagnostics.md) 为准。后续从核实后的 main 接续 [P1 计划](network-completion-plan.md#p1把-https-所需系统依赖接通)，先接 netd 的独立授权和真实服务监督，不重复建设通用管理器。
+
+Shell 的 11 件原保护文件、已有未跟踪缓存及 system-lifecycle worktree 均保留；未执行清理。继续使用已核实存在的 `target/network-guest-build-cache`。不改 Windows 网络配置。真实来宾 fixture、公网 `www.baidu.com` / `www.youtube.com`、TLS/HTTPS 及网络整体分别记账；后面各节保留其历史时点，不覆盖当前唯一能力账本。
+
 <!-- large-exec-M1-revision5-pending-contract -->
 ## 2026-12-06：ping6 交付与 large-exec M1 冻结前验收契约
 
@@ -7,7 +15,7 @@ ping6 的真实前置提交为 `02e4f8ed36fae2c25926dd76c067bb3f38571a2d`；正�
 
 前置交付原件：`target/network-ping6-mainline-2026-12-06-r7/delivery.json`；SHA256 `53b31359b8bf84821bec46704415c5427b60f10607ac0ec64e9c8e65a826f7cd`。
 
-本节为 large-exec M1 冻结前验收契约，记录冻结时待验边界：runtime canonical18、guest21、双 no_std、六项原业务机制摘除、large/expanded 各 1997 扇区失败位置、六次 20M/smp2 Ring3 和全部原九阶段回归均须在同一新冻结下完成，并经独立冷核及证据导出再导入。本节不宣称 M1 已通过、已提交或已推送。最终状态须以 `docs/network-large-exec-m1-mainline-acceptance-2026-12-06.json`（若已生成）及对应 execution 目录的真实 delivery 封印和双远端读回为准；这些文件缺失即不构成交付证据。
+本节是 large-exec M1 冻结前契约的历史记录，保留 runtime canonical18、guest21、双 no_std、六项原业务机制摘除、large/expanded 各 1997 扇区失败位置、六次 20M/smp2 Ring3、原九阶段回归、独立冷核和证据往返的同源要求。原计划的精确 47 件专用交付事务没有执行；当前正式封印、实际 46 件提交和双远端发布状态以本文件顶部入口及网络账本为准，不再引用缺失的原计划回执推定当前状态。
 
 M1 是原用户装载器的有界前置能力；固定 probe 故意 read(handle0,4096) 失败并 exit1，不证明 TLS/provider/HTTPS 或网络模块全部完成。Windows 网络配置修改数必须为 0。
 

@@ -1,5 +1,21 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-08：M1 历史交付核对与主线接续
+
+M1 功能提交为 `5fe0ff407e427e32961f0d0b4ddd1c33a344e0b7`，本轮现场核对的本地、Gitee、GitHub `main` 均为 `c32e1782a3a8dda2227f7c408fc23eba1e47b5f8`，并包含该提交。当前权威记录为 [M1 历史交付核对回执](network-large-exec-m1-delivery-reconciliation-2026-12-08.json)；[核对工具](../tools/network/m1_delivery_reconciliation.py)逐件比对原冻结清单和已提交的 46 件文件，并重新导入原证据 ZIP 的全部成员校验字节数与 SHA-256。41 件 Git blob 与冻结字节完全一致，另 5 件 Markdown 仅有当时 Git CRLF→LF 转换，逐件哈希及转换类型保存在回执。该回执核对历史证据和发布事实，不构成当前主线重新编译或新一轮 Ring3 验收。
+
+原 `target/m1/execution-r15/` 封印保持原字节：`acceptance.json` 是待独立复核的聚合阶段，`verification.json` 是独立冷核阶段，两者按原工具契约保持 `formal_acceptance=false`；随后 `milestone.json` 汇总才写 `formal_acceptance=true`。本轮在切换主线前只读重放原 `verify.results`，重算对象与封存 `verification.json` 完全一致。原 milestone 的 `committed/merged_main/both_remotes_verified=false` 表示生成时尚未发布，不能拿它当当前 Git 状态。
+
+原计划要求精确 47 件、包含 `docs/network-large-exec-m1-mainline-acceptance-2026-12-06.json` 的专用交付事务实际未执行；已发布提交只有 46 件，原路径回执和 execution 的 `delivery.json` 均不存在。当前主线已推进，旧交付器要求 HEAD、main、双远端都等于前置提交的条件已经不成立。本轮不补造该事务、不更改旧封印、不改写历史；以上偏差由新增的历史核对回执明确保留，后续状态以本节和该回执为准。
+
+复验命令：`python -X utf8 -B -u tools/network/m1_delivery_reconciliation.py --verify-receipt`。它读取历史包及 Git blob，重新查询两个远端并要求当前远端 main 与本地 main 一致；允许 main 在原观察点后继续前进，但必须保留原观察点及 M1 祖先关系。证据包和原封印须继续保留，缺失或篡改不能降级为成功。
+
+服务管理提交 `2d79ce9030d4356c3f7b74ea51ecf951030f8ec3` 与系统诊断提交 `722446c656a03df69441521b8e79c41e3b2e28ee` 均已包含于上述主线；集成范围分别见 [服务管理账本](service-manager.md) 和 [系统诊断账本](diagnostics.md)。P1 必须基于这些现有能力继续，不能另造通用监督器，也不能将“netd 尚未接入监督”表述为系统没有服务管理器。当前现场仅列出原项目工作区及 system-lifecycle worktree；没有执行任何旧 worktree 清理。
+
+P1 下一块先接真实 Ring3 netd 的独立服务身份、DHCP 授权、启动就绪、退出监督和有界退避。现有服务装载不继承输出句柄，netd 原入口依赖 Shell 输出与 DHCP grant，不能只改配置便认领完成。用户程序容量已有 M1 的受限 boot ELF 证据；`/data` 单文件 4 KiB、8 条目且不可执行；TimeService 的 RTC/外部来源仍显式 Unverified，不能推定具备 TLS 所需可信墙钟。可信熵的消费者范围、根证书来源及成熟 TLS provider 的真实 Ring3 构建继续按 P1 分别核实。
+
+M1 仍只证明受限的大型 boot ELF 快照读取和装载。TLS、HTTPS、用户指定 `www.baidu.com` / `www.youtube.com` 的公网 HTTPS 闭环及完整网络子系统均未完成。本轮新增编译、VM、公网验收连接和 Windows 网络配置修改均为 0。
+
 <!-- large-exec-M1-revision5-pending-contract -->
 ## 2026-12-06：ping6 交付与 large-exec M1 冻结前验收契约
 
@@ -7,7 +23,7 @@ ping6 的真实前置提交为 `02e4f8ed36fae2c25926dd76c067bb3f38571a2d`；正�
 
 前置交付原件：`target/network-ping6-mainline-2026-12-06-r7/delivery.json`；SHA256 `53b31359b8bf84821bec46704415c5427b60f10607ac0ec64e9c8e65a826f7cd`。
 
-本节为 large-exec M1 冻结前验收契约，记录冻结时待验边界：runtime canonical18、guest21、双 no_std、六项原业务机制摘除、large/expanded 各 1997 扇区失败位置、六次 20M/smp2 Ring3 和全部原九阶段回归均须在同一新冻结下完成，并经独立冷核及证据导出再导入。本节不宣称 M1 已通过、已提交或已推送。最终状态须以 `docs/network-large-exec-m1-mainline-acceptance-2026-12-06.json`（若已生成）及对应 execution 目录的真实 delivery 封印和双远端读回为准；这些文件缺失即不构成交付证据。
+本节保留 large-exec M1 冻结前验收契约及当时的待验边界：runtime canonical18、guest21、双 no_std、六项原业务机制摘除、large/expanded 各 1997 扇区失败位置、六次 20M/smp2 Ring3 和全部原九阶段回归均须在同一新冻结下完成，并经独立冷核及证据导出再导入。原约定的精确 47 件专用交付事务没有执行；当前正式封印、实际 46 件功能提交及后续双远端发布事实，统一见顶部 2026-12-08 历史交付核对节，不再以缺失的原计划回执推断当前 Git 状态。
 
 M1 是原用户装载器的有界前置能力；固定 probe 故意 read(handle0,4096) 失败并 exit1，不证明 TLS/provider/HTTPS 或网络模块全部完成。Windows 网络配置修改数必须为 0。
 

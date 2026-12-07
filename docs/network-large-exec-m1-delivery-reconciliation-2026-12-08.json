@@ -1,0 +1,594 @@
+{
+  "schema": "elara.large-exec.historical-delivery-reconciliation.v1",
+  "status": "historical_evidence_and_published_commit_reconciled",
+  "checked_at": "2026-12-07T17:50:43.916464+00:00",
+  "evidence": {
+    "commit": "5fe0ff407e427e32961f0d0b4ddd1c33a344e0b7",
+    "baseline": "02e4f8ed36fae2c25926dd76c067bb3f38571a2d",
+    "files": [
+      {
+        "path": "Cargo.toml",
+        "frozen": {
+          "path": "Cargo.toml",
+          "bytes": 834,
+          "sha256": "7c94e14aaad6086ac289f0779dee9cba2f353e48e04505c1700e316a22789c3c"
+        },
+        "committed_bytes": 834,
+        "committed_sha256": "7c94e14aaad6086ac289f0779dee9cba2f353e48e04505c1700e316a22789c3c",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/memory/virtual_memory.rs",
+        "frozen": {
+          "path": "src/memory/virtual_memory.rs",
+          "bytes": 53021,
+          "sha256": "412a12b65b591d4ef411cf97950d40132790905366ce0ae23153e812a7753d52"
+        },
+        "committed_bytes": 53021,
+        "committed_sha256": "412a12b65b591d4ef411cf97950d40132790905366ce0ae23153e812a7753d52",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/archive.rs",
+        "frozen": {
+          "path": "src/user_runtime/archive.rs",
+          "bytes": 28669,
+          "sha256": "db58db08a848f2b17b3f922a5bd4d5839696a16434572253f63f4fcb04f7c955"
+        },
+        "committed_bytes": 28669,
+        "committed_sha256": "db58db08a848f2b17b3f922a5bd4d5839696a16434572253f63f4fcb04f7c955",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/baremetal/Cargo.toml",
+        "frozen": {
+          "path": "src/user_runtime/baremetal/Cargo.toml",
+          "bytes": 4572,
+          "sha256": "f5d5317a0fa2df6da3938fb8c3ca49b90456f2e3ba5098c1af39814db3de6c2d"
+        },
+        "committed_bytes": 4572,
+        "committed_sha256": "f5d5317a0fa2df6da3938fb8c3ca49b90456f2e3ba5098c1af39814db3de6c2d",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/baremetal/main.rs",
+        "frozen": {
+          "path": "src/user_runtime/baremetal/main.rs",
+          "bytes": 71775,
+          "sha256": "4d8d4e230c203ecb469a3b3ed18328c06ca574837c5920b350c4155027b340f3"
+        },
+        "committed_bytes": 71775,
+        "committed_sha256": "4d8d4e230c203ecb469a3b3ed18328c06ca574837c5920b350c4155027b340f3",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/dynamic.rs",
+        "frozen": {
+          "path": "src/user_runtime/dynamic.rs",
+          "bytes": 9736,
+          "sha256": "77d95c4c7edf40e380665c4c1530a551e5ed600199dd8281dc3756dd58c2cdec"
+        },
+        "committed_bytes": 9736,
+        "committed_sha256": "77d95c4c7edf40e380665c4c1530a551e5ed600199dd8281dc3756dd58c2cdec",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/elf.rs",
+        "frozen": {
+          "path": "src/user_runtime/elf.rs",
+          "bytes": 17588,
+          "sha256": "b144bcd8b02d4780872653c388d23fa5432584d9d6be6a82e85a90fe0d8d28b2"
+        },
+        "committed_bytes": 17588,
+        "committed_sha256": "b144bcd8b02d4780872653c388d23fa5432584d9d6be6a82e85a90fe0d8d28b2",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/large_exec/mod.rs",
+        "frozen": {
+          "path": "src/user_runtime/large_exec/mod.rs",
+          "bytes": 5996,
+          "sha256": "3307252b341c16a5ca1e298571f349a770f76ddd7935e822349540ba943280c2"
+        },
+        "committed_bytes": 5996,
+        "committed_sha256": "3307252b341c16a5ca1e298571f349a770f76ddd7935e822349540ba943280c2",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/large_exec_m1_allocator.rs",
+        "frozen": {
+          "path": "src/user_runtime/large_exec_m1_allocator.rs",
+          "bytes": 9226,
+          "sha256": "ba5d0810c11195560f938f7e358b6f7b57436631311c300643a6e9232a59cf72"
+        },
+        "committed_bytes": 9226,
+        "committed_sha256": "ba5d0810c11195560f938f7e358b6f7b57436631311c300643a6e9232a59cf72",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/large_exec_m1_harness.rs",
+        "frozen": {
+          "path": "src/user_runtime/large_exec_m1_harness.rs",
+          "bytes": 502,
+          "sha256": "e971fdeeb8c6627645adbc1367a2175c8a319a8307ace06ae9a686363388ed04"
+        },
+        "committed_bytes": 502,
+        "committed_sha256": "e971fdeeb8c6627645adbc1367a2175c8a319a8307ace06ae9a686363388ed04",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/large_exec_m1_tests.rs",
+        "frozen": {
+          "path": "src/user_runtime/large_exec_m1_tests.rs",
+          "bytes": 36193,
+          "sha256": "a720966b757c881934e556e1876916f854dc3d8f6b054d7b6d5744c3b03fc94d"
+        },
+        "committed_bytes": 36193,
+        "committed_sha256": "a720966b757c881934e556e1876916f854dc3d8f6b054d7b6d5744c3b03fc94d",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/large_exec_tests.rs",
+        "frozen": {
+          "path": "src/user_runtime/large_exec_tests.rs",
+          "bytes": 7833,
+          "sha256": "0c1a282f453857dbfb62dd78429d54867d721d63d75625418543caa323e7e85d"
+        },
+        "committed_bytes": 7833,
+        "committed_sha256": "0c1a282f453857dbfb62dd78429d54867d721d63d75625418543caa323e7e85d",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/linker.rs",
+        "frozen": {
+          "path": "src/user_runtime/linker.rs",
+          "bytes": 29446,
+          "sha256": "fd526ee11ea5dcda7233ab9801f9eb3c71c34ce133bc4fde5032b201d4953a8d"
+        },
+        "committed_bytes": 29446,
+        "committed_sha256": "fd526ee11ea5dcda7233ab9801f9eb3c71c34ce133bc4fde5032b201d4953a8d",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/mod.rs",
+        "frozen": {
+          "path": "src/user_runtime/mod.rs",
+          "bytes": 1756,
+          "sha256": "eb98026ba4bfb0a406c74413fd55910be7f5d5683fe8546f180ca259d7d5baf9"
+        },
+        "committed_bytes": 1756,
+        "committed_sha256": "eb98026ba4bfb0a406c74413fd55910be7f5d5683fe8546f180ca259d7d5baf9",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/process.rs",
+        "frozen": {
+          "path": "src/user_runtime/process.rs",
+          "bytes": 32224,
+          "sha256": "ec04008aa2f7a3791c666ead245891b75525aec592c4889f35f0f390ef9a0098"
+        },
+        "committed_bytes": 32224,
+        "committed_sha256": "ec04008aa2f7a3791c666ead245891b75525aec592c4889f35f0f390ef9a0098",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/program.rs",
+        "frozen": {
+          "path": "src/user_runtime/program.rs",
+          "bytes": 15377,
+          "sha256": "8f789b1ff76a376f32cad35952d5f3dbcda67cfea94bad546132d4b4ed737f73"
+        },
+        "committed_bytes": 15377,
+        "committed_sha256": "8f789b1ff76a376f32cad35952d5f3dbcda67cfea94bad546132d4b4ed737f73",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/services.rs",
+        "frozen": {
+          "path": "src/user_runtime/services.rs",
+          "bytes": 6383,
+          "sha256": "b7e49c3ee25930ab514aeecd8576a13942c27d764f678dcf16d1e260b160b381"
+        },
+        "committed_bytes": 6383,
+        "committed_sha256": "b7e49c3ee25930ab514aeecd8576a13942c27d764f678dcf16d1e260b160b381",
+        "conversion": "exact"
+      },
+      {
+        "path": "src/user_runtime/tests.rs",
+        "frozen": {
+          "path": "src/user_runtime/tests.rs",
+          "bytes": 20518,
+          "sha256": "330c5f4851911eb030e890873934c3f3624be9426ecfa63b3baba4326c47a4be"
+        },
+        "committed_bytes": 20518,
+        "committed_sha256": "330c5f4851911eb030e890873934c3f3624be9426ecfa63b3baba4326c47a4be",
+        "conversion": "exact"
+      },
+      {
+        "path": "README.md",
+        "frozen": {
+          "path": "README.md",
+          "bytes": 65238,
+          "sha256": "e7e75861c2db515b8f76145747cb5f4b3fcdb06f77d039b5eeceea3cb67af373"
+        },
+        "committed_bytes": 64738,
+        "committed_sha256": "f2b8d52a1174004522ade69de5f74ac28174e9fc3507ecf1417018eb516875a5",
+        "conversion": "Markdown_CRLF_to_LF"
+      },
+      {
+        "path": "docs/network-completion-plan.md",
+        "frozen": {
+          "path": "docs/network-completion-plan.md",
+          "bytes": 29349,
+          "sha256": "c969e27044005832bed93f0460d908e0178e2f4d832e59d6f0c0fc81534426cf"
+        },
+        "committed_bytes": 29349,
+        "committed_sha256": "c969e27044005832bed93f0460d908e0178e2f4d832e59d6f0c0fc81534426cf",
+        "conversion": "exact"
+      },
+      {
+        "path": "docs/network-resume.md",
+        "frozen": {
+          "path": "docs/network-resume.md",
+          "bytes": 250761,
+          "sha256": "0a5b69a392b98ac0fd207bc717cb38f2f112d3e4ae5bfb9b372b8afe3df1b6d1"
+        },
+        "committed_bytes": 249590,
+        "committed_sha256": "3d132fd8347d7976659284a481139d75cb156dff19e7bde264c7437b587c9834",
+        "conversion": "Markdown_CRLF_to_LF"
+      },
+      {
+        "path": "docs/network.md",
+        "frozen": {
+          "path": "docs/network.md",
+          "bytes": 388544,
+          "sha256": "42c57ad0187e6649f4751371eb1af2f782fdc9aced3d79dfc38b23f4a7edb293"
+        },
+        "committed_bytes": 388499,
+        "committed_sha256": "ac71f4f83024625807e1be0ef8567d331c8854a2c117e74f49c31135f20faba4",
+        "conversion": "Markdown_CRLF_to_LF"
+      },
+      {
+        "path": "tests/execution_cli.rs",
+        "frozen": {
+          "path": "tests/execution_cli.rs",
+          "bytes": 75031,
+          "sha256": "af648c0f7eb286ecfc2cfe8c8bf3e6e84225b21e11e721747ba086ae2856f025"
+        },
+        "committed_bytes": 75031,
+        "committed_sha256": "af648c0f7eb286ecfc2cfe8c8bf3e6e84225b21e11e721747ba086ae2856f025",
+        "conversion": "exact"
+      },
+      {
+        "path": "tests/fd_cli.rs",
+        "frozen": {
+          "path": "tests/fd_cli.rs",
+          "bytes": 24239,
+          "sha256": "3fbd07270c21796e6fba63b9621ac4845ffd4f215056e4f7942e7fd82928866a"
+        },
+        "committed_bytes": 24239,
+        "committed_sha256": "3fbd07270c21796e6fba63b9621ac4845ffd4f215056e4f7942e7fd82928866a",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/README.md",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/README.md",
+          "bytes": 4366,
+          "sha256": "73959b5b3a67136e2e34567960f3210efea666d953c3846b82ae5d73a5060140"
+        },
+        "committed_bytes": 4337,
+        "committed_sha256": "dd4d6a4c307bee81001cba4fbcd9f72b37688639f78508cf7356825a62194c16",
+        "conversion": "Markdown_CRLF_to_LF"
+      },
+      {
+        "path": "tools/network/large_exec_m1/aggregate.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/aggregate.py",
+          "bytes": 4513,
+          "sha256": "36765fd9f9274584de38db3fe6e3e89a60acd7d45f4a3cd7c4d55efe154b6a0d"
+        },
+        "committed_bytes": 4513,
+        "committed_sha256": "36765fd9f9274584de38db3fe6e3e89a60acd7d45f4a3cd7c4d55efe154b6a0d",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/checks.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/checks.py",
+          "bytes": 13861,
+          "sha256": "7e05b1de836402ca6b740556e7f64a4a582e97f2f6ae0ac9c843648f5f9805d6"
+        },
+        "committed_bytes": 13861,
+        "committed_sha256": "7e05b1de836402ca6b740556e7f64a4a582e97f2f6ae0ac9c843648f5f9805d6",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/cold_checks.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/cold_checks.py",
+          "bytes": 24376,
+          "sha256": "e72336188945f790c0e523bdc4c0dd29c385b919b37aa43b1e981622dfc46b4f"
+        },
+        "committed_bytes": 24376,
+        "committed_sha256": "e72336188945f790c0e523bdc4c0dd29c385b919b37aa43b1e981622dfc46b4f",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/common.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/common.py",
+          "bytes": 10546,
+          "sha256": "8c9aa2190d56502dd6e29c3f113328a148aa0a9ee61b0aa18833fc0199fd99f5"
+        },
+        "committed_bytes": 10546,
+        "committed_sha256": "8c9aa2190d56502dd6e29c3f113328a148aa0a9ee61b0aa18833fc0199fd99f5",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/contracts.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/contracts.py",
+          "bytes": 27263,
+          "sha256": "ca6747f1f3b54be5e9da3d3db4b9e5a566002be480fc874debb34934a59d0120"
+        },
+        "committed_bytes": 27263,
+        "committed_sha256": "ca6747f1f3b54be5e9da3d3db4b9e5a566002be480fc874debb34934a59d0120",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/delivery.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/delivery.py",
+          "bytes": 34450,
+          "sha256": "fe0d4cdd4923b7ea3eeedb244f8dc037da4468bdccf0455fcf764902036c5523"
+        },
+        "committed_bytes": 34450,
+        "committed_sha256": "fe0d4cdd4923b7ea3eeedb244f8dc037da4468bdccf0455fcf764902036c5523",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/driver.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/driver.py",
+          "bytes": 13370,
+          "sha256": "b3891967c99054705f27a4b89ceebf6660441941b7a25eedb1e427f85acf29cf"
+        },
+        "committed_bytes": 13370,
+        "committed_sha256": "b3891967c99054705f27a4b89ceebf6660441941b7a25eedb1e427f85acf29cf",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/evidence.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/evidence.py",
+          "bytes": 6223,
+          "sha256": "63f2dbb514bc8aebbb44aed5c7b3cf4d37331bd67855d808312df33f5ded435f"
+        },
+        "committed_bytes": 6223,
+        "committed_sha256": "63f2dbb514bc8aebbb44aed5c7b3cf4d37331bd67855d808312df33f5ded435f",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/evidence_bundle.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/evidence_bundle.py",
+          "bytes": 38663,
+          "sha256": "ec7d45f72bd173d3312dc8c723ee52becc27a8589995d809670ebc20d697fd47"
+        },
+        "committed_bytes": 38663,
+        "committed_sha256": "ec7d45f72bd173d3312dc8c723ee52becc27a8589995d809670ebc20d697fd47",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/execution.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/execution.py",
+          "bytes": 7927,
+          "sha256": "758b0e9c028dace792ca5ba79698a12384073e5708d96c2c7ccc6f2ccc4e1394"
+        },
+        "committed_bytes": 7927,
+        "committed_sha256": "758b0e9c028dace792ca5ba79698a12384073e5708d96c2c7ccc6f2ccc4e1394",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/guest.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/guest.py",
+          "bytes": 12645,
+          "sha256": "1ed8e5d271952864e828c8875718bdcc48ed891a69c8707b62cc017788da65f1"
+        },
+        "committed_bytes": 12645,
+        "committed_sha256": "1ed8e5d271952864e828c8875718bdcc48ed891a69c8707b62cc017788da65f1",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/native.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/native.py",
+          "bytes": 7180,
+          "sha256": "a3894cbd1cdc76f3e4e6b749848ef1d2f3545c6ec629a28219044d7f84c619e7"
+        },
+        "committed_bytes": 7180,
+        "committed_sha256": "a3894cbd1cdc76f3e4e6b749848ef1d2f3545c6ec629a28219044d7f84c619e7",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/observer.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/observer.py",
+          "bytes": 3842,
+          "sha256": "0bbd2e5784603ce0d2e0e8b71ff39d5cb8bdd5d9b203fbd703b08c0ed13939ad"
+        },
+        "committed_bytes": 3842,
+        "committed_sha256": "0bbd2e5784603ce0d2e0e8b71ff39d5cb8bdd5d9b203fbd703b08c0ed13939ad",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/prepare_documented.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/prepare_documented.py",
+          "bytes": 76461,
+          "sha256": "1424bf40d6ba387382020cf587a11dd21963a56b0a02126381b7293457df5e73"
+        },
+        "committed_bytes": 76461,
+        "committed_sha256": "1424bf40d6ba387382020cf587a11dd21963a56b0a02126381b7293457df5e73",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/regression.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/regression.py",
+          "bytes": 55376,
+          "sha256": "126f2c654e6583da1a1029db80686e933f1dd3b602ac80b5eaba589749e972c1"
+        },
+        "committed_bytes": 55376,
+        "committed_sha256": "126f2c654e6583da1a1029db80686e933f1dd3b602ac80b5eaba589749e972c1",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/regression_README.md",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/regression_README.md",
+          "bytes": 7308,
+          "sha256": "ffdb270b9689cf1c6f67879dc92132b93546698173c2e525b3dd752ec87361bf"
+        },
+        "committed_bytes": 7256,
+        "committed_sha256": "313c4df89107921bbf543bd064cbd14319631ce6d9e2c9949ac38df2e660882b",
+        "conversion": "Markdown_CRLF_to_LF"
+      },
+      {
+        "path": "tools/network/large_exec_m1/regression_checks.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/regression_checks.py",
+          "bytes": 15718,
+          "sha256": "85625a676f817ddddb094c77b427812f712868a4bcd9f4730a5f7bffae5aef3a"
+        },
+        "committed_bytes": 15718,
+        "committed_sha256": "85625a676f817ddddb094c77b427812f712868a4bcd9f4730a5f7bffae5aef3a",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/toolchain.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/toolchain.py",
+          "bytes": 4485,
+          "sha256": "df4608b15a94a486788abbed152fa86b6fa5e4c791702a56feb9ce04b1b8083c"
+        },
+        "committed_bytes": 4485,
+        "committed_sha256": "df4608b15a94a486788abbed152fa86b6fa5e4c791702a56feb9ce04b1b8083c",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/verify.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/verify.py",
+          "bytes": 4120,
+          "sha256": "855e34db1e7aad04b51e3bafcb6d5b5b823ac66ac2a6b07e79b09d931bf47ae2"
+        },
+        "committed_bytes": 4120,
+        "committed_sha256": "855e34db1e7aad04b51e3bafcb6d5b5b823ac66ac2a6b07e79b09d931bf47ae2",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/verify_guest.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/verify_guest.py",
+          "bytes": 6398,
+          "sha256": "e001c0d0c1e06d68b48cadbfb21db6172a8a1b4551facc9a22239c5983b23bf8"
+        },
+        "committed_bytes": 6398,
+        "committed_sha256": "e001c0d0c1e06d68b48cadbfb21db6172a8a1b4551facc9a22239c5983b23bf8",
+        "conversion": "exact"
+      },
+      {
+        "path": "tools/network/large_exec_m1/verify_native.py",
+        "frozen": {
+          "path": "tools/network/large_exec_m1/verify_native.py",
+          "bytes": 6044,
+          "sha256": "38b04678639a12ff9ed2cb6ea36041b3239aaf8097c249f069facd872d105861"
+        },
+        "committed_bytes": 6044,
+        "committed_sha256": "38b04678639a12ff9ed2cb6ea36041b3239aaf8097c249f069facd872d105861",
+        "conversion": "exact"
+      }
+    ],
+    "immutable_seals": {
+      "milestone": {
+        "path": "target/m1/execution-r15/milestone.json",
+        "bytes": 210712,
+        "sha256": "7d42257c35eea1b2a7ad9d906f8c7593a98ac16441a4abe8b6f468c412a2516f"
+      },
+      "freeze": {
+        "path": "target/m1/execution-r15/freeze.json",
+        "bytes": 285343,
+        "sha256": "948a1fd43b028f322ace3bd1d9ec29b1154208c9dce92c40bd9e8d7aa65953d0"
+      },
+      "acceptance": {
+        "path": "target/m1/execution-r15/acceptance.json",
+        "bytes": 259000,
+        "sha256": "5443ed8e25f03bc63b224b919574f13f777fac1bdb428b9b103ae3a2f55f38d4"
+      },
+      "verification": {
+        "path": "target/m1/execution-r15/verification.json",
+        "bytes": 264392,
+        "sha256": "15dd2809ec22e300a6de820f6cbb178f2a89ac38c5fa8e3fba888e1a7e006c54"
+      },
+      "evidence_bundle_roundtrip": {
+        "path": "target/m1/execution-r15/evidence-bundle-roundtrip.json",
+        "bytes": 283380,
+        "sha256": "8d7a5f9ae18fd0348296cd64fb31b9fa8f322432ba2243c2a3bdf0255a674f5e"
+      },
+      "source_manifest": {
+        "path": "target/next-large-elf-preparation-2026-12-06-r1/candidate-ping6-02e4f8ed-r15/source-manifest.json",
+        "bytes": 564566,
+        "sha256": "2a146b7e77d5894f686f8109c29b6961ea3132f06c038c59994d0df4737837a5"
+      },
+      "source_zip": {
+        "path": "target/m1/execution-r15/source.zip",
+        "bytes": 39062705,
+        "sha256": "8c45d2f112247d81390c8a63294860b5f54a2cf4d689297fec8f25b0c8392544"
+      },
+      "bundle": {
+        "path": "target/m1/execution-r15/evidence-bundle.zip",
+        "bytes": 394964858,
+        "sha256": "6bce7253079d2678fa839940487fb63a04f85d9fe34b9ca1f4b0148df9ef6067"
+      }
+    },
+    "bundle_members_verified": 10895,
+    "formal_acceptance_source": "immutable milestone.json after independent seal",
+    "historical_exact47_delivery_executed": false,
+    "historical_acceptance_receipt_committed": false,
+    "network_module_complete": false,
+    "HTTPS_available": false,
+    "Windows_network_configuration_changes": 0
+  },
+  "ref_observation": {
+    "local_main": "c32e1782a3a8dda2227f7c408fc23eba1e47b5f8",
+    "remote_main": {
+      "gitee": {
+        "main": "c32e1782a3a8dda2227f7c408fc23eba1e47b5f8",
+        "raw_stdout": "c32e1782a3a8dda2227f7c408fc23eba1e47b5f8\trefs/heads/main\n"
+      },
+      "github": {
+        "main": "c32e1782a3a8dda2227f7c408fc23eba1e47b5f8",
+        "raw_stdout": "c32e1782a3a8dda2227f7c408fc23eba1e47b5f8\trefs/heads/main\n"
+      }
+    },
+    "M1_ancestor": true
+  },
+  "verifier": {
+    "path": "tools/network/m1_delivery_reconciliation.py",
+    "bytes": 10174,
+    "sha256": "92575e794c78a9ced7f9837ddfbd41305286f92039320ef655c3aaf6d3ac4347"
+  },
+  "limits": "Historical integrity and publication verification; no new compilation or VM acceptance.",
+  "packaging_revision": {
+    "reason": "Remove final empty line before commit; evidence and ref observations unchanged",
+    "previous_verifier": {
+      "path": "tools/network/m1_delivery_reconciliation.py",
+      "bytes": 10175,
+      "sha256": "3a3c9b51b71916e8f98eae897879687d162c4799d19ea52e30935130de09c50c"
+    }
+  }
+}
