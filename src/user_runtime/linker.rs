@@ -300,6 +300,9 @@ impl<'a> LinkPlan<'a> {
     fn image(&self, i: usize) -> &Image<'a> {
         self.images[i].as_ref().expect("linked image")
     }
+    pub(super) fn image_identity(&self) -> [u8; 32] {
+        super::image_identity::sha256(self.image(0).bytes)
+    }
     pub fn entry(&self) -> u64 {
         self.image(self.interpreter.unwrap_or(0)).entry
     }

@@ -37,6 +37,16 @@ pub(super) struct Stream {
 impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     Runtime<B, F, V, M, C>
 {
+    pub(super) fn diagnostic_streams(&self) -> (u64, u64) {
+        (
+            self.streams.iter().flatten().count() as u64,
+            self.streams
+                .iter()
+                .flatten()
+                .map(|s| (s.len[0] + s.len[1]) as u64)
+                .sum(),
+        )
+    }
     pub(super) fn collect_streams(&mut self) {
         for i in 0..self.streams.len() {
             let Some(stream) = self.streams[i] else {

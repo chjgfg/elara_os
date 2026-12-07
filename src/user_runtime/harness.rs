@@ -4,6 +4,8 @@ pub mod runtime_policy;
 pub mod task_runtime {
     pub use crate::runtime_policy as policy;
 }
+#[path = "../diagnostics/mod.rs"]
+pub mod diagnostics;
 #[path = "../memory/mod.rs"]
 pub mod memory;
 #[path = "../service_manager/mod.rs"]

@@ -311,6 +311,8 @@ fn executable_authorization_and_budget_precede_load_and_preserve_parent() {
 fn exec_commit_preserves_pid_task_budgets_and_closes_only_cloexec_handles() {
     let mut r = runtime();
     let p = r.spawn(&elf(), Spawn::default()).unwrap();
+    r.grant_diagnostics(p.pid, DIAG_LOG | DIAG_OWN).unwrap();
+    let old_image = r.diagnostic_image(p.pid).unwrap();
     r.dispatch().unwrap();
     r.set_tls(p.pid, STACK_BASE).unwrap();
     let mut f = Files::new(p.pid);
@@ -325,8 +327,11 @@ fn exec_commit_preserves_pid_task_budgets_and_closes_only_cloexec_handles() {
         Errno::Invalid
     );
     assert_eq!(r.stats(), before);
+    assert_eq!(r.diagnostic_image(p.pid).unwrap(), old_image);
     assert_eq!(f.objects.len(), 2);
     f.image = elf();
+    f.image[4100] ^= 1;
+    let new_image = super::super::image_identity::sha256(&f.image);
     r.tick().unwrap();
     let new = r
         .exec_path(p.pid, "/bin/prog", &[b"replacement"], &[], &mut f)
@@ -336,6 +341,9 @@ fn exec_commit_preserves_pid_task_budgets_and_closes_only_cloexec_handles() {
     };
     assert_eq!(new.pid, p.pid);
     assert_eq!(new.task, p.task);
+    assert_ne!(old_image, new_image);
+    assert_eq!(r.diagnostic_image(p.pid).unwrap(), new_image);
+    assert_eq!(r.process(p.pid).unwrap().diagnostics, DIAG_LOG | DIAG_OWN);
     assert_eq!(new.tls, 0, "exec retained old TLS pointer");
     assert_ne!(new.space, p.space);
     assert_eq!(r.current(), Some(p.pid));

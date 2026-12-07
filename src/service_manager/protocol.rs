@@ -50,6 +50,39 @@ fn status(outcome: Outcome) -> Result<i64, Errno> {
         Outcome::Rejected(e) => Err(e),
     }
 }
+// Configuration temporaries must not occupy every service operation's trap stack.
+#[inline(never)]
+fn configure<B: MemoryBackend, const F: usize, const V: usize, const M: usize, const C: usize>(
+    control: &mut Control,
+    r: &mut Runtime<B, F, V, M, C>,
+    call: Call,
+) -> Result<i64, Errno> {
+    let pid = r.current().ok_or(Errno::Permission)?;
+    let raw = pid.raw();
+    if raw != control.pid || r.task(pid) != Ok(control.task) {
+        return Err(Errno::Permission);
+    }
+    if control.manager.is_some() {
+        return Err(Errno::Busy);
+    }
+    let n = usize::try_from(call.args[2]).map_err(|_| Errno::TooBig)?;
+    if n == 0 || n > CONFIG_BYTES {
+        return Err(Errno::TooBig);
+    }
+    let mut bytes = [0; CONFIG_BYTES];
+    service_copy_in(r, pid, call.args[1], &mut bytes[..n])?;
+    let config = Config::parse(&bytes[..n]).map_err(|_| Errno::Invalid)?;
+    if control.epoch == 0 {
+        return Err(Errno::Invalid);
+    }
+    let mut manager = Manager::new(config, raw, control.task);
+    for record in &mut manager.records {
+        record.generation = control.epoch << 32;
+    }
+    control.manager = Some(manager);
+    Ok(0)
+}
+
 #[inline(never)]
 pub fn dispatch<
     B: MemoryBackend,
@@ -86,28 +119,7 @@ pub fn dispatch<
             return Ok(0);
         }
         if op == 0 {
-            if raw != control.pid || r.task(pid) != Ok(control.task) {
-                return Err(Errno::Permission);
-            }
-            if control.manager.is_some() {
-                return Err(Errno::Busy);
-            }
-            let n = usize::try_from(call.args[2]).map_err(|_| Errno::TooBig)?;
-            if n == 0 || n > CONFIG_BYTES {
-                return Err(Errno::TooBig);
-            }
-            let mut bytes = [0; CONFIG_BYTES];
-            service_copy_in(r, pid, call.args[1], &mut bytes[..n])?;
-            let config = Config::parse(&bytes[..n]).map_err(|_| Errno::Invalid)?;
-            if control.epoch == 0 {
-                return Err(Errno::Invalid);
-            }
-            let mut manager = Manager::new(config, raw, control.task);
-            for record in &mut manager.records {
-                record.generation = control.epoch << 32;
-            }
-            control.manager = Some(manager);
-            return Ok(0);
+            return configure(control, r, call);
         }
         let m = control.manager.as_mut().ok_or(Errno::NotFound)?;
         if op == 12 {

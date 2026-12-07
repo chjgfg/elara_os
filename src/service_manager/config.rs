@@ -155,6 +155,12 @@ fn strings(s: &str, out: &mut [Text<64>; STRINGS], env: bool) -> Result<usize, C
     Ok(n)
 }
 impl Config {
+    const EMPTY: Self = Self {
+        definitions: [Definition::EMPTY; SERVICES],
+        len: 0,
+        order: [0; SERVICES],
+    };
+
     pub fn definition(&self, index: usize) -> Result<&Definition, ConfigError> {
         self.definitions[..self.len]
             .get(index)
@@ -166,11 +172,7 @@ impl Config {
             return Err(ConfigError::Bytes);
         }
         let input = core::str::from_utf8(bytes).map_err(|_| ConfigError::Value)?;
-        let mut c = Self {
-            definitions: [Definition::EMPTY; SERVICES],
-            len: 0,
-            order: [0; SERVICES],
-        };
+        let mut c = Self::EMPTY;
         let mut refs = [[""; 2]; SERVICES];
         for line in input.lines() {
             if line.is_empty() || line.starts_with('#') {

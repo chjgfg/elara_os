@@ -3,6 +3,7 @@
 pub mod command_line;
 pub mod config;
 pub mod device;
+pub mod diagnostics;
 pub use user_runtime::entropy::seed as entropy;
 pub mod filesystem;
 pub mod initialization;

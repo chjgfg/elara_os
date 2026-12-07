@@ -522,7 +522,8 @@ fn partial_or_failed_device_io_keeps_full_charge_and_reports_progress() {
         Ok(IoCompletion {
             authorized: 512,
             completed: 128,
-            charged: 512
+            charged: 512,
+            scope: IoCompletionScope::LiveClient(a),
         })
     );
     assert_eq!(io.admit(a, 512, 0), IoAdmission::Wait { until: 10 });
@@ -563,6 +564,138 @@ fn retired_io_owner_cannot_spend_an_old_permit_or_reset_global_tokens() {
     let b = spawn(&mut s, 1);
     io.register(b, r).unwrap();
     assert_eq!(io.admit(b, 512, 0), IoAdmission::Wait { until: 5 });
+}
+
+#[test]
+fn io_client_totals_share_global_budget_without_sharing_progress() {
+    let mut scheduler = Scheduler::new();
+    let a = spawn(&mut scheduler, 1);
+    let b = spawn(&mut scheduler, 1);
+    let rate = bandwidth(2048, 5, 2048);
+    let mut io = IoShaper::new(rate).unwrap();
+    io.register(a, rate).unwrap();
+    io.register(b, rate).unwrap();
+    assert_eq!(io.client_totals(a), Ok((0, 0)));
+    assert_eq!(io.client_totals(b), Ok((0, 0)));
+    let first = permit(io.admit(a, 512, 0));
+    let second = permit(io.admit(b, 768, 0));
+    assert_eq!(io.client_totals(a), Ok((512, 0)));
+    assert_eq!(io.client_totals(b), Ok((768, 0)));
+    assert_eq!(
+        io.complete(first, 128).unwrap().scope,
+        IoCompletionScope::LiveClient(a)
+    );
+    assert_eq!(
+        io.complete(second, 512).unwrap().scope,
+        IoCompletionScope::LiveClient(b)
+    );
+    assert_eq!(io.client_totals(a), Ok((512, 128)));
+    assert_eq!(io.client_totals(b), Ok((768, 512)));
+    assert_eq!(io.totals(), (1280, 640));
+    assert_eq!(io.admit(a, 1024, 0), IoAdmission::Wait { until: 1 });
+    assert_eq!(io.client_totals(a), Ok((512, 128)));
+    assert_eq!(io.client_totals(b), Ok((768, 512)));
+}
+
+#[test]
+fn io_live_deferred_completion_updates_only_its_full_client_identity() {
+    let mut scheduler = Scheduler::new();
+    let a = spawn(&mut scheduler, 1);
+    let b = spawn(&mut scheduler, 1);
+    let rate = bandwidth(1024, 1, 1024);
+    let mut io = IoShaper::new(rate).unwrap();
+    io.register(a, rate).unwrap();
+    io.register(b, rate).unwrap();
+    let pending = permit(io.admit(a, 512, 0));
+    let pending = io.defer(pending).unwrap();
+    assert_eq!(io.client_totals(a), Ok((512, 0)));
+    let result = io.complete_deferred(pending, 129).unwrap();
+    assert_eq!(result.scope, IoCompletionScope::LiveClient(a));
+    assert_eq!(
+        (result.authorized, result.charged, result.completed),
+        (512, 512, 129)
+    );
+    assert_eq!(io.client_totals(a), Ok((512, 129)));
+    assert_eq!(io.client_totals(b), Ok((0, 0)));
+    assert_eq!(io.totals(), (512, 129));
+}
+
+#[test]
+fn io_retired_deferred_completion_never_updates_reused_slot_or_foreign_namespace() {
+    for foreign_namespace in [false, true] {
+        let mut scheduler = Scheduler::new();
+        let old = spawn(&mut scheduler, 1);
+        let rate = bandwidth(2048, 1, 2048);
+        let mut io = IoShaper::new(rate).unwrap();
+        io.register(old, rate).unwrap();
+        let pending = permit(io.admit(old, 512, 0));
+        let pending = io.defer(pending).unwrap();
+        io.retire(old).unwrap();
+        assert_eq!(io.client_totals(old), Err(IoError::Stale));
+        let replacement = if foreign_namespace {
+            spawn(&mut Scheduler::new(), 1)
+        } else {
+            scheduler.stop(old, StopReason::Exited).unwrap();
+            scheduler.reap(old).unwrap();
+            spawn(&mut scheduler, 1)
+        };
+        assert_eq!(replacement.slot(), old.slot());
+        if foreign_namespace {
+            assert_eq!(replacement.generation(), old.generation());
+            assert_ne!(replacement.namespace(), old.namespace());
+        } else {
+            assert_eq!(replacement.namespace(), old.namespace());
+            assert_ne!(replacement.generation(), old.generation());
+        }
+        io.register(replacement, rate).unwrap();
+        let own = permit(io.admit(replacement, 256, 0));
+        io.complete(own, 64).unwrap();
+        let result = io.complete_deferred(pending, 511).unwrap();
+        assert_eq!(result.scope, IoCompletionScope::RetiredClient(old));
+        assert_eq!(io.client_totals(old), Err(IoError::Stale));
+        assert_eq!(io.client_totals(replacement), Ok((256, 64)));
+        assert_eq!(io.totals(), (768, 575));
+    }
+}
+
+#[test]
+fn io_counter_overflow_rejects_admission_before_either_ledger_changes() {
+    let mut scheduler = Scheduler::new();
+    let a = spawn(&mut scheduler, 1);
+    let b = spawn(&mut scheduler, 1);
+    let rate = bandwidth(u64::MAX, 1, u64::MAX);
+    let mut io = IoShaper::new(rate).unwrap();
+    io.register(a, rate).unwrap();
+    io.register(b, rate).unwrap();
+    let all = permit(io.admit(a, u64::MAX, 0));
+    assert_eq!(io.admit(b, 1, 1), IoAdmission::Denied(IoError::Exhausted));
+    assert_eq!(io.admit(a, 1, 1), IoAdmission::Denied(IoError::Exhausted));
+    assert_eq!(io.client_totals(a), Ok((u64::MAX, 0)));
+    assert_eq!(io.client_totals(b), Ok((0, 0)));
+    assert_eq!(io.totals(), (u64::MAX, 0));
+    assert_eq!(
+        io.complete(all, u64::MAX).unwrap().scope,
+        IoCompletionScope::LiveClient(a)
+    );
+    assert_eq!(io.client_totals(a), Ok((u64::MAX, u64::MAX)));
+    assert_eq!(io.client_totals(b), Ok((0, 0)));
+    assert_eq!(io.totals(), (u64::MAX, u64::MAX));
+}
+
+#[test]
+fn io_oversized_completion_leaves_global_and_client_ledgers_unchanged() {
+    let mut scheduler = Scheduler::new();
+    let a = spawn(&mut scheduler, 1);
+    let rate = bandwidth(1024, 1, 1024);
+    let mut io = IoShaper::new(rate).unwrap();
+    io.register(a, rate).unwrap();
+    let direct = permit(io.admit(a, 256, 0));
+    assert_eq!(io.complete(direct, 257), Err(IoError::TooLarge));
+    let deferred = permit(io.admit(a, 512, 0));
+    let deferred = io.defer(deferred).unwrap();
+    assert_eq!(io.complete_deferred(deferred, 513), Err(IoError::TooLarge));
+    assert_eq!(io.client_totals(a), Ok((768, 0)));
+    assert_eq!(io.totals(), (768, 0));
 }
 
 #[test]

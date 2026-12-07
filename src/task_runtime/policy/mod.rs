@@ -12,7 +12,10 @@ fn namespace() -> u64 {
         .expect("resource namespace exhausted")
 }
 
-pub use bandwidth::{Bandwidth, IoAdmission, IoCompletion, IoError, IoPermit, IoShaper};
+pub use bandwidth::{
+    Bandwidth, DeferredIoPermit, IoAdmission, IoCompletion, IoCompletionScope, IoError, IoPermit,
+    IoShaper,
+};
 pub use memory::{Allocation, Frame, FramePool, MemoryError, MemoryLimit, PAGE_SIZE};
 pub use preempt::{
     Dispatch, LockResult, Realtime, ScheduleError, Scheduler, State, StopReason, StoppedTask,

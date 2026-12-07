@@ -1,4 +1,5 @@
 use super::{Error, Exit, Pid, ProcessState, Runtime, Wait, STACK_BASE, USER_BASE, USER_END};
+pub use crate::diagnostics::ServiceStamp;
 use crate::memory::{Access, Backend, Permissions, Source, VmError, PAGE_SIZE};
 use crate::task_runtime::policy::IoAdmission;
 use core::{
@@ -35,6 +36,13 @@ pub enum IoResult {
     Complete(usize),
     Failed { completed: usize, error: Errno },
 }
+/// Platform timing source for the synchronous Runtime::syscall service window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyscallTiming {
+    CoarseRuntimeTicks,
+    Hardware(crate::diagnostics::SyscallSnapshot),
+    Unavailable(crate::diagnostics::StatError),
+}
 /// Device methods report actual external progress even when the call fails.
 pub trait DeviceIo {
     fn supports_async(&self, _object: u64, _input: bool) -> bool {
@@ -70,6 +78,44 @@ pub trait DeviceIo {
     }
     fn read(&mut self, object: u64, out: &mut [u8]) -> IoResult;
     fn write(&mut self, object: u64, data: &[u8]) -> IoResult;
+    /// Platform crash store; Runtime authorizes raw access before calling.
+    fn diagnostics_reservation(&self, _operation: u64, bytes: usize) -> u64 {
+        bytes as u64
+    }
+    /// [supported, version, fixed counters, reason, startup probe delta, width, CPU].
+    /// This is a bounded hardware probe, separate from timer profile samples.
+    fn diagnostics_pmu(&self) -> [u64; 7] {
+        [0, 0, 0, 1, 0, 0, 0]
+    }
+    /// Hosted backends use explicitly labelled Runtime ticks. Hardware backends
+    /// report their completed per-CPU samples or an explicit unavailable reason.
+    fn diagnostics_syscall(&self, _cpu: usize, _error: bool) -> SyscallTiming {
+        SyscallTiming::CoarseRuntimeTicks
+    }
+    /// Monotonic source for synchronous service windows. The Runtime supplies
+    /// its own ticks only for an explicitly selected coarse hosted source.
+    fn diagnostics_service_stamp(&self) -> ServiceStamp {
+        ServiceStamp::CoarseRuntimeTicks
+    }
+    fn diagnostics_reserved(&self) -> u64 {
+        crate::diagnostics::reserved_bytes() as u64
+    }
+    /// One verified event; positive disk sequence is separate from its CPU cursor.
+    fn diagnostics_history(&mut self, _sequence: u64, _out: &mut [u8]) -> Result<u64, Errno> {
+        Err(Errno::NotImplemented)
+    }
+    /// Logical deletion under the caller's existing I/O authority and budget.
+    fn diagnostics_history_clear(&mut self, _generation: u64, _through: u64) -> Result<u64, Errno> {
+        Err(Errno::NotImplemented)
+    }
+    fn diagnostics_crash(
+        &mut self,
+        _operation: u64,
+        _offset: u64,
+        _out: &mut [u8],
+    ) -> Result<usize, Errno> {
+        Err(Errno::NotImplemented)
+    }
     fn sockets(&mut self) -> Option<&mut dyn super::SocketServices> {
         None
     }
@@ -201,6 +247,7 @@ pub(super) fn execute<
     }
     let [a, b, _c] = call.args;
     match call.number {
+        super::diagnostics::SYSCALL => super::diagnostics::execute(r, pid, call, io),
         49 => super::sockets::execute(r, pid, call, io),
         48 => super::environment::execute(r, pid, call, io),
         40..=47 => super::signals::execute(r, pid, call),
@@ -410,6 +457,17 @@ pub(super) fn transfer<
             IoAdmission::Wait { .. } => return SysResult::Error(Errno::Again),
             IoAdmission::Denied(_) => return SysResult::Error(Errno::Invalid),
         };
+        let started = r.now();
+        let _ = crate::diagnostics::METRICS.observe_domain(
+            crate::diagnostics::Metric::IoQueue,
+            p.task.namespace(),
+            r.execution(pid)
+                .ok()
+                .filter(|t| t.state == ProcessState::Blocked)
+                .map_or(0, |t| started.saturating_sub(t.diagnostic_wait)),
+        );
+        let service_cpu = r.current_cpu();
+        let service_start = io.diagnostics_service_stamp().sample(service_cpu, r.now());
         let progress = if h.kind != super::ipc::Kind::External {
             r.stream_transfer(*h, input, &mut buffer[..count])
         } else if entropy {
@@ -419,6 +477,9 @@ pub(super) fn transfer<
         } else {
             io.write(h.object, &buffer[..count])
         };
+        let service_end = io
+            .diagnostics_service_stamp()
+            .sample(r.current_cpu(), r.now());
         let (external, mut error) = match progress {
             IoResult::Complete(n) => (n, None),
             IoResult::Failed { completed, error } => (completed, Some(error)),
@@ -430,6 +491,15 @@ pub(super) fn transfer<
         } else {
             external
         };
+        // Backpressure is a queue attempt, never a completed I/O latency.
+        if !matches!((done, error), (0, Some(Errno::Again))) {
+            let _ = crate::diagnostics::SYNC_IO.record_service(
+                service_cpu,
+                service_start,
+                service_end,
+                error.is_some(),
+            );
+        }
         r.io.complete(permit, external as u64)
             .expect("owned I/O permit");
         if input {

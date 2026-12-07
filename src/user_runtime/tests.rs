@@ -46,12 +46,62 @@ impl Backend for Ram {
     }
 }
 type TestRuntime = Runtime<Ram, 128, 64, 128, 2>;
+#[test]
+fn linked_spawn_identity_uses_the_authorized_main_snapshot() {
+    let mut plain = elf();
+    plain.extend_from_slice(b"identity covers unmapped file bytes");
+    let mut r = runtime();
+    let static_boot = r.spawn(&plain, Spawn::default()).unwrap();
+    assert_eq!(
+        r.process(static_boot.pid).unwrap().image,
+        super::image_identity::sha256(&plain)
+    );
+    let main = link_tests::dynamic_elf(&["libidentity.so"], false);
+    let library = link_tests::dynamic_elf(&[], true);
+    let set = ExecutableSet {
+        main: &main,
+        libraries: [
+            Some(Library {
+                name: "libidentity.so",
+                bytes: &library,
+            }),
+            None,
+            None,
+            None,
+        ],
+        interpreter: None,
+    };
+    let dynamic_boot = r.spawn_set(&set, Spawn::default()).unwrap();
+    let expected = super::image_identity::sha256(&main);
+    assert_ne!(expected, super::image_identity::sha256(&library));
+    assert_eq!(r.process(dynamic_boot.pid).unwrap().image, expected);
+}
+#[test]
+#[cfg(feature = "large-exec")]
+fn large_linked_spawn_identity_covers_the_complete_owned_snapshot() {
+    let mut bytes = elf();
+    bytes.resize(EXEC_BYTES + 1, 0);
+    bytes[EXEC_BYTES] = 0xa5;
+    let set = ExecutableSet::single(&bytes);
+    let pages = bytes.len().div_ceil(PAGE_SIZE as usize);
+    let plan = super::linker::LinkPlan::large_single(&set, pages, 128).unwrap();
+    let mut r = runtime();
+    let boot = r.spawn_plan(plan, Spawn::default()).unwrap();
+    let expected = super::image_identity::sha256(&bytes);
+    assert_ne!(
+        expected,
+        super::image_identity::sha256(&bytes[..EXEC_BYTES])
+    );
+    assert_eq!(r.process(boot.pid).unwrap().image, expected);
+}
 #[path = "archive_tests.rs"]
 mod archive_tests;
 #[path = "async_io_tests.rs"]
 mod async_io_tests;
 #[path = "blocking_tests.rs"]
 mod blocking_tests;
+#[path = "diagnostics_tests.rs"]
+mod diagnostics_tests;
 #[path = "entropy/runtime_tests.rs"]
 mod entropy_tests;
 #[path = "environment_tests.rs"]

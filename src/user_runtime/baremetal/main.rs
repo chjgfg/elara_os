@@ -25,6 +25,12 @@ pub mod device;
 #[allow(dead_code)]
 #[path = "../../device/baremetal/mod.rs"]
 mod device_hardware;
+#[path = "../../diagnostics/mod.rs"]
+pub mod diagnostics;
+#[path = "diagnostics.rs"]
+mod diagnostics_hardware;
+#[cfg(feature = "diagnostics-health-probe")]
+mod diagnostics_health_probe;
 #[path = "../../memory/baremetal/disk.rs"]
 mod disk;
 #[allow(dead_code)]
@@ -227,6 +233,39 @@ impl DeviceIo for Io {
     fn read_entropy(&mut self, object: u64, output: &mut [u8]) -> IoResult {
         self.entropy.read(object, output)
     }
+    fn diagnostics_reserved(&self) -> u64 {
+        diagnostics_hardware::reserved_bytes() as u64
+    }
+    fn diagnostics_history(&mut self, sequence: u64, out: &mut [u8]) -> Result<u64, Errno> {
+        diagnostics_hardware::history(sequence, out)
+    }
+    fn diagnostics_history_clear(&mut self, generation: u64, through: u64) -> Result<u64, Errno> {
+        diagnostics_hardware::history_clear(generation, through)
+    }
+    fn diagnostics_pmu(&self) -> [u64; 7] {
+        diagnostics_hardware::pmu()
+    }
+    fn diagnostics_syscall(&self, cpu: usize, error: bool) -> user_runtime::SyscallTiming {
+        diagnostics_hardware::syscall_timing(cpu, error)
+    }
+    fn diagnostics_service_stamp(&self) -> user_runtime::ServiceStamp {
+        diagnostics_hardware::service_stamp()
+    }
+    fn diagnostics_reservation(&self, operation: u64, bytes: usize) -> u64 {
+        if operation == 2 {
+            1024
+        } else {
+            bytes as u64
+        }
+    }
+    fn diagnostics_crash(
+        &mut self,
+        operation: u64,
+        offset: u64,
+        out: &mut [u8],
+    ) -> Result<usize, Errno> {
+        diagnostics_hardware::crash_io(operation, offset, out)
+    }
     #[cfg(feature = "device-async")]
     fn supports_async(&self, object: u64, input: bool) -> bool {
         object == 4 && input
@@ -284,6 +323,10 @@ impl DeviceIo for Io {
             return fail(Errno::Invalid);
         };
         let mut buffer = [0; 512];
+        #[cfg(feature = "diagnostics-health-probe")]
+        if diagnostics_health_probe::hold_poll() {
+            return user_runtime::IoPoll::Pending;
+        }
         let result = device_hardware::poll_async(
             &self.async_requests[at].as_ref().expect("owned request").1,
             &mut buffer,
@@ -410,6 +453,9 @@ struct Kernel {
     concurrent: bool,
     link_probe: u8,
     shell_probe: bool,
+    diagnostic_owner: Option<user_runtime::IoOwner>,
+    diagnostic_health_checked: diagnostics::Stamp,
+    diagnostic_resource_snapshot: Option<(diagnostics::Stamp, [u64; 8])>,
     #[cfg(feature = "network-socket-probe")]
     socket_probe: bool,
     sdk_probe: bool,
@@ -425,7 +471,58 @@ static GLOBAL: Global = Global(UnsafeCell::new(None));
 static LOCK: AtomicBool = AtomicBool::new(false);
 static SMP_USER: AtomicBool = AtomicBool::new(false);
 static PENDING_TICKS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "diagnostics-simultaneous-probe")]
+static DIAGNOSTIC_FAULT_BARRIER: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "diagnostics-simultaneous-probe")]
+extern "C" fn diagnostics_fault_peer(slot: usize) -> ! {
+    smp::disable();
+    cpu::initialize(slot);
+    diagnostics_simultaneous_fault()
+}
+#[cfg(feature = "diagnostics-simultaneous-probe")]
+fn diagnostics_simultaneous_fault() -> ! {
+    smp::disable();
+    DIAGNOSTIC_FAULT_BARRIER.fetch_add(1, Ordering::AcqRel);
+    for _ in 0..50_000_000 {
+        if DIAGNOSTIC_FAULT_BARRIER.load(Ordering::Acquire) == 2 {
+            unsafe {
+                asm!("mov rax, [0]", out("rax") _, options(nostack));
+            }
+            panic!("diagnostics null page unexpectedly mapped");
+        }
+        core::hint::spin_loop();
+    }
+    panic!("diagnostics simultaneous fault barrier timeout")
+}
 struct Guard;
+// A nested IPI must preserve the outer trap's PIT mask. Unconditionally
+// restoring the normal routing here can admit a timer on a deep syscall stack.
+enum TrapPicMask {
+    NotPicOwner,
+    Saved(u8),
+}
+impl TrapPicMask {
+    fn enter() -> Self {
+        // The legacy PIC is shared; PIT/ExtINT is routed only to the BSP.
+        // An AP restoring its stale mask could undo the BSP's outer trap mask.
+        if smp::cpu() != 0 {
+            return Self::NotPicOwner;
+        }
+        let mask: u8;
+        unsafe {
+            asm!("in al, dx", in("dx") 0x21u16, out("al") mask, options(nomem, nostack));
+        }
+        machine::out8(0x21, 255);
+        Self::Saved(mask)
+    }
+}
+impl Drop for TrapPicMask {
+    fn drop(&mut self) {
+        if let Self::Saved(mask) = self {
+            machine::out8(0x21, *mask);
+        }
+    }
+}
 impl Guard {
     fn acquire() -> Self {
         while LOCK
@@ -457,6 +554,7 @@ extern "C" {
     fn process_timer();
     fn process_reschedule();
     fn process_shootdown();
+    fn process_crash_stop();
     #[cfg(feature = "device-model")]
     fn process_device_35();
     #[cfg(feature = "device-model")]
@@ -529,6 +627,7 @@ fn initialize_traps() {
         (32, process_timer as *const () as usize, 0),
         (240, process_reschedule as *const () as usize, 0),
         (241, process_shootdown as *const () as usize, 0),
+        (242, process_crash_stop as *const () as usize, 0),
         (128, process_call as *const () as usize, 3),
         (14, process_pf as *const () as usize, 0),
         (13, process_gp as *const () as usize, 0),
@@ -602,6 +701,9 @@ fn device_entry(vector: u8) -> usize {
     }
 }
 fn restore_pic() {
+    if smp::cpu() != 0 {
+        return;
+    }
     #[cfg(feature = "device-model")]
     let masks = device_hardware::irq::routing().pic_masks(true);
     #[cfg(not(feature = "device-model"))]
@@ -611,6 +713,7 @@ fn restore_pic() {
 }
 
 fn context_for(k: &mut Kernel, next: Boot) -> usize {
+    cache_diagnostics(k, next.pid);
     if k.last != Some(next.pid) {
         k.switches += 1;
     }
@@ -738,6 +841,10 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         if mode == 1 { "xsave-avx" } else { "fxsave-sse" }
     ));
     cpu::initialize(0);
+    diagnostics_hardware::initialize();
+    if cfg!(feature = "diagnostics-disabled-control") {
+        diagnostics::set_enabled(false);
+    }
     let backend = Swapping::new(paging, SwapStore::new(open_disk(), 16).unwrap());
     let mut memory = MemoryManager::new(pool, backend);
     let arena = memory.kernel_allocate(KERNEL_HEAP_PAGES, 1).unwrap();
@@ -873,7 +980,10 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         shell_probe: false,
         #[cfg(feature = "service-manager")]
         services: None,
-        #[cfg(all(not(feature = "entropy-probe"), feature = "network-socket-probe"))]
+        diagnostic_owner: None,
+        diagnostic_health_checked: diagnostics::Stamp::UNKNOWN,
+        diagnostic_resource_snapshot: None,
+        #[cfg(feature = "network-socket-probe")]
         socket_probe: false,
         sdk_probe: false,
         thread_probe: false,
@@ -888,15 +998,38 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         GLOBAL.0.get().write(Some(k));
     }
     initialize_traps();
+    #[cfg(feature = "diagnostics-simultaneous-probe")]
+    if cfg!(feature = "diagnostics-simultaneous-probe") {
+        smp::start_remote(5, diagnostics_fault_peer as *const () as u64, 0);
+        diagnostics_simultaneous_fault();
+    }
+    if cfg!(feature = "diagnostics-panic-probe") {
+        let _held_runtime = Guard::acquire();
+        machine::print(format_args!(
+            "DIAG_PROBE_RUNTIME_LOCK held={}\n",
+            LOCK.load(Ordering::Acquire)
+        ));
+        panic!("diagnostics real kernel panic acceptance");
+    }
+    if cfg!(feature = "diagnostics-fault-probe") {
+        unsafe {
+            asm!("mov rax, [0]", out("rax") _, options(nostack));
+        }
+    }
     unsafe { process_enter(context) }
 }
 #[no_mangle]
 extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> usize {
     // Shootdown waits temporarily enable IF to serve IPIs. Keep PIT masked
     // until the outer trap returns, so the exclusive Runtime cannot reenter.
-    machine::out8(0x21, 255);
+    let _pic_mask = TrapPicMask::enter();
     let vector = unsafe { *frame.add(15) };
+    let _irq_measurement = diagnostics_hardware::IrqMeasurement::begin(vector);
     let ring = unsafe { *frame.add(18) } & 3;
+    if vector == 242 && diagnostics_hardware::stop_requested() {
+        let saved = unsafe { &*(frame as *const [u64; 22]) };
+        diagnostics_hardware::peer_stop(saved);
+    }
     let device_interrupt = cfg!(feature = "device-model")
         && ((35..48).contains(&vector) || (96..104).contains(&vector));
     #[cfg(feature = "device-model")]
@@ -907,7 +1040,6 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
         unsafe {
             kernel_ipi();
         }
-        restore_pic();
         return 0;
     }
     if vector == 32 {
@@ -920,20 +1052,53 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
         smp::end_interrupt();
     }
     if ring == 0 {
-        assert!(
-            vector == 32 || vector == 240 || device_interrupt,
-            "unexpected supervisor exception"
-        );
-        restore_pic();
+        if !(vector == 32 || vector == 240 || device_interrupt) {
+            let mut fault = diagnostics::crash::Context::EMPTY;
+            fault.kind = diagnostics::crash::FaultKind::KernelException;
+            fault.registers = unsafe { *(frame as *const [u64; 22]) };
+            fault.register_mask = (1 << 22) - 1;
+            fault.flags &= !(diagnostics::crash::MISSING_REGISTERS
+                | diagnostics::crash::VECTOR_UNAVAILABLE
+                | diagnostics::crash::ERROR_UNAVAILABLE);
+            fault.vector = vector;
+            fault.error_code = fault.registers[16];
+            if vector == 14 {
+                unsafe {
+                    asm!("mov {}, cr2",out(reg)fault.fault_address,options(nostack));
+                }
+                fault.flags &= !diagnostics::crash::ADDRESS_UNAVAILABLE;
+            }
+            diagnostics_hardware::fatal(fault);
+        }
+        if vector == 32 || device_interrupt {
+            let saved = unsafe { &*(frame as *const [u64; 22]) };
+            diagnostics_hardware::irq(
+                smp::cpu(),
+                saved,
+                diagnostics::Identity::UNKNOWN,
+                diagnostics_hardware::BUILD,
+            );
+        }
         return 0;
     }
+    process_user_interrupt(frame, fx, fs, device_interrupt)
+}
+// Keep the syscall/exec stack frame out of same-ring timer and IPI entries.
+// These can interrupt service_wait() on an already deep, 64KiB kernel stack.
+#[inline(never)]
+fn process_user_interrupt(
+    frame: *const u64,
+    fx: *const u8,
+    fs: u64,
+    device_interrupt: bool,
+) -> usize {
     let mut guard = Guard::acquire();
     let k = guard.kernel();
     let cpu = smp::cpu();
     k.runtime.enter_cpu(cpu).unwrap();
     k.io.poll_terminal(&mut k.runtime);
-    let pid = k.runtime.current().expect("user context");
-    let task = k.runtime.current_task().unwrap();
+    let (task, pid) = k.runtime.current_thread().expect("user context");
+    cache_diagnostics(k, pid);
     let i = task.slot();
     let context = unsafe { &mut *addr_of_mut!(CONTEXTS).cast::<Context>().add(i) };
     unsafe {
@@ -943,12 +1108,23 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     }
     assert_eq!(context.frame[18] & 3, 3, "unexpected supervisor trap");
     let vector = context.frame[15];
+    if vector == 32 || vector == 240 || device_interrupt {
+        diagnostics_hardware::irq(
+            cpu,
+            &context.frame,
+            k.runtime.diagnostic_identity(pid).unwrap(),
+            k.runtime.diagnostic_image(pid).unwrap(),
+        );
+    }
     if vector == 32 || vector == 240 {
         k.ticks[i] += 1;
         k.cpu_irqs[cpu] += 1;
         for _ in 0..PENDING_TICKS.swap(0, Ordering::Relaxed) {
             k.runtime.tick().unwrap();
         }
+        observe_diagnostics_health(k, false);
+        #[cfg(feature = "diagnostics-health-probe")]
+        diagnostics_health_probe::tick(k);
         if k.runtime.current_on(0).is_some() && k.runtime.current_on(1).is_some() {
             k.concurrent = true;
         }
@@ -1012,6 +1188,12 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
                 context.frame[3]
             ));
         }
+        // Only the synchronous service is timed: Guard acquisition, later
+        // blocking and dispatch are outside this CPU-local measurement.
+        let syscall_cpu = k.runtime.current_cpu();
+        let syscall_start =
+            k.io.diagnostics_service_stamp()
+                .sample(syscall_cpu, k.runtime.now());
         let call = Call {
             number: context.frame[14],
             args: [context.frame[8], context.frame[9], context.frame[12]],
@@ -1020,6 +1202,15 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
         let result = service_kernel::syscall(k, call);
         #[cfg(not(feature = "service-manager"))]
         let result = k.runtime.syscall(call, &mut k.io);
+        let syscall_end =
+            k.io.diagnostics_service_stamp()
+                .sample(k.runtime.current_cpu(), k.runtime.now());
+        let _ = diagnostics::SYSCALLS.record_service(
+            syscall_cpu,
+            syscall_start,
+            syscall_end,
+            result.abi() < 0,
+        );
         context.frame[14] = result.abi() as u64;
         context.fs = k.runtime.tls(pid).unwrap();
         if result == SysResult::SignalReturn {
@@ -1095,6 +1286,12 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
             false
         };
         let code = (vector << 32) | context.frame[16];
+        diagnostics_hardware::user_exception(
+            &context.frame,
+            k.runtime.diagnostic_identity(pid).unwrap(),
+            address,
+            k.runtime.diagnostic_image(pid).unwrap(),
+        );
         machine::print(format_args!(
             "USER_FAULT mode={} vector={} error={} address={:#x}\n",
             context.frame[3], vector, context.frame[16], address
@@ -1151,6 +1348,125 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
         1
     }
 }
+fn cache_diagnostics(k: &mut Kernel, pid: Pid) {
+    // These are labelled stale observations, never an accounting authority.
+    // Bound the full resource scan to once per Runtime tick under the Guard;
+    // every trap still publishes its current CPU identity below.
+    let stamp = k.runtime.diagnostic_clock();
+    let resources = match k.diagnostic_resource_snapshot {
+        Some((observed, resources)) if observed == stamp => resources,
+        _ => {
+            let stats = k.runtime.stats();
+            let resources = [
+                stamp.ticks,
+                stats.spaces as u64,
+                stats.physical.free as u64,
+                stats.physical.resident as u64,
+                stats.physical.pinned as u64,
+                stats.regions as u64,
+                stats.mappings as u64,
+                k.io.volume.open_descriptions() as u64,
+            ];
+            k.diagnostic_resource_snapshot = Some((stamp, resources));
+            resources
+        }
+    };
+    let identity = k
+        .runtime
+        .diagnostic_identity(pid)
+        .unwrap_or(diagnostics::Identity::UNKNOWN);
+    diagnostics_hardware::cache(smp::cpu(), identity, resources);
+}
+fn observe_diagnostics_health(k: &mut Kernel, idle: bool) {
+    // Observe the authoritative Runtime clock once per BSP tick, including
+    // idle with no current task. Context switches and syscalls are not checks.
+    if smp::cpu() == 0 && diagnostics::enabled() {
+        let stamp = k.runtime.diagnostic_clock();
+        if stamp.flags & diagnostics::STAMP_VALID == 0 || stamp == k.diagnostic_health_checked {
+            return;
+        }
+        let stats = k.runtime.stats();
+        let mut total_lost = 0u64;
+        for cpu in 0..2 {
+            let Ok(status) = diagnostics::EVENTS.status(cpu) else {
+                return; // Busy snapshots are unavailable; never invent a zero.
+            };
+            let loss = status.losses;
+            if loss.overflow {
+                return;
+            }
+            for value in [
+                loss.overwritten,
+                loss.capacity,
+                loss.contention,
+                loss.backend,
+                loss.encoding,
+                loss.frozen,
+            ] {
+                let Some(sum) = total_lost.checked_add(value) else {
+                    return;
+                };
+                total_lost = sum;
+            }
+        }
+        let Ok((backlog, log_oldest)) =
+            diagnostics_hardware::health_drain(stamp.ticks, stamp.domain)
+        else {
+            return;
+        };
+        let (pending, device_oldest) = match k.runtime.diagnostic_device_health() {
+            user_runtime::DiagnosticDeviceHealth::Idle => (0, diagnostics::Stamp::UNKNOWN),
+            user_runtime::DiagnosticDeviceHealth::Pending { requests, oldest } => {
+                if oldest.flags & diagnostics::STAMP_VALID == 0
+                    || oldest.domain != stamp.domain
+                    || oldest.ticks > stamp.ticks
+                {
+                    return;
+                }
+                (requests, oldest)
+            }
+        };
+        let oldest_request = if device_oldest.flags & diagnostics::STAMP_VALID != 0
+            && (log_oldest.flags & diagnostics::STAMP_VALID == 0
+                || device_oldest.ticks < log_oldest.ticks)
+        {
+            device_oldest
+        } else {
+            log_oldest
+        };
+        let Some(queue_depth) = pending.checked_add(backlog) else {
+            return;
+        };
+        let input = diagnostics::HealthInput {
+            stamp,
+            queue_depth,
+            total_lost,
+            free_pages: stats.physical.free as u64,
+            oldest_request,
+        };
+        let Ok(result) = diagnostics::HEALTH.check(input) else {
+            return;
+        };
+        k.diagnostic_health_checked = stamp;
+        #[cfg(feature = "diagnostics-health-probe")]
+        diagnostics_health_probe::observe(k, input, result, idle, log_oldest);
+        #[cfg(not(feature = "diagnostics-health-probe"))]
+        let _ = idle;
+        if let diagnostics::HealthResult::Alert { flags } = result {
+            let mut event = diagnostics::Event::new(diagnostics::Kind::Health, u32::from(flags), 0);
+            event.severity = diagnostics::Severity::Warning;
+            event.clock = stamp;
+            event.values = [
+                queue_depth,
+                total_lost,
+                stats.physical.free as u64,
+                oldest_request.ticks,
+            ];
+            event.set_text(b"report only; queue includes device I/O and diagnostic backlog");
+            let _ = diagnostics::EVENTS.emit(event);
+        }
+    }
+}
 fn resume(context: usize) -> usize {
     restore_pic();
     context
@@ -1182,6 +1498,12 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.io.async_completed, 2);
         assert_eq!(k.runtime.pending_device_io(), 0);
         assert_eq!(k.runtime.stats().physical.free, k.free);
+        #[cfg(feature = "diagnostics-health-probe")]
+        diagnostics_health_probe::complete(k);
+        #[cfg(feature = "diagnostics-health-probe")]
+        {
+            k.diagnostic_owner = None;
+        }
         pass("ring3_async_device_block_irq_wake_shared_runtime");
         k.async_probe = false;
         k.link_probe = 1;
@@ -1283,6 +1605,17 @@ fn finish(k: &mut Kernel) -> usize {
     if k.shell_probe {
         #[cfg(feature = "network-shell-probe")]
         k.io.entropy.finish();
+        if cfg!(feature = "diagnostics-interactive") {
+            let status = k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap();
+            assert_eq!(k.io.volume.open_descriptions(), 0);
+            assert_eq!(k.io.volume.bound_processes(), 0);
+            assert_eq!(k.runtime.stats().physical.free, k.free);
+            machine::print(format_args!(
+                "DIAG_INTERACTIVE_EXIT {:?} resources_reclaimed=true\n",
+                status
+            ));
+            machine::exit(true)
+        }
         assert_eq!(
             k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
             Exit::Code(47),
@@ -1505,6 +1838,12 @@ fn finish(k: &mut Kernel) -> usize {
                 k.context_keys[boot.task.slot()] = Some(boot.task);
                 k.context_spaces[boot.task.slot()] = Some(boot.space);
                 k.boots[i] = Some(boot);
+            }
+            #[cfg(feature = "diagnostics-health-probe")]
+            {
+                let owner = k.boots[0].expect("health probe device owner").pid;
+                k.diagnostic_owner =
+                    Some(k.runtime.io_owner(owner).expect("health probe I/O owner"));
             }
             let next = k.runtime.dispatch_on(0).unwrap().unwrap();
             return resume(context_for(k, next));
@@ -1864,6 +2203,14 @@ fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
     .expect("boot path launch");
     if path == "/bin/shell" {
         k.runtime
+            .grant_diagnostics(child.pid, user_runtime::DIAG_ALL)
+            .expect("diagnostic shell grant");
+        k.diagnostic_owner = Some(
+            k.runtime
+                .io_owner(child.pid)
+                .expect("diagnostic drain owner"),
+        );
+        k.runtime
             .bind_terminal(child.pid, 3)
             .expect("shell terminal");
         #[cfg(feature = "network-shell-probe")]
@@ -1884,6 +2231,7 @@ extern "C" fn process_idle_stack() -> u64 {
 extern "C" fn process_idle_loop() -> ! {
     loop {
         smp::disable();
+        let mut drain = None;
         let context = {
             let mut guard = Guard::acquire();
             let k = guard.kernel();
@@ -1891,6 +2239,9 @@ extern "C" fn process_idle_loop() -> ! {
             for _ in 0..PENDING_TICKS.swap(0, Ordering::Relaxed) {
                 k.runtime.tick().unwrap();
             }
+            observe_diagnostics_health(k, true);
+            #[cfg(feature = "diagnostics-health-probe")]
+            diagnostics_health_probe::tick(k);
             k.io.poll_terminal(&mut k.runtime);
             #[cfg(feature = "network-irq-probe")]
             k.io.network.poll(&k.runtime);
@@ -1908,9 +2259,38 @@ extern "C" fn process_idle_loop() -> ! {
             match next {
                 Some(next) => context_for(k, next),
                 None if cpu == 0 && k.runtime.stats().spaces == 0 => finish(k),
-                None => 1,
+                None => {
+                    if cpu == 0 {
+                        if let Some(owner) = k.diagnostic_owner {
+                            if let Some((event, next)) =
+                                diagnostics_hardware::drain_candidate(k.runtime.now())
+                            {
+                                if let user_runtime::ServiceIoStart::Admitted(lease) =
+                                    k.runtime.begin_service_io(owner, 512)
+                                {
+                                    drain = Some((lease, event, next));
+                                }
+                            }
+                        }
+                    }
+                    1
+                }
             }
         };
+        if let Some((lease, event, next)) = drain {
+            restore_pic();
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
+            let completed = diagnostics_hardware::drain_write(event, next);
+            smp::disable();
+            let mut guard = Guard::acquire();
+            guard
+                .kernel()
+                .runtime
+                .complete_service_io(lease, completed)
+                .expect("diagnostic original I/O lease");
+        }
         if context > 1 {
             resume(context);
             unsafe { process_enter(context) }
@@ -1941,19 +2321,43 @@ extern "C" fn kernel_page_fault(saved: *const u64) -> ! {
             saved.add(19).read_unaligned(),
         )
     };
-    panic!("supervisor page fault cr2={address:#x} error={error:#x} rip={rip:#x} rsp={rsp:#x}")
+    let mut context = diagnostics::crash::Context::EMPTY;
+    context.kind = diagnostics::crash::FaultKind::KernelException;
+    context.vector = 14;
+    context.error_code = error;
+    context.fault_address = address;
+    context.flags &= !(diagnostics::crash::MISSING_REGISTERS
+        | diagnostics::crash::ADDRESS_UNAVAILABLE
+        | diagnostics::crash::VECTOR_UNAVAILABLE
+        | diagnostics::crash::ERROR_UNAVAILABLE);
+    for i in 0..15 {
+        context.registers[i] = unsafe { saved.add(i).read_unaligned() };
+    }
+    context.registers[15] = 14;
+    context.registers[16] = error;
+    context.registers[17] = rip;
+    context.registers[20] = rsp;
+    for (destination, source) in [(18, 17), (19, 18), (21, 20)] {
+        context.registers[destination] = unsafe { saved.add(source).read_unaligned() };
+    }
+    context.register_mask = (1 << 22) - 1;
+    diagnostics_hardware::fatal(context)
 }
 #[no_mangle]
 extern "C" fn kernel_fatal() -> ! {
-    panic!("supervisor fatal fault")
+    let mut context = diagnostics::crash::Context::EMPTY;
+    context.kind = diagnostics::crash::FaultKind::KernelException;
+    diagnostics_hardware::fatal(context)
 }
 #[panic_handler]
-fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
-    machine::print(format_args!("FAIL {}\n", info));
+fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+    let _ = machine::serial_write_bounded(b"FAIL panic\n");
     if EXCEPTION_PROBES {
         exception_shutdown();
     }
-    machine::exit(false)
+    let mut context = diagnostics::crash::Context::EMPTY;
+    context.kind = diagnostics::crash::FaultKind::Panic;
+    diagnostics_hardware::fatal(context)
 }
 fn exception_shutdown() {
     // A THRE write can leave two final UART bytes in flight. Drain the

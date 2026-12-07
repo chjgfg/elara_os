@@ -25,6 +25,15 @@ impl IoPermit {
         self.bytes
     }
 }
+/// Published service work retains its original charge after its owner exits.
+/// This non-Clone proof can settle progress once, but cannot authorize new I/O.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DeferredIoPermit(IoPermit);
+impl DeferredIoPermit {
+    pub const fn bytes(&self) -> u64 {
+        self.0.bytes
+    }
+}
 #[derive(Debug, PartialEq, Eq)]
 pub enum IoAdmission {
     Permit(IoPermit),
@@ -36,6 +45,14 @@ pub struct IoCompletion {
     pub authorized: u64,
     pub completed: u64,
     pub charged: u64,
+    pub scope: IoCompletionScope,
+}
+/// A retired owner's published work still settles globally, never to a new
+/// generation that happens to reuse its slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IoCompletionScope {
+    LiveClient(TaskKey),
+    RetiredClient(TaskKey),
 }
 #[derive(Clone, Copy)]
 struct Bucket {
@@ -85,6 +102,8 @@ impl Bucket {
 struct Client {
     key: TaskKey,
     bucket: Bucket,
+    authorized: u64,
+    completed: u64,
 }
 pub struct IoShaper {
     namespace: u64,
@@ -117,6 +136,8 @@ impl IoShaper {
         self.clients[key.slot()] = Some(Client {
             key,
             bucket: Bucket::new(limit)?,
+            authorized: 0,
+            completed: 0,
         });
         Ok(())
     }
@@ -159,6 +180,10 @@ impl IoShaper {
             .authorized
             .checked_add(bytes)
             .ok_or(IoError::Exhausted)?;
+        client.authorized = client
+            .authorized
+            .checked_add(bytes)
+            .ok_or(IoError::Exhausted)?;
         global.tokens -= bytes;
         client.bucket.tokens -= bytes;
         self.global = global;
@@ -182,21 +207,78 @@ impl IoShaper {
         }
         Ok(())
     }
+    pub fn defer(&self, permit: IoPermit) -> Result<DeferredIoPermit, IoError> {
+        self.validate(&permit)?;
+        Ok(DeferredIoPermit(permit))
+    }
+    /// Settle already admitted work, including after retirement of the client.
+    /// Namespace and sequence bind this move-only proof to this shaper.
+    pub fn complete_deferred(
+        &mut self,
+        proof: DeferredIoPermit,
+        bytes: u64,
+    ) -> Result<IoCompletion, IoError> {
+        let permit = proof.0;
+        if permit.namespace != self.namespace
+            || permit.sequence == 0
+            || permit.sequence >= self.sequence
+        {
+            return Err(IoError::Stale);
+        }
+        if bytes > permit.bytes {
+            return Err(IoError::TooLarge);
+        }
+        let completed = self
+            .completed
+            .checked_add(bytes)
+            .ok_or(IoError::Exhausted)?;
+        let scope = match self.client(permit.owner) {
+            Ok(mut client) => {
+                client.completed = client
+                    .completed
+                    .checked_add(bytes)
+                    .ok_or(IoError::Exhausted)?;
+                self.clients[permit.owner.slot()] = Some(client);
+                IoCompletionScope::LiveClient(permit.owner)
+            }
+            Err(_) => IoCompletionScope::RetiredClient(permit.owner),
+        };
+        self.completed = completed;
+        Ok(IoCompletion {
+            authorized: permit.bytes,
+            completed: bytes,
+            charged: permit.bytes,
+            scope,
+        })
+    }
     /// Failed and partial requests retain the full charge: no replay and no free retry.
     pub fn complete(&mut self, permit: IoPermit, bytes: u64) -> Result<IoCompletion, IoError> {
         self.validate(&permit)?;
         if bytes > permit.bytes {
             return Err(IoError::TooLarge);
         }
-        self.completed = self
+        let completed = self
             .completed
             .checked_add(bytes)
             .ok_or(IoError::Exhausted)?;
+        let mut client = self.client(permit.owner)?;
+        client.completed = client
+            .completed
+            .checked_add(bytes)
+            .ok_or(IoError::Exhausted)?;
+        self.clients[permit.owner.slot()] = Some(client);
+        self.completed = completed;
         Ok(IoCompletion {
             authorized: permit.bytes,
             completed: bytes,
             charged: permit.bytes,
+            scope: IoCompletionScope::LiveClient(permit.owner),
         })
+    }
+    /// Original per-client accounting, bound to the complete live TaskKey.
+    pub fn client_totals(&self, key: TaskKey) -> Result<(u64, u64), IoError> {
+        let client = self.client(key)?;
+        Ok((client.authorized, client.completed))
     }
     pub const fn totals(&self) -> (u64, u64) {
         (self.authorized, self.completed)

@@ -3,10 +3,13 @@
 //! The host shell does not implicitly become a bare-metal userspace.
 pub mod archive;
 mod async_io;
-pub use async_io::{IoCancel, IoPoll, IoSource, IoTicket};
+pub use async_io::{DiagnosticDeviceHealth, IoCancel, IoPoll, IoSource, IoTicket};
 mod blocking;
 mod dload;
 mod dynamic;
+mod diagnostics;
+mod image_identity;
+pub use diagnostics::{DIAG_ALL, DIAG_CLEAR, DIAG_LOG, DIAG_OWN, DIAG_PROFILE, DIAG_RAW, DIAG_SYSTEM, DIAG_TRACE};
 mod elf;
 pub mod entropy;
 mod environment;
@@ -15,7 +18,7 @@ mod file_calls;
 #[cfg(feature = "memory-host")]
 pub mod host;
 mod io_service;
-pub use io_service::{IoOwner, ServiceIo, ServiceIoError};
+pub use io_service::{IoOwner, ServiceIo, ServiceIoError, ServiceIoLease, ServiceIoStart};
 mod ipc;
 pub mod journal;
 #[cfg(feature = "large-exec")]
@@ -53,7 +56,7 @@ pub use services::{
     OPEN_APPEND, OPEN_CLOEXEC, OPEN_CREATE, OPEN_EXCLUSIVE, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE,
     PATH_BYTES,
 };
-pub use syscall::{Call, DeviceIo, Errno, IoResult, SysResult};
+pub use syscall::{Call, DeviceIo, Errno, IoResult, ServiceStamp, SysResult, SyscallTiming};
 pub use threads::{ThreadStart, Tid, TrapDisposition, THREADS_PER_PROCESS};
 #[cfg(test)]
 mod tests;

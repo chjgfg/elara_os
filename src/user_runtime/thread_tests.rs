@@ -49,6 +49,22 @@ fn same_process_threads_are_selected_on_two_cpus_with_one_space_and_private_tls(
 }
 
 #[test]
+fn current_thread_returns_task_and_pid_from_the_same_validated_mapping() {
+    let mut r = runtime();
+    let p = r.spawn(&elf(), Spawn::default()).unwrap();
+    let request = start(&mut r, p, 0);
+    r.dispatch_on(0).unwrap();
+    let parent = r.current_thread().unwrap();
+    assert_eq!(parent, (p.task, p.pid));
+
+    r.create_thread(p.pid, request).unwrap();
+    let sibling = r.dispatch_on(1).unwrap().unwrap();
+    let current = r.current_thread().unwrap();
+    assert_eq!(current, (sibling.task, sibling.pid));
+    assert_eq!(current.1, parent.1);
+}
+
+#[test]
 fn siblings_share_capability_revocation_and_the_original_io_bucket() {
     let mut r = runtime();
     let p = r
@@ -415,4 +431,62 @@ fn reserved_threads_on_two_cpus_spend_one_execution_budget_and_stop_as_one_group
             crate::task_runtime::policy::StopReason::BudgetExceeded
         ))
     );
+}
+
+#[test]
+fn unmapped_detached_scheduler_context_is_quarantined_before_it_can_run_again() {
+    let mut r = runtime();
+    let p = r.spawn(&elf(), Spawn::default()).unwrap();
+    r.dispatch_on(0).unwrap();
+    let key = p.task;
+    r.threads[key.slot()] = None;
+
+    assert_eq!(r.dispatch_on(0), Ok(None));
+    assert_eq!(
+        r.scheduler.state(key),
+        Ok(crate::task_runtime::policy::State::Stopped(
+            crate::task_runtime::policy::StopReason::Cancelled
+        ))
+    );
+    assert_eq!(r.scheduler.current_on(0), None);
+    assert_eq!(r.dispatch_on(0), Ok(None));
+    assert_eq!(r.stats().spaces, 1, "unknown resources are not reclaimed");
+}
+
+#[test]
+fn ready_scheduler_context_without_thread_mapping_is_quarantined_on_selection() {
+    let mut r = runtime();
+    let p = r.spawn(&elf(), Spawn::default()).unwrap();
+    let key = p.task;
+    r.threads[key.slot()] = None;
+
+    assert_eq!(r.dispatch_on(0), Ok(None));
+    assert_eq!(r.scheduler.current_on(0), None);
+    assert_eq!(
+        r.scheduler.state(key),
+        Ok(crate::task_runtime::policy::State::Stopped(
+            crate::task_runtime::policy::StopReason::Cancelled
+        ))
+    );
+    assert_eq!(r.dispatch_on(0), Ok(None));
+    assert_eq!(r.stats().spaces, 1, "orphan resources remain unreclaimed");
+}
+
+#[test]
+fn dispatch_skips_quarantined_orphan_and_runs_next_valid_task() {
+    let mut r = runtime();
+    let orphan = r.spawn(&elf(), Spawn::default()).unwrap();
+    let survivor = r.spawn(&elf(), Spawn::default()).unwrap();
+    r.threads[orphan.task.slot()] = None;
+
+    let selected = r.dispatch_on(0).unwrap().unwrap();
+    assert_eq!(selected.task, survivor.task);
+    assert_eq!(
+        r.scheduler.state(orphan.task),
+        Ok(crate::task_runtime::policy::State::Stopped(
+            crate::task_runtime::policy::StopReason::Cancelled
+        ))
+    );
+    assert_eq!(r.scheduler.current_on(0), Some(survivor.task));
+    assert_eq!(r.stats().spaces, 2, "orphan resources remain unreclaimed");
 }

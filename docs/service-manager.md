@@ -6,6 +6,14 @@
 
 真正的 Ring3 /bin/init 读取配置和命令文件，经 Elara syscall 63 操作受保护监督器；service-a、service-b 是不同 ELF、真实 Pid、独立地址空间的 Ring3 服务。策略在内核受保护适配层，用户 init 是管理入口，Windows/Linux 宿主测试只验证策略及 Runtime 适配，三者不能混称。2026-12-07 集成冻结矩阵已经完成，本账本列出的约定范围通过；Git 发布以本次集成提交和两个远端 main 的实际核验为准。这不表示整个操作系统完成。
 
+## 诊断主线合并的栈与取证扫描修复
+
+本节是随后合入诊断模块的独立集成范围，不以本账本原服务交付回执背书新源码。集成起点为main `2d79ce9030d4356c3f7b74ea51ecf951030f8ec3`，诊断父提交为 `722446c656a03df69441521b8e79c41e3b2e28ee`；正式r3源码冻结1168项输入，freeze SHA256为 `818a37402bcb9b268bb5798e08d8dfee72a3ec3d747db02943fe5ade8643b963`。新编译、完整库2287项回归及真实服务AVX/SSE各两次启动已经通过；large-exec下另有357项用户运行和21项服务测试通过。此次只认领这些新原件对应范围，未重跑本账本原完整矩阵的所有Linux/negative/compatibility阶段；诊断集成总收口及新回执以[诊断集成节](diagnostics.md)为准。
+
+原失败镜像静态取证的配置解析局部帧为17032B，trap到解析主路径66528B，越过原64KiB栈下界992B并直接覆盖邻接mailbox、锁及计时静态。仅将Config初始化改为const EMPTY的target内试验将解析局部降到10200B、主路径降到59696B，能够到达SERVICE_INIT_RING3_RUNNING，但随后start/wait仍有用户fault与timeout，exit35；不能将这一中间对照写成修复通过。正式修复还将Configure解析及请求体复制移入独立禁止内联的configure函数，避免普通dispatch保留大型临时帧。r3真实ELF独立预算得到主要配置链60304B、parse深链60888B，copy-in缺页分配的保守整帧深链65024B，仅剩512B，尚未计嵌套IRQ、panic和tail call；它排除原配置主链越界，但不是全局栈安全证明。原64KiB栈和TLB发布/确认/超时拒绝语义不放宽。
+
+r2正式max重启后及SSE首启均在wait beta失败。追加仅修改init超时观察分支的max重启对照，确认beta曾发生StartTimeout，随后TERM并回滚；原SSE失败的具体Manager原因未由原件证明。r3只在诊断cache_diagnostics按同Runtime完整Stamp复用资源快照，减少持锁重复扫描32768物理项及映射表的成本；仍逐用户trap/新context获取实时CPU和完整身份，health保留原tick检测和独立stats读取，缓存只供取证。未修改1500tick命令deadline、服务启动期限或资源停止/回收门。target内单变量对照与正式r3分别各自通过max/SSE四boot，互不替代。正式max耗时43.015/37.687秒、SSE33.547/32.719秒，四次均exit33，原依赖/重启/强停/风暴/失败/重复生命周期及资源回收门保持通过。服务盘未提供独占诊断设备，DIAG_STORAGE Unavailable reason=Identify保持typed降级，不算持久化成功。原失败、对照、r3 ELF与语义审计的精确链接统一保留在诊断集成节。
+
 ## 实现入口和接线
 
 - [模块入口](../src/service_manager/mod.rs)：集中导出配置、策略、状态和 ABI。

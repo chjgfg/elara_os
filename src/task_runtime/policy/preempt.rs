@@ -8,6 +8,7 @@ pub struct TaskKey {
     generation: u32,
 }
 impl TaskKey {
+    /// Read-only stable identity; does not permit construction of a key.
     pub const fn namespace(self) -> u64 {
         self.namespace
     }

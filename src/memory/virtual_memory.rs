@@ -13,8 +13,14 @@ pub struct SpaceId {
     generation: u64,
 }
 impl SpaceId {
+    pub const fn namespace(self) -> u64 {
+        self.namespace
+    }
     pub const fn slot(self) -> usize {
         self.slot
+    }
+    pub const fn generation(self) -> u64 {
+        self.generation
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,6 +307,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     }
     pub fn backend(&self) -> &B {
         &self.backend
+    }
+    /// Return the stable task identity currently authorized for this address
+    /// space. The generation check is performed by `space` before exposing it.
+    pub fn owner(&self, id: SpaceId) -> Result<TaskKey, VmError> {
+        Ok(self.space(id)?.task)
     }
     /// Transfers consume the manager, so an external caller cannot mutate the
     /// backend or pool while its mapping ledger remains live.
@@ -1139,6 +1150,8 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .copied()
             .ok_or(VmError::Stale)?;
         if old.task == replacement.task {
+            #[cfg(feature = "memory-host")]
+            self.record_same_image_owner_failure(old.task, replacement.task, 8);
             return Err(VmError::Invalid);
         }
         if self.active == Some(target)
@@ -1154,6 +1167,57 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         new.limit = old.limit;
         Ok(replacement.id)
     }
+    #[cfg(feature = "memory-host")]
+    fn record_image_replacement_failure(&self, task: TaskKey, target: SpaceId, phase: u64) {
+        let mut event =
+            crate::diagnostics::Event::new(crate::diagnostics::Kind::Task, 0xffff_0002, 0);
+        event.severity = crate::diagnostics::Severity::Error;
+        event.module = 1;
+        // The VM only has TaskKey authority here, not the user-visible PID
+        // required by TASK_VALID. Keep the full TaskKey in identity fields.
+        event.identity = crate::diagnostics::Identity {
+            namespace: task.namespace(),
+            slot: task.slot() as u32,
+            generation: task.generation(),
+            pid: 0,
+            tid: 0,
+        };
+        // Phases 4 and 5 distinguish the target SpaceId and staging TaskKey
+        // lookup failures; the trailing values retain the target's stable ID.
+        event.values = [phase, 2, target.slot as u64, target.generation];
+        let _ = crate::diagnostics::EVENTS.emit(event);
+    }
+    #[cfg(feature = "memory-host")]
+    fn record_same_image_owner_failure(
+        &self,
+        target_task: TaskKey,
+        staged_task: TaskKey,
+        phase: u64,
+    ) {
+        let mut event =
+            crate::diagnostics::Event::new(crate::diagnostics::Kind::Task, 0xffff_0002, 0);
+        event.severity = crate::diagnostics::Severity::Error;
+        event.module = 1;
+        // The VM only has TaskKey authority here, not the user-visible PID
+        // required by TASK_VALID. Keep the full TaskKey in identity fields.
+        // The namespace is shared by both keys on this rejection path. The
+        // identity carries the target key; values carry phase, VmError::Invalid
+        // (1), and the staged key's slot/generation.
+        event.identity = crate::diagnostics::Identity {
+            namespace: target_task.namespace(),
+            slot: target_task.slot() as u32,
+            generation: target_task.generation(),
+            pid: 0,
+            tid: 0,
+        };
+        event.values = [
+            phase,
+            1,
+            staged_task.slot() as u64,
+            u64::from(staged_task.generation()),
+        ];
+        let _ = crate::diagnostics::EVENTS.emit(event);
+    }
     /// Preflight only: checks ownership, quota and pins without authorizing an
     /// exchange or requiring active CPUs to have detached yet. replace_image
     /// repeats these checks and independently enforces the all-CPU activity gate.
@@ -1162,14 +1226,29 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         target: SpaceId,
         staged: &StoppedTask,
     ) -> Result<(), VmError> {
-        let old = self.space(target)?;
-        let replacement = self
+        let old = match self.space(target) {
+            Ok(old) => old,
+            Err(error) => {
+                if error == VmError::Stale {
+                    #[cfg(feature = "memory-host")]
+                    self.record_image_replacement_failure(staged.key(), target, 4);
+                }
+                return Err(error);
+            }
+        };
+        let Some(replacement) = self
             .spaces
             .iter()
             .flatten()
             .find(|s| s.task == staged.key())
-            .ok_or(VmError::Stale)?;
+        else {
+            #[cfg(feature = "memory-host")]
+            self.record_image_replacement_failure(staged.key(), target, 5);
+            return Err(VmError::Stale);
+        };
         if old.task == replacement.task {
+            #[cfg(feature = "memory-host")]
+            self.record_same_image_owner_failure(old.task, replacement.task, 7);
             return Err(VmError::Invalid);
         }
         if old.kernel_backed.is_some() || replacement.kernel_backed.is_some() {

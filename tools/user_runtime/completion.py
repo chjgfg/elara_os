@@ -26,7 +26,7 @@ a.UART_COMMANDS = a.UART_COMMANDS[:-1] + [
     'sleep 2 &', 'wait', 'jobs',
     'exec /bin/linked',
 ]
-a.UART_EVENTS = [('sleep 100000', 'JOB_WAIT_READY', b'\x1a'), ('fg', 'foreground=', b'\x03')]
+a.UART_EVENTS = [('sleep 100000', ('JOB_WAIT_READY', 'foreground='), b'\x1a'), ('fg', 'foreground=', b'\x03')]
 _capture_vm = a.capture_vm
 def capture_vm(args, expected, on_line=None):
     result = _capture_vm(args, expected, on_line)

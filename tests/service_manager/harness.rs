@@ -6,6 +6,8 @@ pub mod task_runtime {
 }
 #[path = "../../src/device/mod.rs"]
 pub mod device;
+#[path = "../../src/diagnostics/mod.rs"]
+pub mod diagnostics;
 #[path = "../../src/memory/mod.rs"]
 pub mod memory;
 #[path = "../../src/network/mod.rs"]
