@@ -75,6 +75,7 @@ use core::{
     arch::{asm, global_asm},
     cell::UnsafeCell,
     format_args, matches,
+    mem::MaybeUninit,
     ptr::addr_of_mut,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
@@ -145,6 +146,9 @@ const APP: &[u8] = include_bytes!(env!("ELARA_USER_ELF"));
 const EXCEPTION_PROBES: bool = cfg!(feature = "exception-probes");
 // The unchanged pressure ELF maps and touches 256 + 250 physical pages.
 const PRESSURE_WORKING_PAGES: usize = 256 + 250;
+// Runtime dispatch, cpu_irqs and process_ap use the existing two-CPU domain.
+// Reserve one trap stack per supported CPU, rather than per process slot.
+const RING3_CPU_CAPACITY: usize = 2;
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 struct Context {
@@ -181,7 +185,7 @@ impl Context {
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
 struct Stack([u8; 65536]);
-static mut STACKS: [Stack; 16] = [Stack([0; 65536]); 16];
+static mut STACKS: [Stack; RING3_CPU_CAPACITY] = [Stack([0; 65536]); RING3_CPU_CAPACITY];
 static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
 static mut SIGNAL_CONTEXTS: [Option<(TaskKey, memory::SpaceId, Context)>; 16] = [None; 16];
 struct Io {
@@ -449,7 +453,7 @@ struct Kernel {
     context_spaces: [Option<memory::SpaceId>; 16],
     smp_probe: bool,
     ran_cpus: [u64; 16],
-    cpu_irqs: [usize; 2],
+    cpu_irqs: [usize; RING3_CPU_CAPACITY],
     concurrent: bool,
     link_probe: u8,
     shell_probe: bool,
@@ -465,9 +469,10 @@ struct Kernel {
     oom_probe: u8,
     oom_retries: usize,
 }
-struct Global(UnsafeCell<Option<Kernel>>);
+struct Global(UnsafeCell<MaybeUninit<Kernel>>);
 unsafe impl Sync for Global {}
-static GLOBAL: Global = Global(UnsafeCell::new(None));
+static GLOBAL: Global = Global(UnsafeCell::new(MaybeUninit::uninit()));
+static KERNEL_READY: AtomicBool = AtomicBool::new(false);
 static LOCK: AtomicBool = AtomicBool::new(false);
 static SMP_USER: AtomicBool = AtomicBool::new(false);
 static PENDING_TICKS: AtomicU64 = AtomicU64::new(0);
@@ -534,7 +539,9 @@ impl Guard {
         Self
     }
     fn kernel(&mut self) -> &mut Kernel {
-        unsafe { (*GLOBAL.0.get()).as_mut().expect("kernel") }
+        assert!(KERNEL_READY.load(Ordering::Acquire), "kernel publication");
+        // Guard serializes all post-publication access to the initialized static.
+        unsafe { (*GLOBAL.0.get()).assume_init_mut() }
     }
 }
 impl Drop for Guard {
@@ -713,6 +720,7 @@ fn restore_pic() {
 }
 
 fn context_for(k: &mut Kernel, next: Boot) -> usize {
+    assert!(smp::cpu() < RING3_CPU_CAPACITY, "Ring3 CPU capacity");
     cache_diagnostics(k, next.pid);
     if k.last != Some(next.pid) {
         k.switches += 1;
@@ -776,17 +784,21 @@ fn deliver_signal(k: &mut Kernel, address: usize) -> usize {
         }
     }
 }
-#[no_mangle]
-extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
-    machine::serial_init();
-    machine::initialize();
-    unsafe {
-        asm!("mov rax, cr0","or rax, 0x40022","mov cr0, rax",out("rax") _,options(nostack));
-    }
-    machine::print(format_args!("ELARA_USER_BOOT\n"));
+// Separate the large boot ledger/MemoryManager temporaries from Kernel publication.
+// No additional boot pages or alternate Runtime are allocated.
+#[inline(never)]
+fn boot_runtime(
+    magic: u32,
+    information: u32,
+    destination: &mut MaybeUninit<Processes>,
+) -> (PageRun, user_runtime::archive::BootArchive<BootDisk>, usize) {
     let mut pool = machine::physical::<32768>(magic, information);
     if !EXCEPTION_PROBES {
         pool.configure_topology(acpi::topology()).unwrap();
+        assert!(
+            pool.topology().cpu_affinities().count() <= RING3_CPU_CAPACITY,
+            "Ring3 runtime CPU capacity"
+        );
     }
     #[cfg(feature = "device-vtd")]
     device_hardware::firmware::prepare().expect("device ACPI boot handoff");
@@ -868,9 +880,27 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     let volume = user_runtime::archive::BootArchive::mount_writable(open_disk(), 2048, 2048, 4096)
         .expect("USTAR boot volume");
     machine::print(format_args!("DATA_RECOVERY {:?}\n", volume.data_recovery()));
-    let mut r = Processes::new(memory);
+    destination.write(Processes::new(memory));
+    (arena, volume, free)
+}
+#[no_mangle]
+extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
+    machine::serial_init();
+    machine::initialize();
+    unsafe {
+        asm!("mov rax, cr0","or rax, 0x40022","mov cr0, rax",out("rax") _,options(nostack));
+    }
+    machine::print(format_args!("ELARA_USER_BOOT\n"));
+    // Initialize the large Runtime in its final field before constructing the
+    // rest of Kernel. Only MaybeUninit is referenced during this first phase.
+    let runtime = unsafe { addr_of_mut!((*GLOBAL.0.get().cast::<Kernel>()).runtime) };
+    let (arena, volume, free) = boot_runtime(magic, information, unsafe {
+        &mut *runtime.cast::<MaybeUninit<Processes>>()
+    });
+    // boot_runtime returned only after initializing this field.
+    let r = unsafe { &mut *runtime };
     #[cfg(feature = "network-external-probe")]
-    let network = match network_probe::Probe::open(&mut r) {
+    let network = match network_probe::Probe::open(r) {
         Ok(probe) => probe,
         Err(error) => {
             machine::print(format_args!(
@@ -881,7 +911,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         }
     };
     #[cfg(all(feature = "network-irq-probe", not(feature = "network-external-probe")))]
-    let network = network_probe::Probe::open(&mut r);
+    let network = network_probe::Probe::open(r);
     #[cfg(feature = "network-irq-probe")]
     let free = free - network_probe::DMA_PAGES;
     pass("unified_boot_pool");
@@ -933,12 +963,28 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         context_keys[boot.task.slot()] = Some(boot.task);
         context_spaces[boot.task.slot()] = Some(boot.space);
     }
-    let mut k = Kernel {
+    // BSP only, interrupts disabled and KERNEL_READY still false. Construct
+    // directly in final storage, avoiding another large Kernel/Option copy.
+    macro_rules! initialize_kernel {
+        ($($(#[$attribute:meta])* $field:ident: $value:expr),* $(,)?) => {{
+            // This never-called closure checks field completeness at compile time.
+            let _coverage = |value: Kernel| {
+                let Kernel { runtime: _, $($(#[$attribute])* $field: _,)* } = value;
+            };
+            let destination = GLOBAL.0.get().cast::<Kernel>();
+            // Single BSP, interrupts disabled. No reference exists before every
+            // field is written, and no observer can pass KERNEL_READY yet.
+            unsafe {
+                $($(#[$attribute])* addr_of_mut!((*destination).$field).write($value);)*
+                &mut *destination
+            }
+        }};
+    }
+    let k = initialize_kernel! {
         #[cfg(feature = "entropy-probe")]
         entropy_probe: false,
         #[cfg(feature = "device-async")]
         async_probe: false,
-        runtime: r,
         io: Io {
             #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
             entropy: platform_entropy::Platform::new(),
@@ -961,20 +1007,20 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
             uart_head: 0,
             uart_len: 0,
         },
-        boots,
+        boots: boots,
         ticks: [0; 16],
         faults: 0,
         switches: 0,
         last: None,
-        free,
+        free: free,
         _arena: arena,
         stack_probe: false,
         service_probe: false,
-        context_keys,
-        context_spaces,
+        context_keys: context_keys,
+        context_spaces: context_spaces,
         smp_probe: false,
         ran_cpus: [0; 16],
-        cpu_irqs: [0; 2],
+        cpu_irqs: [0; RING3_CPU_CAPACITY],
         concurrent: false,
         link_probe: 0,
         shell_probe: false,
@@ -993,10 +1039,8 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         oom_retries: 0,
     };
     let next = k.runtime.dispatch().unwrap().unwrap();
-    let context = context_for(&mut k, next);
-    unsafe {
-        GLOBAL.0.get().write(Some(k));
-    }
+    let context = context_for(k, next);
+    KERNEL_READY.store(true, Ordering::Release);
     initialize_traps();
     #[cfg(feature = "diagnostics-simultaneous-probe")]
     if cfg!(feature = "diagnostics-simultaneous-probe") {
@@ -2049,6 +2093,10 @@ fn pressure_spawn(k: &mut Kernel, start: usize, end: usize, priority: u8) {
 #[cfg(feature = "network-socket-probe")]
 #[inline(never)]
 fn launch_network(k: &mut Kernel) -> usize {
+    #[cfg(feature = "network-netd-supervision")]
+    if cfg!(feature = "network-netd-supervision") {
+        return service_kernel::launch(k);
+    }
     let parent = k.runtime.spawn(APP, Spawn::default()).unwrap();
     k.io.volume.bind(parent.pid).unwrap();
     let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();

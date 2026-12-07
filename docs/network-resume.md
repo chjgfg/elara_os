@@ -2,6 +2,12 @@
 
 ## 当前接续入口（2026-12-08）
 
+当前工作为 [P1 netd 接入原服务监督](network.md#2026-12-08p1-netd-接入现有服务监督有限正式验收通过)，分支 `codex/network-netd-supervision`，基线 `7b1a6523b90f416d8005edffd7019a045b7c71a0`。不再扩展 M1 核对。同源正式8次监督启动与6次兼容启动、独立审计及1321成员导出再导入已通过，正式回执为 `docs/network-netd-supervision-mainline-acceptance-2026-12-08.json`。原执行命令：`python -X utf8 -B -u tools/network/netd_supervision_acceptance.py --out-dir target/network-netd-supervision/formal-r5 --stage full`。命令拒绝复用已存在的 full 批次目录，接续应先检查实际会话与产物，不重复启动。
+
+正式出口为8次服务启动、6次兼容启动、2037项原生检查与22项先编译成功的摘门、1368项共享Rust、三项no_std、严格格式/Clippy及独立证据导出再导入。独立命令：`python -X utf8 -B -u tools/network/netd_supervision_verify.py --out-dir target/network-netd-supervision/formal-r5 --roundtrip target/network-netd-supervision/roundtrip-r5`。正式结果及独立复验均已通过；Git交付以 `target/network-netd-supervision/delivery-r5.json` 的实际记录为准，不能从正式通过推定已推送。r1暴露network_runtime no_std缺失已合入模块的注册；r2/r3在冻结前置审查时主动停止，r4在补正独立拒权观察器与导出依赖闭包前主动停止；这些批次均保留原件，不抵充r5。
+
+本轮只涉及网络服务薄接线、用户netd监督模式、统一内核静态初始化与两核trap栈容量、独立no_std入口和验收工具。其他会话的根README、Shell文档/测试/示例、network-interactive文档和interactive.py不暂存、不还原。Windows网络配置不改；长期常驻、持久租约和HTTPS仍未完成。本块交付后直接继续P1所需可信熵、可信时间、根证书及成熟TLS provider的最小真实构建，不再询问范围。
+
 当前状态与 M1 回执解释统一见 [网络账本顶部的历史交付核对节](network.md#2026-12-08m1-历史交付核对与主线接续) 和 [机器可读核对回执](network-large-exec-m1-delivery-reconciliation-2026-12-08.json)。M1 的 46 件功能提交已在 main 及双远端历史内；原精确 47 件交付事务未执行，旧阶段封印保持原字节，不能将阶段字段解释为当前 Git 状态，也不能重复提交 M1 功能。复验入口为 `python -X utf8 -B -u tools/network/m1_delivery_reconciliation.py --verify-receipt`，它会核对历史 Git blob、全部 10,895 个证据包成员及当前双远端 main。
 
 2026-12-08 现场 main 为 `c32e1782a3a8dda2227f7c408fc23eba1e47b5f8`，已包含 service-manager 与 system-diagnostics 的集成；对应实现和权限边界分别以 [服务管理账本](service-manager.md)、[系统诊断账本](diagnostics.md) 为准。后续从核实后的 main 接续 [P1 计划](network-completion-plan.md#p1把-https-所需系统依赖接通)，先接 netd 的独立授权和真实服务监督，不重复建设通用管理器。

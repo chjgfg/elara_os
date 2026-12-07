@@ -26,7 +26,7 @@ def require(ok, why):
 
 
 def hashes():
-    paths = [Path(__file__)]
+    paths = [Path(__file__), ROOT / "src/service_manager/abi.h"]
     for directory in (MODULE, SDK):
         paths.extend(p for p in directory.rglob("*") if p.is_file() and p.suffix in {".c", ".h", ".S", ".md"})
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
@@ -46,6 +46,7 @@ def source():
     header = header.replace("static inline ", "static inline __attribute__((unused)) ")
     parts = [header]
     for path, include in [
+        (ROOT / "src/service_manager/abi.h", '#include "../user_runtime/sdk/elara.h"'),
         (SDK / "net/dhcp/dhcp.h", '#include "../../elara.h"'),
         (SDK / "net/dhcp/mod.c", '#include "dhcp.h"'),
         (MODULE / "service.h", '#include "../../sdk/net/dhcp/dhcp.h"'),
@@ -54,7 +55,12 @@ def source():
     ]:
         text = path.read_text(encoding="utf-8")
         require(text.count(include) == 1, "exact actual source include " + str(path))
-        parts.append(text.replace(include, "", 1))
+        text = text.replace(include, "", 1)
+        if path == MODULE / "mod.c":
+            text = text.replace('#include "../../../service_manager/abi.h"', '', 1)
+        if path == ROOT / "src/service_manager/abi.h":
+            text = text.replace('static inline ', 'static inline __attribute__((unused)) ')
+        parts.append(text)
     parts.append((MODULE / "native_tests.c").read_text(encoding="utf-8"))
     return "\n".join(parts)
 
@@ -131,6 +137,20 @@ def main():
         failed = run([mutated], out, expected=1)
         require("NET_SERVICE_NATIVE_FAIL " + assertion in failed["output"], "designated production gate assertion " + name)
         evidence["controls"].append({"name": name, "build": build, "failed": failed})
+    evidence["supervision_controls"] = []
+    for name, old, new, assertion in [
+        ('service-identity', 'if(current<=0)return 77;', 'if(current==0)return 77;', 'nonservice invocation cannot enter supervised loop'),
+        ('authorized-ready', 'generation&&result==0', 'generation', 'ready follows a validated authorized status'),
+        ('notify-required', 'if(sm_call(7,generation,0)!=3)return 77;', 'if(0)return 77;', 'supervised silent driver readies exactly once before acquisition'),
+        ('notify-generation', 'sm_call(7,generation,0)', 'sm_call(7,generation+1,0)', 'ready uses actual service generation'),
+        ('notify-result', 'sm_call(7,generation,0)!=3', 'sm_call(7,generation,0)!=3&&0', 'rejected ready exits before starting DHCP'),
+    ]:
+        require(actual.count(old) == 1, 'unique supervision gate '+name)
+        mutated = out / (name+'.exe')
+        build = run([*flags, '-', '-o', mutated], out, text=actual.replace(old, new, 1))
+        failed = run([mutated], out, expected=1)
+        require('NET_SERVICE_NATIVE_FAIL '+assertion in failed['output'], 'designated supervision assertion '+name)
+        evidence['supervision_controls'].append(dict(name=name, build=build, failed=failed))
     elf = out / "netd.elf"
     freestanding = [args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-ffreestanding",
                     "-fno-stack-protector", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-mno-red-zone",

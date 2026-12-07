@@ -8,6 +8,7 @@ static unsigned actions[256],again_left,control_jump,sleep_jump,output_jump,writ
 static el_u64 tick,control_target,sleep_target,output_target,limit;
 static unsigned tick_query_jump;static el_u64 tick_query_target;
 static int limited;static el_i64 control_result,sleep_result;
+static el_i64 service_generation,notify_result;static unsigned generation_calls,notifications,last_control_valid;
 static el_dhcp_status fixture;static char captured[16384];static unsigned captured_size;
 static void check(int yes,const char *why){
     checks++;if(!yes){fprintf(stderr,"NET_SERVICE_NATIVE_FAIL %s\n",why);exit(1);}
@@ -23,8 +24,16 @@ static void bound(void){active(4);lease(96,0);}
 static void reset(void){
     calls=sleeps=writes=polls=starts=renew_polls=rebind_polls=scenario=0;again_left=control_jump=sleep_jump=output_jump=write_failure=malformed=0;
     tick=control_target=sleep_target=output_target=limit=0;tick_query_jump=0;tick_query_target=0;limited=0;control_result=256;sleep_result=0;captured_size=0;captured[0]=0;disabled();
+    service_generation=0x100000001LL;notify_result=3;generation_calls=notifications=last_control_valid=0;
 }
 static el_i64 mock_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){
+    if(n==63){
+        check(!c,"service ABI reserved length is zero");
+        if(a==8){check(!b,"service generation has no user identity argument");generation_calls++;return service_generation;}
+        check(a==7&&b==(el_u64)service_generation,"ready uses actual service generation");
+        check(calls&&actions[calls-1]==EL_DHCP_STATUS&&last_control_valid,"ready follows a validated authorized status");
+        notifications++;return notify_result;
+    }
     if(n==1){
         const char *p=(const char *)b;check(a==11||a==12,"only original inherited output handles");
         check(c&&c<=192&&p[c-1]=='\n'&&!memchr(p,'\n',(size_t)c-1),"one complete bounded record per raw write");writes++;
@@ -41,6 +50,7 @@ static el_i64 mock_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){
         if(sleep_result)return sleep_result;tick=a;return 0;
     }
     check(n==49&&a==8&&c==64,"only actual DHCP op8 is permitted");
+    last_control_valid=0;
     const el_u64 *r=(const el_u64 *)b;check(r[0]==1&&r[1]<=3&&r[3]==256,"actual fixed version and DHCP output size");
     for(unsigned i=4;i<8;i++)check(!r[i],"reserved request words stay zero");
     check(r[1]!=EL_DHCP_STOP,"driver never stops the shared lease");
@@ -49,6 +59,7 @@ static el_i64 mock_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){
     if(scenario==LIFE)check(r[1]!=EL_DHCP_START,"bound restart never starts existing shared lease");
     if(r[1]==EL_DHCP_START)starts++;if(r[1]==EL_DHCP_POLL)polls++;
     if(control_jump){tick=control_target;control_jump=0;}
+    if(generation_calls&&tick>=4)return-EL_INTR;
     if(again_left){again_left--;return-EL_AGAIN;}
     if(control_result!=256)return control_result;
     if(scenario==ACQUIRE){
@@ -59,7 +70,7 @@ static el_i64 mock_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){
         if(tick>=3)word(fixture.bytes,48,43);if(phase==5)renew_polls++;if(phase==6)rebind_polls++;
     }else if(scenario==START_RACE&&r[1]==EL_DHCP_START){bound();return-EL_BUSY;}
     word(fixture.bytes,24,scenario==SERVICE_REVERSE&&calls>1?999:1000+tick*10);
-    if(malformed)fixture.bytes[255]=1;memcpy((void *)r[2],fixture.bytes,256);return 256;
+    if(malformed)fixture.bytes[255]=1;memcpy((void *)r[2],fixture.bytes,256);last_control_valid=!malformed;return 256;
 }
 static int run_until(el_u64 until){
     char digits[24],value[24];unsigned n=0,at=0;do{digits[n++]=(char)('0'+until%10);until/=10;}while(until);while(n)value[at++]=digits[--n];value[at]=0;
@@ -130,5 +141,14 @@ int main(void){
     char *argv[]={"netd"},*duplicate[]={"ELARA_STDOUT=11","ELARA_STDOUT=12",0},*missing[]={0};
     check(el_main(1,argv,duplicate)==2&&!calls&&el_main(1,argv,missing)==2&&!calls,"inherited output capabilities must be explicit and unique");
     reset();netd_init(&state);check(netd_clock(&state,~(el_u64)0,0,0)==NETD_CONTINUE&&netd_wake(&state,0,0,&wake)==NETD_ABORT,"pure scheduling policy checks overflow");
+    char *supervised[]={"netd","--supervised"};
+    reset();scenario=ACQUIRE;check(el_main(2,supervised,missing)==130&&generation_calls==1&&notifications==1&&!writes&&starts==1&&polls>0,"supervised silent driver readies exactly once before acquisition");
+    reset();again_left=2;check(el_main(2,supervised,missing)==130&&notifications==1&&!again_left,"supervised budget retry waits for an authorized status");
+    reset();bound();check(el_main(2,supervised,missing)==130&&notifications==1&&!starts&&!writes,"supervised restart retains a bound shared lease");
+    reset();service_generation=-13;check(el_main(2,supervised,missing)==77&&!calls&&!notifications,"nonservice invocation cannot enter supervised loop");
+    reset();control_result=-13;check(el_main(2,supervised,missing)==1&&calls==1&&!notifications&&!writes,"no DHCP grant never notifies ready");
+    reset();malformed=1;check(el_main(2,supervised,missing)==1&&!notifications,"malformed DHCP reply never notifies ready");
+    reset();notify_result=-13;check(el_main(2,supervised,missing)==77&&calls==1&&notifications==1&&!starts,"rejected ready exits before starting DHCP");
+    reset();check(el_main(2,supervised,env)==2&&!generation_calls&&!calls,"supervised mode rejects inherited output environment");
     printf("NET_SERVICE_NATIVE_OK checks=%u host_network_operations=0 boundary=modeled_only\n",checks);return 0;
 }

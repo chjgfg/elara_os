@@ -1,0 +1,218 @@
+{
+  "schema": "elara.netd-supervision.mainline-acceptance.v1",
+  "date": "2026-12-08",
+  "status": "milestone_passed",
+  "formal_acceptance": true,
+  "scope": "bounded real Ring3 netd integration with existing service manager; explicit startup profile",
+  "baseline_commit": "7b1a6523b90f416d8005edffd7019a045b7c71a0",
+  "source_sha256": "aa20378e3fd2f0df9b4feb4ca1853a93bfa257233ce9f2fbca567e81941fb605",
+  "source_files": 1183,
+  "source_exclusions": {
+    "excluded_unrelated_inputs": [
+      "tools/network/interactive.py",
+      "tests/script_cli.rs"
+    ],
+    "excluded_nonbuild_documents": [
+      "README.md",
+      "docs/network.md"
+    ]
+  },
+  "producer": {
+    "path": "target/network-netd-supervision/formal-r5/full.json",
+    "sha256": "4ca77623f513b0ec558e36d937bf8b93230c092949bf33bd3bb6b8cef7d2fe5e",
+    "status": "formal_results_complete_pending_independent_verification"
+  },
+  "independent_verification": {
+    "path": "target/network-netd-supervision/roundtrip-r5/verification.json",
+    "sha256": "e775cbe3f92d53c17d8bf9189024e83376c9067d33c1ecac2980026ca851899e",
+    "result": {
+      "source": "aa20378e3fd2f0df9b4feb4ca1853a93bfa257233ce9f2fbca567e81941fb605",
+      "supervision_boots": 8,
+      "regression_boots": 6,
+      "native_checks": 2037,
+      "production_controls": 22,
+      "shared_tests": 1368,
+      "no_std": 3,
+      "rejected_tampering": [
+        "missing-grant",
+        "wrong-epoch",
+        "missing-oom",
+        "missing-dma",
+        "missing-lease",
+        "wrong-cpu"
+      ],
+      "roundtrip": {
+        "archive_sha256": "9f9fdb290806fd65b48f2c84cc9127e9d5800adb599d2cdf6504dd5a1f765f6f",
+        "members": 1321,
+        "bytes": 13304535
+      }
+    }
+  },
+  "archive": {
+    "path": "target/network-netd-supervision/roundtrip-r5/evidence.tar.gz",
+    "archive_sha256": "9f9fdb290806fd65b48f2c84cc9127e9d5800adb599d2cdf6504dd5a1f765f6f",
+    "members": 1321,
+    "bytes": 13304535
+  },
+  "raw_evidence": {
+    "allowed-max-1.json": "79ed63b4540926bf073368d924276b8e1b3cf7cfed4df60bea2a762c975f2567",
+    "allowed-max-2.json": "f447bd86bf1e66b1b24c0ef9946e188abd4083e6579160fbb1956179a5563476",
+    "allowed-max_-avx_-avx2_-xsave-1.json": "420e798451c7fce9f59c22d8153738bf9ea939fb2f3247a574c2b8545197c9d2",
+    "allowed-max_-avx_-avx2_-xsave-2.json": "b40280f5bb589756b3c690e9f0b54b9b1fc037d4e8be592da701a2fb56f51d61",
+    "denied-max-1.json": "0c02b08d3583dfda737055574c9a1b25395c10709dd1de4cb0adfd8a1e2b9840",
+    "denied-max-2.json": "6c86bea42e686de216f194d473da0ed3874f0c67e1267d9fd8e788b6a8e1fb48",
+    "untrusted-max-1.json": "a493d7ee6491d3ac6515cd6278fefac564b822484089fc6019c14e75040eed8b",
+    "untrusted-max-2.json": "036d02f20b67d1c3b14f3cd74e13914029eb86b30425bb889d54d70ee53667cd",
+    "allowed/build.json": "bb866fa07638e9f6611f47f41cb2d7788d4648d4265d6f6a8f6f41752b99714b",
+    "denied/build.json": "d7230dbf68004b0f2c00cf3cfb1ff084dbb8071b63d2e4b42e3d3bf9b3b54ca4",
+    "native/native.json": "db63f7af835ad8775d0815bd04bea80e2133581c86af1315b106aabfc930f1a6",
+    "native/netd/net-service-acceptance.json": "6648749ba65928ca2aa9332c7ba0dea77aa81e75731806392ff47ae418193b22",
+    "regressions/config/observation-1.json": "0f6c4a2d00bd08ef2c19d1258398b11827fce7bab113f403ab3567436f594568",
+    "regressions/config/observation-2.json": "d21f3582032a6920924e1970418f73fcbbbbefb702296fe430721643356dcd0f",
+    "regressions/config/regression.json": "b2d7b7701cdfdb83c74ec9e8588abac5862090b4186814691e158a5785e5f54e",
+    "regressions/default/baremetal-sse.json": "89b295007e0bbf60ff91617cf0c67bb8a2ecbb0098ccb3b6797cec52a7fa8500",
+    "regressions/default/baremetal.json": "81bd6068958053658f52408252b11af9172332c17f706759db95e1b2c93ef3a0",
+    "regressions/default/build.json": "b8a2874b2b9a42337768dc9dee57802466d198bc800330b03849e89b8d611c16"
+  },
+  "builds": {
+    "allowed": {
+      "kernel_sha256": "31f7df68611b9d8258eec105b6fc2fe69f47729a3d5588205f476a809e288bde",
+      "prog_sha256": "8cd7e0cdfc656fef277b89475b8878b7070ba66937c894de7d63ac22dea5836c",
+      "features": [
+        "network-netd-supervision"
+      ],
+      "images": {
+        "completion": "5848b10d6e87f64017da853ff352dae8a28fc18099a572455a6baa0d184555ac",
+        "exec_threads": "94b7088dacc064843e03a26df959af7d728b6995a0120ac49db4f8351fbc1d99",
+        "init": "01e95deff0e4b560ce2d8edae0626746a4e4723fa96c3fef94876ad293592033",
+        "interpreted": "7f4cc7caaa97b83d3690a98a3b43af5e28898470dc31dbfe52b099ee6f88ae41",
+        "kthreads": "2deb0bc5bacedf2c6e763d88b6e46741b9a360c81b524b96956832b243b2ae02",
+        "ld-elara.so": "e5f8d4aabec5158653bdf1c4a36dc40d6d3f569a85e8875c9e31a25c5f252f86",
+        "libfourth.so": "44dc2cc7cb82b7bd4e044297126de2eb731e6a28709fc0491f49a71af80754ad",
+        "libsample.so": "6afdee6638e68c67622167722388166f1ebe23056f91b914f2c3a0abaf8d8af8",
+        "libsecond.so": "b98deeac528a8400fb57c50c5ad4ac4627302f0db496a5f5f424864ac6172607",
+        "libthird.so": "fa5ccfc3de2bd480fcb399270783724a39a076e7fa8578ab43204cfe224fd9e0",
+        "life.so": "4f229e5fff33ef2a1baebc4e0c83f9a2eb945ec95320cbc86fd3ad244d7751d6",
+        "linked": "3922174d42562df916f5b861eb83b0bf208e35e00bf58d36b7f758c2d4654c5d",
+        "netd": "aecbf04a35ef643ab7fe8ee97a748f299b6331ed5b3208dfaf15ab2ac84b31a3",
+        "plugin.so": "3e3b8efb1713d4a9297d585070966cffe349b406c5d792bb10f43ab13c6d20f3",
+        "sdk": "f716ff8cf4d0ee9d80815b4fd7255cdd5d507272c47666dabe70d3f79e23cf47",
+        "service-a": "1f2667bd15faf772ffa9ead84aa1d2dd26bed0035917e6e2217bc9c6cb71a110",
+        "shell": "d116b443d463218246c64346906cd5dfa4a0ea4e7ee9b35ba65e41143b405bd4"
+      }
+    },
+    "denied": {
+      "kernel_sha256": "34ff883342a2ba70c3f0520113a732e72a1dbcc69b5a95e312c871cb22d71977",
+      "prog_sha256": "8cd7e0cdfc656fef277b89475b8878b7070ba66937c894de7d63ac22dea5836c",
+      "features": [
+        "network-netd-supervision-denied-control"
+      ],
+      "images": {
+        "completion": "5848b10d6e87f64017da853ff352dae8a28fc18099a572455a6baa0d184555ac",
+        "exec_threads": "94b7088dacc064843e03a26df959af7d728b6995a0120ac49db4f8351fbc1d99",
+        "init": "01e95deff0e4b560ce2d8edae0626746a4e4723fa96c3fef94876ad293592033",
+        "interpreted": "7f4cc7caaa97b83d3690a98a3b43af5e28898470dc31dbfe52b099ee6f88ae41",
+        "kthreads": "2deb0bc5bacedf2c6e763d88b6e46741b9a360c81b524b96956832b243b2ae02",
+        "ld-elara.so": "e5f8d4aabec5158653bdf1c4a36dc40d6d3f569a85e8875c9e31a25c5f252f86",
+        "libfourth.so": "44dc2cc7cb82b7bd4e044297126de2eb731e6a28709fc0491f49a71af80754ad",
+        "libsample.so": "6afdee6638e68c67622167722388166f1ebe23056f91b914f2c3a0abaf8d8af8",
+        "libsecond.so": "b98deeac528a8400fb57c50c5ad4ac4627302f0db496a5f5f424864ac6172607",
+        "libthird.so": "fa5ccfc3de2bd480fcb399270783724a39a076e7fa8578ab43204cfe224fd9e0",
+        "life.so": "4f229e5fff33ef2a1baebc4e0c83f9a2eb945ec95320cbc86fd3ad244d7751d6",
+        "linked": "3922174d42562df916f5b861eb83b0bf208e35e00bf58d36b7f758c2d4654c5d",
+        "netd": "aecbf04a35ef643ab7fe8ee97a748f299b6331ed5b3208dfaf15ab2ac84b31a3",
+        "plugin.so": "3e3b8efb1713d4a9297d585070966cffe349b406c5d792bb10f43ab13c6d20f3",
+        "sdk": "f716ff8cf4d0ee9d80815b4fd7255cdd5d507272c47666dabe70d3f79e23cf47",
+        "service-a": "1f2667bd15faf772ffa9ead84aa1d2dd26bed0035917e6e2217bc9c6cb71a110",
+        "shell": "d116b443d463218246c64346906cd5dfa4a0ea4e7ee9b35ba65e41143b405bd4"
+      }
+    }
+  },
+  "boots": [
+    {
+      "path": "target/network-netd-supervision/formal-r5/allowed-max-1.json",
+      "sha256": "79ed63b4540926bf073368d924276b8e1b3cf7cfed4df60bea2a762c975f2567",
+      "cpu": "max",
+      "ordinal": 1,
+      "denied": false,
+      "seconds": 20.672,
+      "exit": 33
+    },
+    {
+      "path": "target/network-netd-supervision/formal-r5/allowed-max-2.json",
+      "sha256": "f447bd86bf1e66b1b24c0ef9946e188abd4083e6579160fbb1956179a5563476",
+      "cpu": "max",
+      "ordinal": 2,
+      "denied": false,
+      "seconds": 20.328,
+      "exit": 33
+    },
+    {
+      "path": "target/network-netd-supervision/formal-r5/allowed-max_-avx_-avx2_-xsave-1.json",
+      "sha256": "420e798451c7fce9f59c22d8153738bf9ea939fb2f3247a574c2b8545197c9d2",
+      "cpu": "max,-avx,-avx2,-xsave",
+      "ordinal": 1,
+      "denied": false,
+      "seconds": 22.328,
+      "exit": 33
+    },
+    {
+      "path": "target/network-netd-supervision/formal-r5/allowed-max_-avx_-avx2_-xsave-2.json",
+      "sha256": "b40280f5bb589756b3c690e9f0b54b9b1fc037d4e8be592da701a2fb56f51d61",
+      "cpu": "max,-avx,-avx2,-xsave",
+      "ordinal": 2,
+      "denied": false,
+      "seconds": 22.953,
+      "exit": 33
+    },
+    {
+      "path": "target/network-netd-supervision/formal-r5/untrusted-max-1.json",
+      "sha256": "a493d7ee6491d3ac6515cd6278fefac564b822484089fc6019c14e75040eed8b",
+      "cpu": "max",
+      "ordinal": 1,
+      "denied": true,
+      "seconds": 18.391,
+      "exit": 33
+    },
+    {
+      "path": "target/network-netd-supervision/formal-r5/untrusted-max-2.json",
+      "sha256": "036d02f20b67d1c3b14f3cd74e13914029eb86b30425bb889d54d70ee53667cd",
+      "cpu": "max",
+      "ordinal": 2,
+      "denied": true,
+      "seconds": 20.25,
+      "exit": 33
+    },
+    {
+      "path": "target/network-netd-supervision/formal-r5/denied-max-1.json",
+      "sha256": "0c02b08d3583dfda737055574c9a1b25395c10709dd1de4cb0adfd8a1e2b9840",
+      "cpu": "max",
+      "ordinal": 1,
+      "denied": true,
+      "seconds": 19.437,
+      "exit": 33
+    },
+    {
+      "path": "target/network-netd-supervision/formal-r5/denied-max-2.json",
+      "sha256": "6c86bea42e686de216f194d473da0ed3874f0c67e1267d9fd8e788b6a8e1fb48",
+      "cpu": "max",
+      "ordinal": 2,
+      "denied": true,
+      "seconds": 17.172,
+      "exit": 33
+    }
+  ],
+  "git_delivery": {
+    "meaning": "formal acceptance is complete; commit/main/push state is recorded after delivery in the separate target receipt",
+    "record": "target/network-netd-supervision/delivery-r5.json"
+  },
+  "boundaries": {
+    "private_fixture_only": true,
+    "host_network_configuration_changes": 0,
+    "public_acceptance_connections": 0,
+    "tls_verified": false,
+    "long_run_verified": false,
+    "lease_persistence_verified": false,
+    "default_distribution_autostart_verified": false
+  }
+}

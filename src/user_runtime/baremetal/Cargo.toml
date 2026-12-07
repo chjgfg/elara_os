@@ -6,6 +6,9 @@ publish = false
 [workspace]
 [features]
 service-manager = []
+network-netd-supervision = ["service-manager", "network-external-probe"]
+# Necessity image: same service/boot/wire, without the DHCP grant.
+network-netd-supervision-denied-control = ["network-netd-supervision"]
 diagnostics-panic-probe = []
 diagnostics-fault-probe = []
 diagnostics-peer-missing-probe = ["diagnostics-panic-probe"]

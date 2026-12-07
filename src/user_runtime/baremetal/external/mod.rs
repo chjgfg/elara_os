@@ -1,4 +1,11 @@
 //! Explicit QEMU guest adapter. No host network configuration or APIs.
+#[cfg(feature = "network-netd-supervision")]
+mod netd;
+#[cfg(all(
+    feature = "network-netd-supervision",
+    any(feature = "network-shell-probe", feature = "network-dhcp-dns-probe")
+))]
+core::compile_error!("netd supervision requires its independent DHCP service profile");
 #[cfg(feature = "network-ping6-probe")]
 mod ping6;
 #[cfg(all(
@@ -38,10 +45,10 @@ core::compile_error!("ping6 requires its independent static IPv6 command profile
     )
 ))]
 core::compile_error!("seeded EDNS acceptance requires its exact static UDP53/TCP53 profile");
-#[cfg(feature = "network-echo-rx-probe")]
-mod echo_rx;
 #[cfg(feature = "network-echo6-rx-probe")]
 mod echo6_rx;
+#[cfg(feature = "network-echo-rx-probe")]
+mod echo_rx;
 #[cfg(all(
     feature = "network-echo6-rx-probe",
     any(
@@ -104,6 +111,8 @@ pub struct Probe {
     service: Box<Service<'static>>,
     interface: InterfaceId,
     owner: Option<IoOwner>,
+    #[cfg(feature = "network-netd-supervision")]
+    supervision: netd::Supervision,
     started: u64,
     tx: u64,
     rx: u64,
@@ -142,6 +151,7 @@ impl Probe {
         let mut network = Network::new().unwrap();
         let config = if cfg!(any(
             feature = "network-config-probe",
+            feature = "network-netd-supervision",
             feature = "network-dhcp-dns-probe"
         )) {
             InterfaceConfig::ethernet_unconfigured(Mac(stack.mac(0).unwrap()), 1500).unwrap()
@@ -175,6 +185,7 @@ impl Probe {
         ping6::configure(&mut network, interface);
         if !cfg!(any(
             feature = "network-config-probe",
+            feature = "network-netd-supervision",
             feature = "network-dhcp-dns-probe"
         )) {
             network
@@ -203,7 +214,10 @@ impl Probe {
             let pool = Pool::deferred(&network, interface, storage, buffers, 0, tcp_seed, 600_000)
                 .unwrap();
             Box::new(Service::with_tcp_pools(network, [(interface, pool)]).unwrap())
-        } else if cfg!(feature = "network-config-probe") {
+        } else if cfg!(any(
+            feature = "network-config-probe",
+            feature = "network-netd-supervision"
+        )) {
             // DHCP changes the IPv4 epoch. No live TCP transport may retain
             // the old configuration; this command milestone grants only
             // query/control. The renewal acceptance adds its own explicit
@@ -231,7 +245,10 @@ impl Probe {
                 "EXTERNAL_GUEST_CONFIG ipv4=unconfigured dhcp=true nics=1 dma_pages={}\n",
                 DMA_PAGES
             ));
-        } else if cfg!(feature = "network-config-probe") {
+        } else if cfg!(any(
+            feature = "network-config-probe",
+            feature = "network-netd-supervision"
+        )) {
             machine::print(format_args!("EXTERNAL_GUEST_CONFIG ipv4=unconfigured gateway=none dns=unchanged nics=1 dma_pages={}\n",DMA_PAGES));
         } else {
             machine::print(format_args!("EXTERNAL_GUEST_CONFIG ipv4=10.0.2.15/24 gateway=10.0.2.2 dns=10.0.2.3 nics=1 dma_pages={}\n",DMA_PAGES));
@@ -242,6 +259,8 @@ impl Probe {
             service,
             interface,
             owner: None,
+            #[cfg(feature = "network-netd-supervision")]
+            supervision: netd::Supervision::default(),
             started: 0,
             tx: 0,
             rx: 0,
@@ -522,7 +541,10 @@ impl Probe {
         }
         // Interactive shell lifetime is unbounded; each user NET operation
         // retains its own absolute deadline and the original task budgets.
-        if !cfg!(feature = "network-shell-probe") {
+        if !cfg!(any(
+            feature = "network-shell-probe",
+            feature = "network-netd-supervision"
+        )) {
             assert!(
                 runtime.now() - self.started < 9000,
                 "EXTERNAL_NETWORK_DEADLINE"

@@ -1,5 +1,17 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-08：P1 netd 接入现有服务监督（有限正式验收通过）
+
+本块基于 main `7b1a6523b90f416d8005edffd7019a045b7c71a0`，开发分支 `codex/network-netd-supervision`。M1 已结束，继续执行 [完整计划 P1](network-completion-plan.md#p1把-https-所需系统依赖接通)。真实 Ring3 `netd --supervised` 通过原 syscall63 获取服务代际、经原 DHCP SDK 成功验证状态后通知同代就绪；原 Manager 负责依赖、退出收集、停止、20/40/80 tick 退避和三次重启上限。就绪表示授权循环已开始，不代表已 Bound。
+
+独立组合启动 profile `network-netd-supervision` 在完整统一内核/OOM 检查后自动进入 `/bin/init`。可信接线只接受 `/bin/netd`、daemon/notify、固定参数和空环境，并核对实际 PID/TaskKey；只授该实例 DHCP 控制能力。init 持有原 NIC worker 的 IoOwner 预算，不能控制 DHCP；其他服务和污染环境定义均不得获得 grant。退出不 Stop，共享租约在五个真实实例之间保留，最终清退全部资源并经原 reset/drain 回收三页 DMA。它不是默认发行启动形态或长期常驻验收。
+
+集成曾暴露大型启动临时副本超过固定 8 MiB boot 栈，以及为16个进程槽错误预留16份CPU trap栈导致原20 MiB OOM工作集不足。修订将 Runtime/Kernel 直接初始化到最终静态位置，完整初始化后 Release 发布、Guard Acquire 检查；CPU trap 栈按现有两核运行域预留两份，每份仍64 KiB，释放896 KiB静态冗余，并在拓扑与指针运算前拒绝超容量CPU。原16个进程槽、boot栈、20 MiB来宾、506页工作集和OOM判据保留。此改动影响统一内核，必须重跑默认 AVX/SSE 和真实网络 Shell 兼容路径。另补齐 network_runtime no_std 根入口对已合入 diagnostics/service_manager 的注册，不修改这两个模块的策略。
+
+本块正式契约：原生2037项、原17项加5项服务就绪摘门、1368项完整共享Rust测试、三项no_std、严格格式/Clippy；允许AVX/SSE各冷暖、同镜像污染服务定义冷暖、无DHCP授权镜像冷暖，共8次监督启动；原默认AVX/SSE各冷暖及原ip/netcfg/compiler-memory网络Shell冷暖，共6次兼容启动。独立检查需重算源码、实际ELF与boot archive、全部原始日志和完整场景，并拒绝6种有效证据篡改；导出包须逐成员再导入、重新审计。所有层属于同一冻结，失败批次保留且不抵充新批。
+
+实际入口：`python -X utf8 -B -u tools/network/netd_supervision_acceptance.py --out-dir target/network-netd-supervision/formal-r5 --stage full`。独立入口为 `tools/network/netd_supervision_verify.py`，只读验收原件，显式 `--roundtrip` 才写新导出目录。[正式回执](network-netd-supervision-mainline-acceptance-2026-12-08.json)记录同源8次监督/6次回归、独立审计、6项篡改拒绝及1,321成员导出再导入通过。源码冻结SHA256为 `aa20378e3fd2f0df9b4feb4ca1853a93bfa257233ce9f2fbca567e81941fb605`，共1,183项；证据包13,304,535字节，SHA256为 `9f9fdb290806fd65b48f2c84cc9127e9d5800adb599d2cdf6504dd5a1f765f6f`。Git交付事实单独记录于 `target/network-netd-supervision/delivery-r5.json`，以实际提交、main复验及双远端ls-remote为准；正式回执不提前认领推送。Windows网络配置修改与公网验收连接均为0；TLS/HTTPS、可信时间/根证书、租约持久化和真实长期运行继续按计划分别推进。
+
 ## 2026-12-08：M1 历史交付核对与主线接续
 
 M1 功能提交为 `5fe0ff407e427e32961f0d0b4ddd1c33a344e0b7`，本轮现场核对的本地、Gitee、GitHub `main` 均为 `c32e1782a3a8dda2227f7c408fc23eba1e47b5f8`，并包含该提交。当前权威记录为 [M1 历史交付核对回执](network-large-exec-m1-delivery-reconciliation-2026-12-08.json)；[核对工具](../tools/network/m1_delivery_reconciliation.py)逐件比对原冻结清单和已提交的 46 件文件，并重新导入原证据 ZIP 的全部成员校验字节数与 SHA-256。41 件 Git blob 与冻结字节完全一致，另 5 件 Markdown 仅有当时 Git CRLF→LF 转换，逐件哈希及转换类型保存在回执。该回执核对历史证据和发布事实，不构成当前主线重新编译或新一轮 Ring3 验收。
@@ -2514,7 +2526,7 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | 网桥 / 虚拟接口 / 隔离视图 | 有界转发表、环路/广播边界、接口路由端口可见域 | 未实现 |
 | 隧道 / 特定加密协议 | 封装、MTU、端点授权、密钥/重放及断线回收 | 未实现 |
 | DHCP 客户端 | 可信核心有界请求/租期/T1续租/T2重绑定/NAK/到期及原子IPv4配置、候选ARP检查与双族选择撤销已接；现有op8/netcfg和netd基础按顶部回执验收；受控真实T1/T2/NAK/到期及applied-DNS UDP旧绑定撤销恢复已有正式五启动回执；真实getent/curl通过显式selector逐命令读取applied DNS的本批正式门见顶部，未获回执前不认领；长时间常驻运行、租约持久化与NSS文件自动发布待接 | 部分实现 |
-| 网络配置服务 | 已有独立受权op7只读查询/ip及op8 DHCP管理/netcfg；真实Shell同源执行以顶部正式配置回执为准。netd基础已接；独立服务监督、接口事件、NSS自动发布、手工配置及统一回滚未完成 | 部分实现 |
+| 网络配置服务 | 已有独立受权op7只读查询/ip及op8 DHCP管理/netcfg；真实Shell同源执行以顶部正式配置回执为准。netd基础已接；显式启动profile的独立服务身份/DHCP授权、就绪、退出清退、有界重启退避已有顶部正式14启动及独立往返回执；默认发行启动、长期运行、接口事件、NSS自动发布、手工配置及统一回滚未完成 | 部分实现 |
 | DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已有显式native入口；resolver与持久pipeline的真实Ring3 wire已通过顶部同源正式回执，seeded EDNS NSS已由c6e7759及正式4次来宾回执交付；默认CLI seeded EDNS已由99c75d8及正式6次来宾/独立复验交付，DNSSEC验签待实现；固定配置交互NSS已接；applied DHCP DNS绑定UDP已有正式验收，交互命令显式选择applied DNS的本批门见顶部；公共getent/curl的DNS事务ID已由e6ce01b及正式17次来宾回执接入受权熵种子；固定源端口53000、其余DNS调用方可信熵、通用CSPRNG、NSS文件自动发布/更新、DNSSEC及完整配置权限仍待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |

@@ -23,6 +23,8 @@ pub fn poll(k: &mut Kernel) {
             ),
             "service supervisor poll"
         );
+        #[cfg(feature = "network-netd-supervision")]
+        k.io.network.supervise(&mut k.runtime, control);
     }
 }
 pub fn launch(k: &mut Kernel) -> usize {
@@ -72,6 +74,11 @@ pub fn finish(k: &mut Kernel) -> ! {
     let m = control.manager.as_ref().expect("init configured services");
     assert!(m.idle(), "service domain still owned");
     assert_eq!(m.timers(), 0, "service timers leaked");
+    #[cfg(feature = "network-netd-supervision")]
+    {
+        k.io.network.supervision_done(&mut k.runtime);
+        k.free += crate::network_probe::DMA_PAGES;
+    }
     assert_eq!(
         k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
         Exit::Code(84),

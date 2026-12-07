@@ -1,3 +1,18 @@
 # Keep the historical reconciliation verifier and its receipt byte-stable.
 /tools/network/m1_delivery_reconciliation.py text eol=lf
 /docs/network-large-exec-m1-delivery-reconciliation-2026-12-08.json text eol=lf
+
+# Freeze netd supervision inputs byte-for-byte across main checkout.
+/src/service_manager/kernel.rs text eol=lf
+/src/user_runtime/apps/net_service/README.md text eol=lf
+/src/user_runtime/apps/net_service/mod.c text eol=lf
+/src/user_runtime/apps/net_service/native_tests.c text eol=lf
+/src/user_runtime/baremetal/Cargo.toml text eol=lf
+/src/user_runtime/baremetal/external/mod.rs text eol=lf
+/src/user_runtime/baremetal/external/netd.rs text eol=lf
+/src/user_runtime/baremetal/main.rs text eol=lf
+/tools/network/net_service_acceptance.py text eol=lf
+/tools/network/netd_supervision_acceptance.py text eol=lf
+/tools/network/netd_supervision_verify.py text eol=lf
+/src/network_runtime/harness.rs text eol=lf
+/docs/network-netd-supervision-mainline-acceptance-2026-12-08.json text eol=lf
