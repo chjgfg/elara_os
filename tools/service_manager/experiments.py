@@ -1,8 +1,15 @@
 """Necessary-gate controls: edit target copies only; compile before one exact assertion."""
 import shutil
+import hashlib
+import json
+from pathlib import Path
 
 def run(root,out,snapshot,capture,require,save):
     source=snapshot();results=[]
+    policy=json.loads((out/'policy.json').read_text(encoding='utf-8'))
+    require(policy['source']==source, 'controls require same-source successful policy run')
+    protocol=policy['protocol']
+    require(hashlib.sha256(Path(protocol['path']).read_bytes()).hexdigest()==protocol['sha256'], 'protocol artifact changed')
     controls=[
         ('ready-generation','src/service_manager/manager.rs','                    && instance.domain.generation == generation','                    && generation != 0','service_manager::tests::notify_rejects_forgery_old_generation_and_deadline'),
         ('ready-deadline','src/service_manager/manager.rs','                    && now < r.deadline','                    && now <= r.deadline','service_manager::tests::notify_rejects_forgery_old_generation_and_deadline'),
@@ -31,7 +38,7 @@ def run(root,out,snapshot,capture,require,save):
         require(count==(2 if name=='domain-signal' else 1),'mutation location changed: '+name)
         file.write_text(text.replace(old,new),encoding='utf-8')
         binary=folder/'test.exe'
-        build=capture(['rustc','--edition','2021','-D','warnings','--test',folder/'src/user_runtime/harness.rs','-o',binary])
+        build=capture(['rustc','--edition','2021','-D','warnings',*protocol['flags'],'--test',folder/'tests/service_manager/harness.rs','-o',binary])
         result=capture([binary,test,'--exact','--test-threads=1','--nocapture'],expected=101)
         require('assertion' in result['stdout'] and '1 failed' in result['stdout'] and test in result['stdout'] and '0 passed' in result['stdout'],'not the original precise assertion: '+name)
         results.append(dict(gate=name,test=test,build=build,result=result))

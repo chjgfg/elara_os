@@ -8,13 +8,14 @@ publish = false
 [features]
 default = ["memory-host"]
 memory-host = []
+large-exec = []
 
 [[bin]]
 name = "elara-host"
 path = "src/main.rs"
 
 [dependencies]
-smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ip", "proto-ipv4", "socket-tcp", "socket-tcp-reno"] }
+smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-reno", "iface-max-addr-count-3"] }
 rpassword = "=7.3.1"
 cap-std = "=3.4.4"
 serde = { version = "=1.0.228", features = ["derive"] }
@@ -30,3 +31,6 @@ winapi-util = "=0.1.11"
 
 [dev-dependencies]
 portable-pty = "=0.8.1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(large_exec_m1_acceptance)"] }

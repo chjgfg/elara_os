@@ -9,6 +9,10 @@ mod fragments_demo;
 mod history_demo;
 #[path = "icmp/harness.rs"]
 mod icmp_demo;
+#[path = "ipv6/harness.rs"]
+mod ipv6_demo;
+#[path = "ipv6/nd/harness.rs"]
+mod nd_demo;
 fn credit() -> Budget {
     Budget::new(4096, 4096, 64)
 }
@@ -427,6 +431,12 @@ fn tcp_stream() -> Result<(), Error> {
 }
 fn main() -> Result<(), Error> {
     let args: Vec<String> = env::args().collect();
+    if args.len() == 4 && args[1] == "--ipv6-nd" {
+        return nd_demo::run(&args[2], &args[3]);
+    }
+    if args.len() == 2 && args[1] == "--ipv6-nd" {
+        return nd_demo::demo();
+    }
     if args.len() == 6 && args[1] == "--sent-history" {
         return history_demo::run(&args[2..]);
     }
@@ -442,15 +452,20 @@ fn main() -> Result<(), Error> {
     if args.len() == 3 && args[1] == "--dns" {
         return dns_roundtrip(Some(&args[2]));
     }
+    if args.len() == 3 && args[1] == "--ipv6" {
+        return ipv6_demo::run(Some(&args[2]));
+    }
     if args.len() == 3 && args[1] == "--dns-tcp" {
         return dns_demo::run(Some(decode(&args[2])?.as_bytes()));
     }
     assert_eq!(
         args.len(),
         1,
-        "expected no args, --wire UDP_HEX ARP_REPLY_HEX, --dns RESPONSE_HEX, or --dns-tcp RESPONSE_HEX"
+        "expected no args, --wire UDP_HEX ARP_REPLY_HEX, --dns RESPONSE_HEX, --dns-tcp RESPONSE_HEX, --ipv6 PACKET_HEX, or --ipv6-nd [UDP_HEX NA_HEX]"
     );
     loopback()?;
+    ipv6_demo::run(None)?;
+    nd_demo::demo()?;
     ethernet()?;
     filtering()?;
     dns_roundtrip(None)?;

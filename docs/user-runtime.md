@@ -1,6 +1,6 @@
 # 用户程序运行与系统调用能力账本
 
-2026-12-01 服务监督扩展：真实 Ring3 init 经受保护适配层复用本 Runtime 的进程、文件、信号、IPC、计时及停止回收门；服务配置、依赖、实例代际、重启、后代清退、资源成本和本轮验收状态统一见[服务管理唯一账本](service-manager.md)。本页历史回执不自动背书该扩展；Windows、Linux、SSE、AVX 的实际覆盖及未覆盖场景以服务管理账本和同源正式回执为准。
+2026-12-07 服务监督集成验收：真实 Ring3 init 经受保护适配层复用本 Runtime 的进程、文件、信号、IPC、计时及停止回收门；服务配置、依赖、实例代际、重启、后代清退、资源成本和本轮验收状态统一见[服务管理唯一账本](service-manager.md)。本页历史回执不自动背书该扩展；Windows、Linux、SSE、AVX 的实际覆盖及未覆盖场景以服务管理账本和同源正式回执为准。
 
 设备平台扩展（2026-11-30，32阶段同源验收通过）：新增[异步设备完成](../src/user_runtime/async_io.rs)，复用原Runtime/TaskKey/IoShaper/地址空间与能力门；真实IRQ后唤醒，取消/退出保留设备DMA归属，完成时重新授权和短期pin copyout。INTx/MSI-X/VT-d及AVX/SSE证据由[设备账本](device-model.md#当前平台扩展状态2026-11-30)及[本轮正式回执](device-platform-acceptance-2026-11-30.json)统一管理；本页历史九阶段不自动背书该新源码。
 
@@ -9,6 +9,10 @@
 统一网络IRQ基础（2026-11-30）：实际35..47和96..103向量进入原上下文保护，PIC掩码覆盖所有来源并保留timer，消息确认按确切slot。原双核用户内核完整场景与原始Ethernet/块设备共存、AVX/SSE、首启/重启和DMA回收见[网络唯一账本](network.md#统一用户内核的多来源-irq-与原始帧共存)与[本轮回执](network-unified-irq-acceptance-2026-11-30.json)；该IRQ历史只覆盖原始帧，后续connected UDP4 ABI见下段，不把Socketpair当外部网络。
 
 Ring3网络能力增量（2026-11-30）：Elara syscall 49提供固定peer的connected UDP4，沿用原能力表、用户拷贝/pin、TaskKey共享I/O、阻塞/interrupt/restart、dup/fork/spawn/exec及退出清退。真实双端程序包含fork→exec、CLOEXEC和最后引用回收，原统一IRQ/块设备/Shell链保留。实现、容量、费用与正式入口统一见[网络唯一账本](network.md#ring3-connected-udp4-能力与原-runtime-生命周期)及[Socket回执](network-socket-acceptance-2026-11-30.json)；TCP/UDP6、每wire Socket归属和公平服务仍待补，不外推为完整网络或Linux Socket兼容。
+
+TCP4与监听增量（2026-12-01）：TCP4 connect、单被动流及shutdown已接入同一syscall49和原Network能力服务；本轮继续加入独立listener能力、共享端口、1..=4 backlog、accept FIFO和peer copyout。两条accepted stream在最后listener引用关闭后继续独立收发，准入仍经过原能力/用户写权限/pin/TaskKey预算及interrupt/restart身份门。实现、明确边界与当前正式验收状态统一见[网络唯一账本](network.md#tcp4-ring3-与共享监听端口2026-12-01)；旧UDP4段落和回执对应历史快照，该历史轮未交付TCP6/UDP6、wire费用归属与公平调度、外网连通和完整用户态NET；新增外网基础见下一段。
+
+用户态NET基础增量（2026-12-02）：sdk/net/按DNS/HTTP/连接拆分，只走原syscall49。实际来宾百度收到200/2814字节、YouTube收到301及HTTPS Location；正式同源证据以网络账本链接的本轮JSON为准。实现、验收状态与剩余工作统一见[网络唯一账本](network.md#ring3-实际外网与用户态-net-基础2026-12-02)。TLS/HTTPS、完整NSS/配置服务及完整用户态NET仍未完成，本页历史complete仅指原既定范围。
 
 ## 状态与归属
 

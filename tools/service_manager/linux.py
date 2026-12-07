@@ -9,7 +9,11 @@ def run(root,out,tools,a,capture,snapshot):
     spec=importlib.util.spec_from_file_location('service_linux',root/'tools/memory/linux.py')
     checks=importlib.util.module_from_spec(spec);spec.loader.exec_module(checks)
     checks.OUTPUT=out;checks.snapshot=snapshot;checks.capture=capture
-    checks.test=a.test
+    def guest_test(args, **kw):
+        command = list(args)
+        command[-1] = command[-1].replace('./target/debug/elara_os ', 'env RUST_MIN_STACK=16777216 ./target/debug/elara_os ')
+        return a.test(command, **kw)
+    checks.test=guest_test
     original=checks.platform
     def platform():
         kit=original();kit.TOOLS=out/'platform';kit.TOOLS.mkdir(parents=True,exist_ok=True)
@@ -52,4 +56,4 @@ def run(root,out,tools,a,capture,snapshot):
             artifacts['elara_os']=dict(path=path.relative_to(root).as_posix(),sha256=a.digest(path),bytes=path.stat().st_size)
     a.require(set(artifacts)=={'elara_os'} and before==snapshot(),'Linux build source/artifact mismatch')
     a.save(out/'linux-build.json',dict(source=before,clippy=clippy,build=build,artifacts=artifacts))
-    checks.execute(filters=('service_manager::','user_runtime::','memory::','task_runtime::'))
+    checks.execute(filters=('service_manager::','user_runtime::','memory::','task_runtime::','network::','network_runtime::'))

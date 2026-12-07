@@ -160,6 +160,8 @@ pub struct ResolveError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Usage {
     pub committed: usize,
+    /// Commitment backed by the original kernel heap, not extra user mappings.
+    pub kernel_backed: usize,
     pub resident: usize,
     pub compressed: usize,
     pub swapped: usize,
@@ -186,12 +188,22 @@ pub struct VmStats {
     pub compressed_bytes: usize,
     pub swapped_pages: usize,
 }
+/// Non-cloneable instance/generation-bound transient commitment.
+#[must_use = "drop the owned buffer before releasing its charge"]
+#[derive(Debug)]
+#[allow(dead_code)] // consumed only by the explicit large-exec profile
+pub(crate) struct KernelBackedCharge {
+    space: SpaceId,
+    generation: u64,
+    pages: usize,
+}
 #[derive(Clone, Copy)]
 struct Space {
     id: SpaceId,
     task: TaskKey,
     limit: Limit,
     committed: usize,
+    kernel_backed: Option<(u64, usize)>,
     placement: Placement,
     cursor: u64,
     placement_cost: Option<PlacementCost>,
@@ -315,11 +327,59 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             task,
             limit,
             committed: 0,
+            kernel_backed: None,
             placement: Placement::Any,
             cursor: 0,
             placement_cost: None,
         });
         Ok(id)
+    }
+    /// Account a buffer allocated from our already-owned kernel physical arena.
+    /// This does not allocate another physical pool or a user VMA.
+    #[allow(dead_code)] // used by large-exec; default builds preserve the API
+    pub(crate) fn reserve_kernel_backed(
+        &mut self,
+        id: SpaceId,
+        pages: usize,
+    ) -> Result<KernelBackedCharge, VmError> {
+        let s = self.space(id)?;
+        if pages == 0 {
+            return Err(VmError::Invalid);
+        }
+        if s.kernel_backed.is_some() {
+            return Err(VmError::Busy);
+        }
+        let committed = s.committed.checked_add(pages).ok_or(VmError::Quota)?;
+        if committed > s.limit.pages {
+            return Err(VmError::Quota);
+        }
+        let generation = self.next()?;
+        let s = self.spaces[id.slot].as_mut().expect("validated space");
+        s.committed = committed;
+        s.kernel_backed = Some((generation, pages));
+        Ok(KernelBackedCharge {
+            space: id,
+            generation,
+            pages,
+        })
+    }
+    #[allow(dead_code)] // used by large-exec; default builds preserve the API
+    pub(crate) fn release_kernel_backed(
+        &mut self,
+        charge: KernelBackedCharge,
+    ) -> Result<(), (VmError, KernelBackedCharge)> {
+        let valid = self
+            .space(charge.space)
+            .is_ok_and(|s| s.kernel_backed == Some((charge.generation, charge.pages)));
+        if !valid {
+            return Err((VmError::Stale, charge));
+        }
+        let s = self.spaces[charge.space.slot]
+            .as_mut()
+            .expect("validated charge");
+        s.committed -= charge.pages;
+        s.kernel_backed = None;
+        Ok(())
     }
     pub fn activate(&mut self, id: Option<SpaceId>) -> Result<(), VmError> {
         if let Some(id) = id {
@@ -880,6 +940,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         limit: Limit,
     ) -> Result<SpaceId, VmError> {
         let p = self.space(parent)?;
+        if p.kernel_backed.is_some() {
+            return Err(VmError::Busy);
+        }
         if p.committed > limit.pages {
             return Err(VmError::Quota);
         }
@@ -1109,6 +1172,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         if old.task == replacement.task {
             return Err(VmError::Invalid);
         }
+        if old.kernel_backed.is_some() || replacement.kernel_backed.is_some() {
+            return Err(VmError::Busy);
+        }
         if replacement.committed > old.limit.pages {
             return Err(VmError::Quota);
         }
@@ -1132,6 +1198,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .ok_or(VmError::Stale)?;
         if self.active == Some(id) || self.backend.is_active(id) {
             return Err(VmError::Active);
+        }
+        if self.space(id)?.kernel_backed.is_some() {
+            return Err(VmError::Busy);
         }
         let count = self.usage(id)?.resident;
         for i in 0..M {
@@ -1388,6 +1457,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         let s = self.space(id)?;
         let mut u = Usage {
             committed: s.committed,
+            kernel_backed: s.kernel_backed.map_or(0, |(_, pages)| pages),
             resident: 0,
             compressed: 0,
             swapped: 0,

@@ -8,6 +8,7 @@ mod blocking;
 mod dload;
 mod dynamic;
 mod elf;
+pub mod entropy;
 mod environment;
 mod exec;
 mod file_calls;
@@ -17,6 +18,8 @@ mod io_service;
 pub use io_service::{IoOwner, ServiceIo, ServiceIoError};
 mod ipc;
 pub mod journal;
+#[cfg(feature = "large-exec")]
+pub mod large_exec;
 mod lifecycle;
 mod linker;
 mod process;
@@ -31,7 +34,11 @@ mod signals;
 pub mod sockets;
 mod syscall;
 pub use signals::SignalDelivery;
-pub use sockets::{SocketAddress, SocketServices, TcpOpen, UdpOpen};
+pub use sockets::{
+    Echo6Open, EchoOpen, SocketAddress, SocketAddress6, SocketServices, Tcp6Open, TcpAccepted,
+    TcpAccepted6, TcpBoundedError, TcpBoundedOpen, TcpListen, TcpOpen, TcpPorts, TcpQuiescence,
+    Udp6Open, UdpOpen,
+};
 mod threads;
 mod versions;
 pub use elf::{

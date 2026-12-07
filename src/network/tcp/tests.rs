@@ -61,7 +61,11 @@ fn recorded_tcp_origin_is_original_lease_and_abort_revokes_without_applying_erro
         packet.origin,
         SentOrigin::Tcp {
             transport_epoch: lease.epoch,
-            local_port: 53000
+            local_port: 53000,
+            peer: Endpoint {
+                address: ip(1),
+                port: 80
+            },
         }
     );
     let control = icmp::packet(
@@ -123,7 +127,11 @@ fn recorded_tcp_origin_is_original_lease_and_abort_revokes_without_applying_erro
         fresh.origin,
         SentOrigin::Tcp {
             transport_epoch: reopened.lease.epoch,
-            local_port: 53000
+            local_port: 53000,
+            peer: Endpoint {
+                address: ip(1),
+                port: 80
+            },
         }
     );
     assert_ne!(fresh.id, packet.id);

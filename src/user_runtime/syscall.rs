@@ -27,6 +27,8 @@ pub enum Errno {
     NotDirectory = 20,
     IsDirectory = 21,
     NotEmpty = 39,
+    Stale = 116,
+    AddressNotAvailable = 99,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IoResult {
@@ -57,6 +59,14 @@ pub trait DeviceIo {
     /// Admission is charged even on failure; this must have no external effects.
     fn reservation(&self, _object: u64, _input: bool, bytes: usize) -> u64 {
         bytes as u64
+    }
+    /// Dedicated seed path. Generic device reads never imply entropy authority.
+    /// The syscall publishes only a complete packet, including on backend error.
+    fn read_entropy(&mut self, _object: u64, _out: &mut [u8]) -> IoResult {
+        IoResult::Failed {
+            completed: 0,
+            error: Errno::NotImplemented,
+        }
     }
     fn read(&mut self, object: u64, out: &mut [u8]) -> IoResult;
     fn write(&mut self, object: u64, data: &[u8]) -> IoResult;
@@ -201,7 +211,7 @@ pub(super) fn execute<
             Err(e) => SysResult::Error(e),
         },
         28..=32 => super::threads::execute(r, pid, call),
-        0 | 1 => transfer(r, pid, call, io),
+        0 | 1 | 50 => transfer(r, pid, call, io),
         22..=27 => super::blocking::execute(r, pid, call, io),
         2 => match r.exit(pid, Exit::Code(a as i32)) {
             Ok(()) => SysResult::Exited,
@@ -320,19 +330,29 @@ pub(super) fn transfer<
     let Some(h) = p.handles.iter().flatten().find(|h| h.token == a) else {
         return SysResult::Error(Errno::BadHandle);
     };
-    if h.kind == super::ipc::Kind::Network {
+    if matches!(
+        h.kind,
+        super::ipc::Kind::Network
+            | super::ipc::Kind::NetworkEcho
+            | super::ipc::Kind::NetworkStream
+            | super::ipc::Kind::NetworkListener
+    ) {
         return SysResult::Error(Errno::Invalid);
     }
-    let input = call.number == 0;
+    let entropy = call.number == 50;
+    if entropy && h.kind != super::ipc::Kind::External {
+        return SysResult::Error(Errno::Invalid);
+    }
+    let input = call.number != 1;
     if if input { !h.read } else { !h.write } {
         return SysResult::Error(Errno::Permission);
     }
-    if input && h.kind == super::ipc::Kind::External {
+    if input && !entropy && h.kind == super::ipc::Kind::External {
         if let Err(e) = r.terminal_read(pid, h.object) {
             return SysResult::Error(e);
         }
     }
-    if c > 256 {
+    if c > 256 || (entropy && c <= super::entropy::HEADER_BYTES as u64) {
         return SysResult::Error(Errno::Invalid);
     }
     let count = c as usize;
@@ -373,7 +393,11 @@ pub(super) fn transfer<
                 };
             }
         }
-        let reservation = if h.kind == super::ipc::Kind::External {
+        let reservation = if entropy {
+            super::entropy::cost(count)
+                .expect("validated seed packet length")
+                .admission_bytes
+        } else if h.kind == super::ipc::Kind::External {
             io.reservation(h.object, input, count)
         } else {
             count as u64
@@ -388,23 +412,31 @@ pub(super) fn transfer<
         };
         let progress = if h.kind != super::ipc::Kind::External {
             r.stream_transfer(*h, input, &mut buffer[..count])
+        } else if entropy {
+            io.read_entropy(h.object, &mut buffer[..count])
         } else if input {
             io.read(h.object, &mut buffer[..count])
         } else {
             io.write(h.object, &buffer[..count])
         };
-        let (done, error) = match progress {
+        let (external, mut error) = match progress {
             IoResult::Complete(n) => (n, None),
             IoResult::Failed { completed, error } => (completed, Some(error)),
         };
-        assert!(done <= count, "device exceeded authorized buffer");
-        r.io.complete(permit, done as u64)
+        assert!(external <= count, "device exceeded authorized buffer");
+        let done = if entropy && (error.is_some() || external != count) {
+            error = Some(error.unwrap_or(Errno::Io));
+            0
+        } else {
+            external
+        };
+        r.io.complete(permit, external as u64)
             .expect("owned I/O permit");
         if input {
             if let Err(e) = r.memory.write(p.space, b, &buffer[..done]) {
                 return SysResult::Partial {
                     completed: e.completed,
-                    external: done,
+                    external,
                     error: errno(e.error),
                 };
             }
@@ -412,7 +444,7 @@ pub(super) fn transfer<
         match error {
             Some(error) => SysResult::Partial {
                 completed: done,
-                external: done,
+                external,
                 error,
             },
             None => SysResult::Return(done as i64),

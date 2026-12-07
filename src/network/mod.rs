@@ -1,17 +1,23 @@
-//! Bounded, allocation-free IPv4 endpoints and stateless interface filtering.
+//! Bounded, allocation-free IPv4 endpoints, static IPv6 UDP/ND/DAD and filtering.
 //! No driver, task or host socket
 //! is created here. The caller supplies monotonic time, I/O credit and frames.
+pub mod dhcp;
 pub mod dns;
+pub mod echo6;
+pub use echo6::{Echo6Binding, EchoInfo6};
+pub mod egress;
 mod engine;
 mod filter;
 mod fragment;
 mod history;
 mod icmp;
+pub mod ingress;
+pub mod ipv6;
 mod queue;
 pub mod tcp;
 mod types;
 mod wire;
-pub use engine::Network;
+pub use engine::{InterfaceSnapshot, Network};
 pub use filter::{
     Action, Direction, FilterStats, Matcher, Policy, PortRange, Prefix, Rule, FILTER_RULES,
 };
@@ -26,8 +32,12 @@ pub use icmp::{
     FragmentExpiry, IcmpErrorKind, IcmpStats, QuotedPacket, UnverifiedIcmpError, DEFERRED_ERRORS,
     ERROR_BACKOFF_MS, ERROR_BURST, ERROR_DEADLINE_MS, ERROR_REFILL_MS, QUOTE_BYTES,
 };
+pub use ipv6::{
+    AddressState6, DadProgress6, DatagramInfo6, Endpoint6, Ipv6, Ipv6Config, Prefix6, DAD_WAIT_MS,
+    UDP6_BYTES,
+};
 pub use types::{
-    Budget, BudgetRemaining, DatagramInfo, EchoInfo, Endpoint, Error, Frame, Ignore,
+    AddressFamily, Budget, BudgetRemaining, DatagramInfo, EchoInfo, Endpoint, Error, Frame, Ignore,
     InterfaceConfig, InterfaceId, InterfaceStats, Ipv4, Link, Mac, PacketError, Receive, Route,
     SendOutcome, SocketId, TransmitStatus, ARP_ATTEMPTS, ARP_RETRY_MS, FRAME_BYTES, INTERFACES,
     MTU, NEIGHBORS, NEIGHBOR_TTL_MS, QUEUE_DEPTH, ROUTES, SOCKETS, UDP_BYTES,

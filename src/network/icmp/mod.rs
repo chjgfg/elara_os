@@ -25,6 +25,7 @@ pub enum ErrorWait {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorRevocation {
+    Ipv4Reconfigured,
     PolicyChanged,
     LinkDown,
     InterfaceRemoved,

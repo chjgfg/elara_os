@@ -1,5 +1,6 @@
 //! Bounded local IPv4 reassembly and lazy, FIFO-preserving fragmentation.
 use super::{wire, Error, Frame, InterfaceId, Ipv4, Link, Mac, PacketError, MTU};
+use core::matches;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 pub const REASSEMBLIES: usize = 4;
@@ -8,6 +9,15 @@ const PAYLOAD: usize = MTU - 20;
 // Never reuse a non-atomic IPv4 ID during this kernel/process lifetime, even
 // across Network instances or removed/recreated interfaces. Exhaustion is loud.
 static IDENTIFIERS: AtomicU64 = AtomicU64::new(0);
+// Separate from IPv4 IDs: a queued datagram is never confused with replacement
+// bytes or another fragment, even when its FIFO position or port is reused.
+static OUTBOUND_IDS: AtomicU64 = AtomicU64::new(1);
+
+fn outbound_id(source: &AtomicU64) -> Result<u64, Error> {
+    source
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .map_err(|_| Error::IdentityExhausted)
+}
 
 pub(super) fn identifier(source: &AtomicU64) -> Result<u16, Error> {
     source
@@ -129,6 +139,13 @@ impl Reassembly {
             }
         }
     }
+    /// Read-only lifecycle guard; incomplete or poisoned TCP fragments still own bytes.
+    pub fn pending(&self, interface: InterfaceId, protocol: u8) -> bool {
+        self.entries
+            .iter()
+            .flatten()
+            .any(|entry| entry.key.interface == interface && entry.key.protocol == protocol)
+    }
     pub fn insert(
         &mut self,
         interface: InterfaceId,
@@ -238,6 +255,7 @@ impl Reassembly {
 /// can still inspect original ports/payload after the first piece is handed off.
 pub(super) struct Outbound {
     pub frame: Frame,
+    id: u64,
     offset: usize,
     fragmented: bool,
 }
@@ -250,7 +268,17 @@ impl core::ops::Deref for Outbound {
 impl Outbound {
     pub fn new(mut frame: Frame, link: Link, mtu: usize) -> Result<Self, Error> {
         let header = if link == Link::Loopback { 0 } else { 14 };
-        let is_ip = header == 0 || wire::word(frame.as_bytes(), 12) == 0x0800;
+        let is_ip = match wire::network_payload(link, frame.as_bytes())? {
+            wire::NetworkPayload::Ipv4(_) => true,
+            wire::NetworkPayload::Ipv6(bytes) => {
+                let packet = super::ipv6::wire::packet(bytes)?;
+                if mtu < 1280 || packet.data.len() + 40 > mtu {
+                    return Err(Error::MessageTooLarge);
+                }
+                false
+            }
+            wire::NetworkPayload::Other => false,
+        };
         let fragmented = is_ip && wire::word(frame.as_bytes(), header + 2) as usize > mtu;
         if fragmented {
             let ip = wire::ip(&frame.as_bytes()[header..])?;
@@ -265,9 +293,13 @@ impl Outbound {
         }
         Ok(Self {
             frame,
+            id: outbound_id(&OUTBOUND_IDS)?,
             offset: 0,
             fragmented,
         })
+    }
+    pub fn identity(&self) -> (u64, usize) {
+        (self.id, self.offset)
     }
     pub fn next(&self, link: Link, mtu: usize) -> (Frame, usize) {
         if !self.fragmented {
@@ -298,7 +330,10 @@ impl Outbound {
     }
     pub fn wire_cost(frame: &Frame, link: Link, mtu: usize, mut offset: usize) -> (usize, usize) {
         let header = if link == Link::Loopback { 0 } else { 14 };
-        let is_ip = header == 0 || wire::word(frame.as_bytes(), 12) == 0x0800;
+        let is_ip = matches!(
+            wire::network_payload(link, frame.as_bytes()).expect("validated outbound frame"),
+            wire::NetworkPayload::Ipv4(_)
+        );
         if !is_ip || wire::word(frame.as_bytes(), header + 2) as usize <= mtu {
             return (1, frame.len);
         }
@@ -319,3 +354,6 @@ pub(super) fn allow(mut packet: Frame) -> Frame {
     wire::fix_ip_checksum(&mut packet.bytes[..20]);
     packet
 }
+
+#[cfg(test)]
+mod tests;

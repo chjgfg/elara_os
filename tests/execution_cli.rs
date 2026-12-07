@@ -39,8 +39,14 @@ fn wait_holder_ready(
             Err(RecvTimeoutError::Disconnected) => std::panic!("holder exited before readiness"),
             Err(RecvTimeoutError::Timeout) => {}
         }
-        assert!(child.try_wait().unwrap().is_none(), "holder exited before readiness");
-        assert!(deadline.pending().unwrap(), "holder made no durable progress before readiness");
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "holder exited before readiness"
+        );
+        assert!(
+            deadline.pending().unwrap(),
+            "holder made no durable progress before readiness"
+        );
     }
 }
 #[test]
@@ -278,11 +284,11 @@ fn vfs_namespace_real_process_cd_find_and_nested_unmount() {
     let out = String::from_utf8_lossy(&output.stdout);
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{out}\n{err}");
-    // Interactive shell reports command errors on its transcript stream.
-    assert_eq!(out.matches("Busy").count(), 1, "{out}\n{err}");
+    // Native frontend reports command errors on its separate stderr stream.
+    assert_eq!(err.matches("Busy").count(), 1, "{out}\n{err}");
     assert_eq!(out.matches("/mnt/a/d/b/f").count(), 2, "{out}");
     assert!(out.contains("mounted"), "{out}");
-    assert!(err.is_empty(), "{err}");
+    assert_eq!(err, "Error: virtual filesystem: Busy\n");
     assert!(!data.join("mnt/a").exists());
     assert_eq!(fs::read(parent.join("sentinel")).unwrap(), b"untouched");
     assert_eq!(fs::read(&config).unwrap(), config_before);
@@ -326,11 +332,11 @@ fn system_providers_real_process_defaults_and_guest_devices_are_virtual() {
     assert!(out.contains("/proc System(Proc)"), "{out}");
     assert!(out.contains("/sys System(Sys)"), "{out}");
     assert!(out.contains(&format!("euid: {}\n", guest.uid)), "{out}");
-    assert!(out.contains("ReadOnly"), "{out}");
-    assert!(out.contains("NoSpace"), "{out}");
+    assert!(err.contains("ReadOnly"), "{out}");
+    assert!(err.contains("NoSpace"), "{out}");
     assert!(out.contains("SYSTEM_DONE"), "{out}");
     assert!(output.stdout.windows(4).any(|b| b == [0; 4]));
-    assert!(err.is_empty(), "{err}");
+    assert_eq!(err, "Error: virtual filesystem: ReadOnly\nError: virtual filesystem: NoSpace\nError: Permission denied: cannot write /dev/not-a-device.\n");
     for point in ["dev", "proc", "sys"] {
         assert_eq!(fs::read_dir(data.join(point)).unwrap().count(), 0);
     }
@@ -358,7 +364,10 @@ fn resources_real_process_restart_quota_and_cleanup_preserve_host_boundary() {
     let first=run(&config,"app register /opt/demo 4 8\nprintf data > /opt/demo/file\nprintf X >> /opt/demo/file\napp stat /opt/demo\ncache register /var/cache/demo 32 8\nprintf cached > /var/cache/demo/item\nexit 0");
     let out = String::from_utf8_lossy(&first.stdout);
     assert!(first.status.success(), "{out}");
-    assert!(out.contains("quota exceeded"), "{out}");
+    assert!(
+        String::from_utf8_lossy(&first.stderr).contains("quota exceeded"),
+        "{first:?}"
+    );
     assert!(
         out.contains("ResourceUsage { bytes: 4, objects: 2 }"),
         "{out}"
@@ -368,7 +377,10 @@ fn resources_real_process_restart_quota_and_cleanup_preserve_host_boundary() {
     let second=run(&config,"cat /opt/demo/file\ncache clear /var/cache/demo\ncache stat /var/cache/demo\napp uninstall /opt/demo\nexit 0");
     let out = String::from_utf8_lossy(&second.stdout);
     assert!(second.status.success(), "{out}");
-    assert!(out.contains("Cleanup deferred"), "{out}");
+    assert!(
+        String::from_utf8_lossy(&second.stderr).contains("Cleanup deferred"),
+        "{second:?}"
+    );
     assert!(
         out.contains("ResourceUsage { bytes: 0, objects: 1 }"),
         "{out}"
@@ -390,13 +402,15 @@ fn resources_real_process_restart_quota_and_cleanup_preserve_host_boundary() {
     assert_eq!(fs::read(data.join("home/preserved")).unwrap(), b"keep");
     assert_eq!(fs::read(parent.join("sentinel")).unwrap(), b"outside");
     assert_eq!(fs::read(&config).unwrap(), configuration);
-    for result in [&first, &second, &third] {
-        assert!(
-            result.stderr.is_empty(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-    }
+    assert_eq!(
+        String::from_utf8_lossy(&first.stderr),
+        "Error: Application/cache logical byte or object quota exceeded.\n"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&second.stderr),
+        "Cleanup deferred; registration retained for recovery.\n"
+    );
+    assert!(third.stderr.is_empty(), "{third:?}");
 }
 
 #[test]
@@ -554,16 +568,14 @@ fn persistent_snapshot_real_process_reload_rejects_writes_and_clone_is_independe
     assert!(!out.contains("Error:"), "{out}");
     let second = run(&config, "vfs load /root/snapshot.img /mnt/image\nvfs disk-load /root/snapshot.disk /mnt/disk 1\nvfs unseal /root/snapshot.sealed /mnt/sealed /root/key\nprintf DENIED > /mnt/image/file\nprintf DENIED > /mnt/disk/file\nprintf DENIED > /mnt/sealed/file\ncat /mnt/image/file\ncat /mnt/disk/file\ncat /mnt/sealed/file\nvfs stats /mnt/disk\nvfs clone /mnt/disk /mnt/clone\nprintf CLONED > /mnt/clone/file\ncat /mnt/disk/file\ncat /mnt/clone/file\nexit 0");
     let out = String::from_utf8_lossy(&second.stdout);
-    assert!(
-        second.status.success() && second.stderr.is_empty(),
-        "{second:?}"
-    );
+    let err = String::from_utf8_lossy(&second.stderr);
+    assert!(second.status.success(), "{second:?}");
     assert_eq!(
-        out.matches("Error: virtual filesystem: ReadOnly").count(),
+        err.matches("Error: virtual filesystem: ReadOnly").count(),
         3,
         "{out}"
     );
-    assert_eq!(out.matches("Error:").count(), 3, "{out}");
+    assert_eq!(err, "Error: virtual filesystem: ReadOnly\n".repeat(3));
     assert!(out.contains("BEFOREBEFOREBEFORE"), "{out}");
     assert!(out.contains("access: FrozenSnapshot"), "{out}");
     assert!(out.contains("BEFORECLONED"), "{out}");
@@ -600,17 +612,15 @@ fn cross_mount_real_process_saved_links_follow_internal_targets_after_restart() 
     );
     let second = run(&config, "vfs load /root/a.img /mnt/restored\ncat /mnt/restored/link\nvfs disk-load /root/b.disk /mnt/b 1\ncat /mnt/restored/link\nprintf updated > /mnt/restored/link\ncat /mnt/b/file\nrm /mnt/restored/link\ncat /mnt/b/file\nexit 0");
     let out = String::from_utf8_lossy(&second.stdout);
-    assert!(
-        second.status.success() && second.stderr.is_empty(),
-        "{second:?}"
-    );
-    assert_eq!(out.matches("Error:").count(), 1, "{out}");
+    let err = String::from_utf8_lossy(&second.stderr);
+    assert!(second.status.success(), "{second:?}");
+    assert_eq!(err.matches("Error:").count(), 1, "{out}");
     // Global links may now reach Host. Before /mnt/b is mounted its parent
     // is absent, rather than forbidden merely for crossing backend boundaries.
     let absent = fs::metadata(data.join("mnt/b")).unwrap_err();
     assert_eq!(absent.kind(), std::io::ErrorKind::NotFound);
     let expected = format!("Error: {}", elara_os::filesystem::FsError::from(absent));
-    assert!(out.contains(&expected), "{out}");
+    assert_eq!(err, format!("{expected}\n"));
     assert!(!data.join("mnt/b").exists());
     assert!(out.contains("initialupdatedupdated"), "{out}");
     assert_eq!(fs::read(&config).unwrap(), before);
@@ -746,7 +756,9 @@ fn host_locks_real_process_blocks_second_process_and_recovers_after_holder_death
             .unwrap(),
     );
     let mut holder_input = holder.0.stdin.take().unwrap();
-    holder_input.write_all(b"\nfd open /root/a rw\nfd lock 0:1 exclusive\necho HOST_LOCK_READY\n").unwrap();
+    holder_input
+        .write_all(b"\nfd open /root/a rw\nfd lock 0:1 exclusive\necho HOST_LOCK_READY\n")
+        .unwrap();
     let stdout = holder.0.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let reader = std::thread::spawn(move || {
@@ -767,8 +779,9 @@ fn host_locks_real_process_blocks_second_process_and_recovers_after_holder_death
         "cat /root/a\nowned append /root/a denied\nfd open /root/a read\nfd read 0:1 8\nexit 0",
     );
     assert!(denied.status.success());
-    let out = String::from_utf8(denied.stdout).unwrap();
+    let out = String::from_utf8(denied.stderr).unwrap();
     assert_eq!(out.matches("LockConflict").count(), 3, "{out}");
+    assert_eq!(out, "Error: virtual filesystem: LockConflict\n".repeat(3));
     assert_eq!(fs::read(data.join("root/a")).unwrap(), b"original");
     // Kill only the child created above, inside its unique fixture.
     holder.0.kill().unwrap();
@@ -777,6 +790,7 @@ fn host_locks_real_process_blocks_second_process_and_recovers_after_holder_death
     assert!(!holder_output.contains("Error:"), "{holder_output}");
     let admitted=run(&config,"cat /root/a\necho READ_END\nfd open /root/a rw exclusive\nfd lock 0:1 exclusive\nfd writeat 0:1 0 changed!\nfd closeall\nexit 0");
     assert!(admitted.status.success());
+    assert!(admitted.stderr.is_empty(), "{admitted:?}");
     let out = String::from_utf8(admitted.stdout).unwrap();
     assert!(out.contains("originalREAD_END"), "{out}");
     assert!(!out.contains("Error:"), "{out}");
@@ -1066,7 +1080,10 @@ state: TaskExited(0)"
         ),
         "{text}"
     );
-    assert!(after.contains("No task with id 1"), "{text}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Error: No task with id 1.\n"
+    );
     assert!(
         after.contains(
             "task_id: 3
@@ -1173,7 +1190,9 @@ fn host_cwd_real_process_blocks_retarget_and_recovers_after_holder_death() {
             .unwrap(),
     );
     let mut holder_input = holder.0.stdin.take().unwrap();
-    holder_input.write_all(b"\ncd /root/cwd-parent/leaf\necho HOST_CWD_READY\n").unwrap();
+    holder_input
+        .write_all(b"\ncd /root/cwd-parent/leaf\necho HOST_CWD_READY\n")
+        .unwrap();
     let stdout = holder.0.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let reader = std::thread::spawn(move || {
@@ -1196,8 +1215,9 @@ mv /root/cwd-parent /root/cwd-moved
 exit 0",
     );
     assert!(denied.status.success());
-    let out = String::from_utf8(denied.stdout).unwrap();
+    let out = String::from_utf8(denied.stderr).unwrap();
     assert_eq!(out.matches("Busy").count(), 2, "{out}");
+    assert_eq!(out, "Error: virtual filesystem: Busy\n".repeat(2));
     assert!(data.join("root/cwd-parent/leaf").is_dir());
     assert!(!data.join("root/cwd-moved").exists());
     // Kill only the child created above, inside its unique fixture.
@@ -1215,6 +1235,7 @@ echo CWD_RELEASED
 exit 0",
     );
     assert!(admitted.status.success());
+    assert!(admitted.stderr.is_empty(), "{admitted:?}");
     let out = String::from_utf8(admitted.stdout).unwrap();
     assert!(out.contains("CWD_RELEASED"), "{out}");
     assert!(!out.contains("Error:"), "{out}");
@@ -1321,11 +1342,33 @@ fn joint_catalog_real_process_upgrade_and_restart_use_single_authority() {
     assert!(!store.join("access.catalog").exists());
     let second = run(&config, "cat /root/joint/data\necho READ_BEFORE_MOVE\nvfs catalog-upgrade\nmkdir /root/joint/sub\nmv /root/joint/data /root/joint/sub/moved\ncat /root/joint/sub/moved\necho REOPENED\nexit 0");
     let output = String::from_utf8_lossy(&second.stdout);
-    assert!(
-        second.status.success() && second.stderr.is_empty(),
-        "{second:?}"
-    );
+    assert!(second.status.success(), "{second:?}");
     assert!(!output.contains("Error:"), "{output}");
+    // Catalog upgrade is the authorized public gate for the protected store.
+    // AlreadyCurrent synchronizes exactly the same directory as publication.
+    let admin = Account {
+        identity: Default::default(),
+        name: "root".into(),
+        uid: 0,
+        home: "/root".into(),
+    };
+    let durability = match DataRoot::open(&data)
+        .unwrap()
+        .upgrade_catalog_as(&admin)
+        .unwrap()
+    {
+        elara_os::filesystem::CatalogUpgrade::AlreadyCurrent {
+            directory_durability,
+        } => directory_durability,
+        elara_os::filesystem::CatalogUpgrade::Migrated { .. } => {
+            std::panic!("joint catalog upgrade was not preserved across restart")
+        }
+    };
+    let expected_errors = match durability {
+        elara_os::filesystem::DirectoryDurability::Synced => String::new(),
+        elara_os::filesystem::DirectoryDurability::Unconfirmed(error) => format!("Warning: committed; source directory durability unconfirmed: {error:?}\nWarning: committed; destination directory durability unconfirmed: {error:?}\n"),
+    };
+    assert_eq!(String::from_utf8_lossy(&second.stderr), expected_errors);
     assert!(output.contains("afterREAD_BEFORE_MOVE"), "{output}");
     assert!(output.contains("afterREOPENED"), "{output}");
     assert_eq!(
@@ -1435,10 +1478,15 @@ exit 0",
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
-    assert!(
-        out.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        concat!(
+            "Error: The file handle is closed, stale or belongs to another table.\n",
+            "Error: Permission denied: cannot read /root/secret.\n",
+            "Error: Permission denied: cannot write /opt/demo/new.\n",
+            "Error: Permission denied: cannot read /root/secret.\n",
+            "Script exited with status 1.\n",
+        )
     );
     for expected in [
         "APP:unset:argument",
@@ -1519,9 +1567,17 @@ fn update_and_rollback_commands_switch_versions_across_real_processes() {
     assert!(!install_out.contains("Error:"), "{install_out}");
     let root = DataRoot::open(&data).unwrap();
     let application = root.resource_info_as(&user, "/opt/update-demo").unwrap().0;
-    let locations = root.application_locations_as(&user, "/opt/update-demo").unwrap();
-    assert_eq!(fs::read(data.join("root/persistent-data/keep")).unwrap(), b"DATA_KEEP\n");
-    assert_eq!(fs::read(data.join("var/cache/update-cli/keep")).unwrap(), b"CACHE_KEEP\n");
+    let locations = root
+        .application_locations_as(&user, "/opt/update-demo")
+        .unwrap();
+    assert_eq!(
+        fs::read(data.join("root/persistent-data/keep")).unwrap(),
+        b"DATA_KEEP\n"
+    );
+    assert_eq!(
+        fs::read(data.join("var/cache/update-cli/keep")).unwrap(),
+        b"CACHE_KEEP\n"
+    );
     drop(root);
     let update = run(&config, "vfs catalog-upgrade
 app update /root/v2 /opt/update-demo\napp version /opt/update-demo\napp run /opt/update-demo main\necho UPDATE_PROCESS_DONE\nexit 0");
@@ -1529,10 +1585,22 @@ app update /root/v2 /opt/update-demo\napp version /opt/update-demo\napp run /opt
     assert_eq!(update.status.code(), Some(0), "{update_out}");
     assert!(update.stderr.is_empty(), "{update:?}");
     assert!(!update_out.contains("Error:"), "{update_out}");
-    assert!(update_out.lines().any(|line| line.contains("ApplicationVersion")
-        && line.contains("commit_durability: Some(") && line.contains("maintenance: Observed")), "{update_out}");
-    assert!(update_out.lines().any(|line| line.contains("ApplicationVersion")
-        && line.contains("commit_durability: None") && line.contains("maintenance: NotAttempted")), "{update_out}");
+    assert!(
+        update_out
+            .lines()
+            .any(|line| line.contains("ApplicationVersion")
+                && line.contains("commit_durability: Some(")
+                && line.contains("maintenance: Observed")),
+        "{update_out}"
+    );
+    assert!(
+        update_out
+            .lines()
+            .any(|line| line.contains("ApplicationVersion")
+                && line.contains("commit_durability: None")
+                && line.contains("maintenance: NotAttempted")),
+        "{update_out}"
+    );
     assert!(
         update_out.contains("VERSION_TWO") && update_out.contains("UPDATE_PROCESS_DONE"),
         "{update_out}"
@@ -1542,10 +1610,22 @@ app update /root/v2 /opt/update-demo\napp version /opt/update-demo\napp run /opt
     assert_eq!(rollback.status.code(), Some(0), "{rollback_out}");
     assert!(rollback.stderr.is_empty(), "{rollback:?}");
     assert!(!rollback_out.contains("Error:"), "{rollback_out}");
-    assert!(rollback_out.lines().any(|line| line.contains("ApplicationVersion")
-        && line.contains("commit_durability: Some(") && line.contains("maintenance: Observed")), "{rollback_out}");
-    assert!(rollback_out.lines().any(|line| line.contains("ApplicationVersion")
-        && line.contains("commit_durability: None") && line.contains("maintenance: NotAttempted")), "{rollback_out}");
+    assert!(
+        rollback_out
+            .lines()
+            .any(|line| line.contains("ApplicationVersion")
+                && line.contains("commit_durability: Some(")
+                && line.contains("maintenance: Observed")),
+        "{rollback_out}"
+    );
+    assert!(
+        rollback_out
+            .lines()
+            .any(|line| line.contains("ApplicationVersion")
+                && line.contains("commit_durability: None")
+                && line.contains("maintenance: NotAttempted")),
+        "{rollback_out}"
+    );
     assert!(
         rollback_out.contains("VERSION_ONE") && rollback_out.contains("ROLLBACK_PROCESS_DONE"),
         "{rollback_out}"
@@ -1554,18 +1634,40 @@ app update /root/v2 /opt/update-demo\napp version /opt/update-demo\napp run /opt
     let after = root.resource_info_as(&user, "/opt/update-demo").unwrap().0;
     assert_eq!(after.id, application.id);
     assert_eq!(after.generation, application.generation + 2);
-    assert_eq!(root.application_locations_as(&user, "/opt/update-demo").unwrap(), locations);
-    assert_eq!(fs::read(data.join("root/persistent-data/keep")).unwrap(), b"DATA_KEEP\n");
-    assert_eq!(fs::read(data.join("var/cache/update-cli/keep")).unwrap(), b"CACHE_KEEP\n");
+    assert_eq!(
+        root.application_locations_as(&user, "/opt/update-demo")
+            .unwrap(),
+        locations
+    );
+    assert_eq!(
+        fs::read(data.join("root/persistent-data/keep")).unwrap(),
+        b"DATA_KEEP\n"
+    );
+    assert_eq!(
+        fs::read(data.join("var/cache/update-cli/keep")).unwrap(),
+        b"CACHE_KEEP\n"
+    );
     drop(root);
-    let uninstall = run(&config, "app uninstall /opt/update-demo\necho UNINSTALL_PROCESS_DONE\nexit 0");
+    let uninstall = run(
+        &config,
+        "app uninstall /opt/update-demo\necho UNINSTALL_PROCESS_DONE\nexit 0",
+    );
     let uninstall_out = String::from_utf8_lossy(&uninstall.stdout);
     assert_eq!(uninstall.status.code(), Some(0), "{uninstall_out}");
     assert!(uninstall.stderr.is_empty(), "{uninstall:?}");
     assert!(!uninstall_out.contains("Error:"), "{uninstall_out}");
-    assert!(uninstall_out.lines().any(|line| line.contains("ResourceRecovery")
-        && line.contains("deferred: 0") && line.contains("maintenance: Observed")), "{uninstall_out}");
-    assert!(uninstall_out.contains("deferred: 0") && uninstall_out.contains("UNINSTALL_PROCESS_DONE"), "{uninstall_out}");
+    assert!(
+        uninstall_out
+            .lines()
+            .any(|line| line.contains("ResourceRecovery")
+                && line.contains("deferred: 0")
+                && line.contains("maintenance: Observed")),
+        "{uninstall_out}"
+    );
+    assert!(
+        uninstall_out.contains("deferred: 0") && uninstall_out.contains("UNINSTALL_PROCESS_DONE"),
+        "{uninstall_out}"
+    );
     assert!(!data.join("opt/update-demo").exists());
     assert!(!data.join("root/persistent-data").exists());
     assert!(!data.join("var/cache/update-cli").exists());
@@ -1573,15 +1675,26 @@ app update /root/v2 /opt/update-demo\napp version /opt/update-demo\napp run /opt
     let store = data.join("var/.elara-objects");
     assert!(!store.join(format!("app-{id}.ledger")).exists());
     for version in [1, 2] {
-        for name in [format!("app-{id}-v{version}"), format!("retired-app-{id}-v{version}")] {
+        for name in [
+            format!("app-{id}-v{version}"),
+            format!("retired-app-{id}-v{version}"),
+        ] {
             assert!(!store.join(name).exists());
         }
         for member in ["archive.owner", "manifest", "payload-1"] {
-            assert!(!store.join(format!("archive-app-{id}-v{version}-{member}")).exists());
+            assert!(!store
+                .join(format!("archive-app-{id}-v{version}-{member}"))
+                .exists());
         }
     }
-    assert_eq!(fs::read(data.join("root/v1/main")).unwrap(), b"echo VERSION_ONE");
-    assert_eq!(fs::read(data.join("root/v2/main")).unwrap(), b"echo VERSION_TWO");
+    assert_eq!(
+        fs::read(data.join("root/v1/main")).unwrap(),
+        b"echo VERSION_ONE"
+    );
+    assert_eq!(
+        fs::read(data.join("root/v2/main")).unwrap(),
+        b"echo VERSION_TWO"
+    );
     assert_eq!(fs::read(&config).unwrap(), config_before);
     assert_eq!(fs::read(parent.join("sentinel")).unwrap(), b"outside");
 }
@@ -1756,9 +1869,8 @@ echo BACKGROUND_NATURAL_END
         }
         all
     });
-    let published = || {
-        fs::read(data.join("root/bg-cli-data/ready")).is_ok_and(|bytes| bytes == b"ready")
-    };
+    let published =
+        || fs::read(data.join("root/bg-cli-data/ready")).is_ok_and(|bytes| bytes == b"ready");
     let ready = loop {
         if published() {
             break true;

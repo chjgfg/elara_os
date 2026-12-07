@@ -1,6 +1,58 @@
 //! Each CPU owns a TSS/GDT and idle stack. Never share a busy TSS across cores.
 use core::sync::atomic::{AtomicU8, Ordering};
 use core::{arch::asm, ptr::addr_of_mut};
+
+#[cfg(feature = "network-external-probe")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntropyError {
+    Unsupported,
+    Unavailable,
+}
+
+#[cfg(feature = "network-external-probe")]
+enum SeedSample {
+    Ready(u64),
+    Retry,
+}
+
+/// Read one nonzero seed from the CPU's hardware entropy source.
+///
+/// The probe uses RDSEED rather than RDRAND because TCP initial sequence
+/// numbers need fresh seed material. Unsupported CPUs and exhausted retries
+/// fail closed; callers must not substitute a fixed seed.
+#[cfg(feature = "network-external-probe")]
+pub fn trusted_network_seed() -> Result<u64, EntropyError> {
+    const MAX_RETRIES: usize = 16;
+    let max_leaf = unsafe { core::arch::x86_64::__cpuid(0) }.eax;
+    if max_leaf < 7 || unsafe { core::arch::x86_64::__cpuid_count(7, 0) }.ebx & (1 << 18) == 0 {
+        return Err(EntropyError::Unsupported);
+    }
+
+    for _ in 0..MAX_RETRIES {
+        let sample = unsafe {
+            let value: u64;
+            let carry: u8;
+            asm!(
+                "rdseed {value}",
+                "setc {carry}",
+                value = lateout(reg) value,
+                carry = lateout(reg_byte) carry,
+                options(nostack)
+            );
+            if carry == 1 && value != 0 {
+                SeedSample::Ready(value)
+            } else {
+                SeedSample::Retry
+            }
+        };
+        match sample {
+            SeedSample::Ready(seed) => return Ok(seed),
+            SeedSample::Retry => core::hint::spin_loop(),
+        }
+    }
+    Err(EntropyError::Unavailable)
+}
+
 #[no_mangle]
 pub static XSAVE_ENABLED: AtomicU8 = AtomicU8::new(0);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

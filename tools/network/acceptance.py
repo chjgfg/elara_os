@@ -373,7 +373,7 @@ def inline_source(sources):
             return match['indent']+(match['visibility'] or '')+'mod '+name+' {\n'+expand(found[0], (*stack, file))+'\n}'
         return declaration.sub(replace, sources[file])
     module = expand('mod.rs', ())
-    return "#![no_std]\n#![forbid(unsafe_code)]\npub mod network {\n" + module + "\n}\n"
+    return "#![no_std]\n#![forbid(unsafe_code)]\n#[cfg(test)]\nextern crate std;\npub mod network {\n" + module + "\n}\n"
 
 
 def controls(rust_flags, prefix=None):
@@ -412,8 +412,8 @@ def controls(rust_flags, prefix=None):
         ("tcp-checksum", "wire.rs", "if !packet.verify_checksum(", "if false && !packet.verify_checksum(", "tcp::tests::tcp_ingress_checksum_and_budget_are_required_before_delivery"),
         ("tcp-epoch", "engine.rs", "|| i.tcp_epoch != lease.epoch", "", "tcp::tests::invalid_configuration_clock_and_open_failure_leave_registration_reusable"),
         ("tcp-staging-commit", "tcp/mod.rs", "self.outgoing.pop();\n                    *queued += 1;", "*queued += 1;", "tcp::tests::accepted_tcp_staging_is_committed_exactly_once"),
-        ("tcp-abort-purge", "tcp/mod.rs", "network.tcp_purge(self.lease, Some(entry.port))?;\n        self.purge_staged(entry.port);", "network.tcp_purge(self.lease, Some(entry.port))?;", "tcp::tests::abort_purges_staged_and_core_owned_copies_and_rejects_old_id"),
-        ("tcp-timeout-purge", "tcp/mod.rs", "self.purge_staged(entry.port);\n            self.retired[at] = Some(self.sockets.remove(handle));", "self.retired[at] = Some(self.sockets.remove(handle));", "tcp::tests::timeout_retires_tcp_copies_even_while_core_output_is_backpressured"),
+        ("tcp-abort-purge", "tcp/mod.rs", "        self.purge_staged(entry);\n        Ok(())\n    }\n    fn purge_staged", "        Ok(())\n    }\n    fn purge_staged", "tcp::tests::abort_purges_staged_and_core_owned_copies_and_rejects_old_id"),
+        ("tcp-timeout-purge", "tcp/mod.rs", "        self.purge_staged(entry);\n        Ok(())\n    }\n    fn purge_staged", "        Ok(())\n    }\n    fn purge_staged", "tcp::tests::timeout_retires_tcp_copies_even_while_core_output_is_backpressured"),
         ("tcp-port-policy", "filter.rs", "6 => Some(wire::tcp(&packet)?),", "6 => None,", "tcp::tests::tcp_egress_port_policy_blocks_before_any_arp"),
         ("tcp-timer-fairness", "tcp/mod.rs", "self.maintain(time, network.tcp_config(self.lease)?.mtu());", "{ let mtu = network.tcp_config(self.lease)?.mtu(); let mut maintenance = device::Device::empty(&mut self.outgoing, mtu); self.interface.poll_egress(time, &mut maintenance, &mut self.sockets); if false { self.maintain(time, mtu); } }", "tcp::tests::busy_first_socket_cannot_starve_another_sockets_expiry"),
         ("dns-auto-tcp", "dns/stream.rs", "p.transport == Transport::Udp && p.result == Some(Err(Failure::TcpRequired))", "false", "dns::tests::automatic_tcp_fallback_preserves_binary_framing_ttl_and_reuses_buffers"),

@@ -54,7 +54,7 @@ def historical():
 
 
 def source_copy(root):
-    for path in (ROOT/'src').rglob('*'):
+    for path in [*(ROOT/'src').rglob('*'), *(ROOT/'tests').rglob('*')]:
         if path.is_file() and path.suffix in ['.rs', '.S', '.c', '.h', '.ld', '.toml', '.lock']:
             dest = root/path.relative_to(ROOT)
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -72,11 +72,45 @@ def policy(flags):
     formatted = [ROOT/'src/network_runtime/harness.rs', *[
         ROOT/path for path in [
             'src/network/tcp/channels/mod.rs', 'src/network/tcp/channels/tests.rs',
+            'src/network/tcp/channels/wire/mod.rs', 'src/network/tcp/channels/wire/tests.rs',
+            'src/network_runtime/sockets/wire/mod.rs', 'src/network_runtime/sockets/wire/tests.rs',
+            'src/network_runtime/selection/mod.rs',
+            'src/network_runtime/sockets/fair/mod.rs', 'src/network_runtime/sockets/fair/tests.rs',
+            'src/network_runtime/sockets/fair/scheduler/mod.rs',
+            'src/network_runtime/sockets/fair/scheduler/tests.rs',
+            'src/user_runtime/baremetal/socket_probe/fair/mod.rs',
+            'src/network/tcp/ipv6/mod.rs', 'src/network/tcp/ipv6/tests.rs',
+            'src/network/tcp/ipv6/harness.rs', 'src/network/tcp/flow/mod.rs',
+            'src/network/tcp/channels/ipv6/mod.rs', 'src/network/engine/ipv6_tcp/mod.rs',
+            'src/network/engine/ipv6_nd/mod.rs', 'src/network/engine/ipv6.rs',
+            'src/network/ipv6/wire.rs', 'src/network/filter.rs',
             'src/network/tcp/mod.rs', 'src/network_runtime/sockets/mod.rs',
+            'src/network/tcp/quiescence/mod.rs', 'src/network/queue.rs',
+            'src/network/engine.rs', 'src/network/engine/history.rs',
+            'src/network/mod.rs', 'src/network/egress/mod.rs',
+            'src/network/engine/egress/mod.rs', 'src/network/engine/egress/tests.rs',
+            'src/network/engine/selection/mod.rs', 'src/network/engine/selection/tests.rs',
+            'src/network/queue/tests.rs', 'src/network/fragment.rs', 'src/network/fragment/tests.rs',
+            'src/network/history/mod.rs', 'src/network/tests/sent_history.rs',
+            'src/network/tcp/channels/listeners/mod.rs',
+            'src/network/tcp/channels/listeners/ipv6_tests.rs',
+            'src/network_runtime/sockets/listeners/mod.rs',
+            'src/network_runtime/sockets/listeners/tests.rs',
+            'src/network_runtime/sockets/listeners/ipv6_tests.rs',
+            'src/user_runtime/sockets/listeners/mod.rs',
+            'src/user_runtime/sockets/listeners/tests.rs',
             'src/network_runtime/sockets/tests.rs', 'src/user_runtime/baremetal/main.rs',
             'src/user_runtime/baremetal/socket_probe.rs', 'src/user_runtime/ipc.rs',
-            'src/user_runtime/mod.rs', 'src/user_runtime/program.rs',
-            'src/user_runtime/sockets/mod.rs', 'src/user_runtime/sockets/runtime_tests.rs']]]
+            'src/user_runtime/mod.rs', 'src/user_runtime/program.rs', 'src/user_runtime/syscall.rs',
+            'src/user_runtime/sockets/isolation/tests.rs',
+            'src/user_runtime/sockets/mod.rs', 'src/user_runtime/sockets/runtime_tests.rs',
+            'src/user_runtime/sockets/ownership/mod.rs', 'src/user_runtime/sockets/ownership/tests.rs',
+            'src/network_runtime/sockets/policy_set/mod.rs',
+            'src/network_runtime/sockets/tcp6/mod.rs', 'src/network_runtime/sockets/tcp6/tests.rs',
+            'src/network_runtime/sockets/tcp6/ethernet_tests.rs',
+            'src/user_runtime/sockets/tcp6/mod.rs', 'src/user_runtime/sockets/tcp6/tests.rs',
+            'src/network_runtime/sockets/udp6/mod.rs', 'src/network_runtime/sockets/udp6/tests.rs',
+            'src/user_runtime/sockets/udp6/mod.rs', 'src/user_runtime/sockets/udp6/tests.rs']]]
     formatting = n.run(['rustfmt', '--check', '--edition=2021', '--config',
                         'reorder_modules=false,skip_children=true',
                         *formatted], env=n.environment())
@@ -88,7 +122,7 @@ def policy(flags):
     tests = n.run([OUT/'shared-tests.exe', '--test-threads=1'], env=n.environment())
     identities = re.findall(r'^test (\S+) \.\.\. ok$', tests['output'], re.M)
     n.require(len(identities) == len(set(identities)) == census.TOTAL, 'unique complete shared census')
-    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS)
+    n.require(set(identities) == (prior_identities() | NEW_TESTS | census.STREAM_TESTS | census.BASELINE_TESTS | census.LISTENER_TESTS | census.IPV6_TESTS | census.POLICY_SET_TESTS | census.DNS_PIPELINE_TESTS | census.EDNS_TESTS | census.ND_TESTS | census.UDP6_RUNTIME_TESTS | census.TCP6_TESTS | census.TCP6_RUNTIME_TESTS | census.SOCKET_ISOLATION_TESTS | census.LISTENER6_CORE_TESTS | census.LISTENER6_RUNTIME_TESTS | census.EGRESS_TESTS | census.SOCKET_OWNER_TESTS | census.WIRE_CHARGE_TESTS | census.SELECTION_TESTS | census.FAIR_TESTS | census.DHCP_TESTS)
               and len(NEW_TESTS) == 19,
               'every original identity retained plus named socket ABI and TCP channel guards')
     groups = census.validate(identities)
@@ -124,7 +158,7 @@ def controls(flags):
     cases = [
         ('explicit-policy', backend, 'if !policy.allows(request) {', 'if !policy.allows(request) && false {',
          NET+'udp_domains_are_default_deny_and_enforce_interface_port_prefix_and_direction'),
-        ('fixed-peer', backend, 'if data.source == d.peer {', 'if data.source == d.peer || true {',
+        ('fixed-peer', backend, 'if data.source == peer {', 'if data.source == peer || true {',
          NET+'real_core_connected_receive_rejects_foreign_peer_preserves_short_buffer_and_zero_message'),
         ('original-clock', s, 'r.io.admit(p.task, count.max(1) as u64, r.now())',
          'r.io.admit(p.task, count.max(1) as u64, r.now().saturating_add(1))',
@@ -234,9 +268,11 @@ def entry_layout(binary):
             'text_start': text_start, 'text_end': text_end}
 
 
-def build(a, root, output, mode, *, tcp=False):
+def build(a, root, output, mode, *, tcp=False, listener=False):
     output.mkdir(parents=True, exist_ok=True)
-    if tcp:
+    if listener:
+        features = ['network-listener-probe'] + (['network-msix-probe'] if mode == 'msix' else [])
+    elif tcp:
         features = ['network-tcp-probe'] + (['network-msix-probe'] if mode == 'msix' else [])
     else:
         features = ['network-socket-msix-probe' if mode == 'msix' else 'network-socket-probe']
@@ -318,7 +354,41 @@ def wire(out):
             'actual_fork_exec_cloexec': True, 'final_actors': 0, 'final_sockets': 0, 'final_references': 0}
 
 
+def tcp_startup(out):
+    marker = 'RING3_TCP_LISTEN_READY\n'
+    n.require(out.count(marker) == 1, 'one TCP listener readiness marker')
+    ready = out.index(marker)
+    syns = []
+    for match in re.finditer(r'^SOCKET_NIC_TX index=([01]) hex=([0-9a-f]+)$', out, re.M):
+        frame = bytes.fromhex(match[2])
+        if len(frame) >= 54 and frame[12:14] == b'\x08\x00' and frame[23] == 6:
+            header = (frame[14] & 15)*4
+            if header >= 20 and len(frame) >= 14+header+20 and frame[14+header+13] & 2:
+                syns.append(match.start())
+    n.require(syns and all(ready < position for position in syns), 'TCP listen readiness precedes every SYN')
+    return {'readiness_markers': 1, 'syn_frames': len(syns), 'listen_before_every_syn': True}
+
+
+def tcp_startup_controls(out):
+    marker = 'RING3_TCP_LISTEN_READY\n'
+    n.require(out.count(marker) == 1, 'unique startup control authority')
+    removed = out.replace(marker, '', 1)
+    results = []
+    for name, candidate, reason in [
+        ('missing-ready', removed, 'one TCP listener readiness marker'),
+        ('late-ready', removed+'\n'+marker, 'TCP listen readiness precedes every SYN')]:
+        try:
+            tcp_startup(candidate)
+        except AssertionError as error:
+            n.require(str(error) == reason, 'designated startup log rejection: '+name)
+            results.append({'name': name, 'rejected': reason})
+        else:
+            raise AssertionError('startup log guard missing: '+name)
+    return results
+
+
 def tcp_wire(out):
+    startup = tcp_startup(out)
     frames = re.findall(r'^SOCKET_NIC_TX index=([01]) hex=([0-9a-f]+)$', out, re.M)
     payloads, fins, syns, total, tcp_frames = [bytearray(), bytearray()], [0, 0], [0, 0], 0, 0
     expected = bytes(0xa5 ^ i for i in range(96))
@@ -366,7 +436,8 @@ def tcp_wire(out):
     n.require(lifecycle is not None and int(lifecycle.group(1)) > 0 and int(lifecycle.group(2)) > 0,
               'TCP socket lifecycle reclamation')
     return {'frames': tcp_frames, 'raw_frames': len(frames), 'bytes': total, 'payload_hex': [bytes(p).hex() for p in payloads],
-            'syns': syns, 'fins': fins, 'final_actors': 0, 'final_sockets': 0, 'final_references': 0}
+            'syns': syns, 'fins': fins, 'startup': startup,
+            'final_actors': 0, 'final_sockets': 0, 'final_references': 0}
 
 
 
@@ -396,7 +467,8 @@ def tcp_guests(a, binary, output, mode, *, cpu='max'):
         finally:
             u.disk = disk
     def combined_wire(out, current_mode):
-        return {'raw_irq': original_wire(out, current_mode), 'socket': tcp_wire(out)}
+        return {'raw_irq': original_wire(out, current_mode), 'socket': tcp_wire(out),
+                'startup_oracle_controls': tcp_startup_controls(out)}
     u.disk, u.wire, u.EXTRA = disk, combined_wire, [*extra, TCP_EXTRA]
     try:
         return u.guests(a, binary, output, mode, cpu=cpu)
@@ -498,6 +570,15 @@ def main():
         (OUT/'development.json').write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
         print('NETWORK_SOCKET_DEVELOPMENT_OK boots=2 real_ring3_udp_fork_exec=true', flush=True)
         return
+    # Reject guest ABI/policy regressions before the long recursive core chain.
+    builds, boots = [], []
+    for mode in ['intx', 'msix']:
+        output = OUT/mode
+        binary, compiled = build(a, ROOT, output, mode)
+        builds.append({'mode': mode, 'result': compiled})
+        for cpu in ['max', 'qemu64']:
+            boots.append(guests(a, binary, output, mode, cpu=cpu))
+    hardware = hardware_controls(a)
     shared = policy(flags)
     negative = controls(flags)
     n.require(len(negative) == 12, 'twelve independently compiled necessary socket authorities')
@@ -509,14 +590,6 @@ def main():
               'same-source entire IRQ/DMA/protocol and original guest regression')
     original_shared = base['evidence']['dma_base']['evidence']['runtime_base']['evidence']
     n.require(set(original_shared['test_identities']) == set(shared['test_identities']), 'same original shared-source census')
-    builds, boots = [], []
-    for mode in ['intx', 'msix']:
-        output = OUT/mode
-        binary, compiled = build(a, ROOT, output, mode)
-        builds.append({'mode': mode, 'result': compiled})
-        for cpu in ['max', 'qemu64']:
-            boots.append(guests(a, binary, output, mode, cpu=cpu))
-    hardware = hardware_controls(a)
     n.require(u.snapshot() == before and historical() == history and len(history) == 11,
               'same final source and eleven unchanged historical receipts')
     evidence = {'shared': shared, 'controls': negative, 'irq_command': command,

@@ -47,8 +47,8 @@ def controls(flags):
         ('original-passive-slot', 'tcp/channels/mod.rs', 'entry.passive && entry.port == port',
          'entry.passive && entry.port == port && false',
          prefix+'passive_port_rearm_chooses_original_slot_after_unrelated_earlier_slot_is_free'),
-        ('passive-port-history', 'tcp/mod.rs', 'if !entry.passive || entry.port != port {',
-         'if (!entry.passive || entry.port != port) && false {',
+        ('passive-port-history', 'tcp/mod.rs', 'if !entry.passive || entry.port != port || entry.shared {',
+         'if (!entry.passive || entry.port != port || entry.shared) && false {',
          'network::tcp::tests::reserved_tests::prebound_passive_buffers_survive_failed_open_rearm_and_stale_generation'),
     ]
     results = []
@@ -172,10 +172,10 @@ def main():
              'evidence':evidence,'historical_receipts':history,
              'host_network_configuration_changes':0,
              'host_network_backend':'in-process bytes or QEMU internal hubport only',
-             'not_verified':['TCP channels are not yet connected to the Runtime/user ABI',
-                             'one passive connection per channel; no listener backlog yet',
+             'not_verified':['Runtime TCP ABI and listener backlog require the outer Ring3 acceptance stage',
+                             'this inner stage does not exercise the shared listener Ring3 program',
                              'fixed fixture seeds do not establish secure system entropy',
-                             'TCP channels now run on polled/INTx VirtIO; no TCP user-ABI/Ring3 proof yet',
+                             'this inner stage proves channels on polled/INTx VirtIO, not Ring3 TCP',
                              'remaining full-network coverage matrix remains in_progress']}
     path = (ROOT/args.receipt).resolve()
     s.n.require(path.is_relative_to(ROOT.resolve()) and path not in {(ROOT/p).resolve() for p in history},
@@ -183,7 +183,7 @@ def main():
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps(value,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     s.n.require(json.loads(path.read_text(encoding='utf-8'))==value,'stream receipt field-by-field roundtrip')
-    print('NETWORK_STREAM_ACCEPTANCE_OK shared=543 new=8 controls=4 hardware_controls=1 qemu=59 binary_stream=20,15 source='+before['sha256'],flush=True)
+    print('NETWORK_STREAM_ACCEPTANCE_OK shared='+str(census.TOTAL)+' tcp_channel_guards='+str(len(census.STREAM_TESTS))+' controls=4 hardware_controls=1 qemu=59 binary_stream=20,15 source='+before['sha256'],flush=True)
 
 if __name__=='__main__':
     main()

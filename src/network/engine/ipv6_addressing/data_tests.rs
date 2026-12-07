@@ -1,0 +1,726 @@
+use super::tests::{
+    advertise, candidate, credit, deliver, global, local, mac, policy, primary_ready, ra, ready,
+    setup,
+};
+use super::*;
+use crate::network::{
+    egress::SelectionError,
+    ipv6::addressing::{AddressId6, AddressSlot6, SourcePolicy6, IPV6_ADDRESSES},
+    Endpoint, Endpoint6, Ipv6Config, RecordedTransmit, TransmitStatus,
+};
+
+fn activated() -> (Network, InterfaceId, AddressId6) {
+    let (mut n, i) = setup();
+    advertise(&mut n, i, 1, 20, 10, 1000);
+    ready(&mut n, i, 1000);
+    let address = candidate(&n, i).id;
+    n.activate_ipv6_slaac(i, address, 2000).unwrap();
+    (n, i, address)
+}
+fn target(address: Ipv6) -> Endpoint6 {
+    Endpoint6 {
+        address,
+        port: 5000,
+    }
+}
+fn self_queue(n: &mut Network, i: InterfaceId, address: AddressId6) -> SocketId {
+    let socket = n.bind_udp6_address(i, address, 5000).unwrap();
+    assert!(matches!(
+        n.send_udp6(socket, target(address.address()), b"autonomous", n.now),
+        Ok(SendOutcome::Queued { .. })
+    ));
+    socket
+}
+struct Node {
+    n: Network,
+    i: InterfaceId,
+    address: AddressId6,
+    udp: SocketId,
+    original: SocketId,
+}
+impl Node {
+    fn new(last: u8) -> Self {
+        let mut n = Network::new().unwrap();
+        let i = n
+            .add_interface(
+                InterfaceConfig::ethernet(mac(last), Ipv4([10, 0, 0, last]), 24, 1500).unwrap(),
+            )
+            .unwrap();
+        n.configure_ipv6(i, Ipv6Config::new(local(last), 64, None).unwrap(), 0, 0)
+            .unwrap();
+        primary_ready(&mut n, i, 0);
+        n.set_ipv6_router_discovery(i, true, 1000).unwrap();
+        n.set_ipv6_slaac(
+            i,
+            SlaacPolicy6::CandidateOnly {
+                identifier: [0, 0, 0, 0, 0, 0, 0, 16 + last],
+                initial_delay_ms: 0,
+            },
+            1000,
+        )
+        .unwrap();
+        let p = ra(1, 0xc0, 64, 20, 10);
+        let p = wire::wrap_ethernet(p, mac(2), Ipv6::ALL_NODES.multicast_mac());
+        assert_eq!(
+            n.ingest(i, p.as_bytes(), 1000, &mut credit()),
+            Ok(Receive::RouterAdvertisement)
+        );
+        ready(&mut n, i, 1000);
+        let address = candidate(&n, i).id;
+        n.activate_ipv6_slaac(i, address, 2000).unwrap();
+        let udp = n.bind_udp6_address(i, address, 5000).unwrap();
+        let original = n.bind_udp6(i, 5000).unwrap();
+        Self {
+            n,
+            i,
+            address,
+            udp,
+            original,
+        }
+    }
+    fn send(&mut self, peer: &mut Self, payload: &[u8], now: u64) {
+        let to = target(peer.address.address());
+        let mut outcome = self.n.send_udp6(self.udp, to, payload, now).unwrap();
+        if matches!(outcome, SendOutcome::Resolving { .. }) {
+            let ns = self.n.take_transmit(self.i, &mut credit()).unwrap();
+            let ethernet = wire::ethernet(ns.as_bytes()).unwrap();
+            let ip = wire6::packet(ethernet.data).unwrap();
+            assert_eq!(
+                ip.source,
+                self.address.address(),
+                "neighbor discovery uses the bound global source"
+            );
+            assert_eq!(
+                peer.n.ingest(peer.i, ns.as_bytes(), now, &mut credit()),
+                Ok(Receive::ReplyQueued),
+                "active autonomous target answers real NS"
+            );
+            let na = peer.n.take_transmit(peer.i, &mut credit()).unwrap();
+            assert_eq!(
+                self.n.ingest(self.i, na.as_bytes(), now, &mut credit()),
+                Ok(Receive::NeighborLearned),
+                "real solicited NA to the autonomous source resolves the original neighbor slot"
+            );
+            outcome = self.n.send_udp6(self.udp, to, payload, now).unwrap();
+        }
+        assert!(matches!(outcome, SendOutcome::Queued { .. }));
+        let packet = self.n.take_transmit(self.i, &mut credit()).unwrap();
+        let ip = wire6::packet(wire::ethernet(packet.as_bytes()).unwrap().data).unwrap();
+        assert_eq!(ip.source, self.address.address());
+        assert_eq!(ip.destination, peer.address.address());
+        assert_eq!(
+            peer.n.ingest(peer.i, packet.as_bytes(), now, &mut credit()),
+            Ok(Receive::Udp)
+        );
+        let mut bytes = [0; 64];
+        let received = peer.n.receive_udp6(peer.udp, &mut bytes).unwrap();
+        assert_eq!(received.source, target(self.address.address()));
+        assert_eq!(
+            &bytes[..received.bytes],
+            payload,
+            "actual UDP payload reaches the address-bound original socket queue"
+        );
+        assert_eq!(
+            peer.n.peek_udp6(peer.original),
+            Err(Error::WouldBlock),
+            "the same port on the static address cannot receive autonomous traffic"
+        );
+    }
+}
+
+#[test]
+fn activation_requires_exact_preferred_candidate_and_does_not_switch_old_static_sockets() {
+    let (mut n, i) = setup();
+    let old = n.bind_udp6(i, 5000).unwrap();
+    advertise(&mut n, i, 1, 20, 10, 1000);
+    let id = candidate(&n, i).id;
+    assert_eq!(
+        n.activate_ipv6_slaac(i, id, 1000),
+        Err(Error::AddressTentative),
+        "tentative candidate cannot be activated"
+    );
+    assert_eq!(n.bind_udp6_address(i, id, 5000), Err(Error::NoRoute));
+    ready(&mut n, i, 1000);
+    assert_eq!(n.ipv6_source_policy(i), Ok(SourcePolicy6::StaticOnly));
+    assert_eq!(
+        n.select_ipv6_source(i, global(1, 18)),
+        Err(Error::NoRoute),
+        "completed DAD does not silently activate data"
+    );
+    assert_eq!(n.bind_udp6_address(i, id, 5000), Err(Error::NoRoute));
+    let static_id = n.ipv6_address_table(i).unwrap()[0].unwrap().id;
+    assert_eq!(
+        n.activate_ipv6_slaac(i, static_id, 2000),
+        Err(Error::NoRoute)
+    );
+    for wrong in [
+        AddressId6 {
+            generation: id.generation() + 1,
+            ..id
+        },
+        AddressId6 {
+            address: global(1, 99),
+            ..id
+        },
+    ] {
+        assert_eq!(
+            n.activate_ipv6_slaac(i, wrong, 2000),
+            Err(Error::NoRoute),
+            "activation validates the whole address identity"
+        );
+    }
+    n.activate_ipv6_slaac(i, id, 2000).unwrap();
+    assert_eq!(
+        n.ipv6_source_policy(i),
+        Ok(SourcePolicy6::StaticThenAutonomous)
+    );
+    assert_eq!(
+        n.udp_endpoint6(old).unwrap().address,
+        local(1),
+        "activation preserves every existing static binding"
+    );
+    assert_eq!(n.select_ipv6_source(i, local(2)), Ok(static_id));
+    assert_eq!(
+        n.select_ipv6_source(i, global(1, 18)),
+        Ok(id),
+        "global source selection uses the explicitly activated preferred epoch"
+    );
+    let table = n.ipv6_address_table(i).unwrap();
+    assert_eq!(table.len(), IPV6_ADDRESSES);
+    assert_eq!(table.iter().flatten().count(), 2);
+    assert_eq!(table[0].unwrap().id.slot(), AddressSlot6::Static);
+    assert_eq!(table[1].unwrap().id, id);
+    assert!(table[1].unwrap().active);
+    assert!(n.bind_udp6_address(i, id, 5000).is_ok());
+    let mut other = Node::new(3);
+    assert_eq!(
+        other.n.activate_ipv6_slaac(other.i, id, 2000),
+        Err(Error::NoRoute),
+        "another Network cannot authorize this address"
+    );
+    assert_eq!(
+        other.n.bind_udp6_address(other.i, id, 5001),
+        Err(Error::NoRoute)
+    );
+}
+
+#[test]
+fn two_original_stacks_exchange_real_ns_na_and_bidirectional_binary_udp_on_slaac_addresses() {
+    let mut a = Node::new(1);
+    let mut b = Node::new(3);
+    a.send(&mut b, b"A\0IPv6\xff", 2000);
+    b.send(&mut a, b"B\0reply\xfe", 2000);
+    assert_eq!(a.n.udp_endpoint6(a.original).unwrap().address, local(1));
+    assert_eq!(b.n.udp_endpoint6(b.original).unwrap().address, local(3));
+}
+
+#[test]
+fn identical_udp_ports_are_scoped_to_address_and_close_preserves_the_other_source() {
+    let (mut n, i, id) = activated();
+    let static_socket = n.bind_udp6(i, 5000).unwrap();
+    let autonomous = self_queue(&mut n, i, id);
+    n.send_udp6(static_socket, target(local(1)), b"static", 2000)
+        .unwrap();
+    let original = n.egress_candidates(i).unwrap();
+    assert_eq!(n.bind_udp6_address(i, id, 5000), Err(Error::AddressInUse));
+    n.close_udp(autonomous).unwrap();
+    assert_eq!(
+        n.egress_candidates(i).unwrap()[0],
+        original[1],
+        "closing one same-port socket removes only its own source bytes"
+    );
+    let packet = n.take_transmit(i, &mut credit()).unwrap();
+    assert!(packet.as_bytes().ends_with(b"static"));
+    assert_eq!(
+        n.ingest(i, packet.as_bytes(), 2000, &mut credit()),
+        Ok(Receive::Udp)
+    );
+    assert_eq!(n.peek_udp6(static_socket).unwrap().bytes, 6);
+    assert_eq!(n.udp_endpoint6(autonomous), Err(Error::StaleSocket));
+}
+
+#[test]
+fn preferred_expiry_blocks_new_source_selection_but_valid_old_binding_still_transfers_udp() {
+    let (mut n, i, id) = activated();
+    let old = n.bind_udp6_address(i, id, 5000).unwrap();
+    n.poll_ipv6_slaac(i, 11_000).unwrap();
+    assert!(matches!(
+        n.ipv6_slaac(i).unwrap().state,
+        SlaacState6::CandidateDeprecated(_)
+    ));
+    assert_eq!(
+        n.select_ipv6_source(i, global(1, 18)),
+        Err(Error::NoRoute),
+        "deprecated source cannot seed a new connection"
+    );
+    assert_eq!(
+        n.bind_udp6_address(i, id, 5001),
+        Err(Error::NoRoute),
+        "deprecated source cannot create a new binding"
+    );
+    assert_eq!(n.activate_ipv6_slaac(i, id, 11_000), Err(Error::NoRoute));
+    assert!(
+        matches!(
+            n.send_udp6(old, target(id.address()), b"still valid", 11_000),
+            Ok(SendOutcome::Queued { .. })
+        ),
+        "deprecated valid binding must keep working"
+    );
+    let packet = n.take_transmit(i, &mut credit()).unwrap();
+    assert_eq!(
+        n.ingest(i, packet.as_bytes(), 11_000, &mut credit()),
+        Ok(Receive::Udp)
+    );
+    let mut bytes = [0; 32];
+    let info = n.receive_udp6(old, &mut bytes).unwrap();
+    assert_eq!(&bytes[..info.bytes], b"still valid");
+    n.poll_ipv6_slaac(i, 21_000).unwrap();
+    assert_eq!(
+        n.udp_endpoint6(old),
+        Err(Error::StaleSocket),
+        "valid expiry retires the original socket capability"
+    );
+}
+
+#[test]
+fn public_expiry_purges_only_autonomous_bindings_and_preserves_ipv4_static_fifo_and_tickets() {
+    let (mut n, i, id) = activated();
+    let old = self_queue(&mut n, i, id);
+    let original = n.bind_udp6(i, 5000).unwrap();
+    n.send_udp6(original, target(local(1)), b"static survivor", 2000)
+        .unwrap();
+    let v4 = n.bind_udp(i, 5000).unwrap();
+    n.send_udp(
+        v4,
+        Endpoint {
+            address: Ipv4([10, 0, 0, 1]),
+            port: 5000,
+        },
+        b"ipv4 survivor",
+        2000,
+    )
+    .unwrap();
+    let before = n.egress_candidates(i).unwrap();
+    assert_eq!(before.iter().flatten().count(), 3);
+    n.poll_ipv6_slaac(i, 21_000).unwrap();
+    assert_eq!(
+        n.egress_candidates(i).unwrap(),
+        [before[1], before[2], None, None],
+        "address retirement preserves unrelated FIFO and exact TX identities"
+    );
+    assert_eq!(n.udp_endpoint6(old), Err(Error::StaleSocket));
+    assert_eq!(n.peek_udp6(old), Err(Error::StaleSocket));
+    assert_eq!(n.receive_udp6(old, &mut [0; 32]), Err(Error::StaleSocket));
+    assert_eq!(n.stats(i).unwrap().tx_discarded, 1);
+    assert!(n.udp_endpoint(v4).is_ok());
+    assert_eq!(
+        n.transmit_candidate_recorded_with::<()>(
+            before[0].unwrap(),
+            &mut credit(),
+            21_000,
+            |_, _| panic!("expired address ticket cannot reach backend")
+        ),
+        Err(SelectionError::StaleCandidate)
+    );
+}
+
+#[test]
+fn deactivation_and_same_address_recreation_cannot_resurrect_old_socket_or_frame() {
+    let (mut n, i, id) = activated();
+    let old = self_queue(&mut n, i, id);
+    let packet = n.egress_candidates(i).unwrap()[0].unwrap();
+    assert_eq!(n.deactivate_ipv6_slaac(i, 2000), Ok(1));
+    assert_eq!(n.udp_endpoint6(old), Err(Error::StaleSocket));
+    advertise(&mut n, i, 1, 20, 10, 2000);
+    let next = candidate(&n, i).id;
+    assert_eq!(next.address(), id.address());
+    assert!(next.generation() > id.generation());
+    assert_eq!(n.activate_ipv6_slaac(i, id, 2000), Err(Error::NoRoute));
+    ready(&mut n, i, 2000);
+    assert_eq!(
+        n.select_ipv6_source(i, global(1, 18)),
+        Err(Error::NoRoute),
+        "new epoch never inherits old activation"
+    );
+    n.activate_ipv6_slaac(i, next, 3000).unwrap();
+    assert_eq!(
+        n.bind_udp6_address(i, id, 5000),
+        Err(Error::NoRoute),
+        "old address identity cannot bind equal bytes again"
+    );
+    let fresh = n.bind_udp6_address(i, next, 5000).unwrap();
+    assert_ne!(fresh, old);
+    assert_eq!(
+        n.send_udp6(old, target(next.address()), b"stale", 3000),
+        Err(Error::StaleSocket)
+    );
+    assert_eq!(
+        n.transmit_candidate_recorded_with::<()>(packet, &mut credit(), 3000, |_, _| panic!(
+            "same bytes cannot revive an old frame"
+        )),
+        Err(SelectionError::StaleCandidate)
+    );
+    n.send_udp6(fresh, target(next.address()), b"fresh", 3000)
+        .unwrap();
+    let packet = n.take_transmit(i, &mut credit()).unwrap();
+    assert!(packet.as_bytes().ends_with(b"fresh"));
+    assert_eq!(n.egress_candidates(i).unwrap(), [None; 4]);
+}
+
+#[test]
+fn final_handoff_and_direct_commit_validate_expiry_independently_of_maintenance() {
+    let (mut n, i, id) = activated();
+    self_queue(&mut n, i, id);
+    let before = n.egress_candidates(i).unwrap();
+    // Internal fault injection bypasses every public maintenance path solely
+    // to prove that the final TX authority independently rejects expired data.
+    n.now = 21_000;
+    let mut budget = credit();
+    let remaining = budget.remaining();
+    assert_eq!(
+        n.transmit_with::<()>(i, &mut budget, |_| panic!(
+            "expired source must fail before backend"
+        )),
+        Err(Error::NoRoute),
+        "final handoff checks source validity without a maintenance purge"
+    );
+    assert_eq!(
+        n.commit_transmit_at(i, 0, &mut budget).err(),
+        Some(Error::NoRoute),
+        "direct commit checks source validity without a maintenance purge"
+    );
+    assert_eq!(budget.remaining(), remaining);
+    assert_eq!(n.egress_candidates(i).unwrap(), before);
+}
+
+#[test]
+fn disabling_ra_or_acquisition_revokes_active_address_but_not_static_socket() {
+    for acquisition in [false, true] {
+        let (mut n, i, id) = activated();
+        let old = self_queue(&mut n, i, id);
+        let original = n.bind_udp6(i, 5000).unwrap();
+        if acquisition {
+            n.set_ipv6_slaac(i, SlaacPolicy6::Disabled, 2000).unwrap();
+        } else {
+            assert_eq!(n.set_ipv6_router_discovery(i, false, 2000), Ok(1));
+        }
+        assert_eq!(n.udp_endpoint6(old), Err(Error::StaleSocket));
+        assert_eq!(n.egress_candidates(i).unwrap(), [None; 4]);
+        assert_eq!(n.udp_endpoint6(original).unwrap().address, local(1));
+        assert_eq!(n.ipv6_source_policy(i), Ok(SourcePolicy6::StaticOnly));
+    }
+}
+
+#[test]
+fn active_address_still_uses_original_filter_budget_and_backend_acceptance() {
+    let (mut n, i, id) = activated();
+    let old = self_queue(&mut n, i, id);
+    let before = n.egress_candidates(i).unwrap();
+    let mut zero = Budget::new(0, 0, 0);
+    assert_eq!(
+        n.transmit_with::<()>(i, &mut zero, |_| panic!(
+            "budget denial cannot call backend"
+        )),
+        Err(Error::BudgetExhausted)
+    );
+    assert_eq!(n.egress_candidates(i).unwrap(), before);
+    let mut budget = credit();
+    let remaining = budget.remaining();
+    assert_eq!(
+        n.transmit_with::<()>(i, &mut budget, |_| TransmitStatus::Backpressured),
+        Ok(TransmitStatus::Backpressured)
+    );
+    assert_eq!(budget.remaining(), remaining);
+    assert_eq!(n.egress_candidates(i).unwrap(), before);
+    assert_eq!(
+        n.transmit_with(i, &mut budget, |_| TransmitStatus::Rejected("wire")),
+        Ok(TransmitStatus::Rejected("wire"))
+    );
+    assert_eq!(n.egress_candidates(i).unwrap(), before);
+    n.set_filter(i, Policy::new(Action::Allow, Action::Drop))
+        .unwrap();
+    assert_eq!(
+        n.egress_candidates(i).unwrap(),
+        [None; 4],
+        "original filter revocation purges active-source data"
+    );
+    assert_eq!(
+        n.send_udp6(old, target(id.address()), b"blocked", 2000),
+        Err(Error::Filtered)
+    );
+    n.set_filter(i, Policy::new(Action::Allow, Action::Allow))
+        .unwrap();
+    n.send_udp6(old, target(id.address()), b"accepted", 2000)
+        .unwrap();
+    let result = n.transmit_recorded_with::<()>(i, &mut budget, 2000, |bytes| {
+        assert!(bytes.ends_with(b"accepted"));
+        TransmitStatus::Accepted
+    });
+    assert!(matches!(result, Ok(RecordedTransmit::Accepted(_))));
+    assert_ne!(budget.remaining(), remaining);
+    assert_eq!(n.egress_candidates(i).unwrap(), [None; 4]);
+}
+
+#[test]
+fn expired_pending_neighbor_probe_is_discarded_through_original_hook_and_can_retry() {
+    let (mut n, i, id) = activated();
+    let socket = n.bind_udp6_address(i, id, 5000).unwrap();
+    let to = target(local(2));
+    assert!(matches!(
+        n.send_udp6(socket, to, b"not retained", 2000),
+        Ok(SendOutcome::Resolving { .. })
+    ));
+    assert!(n
+        .interface(i.slot)
+        .neighbors
+        .iter()
+        .flatten()
+        .any(|n| n.queued));
+    n.deactivate_ipv6_slaac(i, 2000).unwrap();
+    assert!(
+        !n.interface(i.slot)
+            .neighbors
+            .iter()
+            .flatten()
+            .any(|n| n.queued),
+        "retiring autonomous NS invokes the original neighbor discard hook"
+    );
+    let original = n.bind_udp6(i, 5000).unwrap();
+    assert!(matches!(
+        n.send_udp6(original, to, b"retry", 2000),
+        Ok(SendOutcome::Resolving { .. })
+    ));
+    let ns = n.take_transmit(i, &mut credit()).unwrap();
+    let ip = wire6::packet(wire::ethernet(ns.as_bytes()).unwrap().data).unwrap();
+    assert_eq!(ip.source, local(1));
+}
+
+#[test]
+fn candidate_data_spoofing_and_inactive_destination_do_not_enter_original_udp_queues() {
+    let (mut n, i) = setup();
+    advertise(&mut n, i, 1, 20, 10, 1000);
+    ready(&mut n, i, 1000);
+    let id = candidate(&n, i).id;
+    let original = n.bind_udp6(i, 5000).unwrap();
+    let p = wire6::udp_packet(target(global(1, 18)), target(id.address()), b"inactive").unwrap();
+    assert_eq!(
+        deliver(&mut n, i, p, mac(3), 2000),
+        Ok(Receive::Ignored(Ignore::TentativeAddress)),
+        "DAD alone cannot receive autonomous data"
+    );
+    n.activate_ipv6_slaac(i, id, 2000).unwrap();
+    let socket = n.bind_udp6_address(i, id, 5000).unwrap();
+    let p = wire6::udp_packet(target(id.address()), target(local(1)), b"spoof").unwrap();
+    assert_eq!(
+        deliver(&mut n, i, p, mac(3), 2000),
+        Err(PacketError::Source.into()),
+        "another MAC cannot claim either local source address"
+    );
+    assert_eq!(n.peek_udp6(socket), Err(Error::WouldBlock));
+    assert_eq!(n.peek_udp6(original), Err(Error::WouldBlock));
+}
+
+#[test]
+fn acquisition_refresh_keeps_binding_identity_and_new_iid_requires_new_activation() {
+    let (mut n, i, id) = activated();
+    let socket = n.bind_udp6_address(i, id, 5000).unwrap();
+    advertise(&mut n, i, 1, 25, 15, 2000);
+    assert_eq!(candidate(&n, i).id, id);
+    assert!(n.udp_endpoint6(socket).is_ok());
+    let next_policy = SlaacPolicy6::CandidateOnly {
+        identifier: [0, 0, 0, 0, 0, 0, 0, 18],
+        initial_delay_ms: 0,
+    };
+    n.set_ipv6_slaac(i, next_policy, 2000).unwrap();
+    assert_eq!(n.udp_endpoint6(socket), Err(Error::StaleSocket));
+    advertise(&mut n, i, 1, 25, 15, 2000);
+    ready(&mut n, i, 2000);
+    let next = candidate(&n, i).id;
+    assert_ne!(next, id);
+    assert_eq!(next.address(), global(1, 18));
+    assert_eq!(n.bind_udp6_address(i, next, 5000), Err(Error::NoRoute));
+    n.activate_ipv6_slaac(i, next, 3000).unwrap();
+    assert!(n.bind_udp6_address(i, next, 5000).is_ok());
+    assert_eq!(
+        policy(),
+        SlaacPolicy6::CandidateOnly {
+            identifier: [0, 0, 0, 0, 0, 0, 0, 17],
+            initial_delay_ms: 0
+        }
+    );
+}
+
+#[test]
+fn clock_advance_between_exact_selection_and_handoff_cannot_send_a_different_survivor() {
+    let (mut n, i, id) = activated();
+    self_queue(&mut n, i, id);
+    let original = n.bind_udp6(i, 5000).unwrap();
+    n.send_udp6(original, target(local(1)), b"selected", 2000)
+        .unwrap();
+    n.send_udp6(original, target(local(1)), b"later", 2000)
+        .unwrap();
+    let before = n.egress_candidates(i).unwrap();
+    let selected = before[1].unwrap();
+    let result = n.transmit_candidate_recorded_with::<()>(
+        selected,
+        &mut credit(),
+        21_000,
+        |origin, bytes| {
+            assert_eq!(origin, selected.egress);
+            assert!(
+                bytes.ends_with(b"selected"),
+                "a clock advance cannot shift an exact TX selection onto another packet"
+            );
+            TransmitStatus::Accepted
+        },
+    );
+    assert!(matches!(result, Ok(RecordedTransmit::Accepted(_))));
+    let remaining = n.egress_candidates(i).unwrap();
+    assert!(remaining[0].unwrap().same_datagram(before[0].unwrap()));
+    assert_eq!(remaining[1], before[2]);
+    n.poll_ipv6_slaac(i, 21_000).unwrap();
+    assert_eq!(
+        n.egress_candidates(i).unwrap(),
+        [before[2], None, None, None]
+    );
+}
+
+#[test]
+fn autonomous_only_pio_uses_learned_router_and_never_becomes_an_implicit_on_link_prefix() {
+    let (mut n, i) = setup();
+    deliver(&mut n, i, ra(1, 0x40, 64, 20, 10), mac(2), 1000).unwrap();
+    ready(&mut n, i, 1000);
+    let id = candidate(&n, i).id;
+    n.activate_ipv6_slaac(i, id, 2000).unwrap();
+    let socket = n.bind_udp6_address(i, id, 5000).unwrap();
+    let destination = target(global(1, 18));
+    assert_eq!(
+        n.ipv6_route(i, destination.address),
+        Ok(crate::network::ipv6::ra::Route6::LearnedRouter { next_hop: local(2) }),
+        "the A bit alone cannot create an on-link route"
+    );
+    assert!(
+        matches!(n.send_udp6(socket,destination,b"through router",2000),Ok(SendOutcome::Resolving{next_hop,..}) if next_hop==local(2))
+    );
+    let ns = n.take_transmit(i, &mut credit()).unwrap();
+    let ip = wire6::packet(wire::ethernet(ns.as_bytes()).unwrap().data).unwrap();
+    assert_eq!(ip.source, id.address());
+    assert!(
+        matches!(nd::parse(&ip,mac(1)).unwrap(),Message::Solicitation{target,..} if target==local(2))
+    );
+    let na = nd::advertisement(local(2), id.address(), mac(2), true);
+    assert_eq!(
+        deliver(&mut n, i, na, mac(2), 2000),
+        Ok(Receive::NeighborLearned)
+    );
+    assert!(matches!(
+        n.send_udp6(socket, destination, b"through router", 2000),
+        Ok(SendOutcome::Queued { .. })
+    ));
+    let before = n.egress_candidates(i).unwrap()[0].unwrap();
+    n.transmit_candidate_recorded_with::<()>(before, &mut credit(), 2000, |_, frame| {
+        let ethernet = wire::ethernet(frame).unwrap();
+        assert_eq!(ethernet.destination, mac(2));
+        let ip = wire6::packet(ethernet.data).unwrap();
+        assert_eq!(ip.source, id.address());
+        assert_eq!(ip.destination, destination.address);
+        assert!(frame.ends_with(b"through router"));
+        TransmitStatus::Accepted
+    })
+    .unwrap();
+}
+
+#[test]
+fn configured_global_source_wins_and_activation_does_not_rewrite_its_cidr() {
+    let mut n = Network::new().unwrap();
+    let i = n
+        .add_interface(InterfaceConfig::ethernet(mac(1), Ipv4([10, 0, 0, 1]), 24, 1500).unwrap())
+        .unwrap();
+    let config = Ipv6Config::new(global(9, 1), 64, None).unwrap();
+    n.configure_ipv6(i, config, 0, 0).unwrap();
+    primary_ready(&mut n, i, 0);
+    n.set_ipv6_router_discovery(i, true, 1000).unwrap();
+    n.set_ipv6_slaac(i, policy(), 1000).unwrap();
+    advertise(&mut n, i, 1, 20, 10, 1000);
+    ready(&mut n, i, 1000);
+    let candidate = candidate(&n, i).id;
+    n.activate_ipv6_slaac(i, candidate, 2000).unwrap();
+    let table = n.ipv6_address_table(i).unwrap();
+    let selected = n.select_ipv6_source(i, global(1, 18)).unwrap();
+    assert_eq!(
+        selected,
+        table[0].unwrap().id,
+        "configured global source has deterministic precedence"
+    );
+    assert_ne!(selected, candidate);
+    assert_eq!(
+        n.interface(i.slot).ipv6.unwrap().config,
+        config,
+        "activation never replaces the original static CIDR"
+    );
+}
+
+#[test]
+fn link_cycle_retires_active_epoch_and_control_dad_cannot_restore_its_permission() {
+    let (mut n, i, id) = activated();
+    let old = self_queue(&mut n, i, id);
+    let original = n.bind_udp6(i, 5000).unwrap();
+    n.set_link(i, false).unwrap();
+    assert_eq!(n.udp_endpoint6(old), Err(Error::StaleSocket));
+    n.set_link(i, true).unwrap();
+    primary_ready(&mut n, i, 2000);
+    assert_eq!(n.udp_endpoint6(old), Err(Error::StaleSocket));
+    assert_eq!(n.udp_endpoint6(original).unwrap().address, local(1));
+    assert_eq!(n.select_ipv6_source(i, global(1, 18)), Err(Error::NoRoute));
+    advertise(&mut n, i, 1, 20, 10, 3000);
+    ready(&mut n, i, 3000);
+    let next = candidate(&n, i).id;
+    assert_eq!(next.address(), id.address());
+    assert!(next.generation() > id.generation());
+    assert_eq!(
+        n.bind_udp6_address(i, next, 5000),
+        Err(Error::NoRoute),
+        "link recovery does not reactivate autonomous data"
+    );
+    assert_eq!(n.activate_ipv6_slaac(i, id, 4000), Err(Error::NoRoute));
+    n.activate_ipv6_slaac(i, next, 4000).unwrap();
+    assert!(n.bind_udp6_address(i, next, 5000).is_ok());
+}
+
+#[test]
+fn same_port_receive_demultiplexes_both_live_addresses_by_actual_destination() {
+    let (mut n, i, id) = activated();
+    let original = n.bind_udp6(i, 5000).unwrap();
+    let autonomous = n.bind_udp6_address(i, id, 5000).unwrap();
+    let packets = [
+        (
+            target(global(1, 18)),
+            target(id.address()),
+            b"autonomous".as_slice(),
+        ),
+        (target(local(3)), target(local(1)), b"static".as_slice()),
+    ];
+    for (source, to, bytes) in packets {
+        let p = wire6::udp_packet(source, to, bytes).unwrap();
+        assert_eq!(deliver(&mut n, i, p, mac(3), 2000), Ok(Receive::Udp));
+    }
+    for (socket, source, bytes) in [
+        (autonomous, target(global(1, 18)), b"autonomous".as_slice()),
+        (original, target(local(3)), b"static".as_slice()),
+    ] {
+        let mut data = [0; 32];
+        let received = n.receive_udp6(socket, &mut data);
+        assert_eq!(
+            received.as_ref().map(|received| received.source),
+            Ok(source),
+            "same-port receive must match the actual local destination"
+        );
+        let received = received.unwrap();
+        assert_eq!(
+            received.source, source,
+            "same-port receive must match the actual local destination"
+        );
+        assert_eq!(&data[..received.bytes], bytes);
+        assert_eq!(n.peek_udp6(socket), Err(Error::WouldBlock));
+    }
+}

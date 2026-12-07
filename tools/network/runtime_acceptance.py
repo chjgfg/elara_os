@@ -51,7 +51,8 @@ def control_source(file,old,new):
     if file.endswith('network_runtime/mod.rs'):
         runtime=runtime.replace(old,new,1)
     sources={'memory':ROOT/'src/memory/mod.rs','runtime_policy':ROOT/'src/task_runtime/policy/mod.rs',
-             'network':ROOT/'src/network/mod.rs','device':ROOT/'src/device/mod.rs'}
+             'network':ROOT/'src/network/mod.rs','device':ROOT/'src/device/mod.rs',
+             'timekeeping':ROOT/'src/timekeeping/mod.rs'}
     result='#![cfg_attr(not(test),no_std)]\n#![forbid(unsafe_code)]\n'
     for name,path in sources.items():
         result+='#[path='+json.dumps(path.as_posix())+'] pub mod '+name+';\n'

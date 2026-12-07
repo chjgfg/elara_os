@@ -20,7 +20,7 @@ def capture(args, *, root, record, require, env=None, expected=0, timeout=1800, 
     result=dict(command=args,exit_code=code,seconds=round(time.monotonic()-begin,3),stdout=''.join(lines),timeout=expired.is_set())
     effective=os.environ if env is None else env
     result['cwd']=str(cwd or root)
-    result['environment']={k:effective[k]for k in ['CARGO_HOME','CARGO_TARGET_DIR','RUSTC_WRAPPER','ELARA_GUEST_MANIFEST','TEMP','TMP','TMPDIR','ZIG_LOCAL_CACHE_DIR','ZIG_GLOBAL_CACHE_DIR']if k in effective}
+    result['environment']={k:effective[k]for k in ['CARGO_HOME','CARGO_TARGET_DIR','RUSTC_WRAPPER','ELARA_GUEST_MANIFEST','TEMP','TMP','TMPDIR','ZIG_LOCAL_CACHE_DIR','ZIG_GLOBAL_CACHE_DIR','RUST_MIN_STACK']if k in effective}
     record(result);print('COMMAND_EXIT',code,'seconds',result['seconds'],flush=True)
     require(not expired.is_set(),'command timeout');require(expected is None or code==expected,f'unexpected command exit {code}, expected {expected}')
     return result

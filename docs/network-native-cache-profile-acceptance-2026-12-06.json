@@ -1,0 +1,224 @@
+{
+  "schema": "elara.native-cache-profile.v1",
+  "status": "native_build_profile_passed",
+  "process_id": 19396,
+  "contract": {
+    "environment": {
+      "CARGO_TARGET_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+      "CARGO_INCREMENTAL": "0",
+      "TEMP": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+      "TMP": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+      "TMPDIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+      "ZIG_GLOBAL_CACHE_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+      "ZIG_LOCAL_CACHE_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+      "CARGO_PROFILE_DEV_DEBUG": "0",
+      "CARGO_PROFILE_TEST_DEBUG": "0"
+    },
+    "controls": [
+      "omit-CARGO_PROFILE_DEV_DEBUG",
+      "omit-CARGO_PROFILE_TEST_DEBUG",
+      "bridge-bypass-native-environment"
+    ],
+    "rejected_roots": [
+      "D:\\develop\\workspace\\rust_workspace\\elara_os",
+      "D:\\develop\\workspace\\rust_workspace\\elara_os\\target",
+      "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native"
+    ],
+    "parent_sha256": "5e2599f0178e2eaead86256d8680df8784330390209287f10d96b3ca85b3fb72"
+  },
+  "sources": [
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\tools\\network\\build_cache.py",
+      "bytes": 5231,
+      "sha256": "f32f5b1e5f62b84d69070abe5e07dca783e450bee1f11e30cb7491894474a05a"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\tools\\network\\user_dns_records.py",
+      "bytes": 11125,
+      "sha256": "ac097ba5d7c0fa6ef4e7b0382d8806a4d84dbf4f3d76f1a917216d1c0c224a85"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\tools\\network\\nss_edns_mainline.py",
+      "bytes": 37991,
+      "sha256": "17f9c2b278fe0b0a8e447b30e663dcb392f3579014273a639f4b2bf775d9b9bf"
+    }
+  ],
+  "script": {
+    "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\tools\\network\\build_cache_profile_acceptance.py",
+    "bytes": 16557,
+    "sha256": "a4ee0d0e57d932074df9fcf532dc31f15aa182437ad1f8e0246af96f12bbacd1"
+  },
+  "cargo": {
+    "path": "D:\\develop\\rust\\.cargo\\bin\\cargo.EXE",
+    "bytes": 13551616,
+    "sha256": "88d8258dcf6ae4f7a80c7d1088e1f36fa7025a1cfd1343731b4ee6f385121fc0"
+  },
+  "rlib_before": {
+    "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\debug\\libelara_os.rlib",
+    "bytes": 118399898,
+    "sha256": "55fe4f022e0ddf5933a98616dae0c494f8560cbee1b9650f313da3f9c7d4884d"
+  },
+  "rlib_after": {
+    "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\debug\\libelara_os.rlib",
+    "bytes": 118399898,
+    "sha256": "55fe4f022e0ddf5933a98616dae0c494f8560cbee1b9650f313da3f9c7d4884d"
+  },
+  "commands": [
+    {
+      "argv": [
+        "D:\\develop\\rust\\.cargo\\bin\\cargo.EXE",
+        "build",
+        "--manifest-path",
+        "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\fixture\\Cargo.toml",
+        "--offline",
+        "--locked",
+        "--message-format=json"
+      ],
+      "cwd": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\fixture",
+      "environment": {
+        "CARGO_TARGET_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+        "CARGO_INCREMENTAL": "0",
+        "TEMP": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+        "TMP": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+        "TMPDIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+        "ZIG_GLOBAL_CACHE_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+        "ZIG_LOCAL_CACHE_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0"
+      },
+      "exit_code": 0,
+      "log": {
+        "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\build.log",
+        "bytes": 1385,
+        "sha256": "2fbb0d389cd0f075acc9fd6e095746fde2c16c6b633cfd510f1961af9551a1e0"
+      }
+    },
+    {
+      "argv": [
+        "D:\\develop\\rust\\.cargo\\bin\\cargo.EXE",
+        "test",
+        "--manifest-path",
+        "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\fixture\\Cargo.toml",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--no-run"
+      ],
+      "cwd": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\fixture",
+      "environment": {
+        "CARGO_TARGET_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+        "CARGO_INCREMENTAL": "0",
+        "TEMP": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+        "TMP": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+        "TMPDIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+        "ZIG_GLOBAL_CACHE_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+        "ZIG_LOCAL_CACHE_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0"
+      },
+      "exit_code": 0,
+      "log": {
+        "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\test.log",
+        "bytes": 2532,
+        "sha256": "403a1ae0d7c95cad3aafb2a5ba977a9734c3b49182aacfd5625a2456d4edec9b"
+      }
+    },
+    {
+      "argv": [
+        "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\debug\\deps\\elara_network_cache_profile_check-abf813eabe25c383.exe",
+        "--test-threads=1"
+      ],
+      "cwd": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\fixture",
+      "environment": {
+        "CARGO_TARGET_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+        "CARGO_INCREMENTAL": "0",
+        "TEMP": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+        "TMP": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+        "TMPDIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\tmp",
+        "ZIG_GLOBAL_CACHE_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+        "ZIG_LOCAL_CACHE_DIR": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0"
+      },
+      "exit_code": 0,
+      "log": {
+        "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\execute.log",
+        "bytes": 148,
+        "sha256": "fee5a262575046f85a8032354f7e88ba2e438cd9c662ba8fa06303776dbaecf5"
+      }
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\debug\\libelara_network_cache_profile_check.rlib",
+      "bytes": 3228,
+      "sha256": "eaf50df8df5306fdc7454ca2fa553d0226777d1750cacc23b752692cae62aae1"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\debug\\deps\\libelara_network_cache_profile_check-d9b2a7fec5ecdd32.rmeta",
+      "bytes": 2262,
+      "sha256": "9f92c4b242163f2223d70648164eaf1f9eef2f2f9dd064348a9c22754a6de56a"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\native\\debug\\deps\\elara_network_cache_profile_check-abf813eabe25c383.exe",
+      "bytes": 1618380,
+      "sha256": "0da8256c5ffe4e9af3da0b4eb3279323c69d5ea5ddf44ae193f02a58a3bd0955"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\inputs.json",
+      "bytes": 2711,
+      "sha256": "b84cec740ea1f35ca07bb58db4ba454ce88763f4a0e55a5740c30a885caa5db8"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\build.log",
+      "bytes": 1385,
+      "sha256": "2fbb0d389cd0f075acc9fd6e095746fde2c16c6b633cfd510f1961af9551a1e0"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\build.json",
+      "bytes": 1529,
+      "sha256": "b2cc6c1feeac9c10833716f708a19d724e088ace38d7df105c8b1f3740fdac0f"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\test.log",
+      "bytes": 2532,
+      "sha256": "403a1ae0d7c95cad3aafb2a5ba977a9734c3b49182aacfd5625a2456d4edec9b"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\test.json",
+      "bytes": 1543,
+      "sha256": "7c82e4d280035308e29c01f025005df52674555a0a5c2ad63b62ab905086d278"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\execute.log",
+      "bytes": 148,
+      "sha256": "fee5a262575046f85a8032354f7e88ba2e438cd9c662ba8fa06303776dbaecf5"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\execute.json",
+      "bytes": 1438,
+      "sha256": "e99ca57ceb1e1d4b5064d219ec17b87e40c447a00b72bcacc156a16cfe6c630c"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\fixture\\Cargo.toml",
+      "bytes": 171,
+      "sha256": "5c981166cbfdf152c6f54d107083a6dbdc2fa67b49a55b13bb312a94fde80a55"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\fixture\\Cargo.lock",
+      "bytes": 86,
+      "sha256": "1be5eee6c1f78a34779714c5df89f8244908dff090d3758f8f47dfeb8cf3ea2a"
+    },
+    {
+      "path": "D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-native-cache-profile-2026-12-06-r1\\run-r3\\fixture\\lib.rs",
+      "bytes": 139,
+      "sha256": "ad9b4dc06d6eff13bd2b75034b48ecfbd43791ab56a74fd394c4e546b9d8a3e2"
+    }
+  ],
+  "limits": [
+    "Only native_environment and user_dns_records dev/test environment paths",
+    "Guest/release, direct rustc/Zig and existing artifact sizes are unchanged",
+    "No new network capability, guest/public acceptance, cleanup or measured GiB saving",
+    "No Windows network configuration changes or public connections"
+  ]
+}

@@ -1,10 +1,36 @@
 # ElaraOS · 星澜
 
+[网络完整收尾执行计划](docs/network-completion-plan.md)：先完成必需 HTTPS 联网闭环，再逐项推进全部 11 类能力；每块独立合入 main、验收、交付双远端并按归属清理测试产物。当前完成状态以[网络唯一账本](docs/network.md)为准。
+
+2026-12-05，当前在原 Network/Service/Runtime 和真实双 VirtIO 上接入 TCP6 Established data/纯 ACK 的 RX reader wire 费用归属，覆盖目标包括 creator/可读继承者、data/ACK 各一次真实预算 Wait/同帧 Retry、关闭前双向载荷和独立 ACK。本批状态须由正式回执、独立复验及双远端实核共同判定；十四次同源来宾启动、原生/机制对照、正式聚合和独立复验的入口与边界见[网络唯一账本](docs/network.md#tcp6-established-data纯-ack-的-rx-reader-归属2026-12-05正式验收门)。这不证明 TCP 其他状态、CPU 费用、公平接收、多队列/SMP、公网 IPv6 或完整网络模块完成。
+
+2026-12-02，用户态显式EDNS0已接parser、one-shot resolver、四槽持久TCP流水线及固定NSS的独立native入口；统一同源集成、原NSS四次兼容启动与证据分级见[网络唯一账本](docs/network.md#用户态显式edns与原nss兼容集成2026-12-02)。原16KiB程序门不变；EDNS真实wire、DNSSEC及交互NSS仍待后续验收，只有正式回执与独立verify通过才认领本批交付。
+
+2026-12-02，新增独立受权的用户态 `/bin/ip` 查询和 `/bin/netcfg dhcp` 管理，复用原 Network/Service、Runtime、用户页 pin 与 I/O 桶；未配置来宾网卡的真实 Shell/DHCP 获取、停止、再次获取及无授权镜像，由[网络唯一账本](docs/network.md#ring3-shell-ip与受权dhcp配置2026-12-02)中的同源入口独立验收。只有正式 JSON 为 milestone_passed 且独立 verify 通过才认领整机交付；租约常驻续期、NSS 自动发布及完整自动联网继续建设。
+
+2026-12-02，用户态DNS新增调用者持有的四槽持久TCP流水线，同连接跨批复用、乱序响应归槽、绝对deadline、显式取消和关闭失败保留能力；78项native、8个必要性反例与允许/拒绝各初启重启的4次完整Ring3正式门见[网络唯一账本](docs/network.md#用户态dns持久连接与四槽流水线2026-12-02)。只有正式JSON及独立verify通过才认领该层交付；私有夹具不代表公网解析、EDNS、DNSSEC或NSS自动接线完成。
+
+2026-12-02，DHCPv4可信核心新增有界请求、租约续租/重绑定与原子IPv4配置，候选ARP提交证明、阻塞时冲突及双族选择撤销沿原Network/Service资源门；811共享/10生产门反例及4次静态UDP4/UDP6兼容启动的正式入口、边界和回执条件见[网络唯一账本](docs/network.md#有界dhcpv4与原子ipv4租约配置2026-12-02)。尚不代表Ring3配置服务或自动联网，整个网络继续建设。
+
+2026-12-02，新增显式装载的固定NSS用户库，沿原VFS读取来宾/etc三份配置并严格执行读取权限；双尾点原标签先校验，残缺配置不可使用。42边界/8必要性对照及允许/拒绝配置的4次完整Ring3正式门、真实执行证据与交互命令尚未接入的边界见[网络唯一账本](docs/network.md#用户态固定nss与原vfs配置权限2026-12-02)。仅正式JSON及独立verify通过才认领交付。
+
+2026-12-02，用户态DNS新增显式UDP TC→独立授权TCP53回退，20项native/原8192边界、782共享、3项必要性对照与私有hub的4次完整Ring3启动通过；执行源码、完整wire、权限拒绝和历史回执保持见[网络唯一账本](docs/network.md#用户态dns显式tc到tcp回退2026-12-02)。持久/流水线TCP、NSS、EDNS/DNSSEC及完整七项继续推进。
+
+2026-12-02，新增真实Ring3 Shell `/bin/getent hosts NAME` 与 `/bin/curl [-i] http://NAME/PATH`，沿原fork/exec继承显式网络授权，经原syscall49与VirtIO完成DNS/HTTP。SDK标准编译器内存ABI复用原el_mem*，原16KiB程序容量门保持。正式782共享、8次完整启动、无授权真镜像与独立wire复核的入口和准确限制见[网络唯一账本](docs/network.md#ring3-shell-getent与有限curl2026-12-02)；仅正式JSON及独立verify通过才认领本轮交付。ip/ping/ss、TLS及整个七项继续建设。
+
+2026-12-02，新增独立Ring3父子进程双socket持续争用夹具，沿原网络ABI、Service DRR及真实NIC核对创建者/继承者完整TaskKey；控制IPC不搬网络载荷，并以保留创建者引用、实际FIFO两种镜像验证归属与公平判据。782共享、26次完整启动的正式条件、回执及RX/优先级/多队列/SMP边界见[网络唯一账本](docs/network.md#ring3父子进程持续争用与继承者wire费用2026-12-02)。本增量须正式JSON及独立verify通过才认领；整体七项和完整用户态NET继续建设。
+
+2026-12-02，原SocketProbe默认接Service DRR字节公平发送，复用原Runtime、真实socket费用、四槽队列及VirtIO；新增原Ring3同接口双socket、20/1200字节载荷、真实ACK补包的持续争用验收，FIFO真实镜像必须被同一公平判据拒绝。782共享、18次完整启动目标、发送历史显式退休成本及准确验收范围见[网络唯一账本](docs/network.md#真实nic字节公平接线与ring3持续争用2026-12-02)。此18次门仅覆盖同进程两socket，多进程后续增量见顶部；RX归属、优先级、多队列/SMP仍待建设，整体七项与完整用户态NET未完成。
+
+准确选帧里程碑快照（2026-12-02）：原四深度发送队列新增准确候选与非队头记录发送，保留同socket顺序及每报文分片cursor；旧候选/重放/接口代际在后端前拒绝，原Budget/history/DAD/过滤撤销共用同一提交门。767项共享测试、13项新必要性对照加原31项及12次原六协议Ring3回归见[网络唯一账本](docs/network.md#原队列准确选帧与分片提交核心2026-12-02)。该里程碑只完成选帧基础，后续Service字节公平入口见上节，真实NIC接线另验。
+
+2026-12-02，网络原Service/VirtIO新增socket出站FIFO计费，准确保留双族socket、共享listener和实际accept进程归属，创建者关闭后由合法继承者承担原任务桶费用，控制流量显式分账；751项共享测试、31项必要性对照及12次原六协议Ring3启动的正式回执条件、复现入口与RX/公平排队/SMP边界统一见[网络唯一账本](docs/network.md#实际socket出站wire归属与分账2026-12-02)。整体网络与完整用户态NET仍在持续建设。
+
 2026-12-01，时间V1交付时单列的两项宿主回归已修复：`cat`精确核对65537字节流式输出，已观察的合作式取消不再追加伪错误，原运行时空stderr与worker回收断言保持通过；九项取消边界守卫全部通过，完整库1467通过/0失败/4忽略。随后修复`accounting_cli`旧助手把拒绝诊断错误要求为空stderr的测试契约，15项accounting CLI现为15通过/0失败。相关受影响目标、Clippy与构建均通过，证据统一见[宿主回归账本](docs/shell-improvements.md#2026-12-01-宿主回归修复)。
 
 时间V1交付快照（2026-12-01，9293583）：时间与日期管理 V1 已完成约定的独立模块范围验收：20项时间专项、16个命令进程场景、3组QEMU及6组摘门对照通过，默认构建和最终严格全目标Clippy成功；当时的全库及旧集成两项既存失败保留在历史回执中，后续修复见上方。能力、复现入口、正式回执及后续Shell/Ring3接入边界统一见[时间管理账本](docs/timekeeping.md)。
 
-2026-12-01，init／系统服务管理在独立分支 codex/service-manager 接入统一用户内核：真实 Ring3 init、两个独立服务、配置依赖、代际就绪、全域回收、自动重启与崩溃抑制、逆依赖关停及持久启动身份。Windows、Linux、SSE、AVX 及摘门对照均按源码摘要绑定；宿主策略测试不代替用户态服务实跑，不外推为 systemd/POSIX 或完整 ACPI 关机。当前实现、可执行命令、容量成本及正式验收/Git收口状态只以[服务管理账本](docs/service-manager.md)为准。
+2026-12-07，init／系统服务管理完成最新 main 集成验收（1256 项策略，Windows/Linux 各 1196 项回归，4 次 SSE/AVX Ring3 启动及 11 项摘门对照）：真实 Ring3 init、两个独立服务、配置依赖、代际就绪、全域回收、自动重启与崩溃抑制、逆依赖关停及持久启动身份。Windows、Linux、SSE、AVX 及摘门对照均按源码摘要绑定；宿主策略测试不代替用户态服务实跑，不外推为 systemd/POSIX 或完整 ACPI 关机。当前实现、可执行命令、容量成本及正式验收/Git收口状态只以[服务管理账本](docs/service-manager.md)为准。
 
 2026-12-01，Shell四项改进及追加收口已集成main的ed98d2c基线，源码范围为558文件。实现、容量边界及当前验收状态统一见[Shell改进账本](docs/shell-improvements.md)，本次同源证据见[12月1日回执](docs/shell-improvements-acceptance-2026-12-01.json)。与网络模块的并行开发使用独立worktree，共享main更新及Gitee/GitHub推送按双方协调的窗口串行进行；网络尚未提交的TCP用户态接线不纳入本次Shell回执。
 
@@ -14,7 +40,7 @@
 
 2026-11-30，设备模型、总线与驱动框架在独立目录 [src/device](src/device/mod.rs) 和分支 codex/device-model 开发。PCI发现/资源独占、代际生命周期、共享物理池DMA、现代VirtIO Block、既有ATA适配及原用户内核接入已完成既定x86-64/QEMU范围验收：[17阶段正式回执](docs/device-model-acceptance-2026-11-30.json)记录Windows/Linux各342项相关库测试、Windows宿主另37项、9次设备启动、12次用户内核启动及23项必要性对照全部通过。能力、成本、复现命令及未实现项统一见[设备账本](docs/device-model.md)；独立真实INTx与集成Polled分列，未将QEMU有限平台范围外推为全部硬件驱动完成。
 
-2026-11-30，有界Ethernet/ARP/IPv4/ICMP/UDP/TCP与DNS核心已接独立QEMU内核的现代VirtIO网卡、轮询及共享PIC INTx完成门、真实DMA与复位回收，并补1500字节内IPv4分片收发/重组及原过滤、预算和撤销、有界ICMP错误通知/回复、Network内共享限速、重组超时原始引用及4槽ICMP待发/ARP重试、取消、撤销和绝对到期；现增32槽后端接受历史、ingest时固定的ICMP候选/歧义与原端点撤销，候选不当身份认证，不自动改PMTU/TCP。可执行入口、同源验收及资源边界见[网络账本](docs/network.md)。网络子系统整体仍in_progress，可信接口worker已可显式复用原TaskKey/共享IoShaper及原MemoryManager驱动真实NIC/DMA；统一用户内核已接真实设备向量分发并验证原始Ethernet/块设备共存，connected UDP4已接原Runtime能力、用户拷贝、阻塞唤醒和真实Ring3 fork/exec，connected UDP4历史见[Socket验收](tools/network/socket_acceptance.py)；当前新增外部缓冲可复用TCP通道及轮询/INTx真实NIC接线，正式复现入口为[通道验收](tools/network/stream_acceptance.py)；TCP/UDP6用户ABI、每wire Socket整形及Shell网络命令仍待接；验收只用QEMU内部hub，不修改Windows网络配置。TCP依赖使声明的最低Rust版本提升为1.91，本机实测1.92.0。
+2026-11-30，有界Ethernet/ARP/IPv4/ICMP/UDP/TCP与DNS核心已接独立QEMU内核的现代VirtIO网卡、轮询及共享PIC INTx完成门、真实DMA与复位回收，并补1500字节内IPv4分片收发/重组及原过滤、预算和撤销、有界ICMP错误通知/回复、Network内共享限速、重组超时原始引用及4槽ICMP待发/ARP重试、取消、撤销和绝对到期；现增32槽后端接受历史、ingest时固定的ICMP候选/歧义与原端点撤销，候选不当身份认证，不自动改PMTU/TCP。可执行入口、同源验收及资源边界见[网络账本](docs/network.md)。网络子系统整体仍in_progress，可信接口worker已可显式复用原TaskKey/共享IoShaper及原MemoryManager驱动真实NIC/DMA；统一用户内核已接真实设备向量分发并验证原始Ethernet/块设备共存，connected UDP4已接原Runtime能力、用户拷贝、阻塞唤醒和真实Ring3 fork/exec，connected UDP4历史见[Socket验收](tools/network/socket_acceptance.py)；外部缓冲可复用TCP通道及TCP4 Ring3 ABI已接原服务；共享监听端口、backlog和accept已由8f37ebe交付；后续增量在原8槽socket、队列、过滤和Budget上增加IPv6地址族及::1 UDP回环，IPv6历史状态与588项/77次完整门见[网络唯一账本](docs/network.md#ipv6-共享资源与回环-udp2026-12-01)及[IPv6回环验收](tools/network/ipv6_acceptance.py)，监听574项/77次为历史冻结基线；后续静态Ethernet UDP6、有限NS/NA与单地址DAD在原共享池接线，当前643项/70项摘门及实际回执条件见[唯一账本](docs/network.md)；当前connected UDP6已接原Service/syscall49与C SDK，共用原8槽并独立授权，660项共享/23项指定对照已由d4ae2a9交付；真实UDP6 Ring3、两VirtIO上的DAD/ND与5个双向数据报开发双启动已通过，16次完整门及实际回执条件见[唯一账本顶部](docs/network.md)；静态TCP6核心/可复用Pool增量已接原4槽及双族清退，675项/8次原场景回归完整门和实际回执条件见同一账本顶部；TCP6原Runtime/syscall49/C SDK的695项/26项摘门已由1e9d8ba交付；真实TCP6 Ring3已通过两次开发启动，新增公共read/write与IPC对象号隔离守卫，696项共享/18次启动完整门及正式回执条件见同一账本顶部；TCP6共享backlog核心新增bind_listener6/accept6，702项/10次旧Ring3回归完整门及准确边界见同一账本顶部；现进一步接原Runtime/ABI/SDK，719项与新旧54项编译后指定断言及50组SDK编码完整门见顶部；真实IPv6共享backlog Ring3已接两条连接及最后listener关闭后512/384字节传输，719项与20次完整启动的正式条件和原OOM判据修订见同一账本顶部；原队列Egress来源现提供双族tuple、socket代际、TCP epoch及每分片真实帧成本的只读观察，729项/12次原Ring3回归完整门及准确边界见同一账本顶部；Runtime现可按真实网络引用选择创建者/存活继承者，739项及12次原Ring3回归完整门条件见同一账本顶部；该739项历史阶段尚未接实际wire收费；当前已完成原Service/VirtIO的socket出站收费与控制分账，RX仍worker，公平排队、多队列/SMP与Shell网络命令仍待接；RA/完整NUD仍待接；IPv6公网未验收；最小用户态NET已在真实Ring3访问百度HTTP并收到YouTube的HTTPS跳转，594项/10次正式门及准确边界见[网络账本顶部](docs/network.md#ring3-实际外网与用户态-net-基础2026-12-02)。原Rust DNS核心新增有界持久连接/4槽流水线，608项共享/10项必要性对照的正式门和用户库尚未集成的边界见[网络唯一账本](docs/network.md)；当前EDNS0核心增量、620项与14+10项对照的完整门及实际回执条件见同一账本顶部；DO不代表DNSSEC验签。HTTPS/TLS和完整七项仍待补；不修改Windows网络配置。TCP依赖使声明的最低Rust版本提升为1.91，本机实测1.92.0。
 
 2026-11-30，“用户程序运行与系统调用”的六项剩余能力已完成并通过九阶段同源验收，在账本列明的Elara ABI与容量范围内为 **complete**：Ring3 IFUNC与构造/析构、独立dlopen/dlsym/dlclose组、Shell管道/重定向/作业控制、进程信号与pipe/socketpair，以及cwd/持久目录文件环境。共享策略229项、Windows/Linux各254项、Windows宿主集成另37项、AVX/SSE各初启及重启19场景、12项必要性对照全部通过。见[正式回执](docs/user-runtime-completion-acceptance-2026-11-30.json)、[单一能力账本](docs/user-runtime.md)与[复现入口](tools/user_runtime/completion.py)；历史回执仅证明各自快照。
 

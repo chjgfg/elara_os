@@ -8,7 +8,7 @@ rust-version = "1.91"
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("memory-host"))'] }
 [dependencies]
-smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ip", "proto-ipv4", "socket-tcp", "socket-tcp-reno"] }
+smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-reno", "iface-max-addr-count-3"] }
 [[bin]]
 name = "elara-network-kernel"
 path = "main.rs"

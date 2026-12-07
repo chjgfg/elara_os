@@ -15,7 +15,23 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 mod deferred;
+mod dhcp;
+mod echo6;
+mod egress;
 mod history;
+mod ingress;
+mod ipv4_tcp;
+mod ipv6;
+mod ipv6_addressing;
+mod ipv6_nd;
+mod ipv6_ra;
+mod ipv6_rs;
+mod ipv6_tcp;
+mod query;
+pub use query::InterfaceSnapshot;
+mod selection;
+mod tcp_lifecycle;
+use super::{ipv6::nd::Address6, Ipv6};
 static INSTANCES: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy)]
 enum NeighborState {
@@ -30,14 +46,56 @@ enum NeighborState {
     },
 }
 #[derive(Clone, Copy)]
+enum NeighborAddress {
+    Ipv4(Ipv4),
+    Ipv6(Ipv6),
+}
+impl From<Ipv4> for NeighborAddress {
+    fn from(v: Ipv4) -> Self {
+        Self::Ipv4(v)
+    }
+}
+impl From<Ipv6> for NeighborAddress {
+    fn from(v: Ipv6) -> Self {
+        Self::Ipv6(v)
+    }
+}
+impl PartialEq<Ipv4> for NeighborAddress {
+    fn eq(&self, rhs: &Ipv4) -> bool {
+        matches!(self, Self::Ipv4(v) if v == rhs)
+    }
+}
+impl PartialEq<Ipv6> for NeighborAddress {
+    fn eq(&self, rhs: &Ipv6) -> bool {
+        matches!(self, Self::Ipv6(v) if v == rhs)
+    }
+}
+impl PartialEq for NeighborAddress {
+    fn eq(&self, rhs: &Self) -> bool {
+        match rhs {
+            Self::Ipv4(v) => self == v,
+            Self::Ipv6(v) => self == v,
+        }
+    }
+}
+#[derive(Clone, Copy)]
 struct Neighbor {
-    address: Ipv4,
+    address: NeighborAddress,
+    published: bool,
+    queued: bool,
     state: NeighborState,
 }
 struct Interface {
+    dhcp: Option<super::dhcp::Client>,
+    ipv6: Option<Address6>,
+    addressing: super::ipv6::addressing::State,
+    router_discovery: super::ipv6::ra::State,
     errors: Queue<IcmpNotification, QUEUE_DEPTH>,
     tcp_active: bool,
     tcp_epoch: u64,
+    tcp_ipv4_lost: bool,
+    tcp_ipv4_generation: Option<u64>,
+    tcp_ipv4_retired: bool,
     tcp_receive: Queue<Frame, QUEUE_DEPTH>,
     filter: Policy,
     filter_stats: FilterStats,
@@ -45,10 +103,14 @@ struct Interface {
     up: bool,
     transmit: Queue<Outbound, QUEUE_DEPTH>,
     echoes: Queue<Echo, QUEUE_DEPTH>,
+    echoes6: Queue<super::echo6::Queued, QUEUE_DEPTH>,
+    echo6_epoch: Option<u64>,
     neighbors: [Option<Neighbor>; NEIGHBORS],
     stats: InterfaceStats,
 }
 struct Socket {
+    ipv6_address: Option<super::ipv6::addressing::AddressId6>,
+    family: AddressFamily,
     interface: InterfaceId,
     port: u16,
     receive: Queue<Datagram, QUEUE_DEPTH>,
@@ -71,6 +133,13 @@ pub struct Network {
     now: u64,
     reassembly: Reassembly,
 }
+
+struct UdpIngressBinding<'a> {
+    socket: SocketId,
+    local: Endpoint,
+    peer: Endpoint,
+    payload: &'a [u8],
+}
 impl Network {
     pub(crate) fn instance_id(&self) -> u64 {
         self.instance
@@ -87,9 +156,9 @@ impl Network {
             error_limiter: icmp::Limiter::new(),
             icmp_stats: IcmpStats::default(),
             instance,
-            interfaces: core::array::from_fn(|_| None),
+            interfaces: [const { None }; INTERFACES],
             interface_generations: [0; INTERFACES],
-            sockets: core::array::from_fn(|_| None),
+            sockets: [const { None }; SOCKETS],
             socket_generations: [0; SOCKETS],
             routes: [None; ROUTES],
             now: 0,
@@ -116,6 +185,13 @@ impl Network {
         {
             return Err(Error::StaleSocket);
         }
+        if self.sockets[id.slot]
+            .as_ref()
+            .and_then(|s| s.ipv6_address)
+            .is_some_and(|address| self.address_binding6(address).is_err())
+        {
+            return Err(Error::StaleSocket);
+        }
         Ok(id.slot)
     }
     fn time(&mut self, now: u64) -> Result<(), Error> {
@@ -123,6 +199,13 @@ impl Network {
             return Err(Error::ClockReversed);
         }
         self.now = now;
+        self.expire_dhcp(now);
+        for at in 0..self.interfaces.len() {
+            if self.interfaces[at].is_some() {
+                self.interface_mut(at).addressing.expire(now);
+                self.purge_address_sockets6(at);
+            }
+        }
         Ok(())
     }
     fn interface(&self, at: usize) -> &Interface {
@@ -133,7 +216,7 @@ impl Network {
     }
     pub fn add_interface(&mut self, config: InterfaceConfig) -> Result<InterfaceId, Error> {
         if self.interfaces.iter().flatten().any(|i| {
-            i.config.address == config.address
+            (config.address.unicast() && i.config.address == config.address)
                 || (i.config.link == config.link && config.link != Link::Loopback)
         }) {
             return Err(Error::AddressInUse);
@@ -147,9 +230,16 @@ impl Network {
             .checked_add(1)
             .ok_or(Error::IdentityExhausted)?;
         self.interfaces[at] = Some(Interface {
+            dhcp: None,
+            ipv6: None,
+            addressing: super::ipv6::addressing::State::new(),
+            router_discovery: super::ipv6::ra::State::new(),
             errors: Queue::new(),
             tcp_active: false,
             tcp_epoch: 0,
+            tcp_ipv4_lost: false,
+            tcp_ipv4_generation: Some(0),
+            tcp_ipv4_retired: false,
             tcp_receive: Queue::new(),
             filter: Policy::new(Action::Allow, Action::Allow),
             filter_stats: FilterStats::default(),
@@ -157,6 +247,8 @@ impl Network {
             up: true,
             transmit: Queue::new(),
             echoes: Queue::new(),
+            echoes6: Queue::new(),
+            echo6_epoch: Some(1),
             neighbors: [None; NEIGHBORS],
             stats: InterfaceStats::default(),
         });
@@ -189,6 +281,7 @@ impl Network {
     pub fn set_link(&mut self, id: InterfaceId, up: bool) -> Result<(), Error> {
         let at = self.interface_index(id)?;
         if !up {
+            self.retire_echo6(at);
             self.sent_history.revoke(id, |_| true, false);
             self.revoke_deferred(id, icmp::ErrorRevocation::LinkDown);
             self.revoke_errors(at);
@@ -196,6 +289,7 @@ impl Network {
         }
         let interface = self.interface_mut(at);
         if !up {
+            dhcp::link_down(interface);
             while let Some(packet) = interface.transmit.pop() {
                 let (frames, _) = packet.cost(interface.config.link, interface.config.mtu);
                 interface.stats.tx_discarded =
@@ -203,8 +297,23 @@ impl Network {
             }
             interface.tcp_receive.clear();
             interface.neighbors.fill(None);
+            interface.router_discovery.clear();
+            interface
+                .addressing
+                .retire(super::ipv6::addressing::SlaacRetirement6::LinkCycle);
+            if let Some(address) = &mut interface.ipv6 {
+                address.state = super::AddressState6::ProbeNeeded { not_before: 0 };
+            }
+            for socket in self
+                .sockets
+                .iter_mut()
+                .flatten()
+                .filter(|s| s.interface == id && s.family == AddressFamily::Ipv6)
+            {
+                socket.receive.clear();
+            }
         }
-        interface.up = up;
+        self.interface_mut(at).up = up;
         Ok(())
     }
     pub fn config(&self, id: InterfaceId) -> Result<InterfaceConfig, Error> {
@@ -348,6 +457,9 @@ impl Network {
             if decision.action == Action::Allow {
                 assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
             } else {
+                ipv6_nd::discarded(i, frame.as_bytes());
+                dhcp::discarded(i, frame.as_bytes());
+                ipv6_rs::discarded(i, frame.as_bytes());
                 let (frames, bytes) = frame.cost(i.config.link, i.config.mtu);
                 i.filter_stats
                     .record_many(Direction::Egress, decision, bytes, frames);
@@ -385,16 +497,25 @@ impl Network {
     }
     pub fn remove_route(&mut self, route: Route) -> Result<(), Error> {
         self.interface_index(route.interface)?;
-        let slot = self
+        let (position, slot) = self
             .routes
             .iter_mut()
-            .find(|r| **r == Some(route))
+            .enumerate()
+            .find(|(_, r)| **r == Some(route))
             .ok_or(Error::NoRoute)?;
         *slot = None;
+        if let Some(client) = &mut self.interface_mut(route.interface.slot).dhcp {
+            if client.route == Some(position) {
+                client.route = None;
+            }
+        }
         Ok(())
     }
     fn next_hop(&self, at: usize, destination: Ipv4) -> Result<Ipv4, Error> {
         let config = self.interface(at).config;
+        if !config.address.unicast() {
+            return Err(Error::NoRoute);
+        }
         if !config.host(destination) || (config.link != Link::Loopback && destination.0[0] == 127) {
             return Err(Error::InvalidEndpoint);
         }
@@ -443,6 +564,8 @@ impl Network {
         let i = self.interface_mut(at);
         i.tcp_epoch = epoch;
         i.tcp_active = true;
+        i.tcp_ipv4_lost = false;
+        i.tcp_ipv4_retired = false;
         Ok(super::tcp::Lease {
             interface: id,
             epoch: i.tcp_epoch,
@@ -488,7 +611,7 @@ impl Network {
     ) -> Result<SendOutcome, Error> {
         let at = self.tcp_index(lease)?;
         let ip = wire::ip(frame.as_bytes())?;
-        if ip.protocol != 6 || ip.source != self.interface(at).config.address {
+        if ip.protocol != 6 || ip.source != self.tcp_address4(lease)?.address() {
             return Err(PacketError::Source.into());
         }
         wire::tcp(&ip)?;
@@ -497,6 +620,10 @@ impl Network {
             return Err(Error::MessageTooLarge);
         }
         self.time(now)?;
+        // Time may expire DHCP and revoke this family after the read-only check.
+        if ip.source != self.tcp_address4(lease)?.address() {
+            return Err(PacketError::Source.into());
+        }
         self.send_ip(at, destination, frame, now)
     }
     pub(crate) fn tcp_route(
@@ -504,6 +631,7 @@ impl Network {
         lease: super::tcp::Lease,
         destination: Ipv4,
     ) -> Result<(), Error> {
+        self.tcp_address4(lease)?;
         self.next_hop(self.tcp_index(lease)?, destination)?;
         Ok(())
     }
@@ -515,7 +643,7 @@ impl Network {
         let at = self.tcp_index(lease)?;
         self.revoke_sent_origin(lease.interface, |origin| {
             matches!(origin,
-            super::history::SentOrigin::Tcp { transport_epoch, local_port }
+            super::history::SentOrigin::Tcp { transport_epoch, local_port, .. }
                 if transport_epoch == lease.epoch && port.is_none_or(|p| p == local_port))
         });
         self.reassembly.clear(lease.interface, Some(6));
@@ -523,17 +651,8 @@ impl Network {
         let mut purged = 0;
         for _ in 0..i.transmit.len() {
             let frame = i.transmit.pop().expect("bounded queue");
-            let ip_bytes = match i.config.link {
-                Link::Loopback => Some(frame.as_bytes()),
-                Link::Ethernet(_) => wire::ethernet(frame.as_bytes())
-                    .ok()
-                    .and_then(|e| (e.protocol == 0x0800).then_some(e.data)),
-            };
-            let remove = ip_bytes
-                .and_then(|b| wire::ip(b).ok())
-                .filter(|p| p.protocol == 6)
-                .and_then(|p| wire::tcp(&p).ok())
-                .is_some_and(|(source, _)| port.is_none_or(|p| p == source));
+            let remove = super::tcp::flow::packet(i.config.link, frame.as_bytes())
+                .is_some_and(|(source, _)| port.is_none_or(|p| p == source.port));
             if remove {
                 purged += 1;
                 let (frames, _) = frame.cost(i.config.link, i.config.mtu);
@@ -544,10 +663,8 @@ impl Network {
         }
         for _ in 0..i.tcp_receive.len() {
             let frame = i.tcp_receive.pop().expect("bounded receive queue");
-            let remove = wire::ip(frame.as_bytes())
-                .ok()
-                .and_then(|p| wire::tcp(&p).ok())
-                .is_some_and(|(_, destination)| port.is_none_or(|p| p == destination));
+            let remove = super::tcp::flow::packet(Link::Loopback, frame.as_bytes())
+                .is_some_and(|(_, destination)| port.is_none_or(|p| p == destination.port));
             if !remove {
                 assert!(i.tcp_receive.push(frame).is_ok(), "vacated receive slot");
             }
@@ -563,17 +680,105 @@ impl Network {
         i.tcp_active = false;
         Ok(())
     }
+    /// Observe only complete frames still owned by this core for one typed flow.
+    pub(crate) fn tcp_flow_pending(
+        &self,
+        lease: super::tcp::Lease,
+        port: u16,
+        peer: impl Into<super::tcp::flow::Peer>,
+    ) -> Result<bool, Error> {
+        let peer = peer.into();
+        let i = self.interface(self.tcp_index(lease)?);
+        let tx = i.transmit.iter().any(|frame| {
+            super::tcp::flow::packet(i.config.link, frame.as_bytes())
+                .is_some_and(|(source, destination)| source.port == port && destination == peer)
+        });
+        let rx = i.tcp_receive.iter().any(|frame| {
+            super::tcp::flow::packet(Link::Loopback, frame.as_bytes())
+                .is_some_and(|(source, destination)| source == peer && destination.port == port)
+        });
+        Ok(tx || rx)
+    }
+    /// Revoke a shared-port flow without crossing family, peer, or epoch.
+    pub(crate) fn tcp_purge_flow(
+        &mut self,
+        lease: super::tcp::Lease,
+        port: u16,
+        peer: impl Into<super::tcp::flow::Peer>,
+    ) -> Result<(), Error> {
+        let peer = peer.into();
+        let at = self.tcp_index(lease)?;
+        if let Some(peer) = peer.v4() {
+            self.revoke_sent_origin_matching(lease.interface,
+                |origin| matches!(origin, super::history::SentOrigin::Tcp { transport_epoch, local_port, peer: remote }
+                    if transport_epoch==lease.epoch && local_port==port && remote==peer),
+                |quote| quote.protocol()==6 && quote.destination()==peer.address
+                    && wire::word(quote.transport_prefix(),0)==port
+                    && wire::word(quote.transport_prefix(),2)==peer.port);
+            // Preserve the original conservative IPv4 fragment revocation.
+            self.reassembly.clear(lease.interface, Some(6));
+        }
+        let i = self.interface_mut(at);
+        for _ in 0..i.transmit.len() {
+            let frame = i.transmit.pop().expect("bounded queue");
+            let remove = super::tcp::flow::packet(i.config.link, frame.as_bytes())
+                .is_some_and(|(source, destination)| source.port == port && destination == peer);
+            if remove {
+                let (frames, _) = frame.cost(i.config.link, i.config.mtu);
+                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(frames as u64);
+            } else {
+                assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
+            }
+        }
+        for _ in 0..i.tcp_receive.len() {
+            let frame = i.tcp_receive.pop().expect("bounded receive queue");
+            let remove = super::tcp::flow::packet(Link::Loopback, frame.as_bytes())
+                .is_some_and(|(source, destination)| source == peer && destination.port == port);
+            if !remove {
+                assert!(i.tcp_receive.push(frame).is_ok(), "vacated receive slot");
+            }
+        }
+        Ok(())
+    }
     pub fn bind_udp(&mut self, interface: InterfaceId, port: u16) -> Result<SocketId, Error> {
-        self.interface_index(interface)?;
+        self.bind_udp_family(interface, port, AddressFamily::Ipv4)
+    }
+    fn bind_udp_family(
+        &mut self,
+        interface: InterfaceId,
+        port: u16,
+        family: AddressFamily,
+    ) -> Result<SocketId, Error> {
+        let address = if family == AddressFamily::Ipv6 {
+            Some(self.static_address_id6(interface)?)
+        } else {
+            None
+        };
+        self.bind_udp_family_address(interface, port, family, address)
+    }
+    fn bind_udp_family_address(
+        &mut self,
+        interface: InterfaceId,
+        port: u16,
+        family: AddressFamily,
+        address: Option<super::ipv6::addressing::AddressId6>,
+    ) -> Result<SocketId, Error> {
+        let interface_at = self.interface_index(interface)?;
         if port == 0 {
             return Err(Error::InvalidEndpoint);
         }
-        if self
-            .sockets
-            .iter()
-            .flatten()
-            .any(|s| s.interface == interface && s.port == port)
+        if family == AddressFamily::Ipv4
+            && port == super::dhcp::CLIENT_PORT
+            && self.interface(interface_at).dhcp.is_some()
         {
+            return Err(Error::AddressInUse);
+        }
+        if self.sockets.iter().flatten().any(|s| {
+            s.interface == interface
+                && s.family == family
+                && s.port == port
+                && s.ipv6_address == address
+        }) {
             return Err(Error::AddressInUse);
         }
         let at = self
@@ -585,6 +790,8 @@ impl Network {
             .checked_add(1)
             .ok_or(Error::IdentityExhausted)?;
         self.sockets[at] = Some(Socket {
+            ipv6_address: address,
+            family,
             interface,
             port,
             receive: Queue::new(),
@@ -607,11 +814,11 @@ impl Network {
             super::history::SentOrigin::Udp(owner) if owner == socket)
         });
         self.purge_udp_transmit(socket, |_| true)?;
-        let interface = self.sockets[at]
-            .as_ref()
-            .expect("validated socket")
-            .interface;
-        self.reassembly.clear(interface, Some(17));
+        let original = self.sockets[at].as_ref().expect("validated socket");
+        let interface = original.interface;
+        if original.family == AddressFamily::Ipv4 {
+            self.reassembly.clear(interface, Some(17));
+        }
         self.sockets[at] = None;
         Ok(())
     }
@@ -626,22 +833,31 @@ impl Network {
             .as_ref()
             .expect("validated socket");
         let port = socket.port;
+        let family = socket.family;
+        let address6 = socket.ipv6_address.map(|id| id.address());
         let at = self.interface_index(socket.interface)?;
         let i = self.interface_mut(at);
         let mut purged = 0;
         for _ in 0..i.transmit.len() {
             let frame = i.transmit.pop().expect("bounded queue");
-            let ip_bytes = match i.config.link {
-                Link::Loopback => Some(frame.as_bytes()),
-                Link::Ethernet(_) => wire::ethernet(frame.as_bytes())
+            let remove = match (
+                family,
+                wire::network_payload(i.config.link, frame.as_bytes())?,
+            ) {
+                (AddressFamily::Ipv4, wire::NetworkPayload::Ipv4(bytes)) => wire::ip(bytes)
                     .ok()
-                    .and_then(|e| (e.protocol == 0x0800).then_some(e.data)),
+                    .filter(|p| p.protocol == 17)
+                    .and_then(|p| wire::udp(&p).ok())
+                    .is_some_and(|p| p.source == port && discard(p.data)),
+                (AddressFamily::Ipv6, wire::NetworkPayload::Ipv6(bytes)) => {
+                    super::ipv6::wire::packet(bytes)
+                        .ok()
+                        .filter(|p| p.protocol == 17 && Some(p.source) == address6)
+                        .and_then(|p| super::ipv6::wire::udp(&p).ok())
+                        .is_some_and(|p| p.source == port && discard(p.data))
+                }
+                _ => false,
             };
-            let remove = ip_bytes
-                .and_then(|b| wire::ip(b).ok())
-                .filter(|p| p.protocol == 17)
-                .and_then(|p| wire::udp(&p).ok())
-                .is_some_and(|p| p.source == port && discard(p.data));
             if remove {
                 purged += 1;
                 let (frames, _) = frame.cost(i.config.link, i.config.mtu);
@@ -654,7 +870,7 @@ impl Network {
     }
     /// Query an existing capability; this grants no access to another socket.
     pub fn udp_endpoint(&self, socket: SocketId) -> Result<Endpoint, Error> {
-        let socket = self.sockets[self.socket_index(socket)?]
+        let socket = self.sockets[self.udp_family_index(socket, AddressFamily::Ipv4)?]
             .as_ref()
             .expect("validated socket");
         let interface = self.interface(self.interface_index(socket.interface)?);
@@ -691,7 +907,7 @@ impl Network {
         now: u64,
         allow_fragmentation: bool,
     ) -> Result<SendOutcome, Error> {
-        let s = self.socket_index(socket)?;
+        let s = self.udp_family_index(socket, AddressFamily::Ipv4)?;
         let socket = self.sockets[s].as_ref().expect("validated socket");
         let at = self.interface_index(socket.interface)?;
         if destination.port == 0 {
@@ -880,6 +1096,7 @@ impl Network {
                     NeighborState::Pending {
                         attempts, expires, ..
                     },
+                ..
             }) if address == hop && now < expires => (attempts + 1, expires),
             _ => (
                 1,
@@ -896,7 +1113,9 @@ impl Network {
             wire::arp_packet(1, mac, config.address, Mac([0; 6]), hop),
         )?;
         self.interface_mut(at).neighbors[slot] = Some(Neighbor {
-            address: hop,
+            address: hop.into(),
+            published: true,
+            queued: false,
             state: NeighborState::Pending {
                 attempts,
                 retry_at,
@@ -909,7 +1128,13 @@ impl Network {
             probes_sent: attempts,
         })
     }
-    fn neighbor_slot(&self, at: usize, address: Ipv4, now: u64) -> Result<usize, Error> {
+    fn neighbor_slot(
+        &self,
+        at: usize,
+        address: impl Into<NeighborAddress>,
+        now: u64,
+    ) -> Result<usize, Error> {
+        let address = address.into();
         let entries = &self.interface(at).neighbors;
         entries
             .iter()
@@ -930,6 +1155,14 @@ impl Network {
             .ok_or(Error::NeighborFull)
     }
     fn transmit_head(&self, interface: InterfaceId, budget: &Budget) -> Result<Frame, Error> {
+        self.transmit_at(interface, 0, budget)
+    }
+    fn transmit_at(
+        &self,
+        interface: InterfaceId,
+        position: usize,
+        budget: &Budget,
+    ) -> Result<Frame, Error> {
         let at = self.interface_index(interface)?;
         if !self.interface(at).up {
             return Err(Error::LinkDown);
@@ -937,9 +1170,10 @@ impl Network {
         let i = self.interface(at);
         let (frame, _) = i
             .transmit
-            .front()
+            .get(position)
             .ok_or(Error::WouldBlock)?
             .next(i.config.link, i.config.mtu);
+        self.validate_ra_transmit(at, &frame)?;
         budget.check(false, frame.len)?;
         Ok(frame)
     }
@@ -974,6 +1208,14 @@ impl Network {
         interface: InterfaceId,
         budget: &mut Budget,
     ) -> Result<Frame, Error> {
+        self.commit_transmit_at(interface, 0, budget)
+    }
+    fn commit_transmit_at(
+        &mut self,
+        interface: InterfaceId,
+        position: usize,
+        budget: &mut Budget,
+    ) -> Result<Frame, Error> {
         let at = self.interface_index(interface)?;
         if !self.interface(at).up {
             return Err(Error::LinkDown);
@@ -981,32 +1223,36 @@ impl Network {
         let i = self.interface(at);
         let (frame, next) = i
             .transmit
-            .front()
+            .get(position)
             .ok_or(Error::WouldBlock)?
             .next(i.config.link, i.config.mtu);
         let len = frame.len;
+        self.validate_ra_transmit(at, &frame)?;
         budget.charge(false, len)?;
         let interface = self.interface_mut(at);
+        ipv6_nd::committed(interface, frame.as_bytes());
+        dhcp::committed(interface, frame.as_bytes());
+        ipv6_rs::committed(interface, frame.as_bytes());
         interface.stats.tx_frames = interface.stats.tx_frames.saturating_add(1);
         interface.stats.tx_bytes = interface.stats.tx_bytes.saturating_add(len as u64);
         if next == 0 {
-            interface.transmit.pop();
+            interface.transmit.remove(position);
         } else {
             interface
                 .transmit
-                .front_mut()
-                .expect("front was present")
+                .get_mut(position)
+                .expect("selected entry was present")
                 .advance(next);
         }
         Ok(frame)
     }
     pub fn peek_udp(&self, socket: SocketId) -> Result<DatagramInfo, Error> {
-        let socket = self.sockets[self.socket_index(socket)?]
+        let socket = self.sockets[self.udp_family_index(socket, AddressFamily::Ipv4)?]
             .as_ref()
             .expect("validated socket");
         let data = socket.receive.front().ok_or(Error::WouldBlock)?;
         Ok(DatagramInfo {
-            source: data.source,
+            source: data.source.v4()?,
             bytes: data.len,
         })
     }
@@ -1015,7 +1261,7 @@ impl Network {
         socket: SocketId,
         output: &mut [u8],
     ) -> Result<DatagramInfo, Error> {
-        let at = self.socket_index(socket)?;
+        let at = self.udp_family_index(socket, AddressFamily::Ipv4)?;
         let socket = self.sockets[at].as_mut().expect("validated socket");
         let data = socket.receive.front().ok_or(Error::WouldBlock)?;
         if output.len() < data.len {
@@ -1024,9 +1270,54 @@ impl Network {
         let data = socket.receive.pop().expect("front was present");
         output[..data.len].copy_from_slice(&data.bytes[..data.len]);
         Ok(DatagramInfo {
-            source: data.source,
+            source: data.source.v4()?,
             bytes: data.len,
         })
+    }
+    pub fn peek_echo(&self, interface: InterfaceId) -> Result<EchoInfo, Error> {
+        let at = self.interface_index(interface)?;
+        let data = self.interface(at).echoes.front().ok_or(Error::WouldBlock)?;
+        Ok(EchoInfo {
+            source: data.source,
+            identifier: data.identifier,
+            sequence: data.sequence,
+            bytes: data.len,
+        })
+    }
+    /// Retire one kernel-allocated Echo identifier from queues and history.
+    /// Backend-accepted copies cannot be recalled; identifiers are not reused.
+    pub fn purge_echo(&mut self, interface: InterfaceId, identifier: u16) -> Result<(), Error> {
+        let at = self.interface_index(interface)?;
+        let i = self.interface_mut(at);
+        for _ in 0..i.transmit.len() {
+            let frame = i.transmit.pop().expect("bounded transmit queue");
+            let remove = match wire::network_payload(i.config.link, frame.as_bytes())? {
+                wire::NetworkPayload::Ipv4(bytes) => wire::ip(bytes).ok().is_some_and(|p| {
+                    p.protocol == 1
+                        && p.data.len() >= 8
+                        && p.data[0] == 8
+                        && u16::from_be_bytes([p.data[4], p.data[5]]) == identifier
+                }),
+                _ => false,
+            };
+            if remove {
+                let (frames, _) = frame.cost(i.config.link, i.config.mtu);
+                i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(frames as u64);
+            } else {
+                assert!(i.transmit.push(frame).is_ok(), "vacated queue slot");
+            }
+        }
+        for _ in 0..i.echoes.len() {
+            let reply = i.echoes.pop().expect("bounded Echo queue");
+            if reply.identifier != identifier {
+                assert!(i.echoes.push(reply).is_ok(), "vacated queue slot");
+            }
+        }
+        self.revoke_sent_origin(interface, |origin| {
+            matches!(origin,
+            super::history::SentOrigin::Echo { kind: 8, identifier: id, .. } if id == identifier)
+        });
+        Ok(())
     }
     pub fn receive_echo(
         &mut self,
@@ -1063,6 +1354,126 @@ impl Network {
         budget.check(true, bytes)?;
         Ok(at)
     }
+    /// Read-only preview for connected IPv4 UDP ownership. It deliberately
+    /// declines fragments and every non-local/non-UDP path; those remain
+    /// charged to the interface worker until reassembly has an explicit
+    /// ownership contract. The committed path uses udp_ingress_binding
+    /// below for the exact socket and tuple decision. This hint neither grants
+    /// Runtime permission nor consumes the frame; the serialized owner must
+    /// still use the original authorized ingest and I/O budget gates.
+    pub fn preview_udp_ingress(
+        &self,
+        interface: InterfaceId,
+        bytes: &[u8],
+    ) -> Result<Option<(SocketId, Endpoint, Endpoint)>, Error> {
+        let Some(ip) = self.preview_local_ipv4_ingress(interface, bytes)? else {
+            return Ok(None);
+        };
+        if ip.protocol != 17 {
+            return Ok(None);
+        }
+        let Some(binding) = self.udp_ingress_binding(interface, &ip)? else {
+            return Ok(None);
+        };
+        Ok(Some((binding.socket, binding.local, binding.peer)))
+    }
+    fn preview_local_ipv4_ingress<'a>(
+        &self,
+        interface: InterfaceId,
+        bytes: &'a [u8],
+    ) -> Result<Option<wire::Ip<'a>>, Error> {
+        Ok(
+            match self.preview_local_ipv4_ingress_typed(interface, bytes)? {
+                ingress::LocalIpv4Ingress::Candidate(ip) => Some(ip),
+                ingress::LocalIpv4Ingress::Worker(_) => None,
+            },
+        )
+    }
+    fn preview_local_ipv4_ingress_typed<'a>(
+        &self,
+        interface: InterfaceId,
+        bytes: &'a [u8],
+    ) -> Result<ingress::LocalIpv4Ingress<'a>, Error> {
+        use super::ingress::Echo4Skip;
+        use ingress::LocalIpv4Ingress::{Candidate, Worker};
+        let at = self.interface_index(interface)?;
+        let state = self.interface(at);
+        if !state.up {
+            return Ok(Worker(Echo4Skip::InterfaceDown));
+        }
+        if bytes.len() > FRAME_BYTES {
+            return Ok(Worker(Echo4Skip::Oversized));
+        }
+        let config = state.config;
+        let (ip_bytes, source_mac) = match config.link {
+            Link::Loopback => match wire::network_payload(config.link, bytes)? {
+                wire::NetworkPayload::Ipv4(packet) => (packet, None),
+                _ => return Ok(Worker(Echo4Skip::NotEcho)),
+            },
+            Link::Ethernet(mac) => {
+                let frame = wire::ethernet(bytes)?;
+                if frame.protocol != 0x0800 {
+                    return Ok(Worker(Echo4Skip::NotEcho));
+                }
+                if frame.destination != mac {
+                    return Ok(Worker(Echo4Skip::WrongDestination));
+                }
+                (frame.data, Some(frame.source))
+            }
+        };
+        let header = wire::ip_header(ip_bytes)?;
+        if header.fragmented() {
+            return Ok(Worker(Echo4Skip::Fragmented));
+        }
+        let decision = state
+            .filter
+            .decide(Direction::Ingress, filter::frame(config.link, bytes)?);
+        if decision.action == Action::Drop {
+            return Ok(Worker(Echo4Skip::Filtered));
+        }
+        let ip = wire::ip(ip_bytes)?;
+        if !self.validate_ip(at, &ip, source_mac)? {
+            return Ok(Worker(Echo4Skip::NotLocal));
+        }
+        Ok(Candidate(ip))
+    }
+    fn udp_ingress_binding<'a>(
+        &self,
+        interface: InterfaceId,
+        ip: &wire::Ip<'a>,
+    ) -> Result<Option<UdpIngressBinding<'a>>, Error> {
+        if ip.protocol != 17 {
+            return Ok(None);
+        }
+        let udp = wire::udp(ip)?;
+        let Some(slot) = self.sockets.iter().enumerate().find_map(|(slot, socket)| {
+            let socket = socket.as_ref()?;
+            (socket.interface == interface
+                && socket.family == AddressFamily::Ipv4
+                && socket.port == udp.destination)
+                .then_some(slot)
+        }) else {
+            return Ok(None);
+        };
+        let socket_id = SocketId {
+            instance: self.instance,
+            slot,
+            generation: self.socket_generations[slot],
+        };
+        self.socket_index(socket_id)?;
+        Ok(Some(UdpIngressBinding {
+            socket: socket_id,
+            local: Endpoint {
+                address: ip.destination,
+                port: udp.destination,
+            },
+            peer: Endpoint {
+                address: ip.source,
+                port: udp.source,
+            },
+            payload: udp.data,
+        }))
+    }
     pub fn ingest(
         &mut self,
         interface: InterfaceId,
@@ -1098,10 +1509,19 @@ impl Network {
         }
         let config = self.interface(at).config;
         let candidate = match config.link {
-            Link::Loopback => Some((bytes, None)),
+            Link::Loopback => match wire::network_payload(config.link, bytes)? {
+                wire::NetworkPayload::Ipv4(bytes) => Some((bytes, None)),
+                _ => None,
+            },
             Link::Ethernet(mac) => {
                 let frame = wire::ethernet(bytes)?;
-                if frame.protocol == 0x0800 && frame.destination != mac {
+                let dhcp_broadcast = self.interface(at).dhcp.is_some()
+                    && frame.destination == Mac::BROADCAST
+                    && frame.protocol == 0x0800
+                    && super::dhcp::wire::reply_ports(frame.data);
+                if (frame.protocol == 0x0800 && frame.destination != mac && !dhcp_broadcast)
+                    || (frame.protocol == 0x86dd && !self.ipv6_ethernet_destination(at, &frame)?)
+                {
                     return Ok(Receive::Ignored(Ignore::NotForUs));
                 }
                 if frame.protocol == 0x0800 && frame.destination == mac {
@@ -1186,17 +1606,31 @@ impl Network {
             return Err(PacketError::Oversize.into());
         }
         match self.interface(at).config.link {
-            Link::Loopback => self.receive_ip(at, id, bytes, None),
+            Link::Loopback => match wire::network_payload(Link::Loopback, bytes)? {
+                wire::NetworkPayload::Ipv6(bytes) => self.receive_ipv6(at, id, bytes, None, now),
+                _ => self.receive_ip(at, id, bytes, None),
+            },
             Link::Ethernet(mac) => {
                 let frame = wire::ethernet(bytes)?;
-                if frame.destination != mac
+                let dhcp_reply = self.interface(at).dhcp.is_some()
+                    && frame.protocol == 0x0800
+                    && super::dhcp::wire::reply_ports(frame.data)
+                    && (frame.destination == mac || frame.destination == Mac::BROADCAST);
+                if (frame.destination != mac
                     && !(frame.destination == Mac::BROADCAST && frame.protocol == 0x0806)
+                    && !dhcp_reply
+                    && frame.protocol != 0x86dd)
+                    || (frame.protocol == 0x86dd && !self.ipv6_ethernet_destination(at, &frame)?)
                 {
                     return Ok(Receive::Ignored(Ignore::NotForUs));
+                }
+                if dhcp_reply {
+                    return self.receive_dhcp(at, id, frame.data, now);
                 }
                 match frame.protocol {
                     0x0806 => self.receive_arp(at, frame.source, frame.data, now),
                     0x0800 => self.receive_ip(at, id, frame.data, Some(frame.source)),
+                    0x86dd => self.receive_ipv6(at, id, frame.data, Some(frame.source), now),
                     _ => Ok(Receive::Ignored(Ignore::UnsupportedProtocol)),
                 }
             }
@@ -1219,10 +1653,16 @@ impl Network {
         now: u64,
     ) -> Result<Receive, Error> {
         let arp = wire::arp(bytes)?;
+        if self.dhcp_arp_conflict(at, source, &arp, now)? {
+            return Ok(Receive::Dhcp(super::dhcp::Event::AddressConflict));
+        }
         let config = self.interface(at).config;
         let Link::Ethernet(mac) = config.link else {
             return Err(PacketError::Arp.into());
         };
+        if !config.address.unicast() {
+            return Ok(Receive::Ignored(Ignore::NotForUs));
+        }
         if arp.sender_mac != source
             || !source.unicast()
             || !config.host(arp.sender_ip)
@@ -1254,7 +1694,9 @@ impl Network {
             )?;
         }
         self.interface_mut(at).neighbors[slot] = Some(Neighbor {
-            address: arp.sender_ip,
+            address: arp.sender_ip.into(),
+            published: true,
+            queued: false,
             state: NeighborState::Reachable {
                 mac: source,
                 expires,
@@ -1289,6 +1731,9 @@ impl Network {
         if ip.data.len() + 20 > config.mtu {
             return Err(PacketError::Oversize.into());
         }
+        if !config.address.unicast() {
+            return Ok(false);
+        }
         if !config.host(ip.source)
             || (source_mac.is_some() && ip.source.0[0] == 127)
             || (source_mac.is_none() && ip.source.0[0] != 127)
@@ -1320,13 +1765,7 @@ impl Network {
                 Ok(Receive::Tcp)
             }
             17 => {
-                let udp = wire::udp(&ip)?;
-                let Some(socket) = self
-                    .sockets
-                    .iter_mut()
-                    .flatten()
-                    .find(|s| s.interface == id && s.port == udp.destination)
-                else {
+                let Some(binding) = self.udp_ingress_binding(id, &ip)? else {
                     let reply = self.error_reply(
                         at,
                         IcmpErrorKind::DestinationUnreachable {
@@ -1340,13 +1779,14 @@ impl Network {
                         reply,
                     });
                 };
+                let socket_at = self.socket_index(binding.socket)?;
+                let socket = self.sockets[socket_at]
+                    .as_mut()
+                    .expect("validated UDP socket");
                 let datagram = Datagram {
-                    source: Endpoint {
-                        address: ip.source,
-                        port: udp.source,
-                    },
-                    len: udp.data.len(),
-                    bytes: copy_payload(udp.data),
+                    source: DatagramSource::Ipv4(binding.peer),
+                    len: binding.payload.len(),
+                    bytes: copy_payload(binding.payload),
                 };
                 socket
                     .receive

@@ -58,6 +58,7 @@ def mutated_source(file, old, new):
 
     result = '#![cfg_attr(not(test),no_std)]\n#![forbid(unsafe_code)]\n'
     for name, file in [('memory', 'src/memory/mod.rs'), ('device', 'src/device/mod.rs'),
+                       ('timekeeping', 'src/timekeeping/mod.rs'),
                        ('runtime_policy', 'src/task_runtime/policy/mod.rs'),
                        ('network', 'src/network/mod.rs'), ('user_runtime', 'src/user_runtime/mod.rs'),
                        ('network_runtime', 'src/network_runtime/mod.rs')]:

@@ -12,6 +12,12 @@ mod acpi;
 #[path = "../../memory/baremetal/allocator.rs"]
 mod allocator;
 mod cpu;
+#[cfg(feature = "entropy-probe")]
+mod entropy_probe;
+#[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+mod platform_entropy;
+#[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+pub use user_runtime::entropy::seed as entropy;
 #[cfg(feature = "device-model")]
 #[path = "../../device/mod.rs"]
 pub mod device;
@@ -29,8 +35,11 @@ pub mod memory;
 #[cfg(feature = "network-socket-probe")]
 #[path = "../../network/mod.rs"]
 pub mod network;
-#[cfg(feature = "network-irq-probe")]
+#[cfg(all(feature = "network-irq-probe", not(feature = "network-external-probe")))]
 #[path = "network.rs"]
+mod network_probe;
+#[cfg(feature = "network-external-probe")]
+#[path = "external/mod.rs"]
 mod network_probe;
 #[cfg(feature = "network-socket-probe")]
 #[path = "../../network_runtime/mod.rs"]
@@ -46,8 +55,14 @@ pub mod service_manager;
 #[allow(dead_code)]
 #[path = "../../memory/baremetal/smp.rs"]
 mod smp;
-#[cfg(feature = "network-socket-probe")]
+#[cfg(all(
+    feature = "network-socket-probe",
+    not(feature = "network-external-probe")
+))]
 mod socket_probe;
+#[cfg(feature = "device-model")]
+#[path = "../../timekeeping/mod.rs"]
+pub mod timekeeping;
 #[path = "../mod.rs"]
 pub mod user_runtime;
 use core::{
@@ -65,6 +80,46 @@ use user_runtime::{
 global_asm!(include_str!("context.S"));
 #[global_allocator]
 static ALLOCATOR: allocator::KernelAllocator = allocator::KernelAllocator::new();
+// Size the shared heap for the complete resident network state and TCP pools.
+// Both external and two-interface socket probes use the same Service type.
+const KERNEL_HEAP_PAGE_BYTES: usize = memory::PAGE_SIZE as usize;
+#[cfg(feature = "large-exec")]
+const EXEC_SNAPSHOT_HEAP_PAGES: usize = user_runtime::large_exec::HEAP_PAGES;
+#[cfg(not(feature = "large-exec"))]
+const EXEC_SNAPSHOT_HEAP_PAGES: usize = 0;
+#[cfg(feature = "network-socket-probe")]
+const NETWORK_HEAP_WORKING_BYTES: usize = 16 * 1024;
+#[cfg(feature = "network-socket-probe")]
+const NETWORK_TCP_HEAP_BYTES: usize = {
+    use core::mem::{align_of, size_of};
+    type Storage = crate::network::tcp::SocketStorage<'static>;
+    type Buffers = Option<crate::network::tcp::channels::Buffers<'static>>;
+    let metadata = size_of::<Storage>() + size_of::<Buffers>() + align_of::<Storage>() - 1
+        + align_of::<Buffers>()
+        - 1;
+    // Existing profiles use at most two 4KiB RX/TX pairs, or eight 128B pairs.
+    let streams = 2 * (metadata + 2 * 4096);
+    let listeners = 8 * (metadata + 2 * 128);
+    if streams > listeners {
+        streams
+    } else {
+        listeners
+    }
+};
+#[cfg(feature = "network-socket-probe")]
+const KERNEL_HEAP_PAGES: usize = {
+    use core::mem::{align_of, size_of};
+    type Service = crate::network_runtime::sockets::Service<'static>;
+    let bytes = size_of::<Service>() + align_of::<Service>() - 1
+        + NETWORK_TCP_HEAP_BYTES
+        + NETWORK_HEAP_WORKING_BYTES;
+    let pages = bytes.div_ceil(KERNEL_HEAP_PAGE_BYTES);
+    let original = if pages > 64 { pages } else { 64 };
+    original + EXEC_SNAPSHOT_HEAP_PAGES
+};
+#[cfg(not(feature = "network-socket-probe"))]
+const KERNEL_HEAP_PAGES: usize = 64 + EXEC_SNAPSHOT_HEAP_PAGES;
+const KERNEL_HEAP_BYTES: usize = KERNEL_HEAP_PAGES * KERNEL_HEAP_PAGE_BYTES;
 #[cfg(feature = "device-model")]
 type BootDisk = device_hardware::DiskHandle;
 #[cfg(not(feature = "device-model"))]
@@ -82,6 +137,8 @@ fn open_disk() -> BootDisk {
 type Processes = Runtime<Swapping<paging::Paging, BootDisk, 16>, 32768, 128, 2048, 8>;
 const APP: &[u8] = include_bytes!(env!("ELARA_USER_ELF"));
 const EXCEPTION_PROBES: bool = cfg!(feature = "exception-probes");
+// The unchanged pressure ELF maps and touches 256 + 250 physical pages.
+const PRESSURE_WORKING_PAGES: usize = 256 + 250;
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 struct Context {
@@ -122,6 +179,8 @@ static mut STACKS: [Stack; 16] = [Stack([0; 65536]); 16];
 static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
 static mut SIGNAL_CONTEXTS: [Option<(TaskKey, memory::SpaceId, Context)>; 16] = [None; 16];
 struct Io {
+    #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+    entropy: platform_entropy::Platform,
     #[cfg(feature = "network-irq-probe")]
     network: network_probe::Probe,
     #[cfg(feature = "device-async")]
@@ -164,6 +223,10 @@ impl Io {
     }
 }
 impl DeviceIo for Io {
+    #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+    fn read_entropy(&mut self, object: u64, output: &mut [u8]) -> IoResult {
+        self.entropy.read(object, output)
+    }
     #[cfg(feature = "device-async")]
     fn supports_async(&self, object: u64, input: bool) -> bool {
         object == 4 && input
@@ -296,7 +359,7 @@ impl DeviceIo for Io {
             self.pressure_mask |= 1 << (object - 100);
             return IoResult::Complete(bytes.len());
         }
-        assert_eq!(object, 1);
+        assert!(object == 1 || (cfg!(feature = "network-shell-probe") && object == 3));
         self.writes += 1;
         for (completed, b) in bytes.iter().enumerate() {
             let mut ready = false;
@@ -324,6 +387,8 @@ impl DeviceIo for Io {
 struct Kernel {
     #[cfg(feature = "service-manager")]
     services: Option<alloc::boxed::Box<service_manager::Control>>,
+    #[cfg(feature = "entropy-probe")]
+    entropy_probe: bool,
     #[cfg(feature = "device-async")]
     async_probe: bool,
     runtime: Processes,
@@ -675,9 +740,18 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     cpu::initialize(0);
     let backend = Swapping::new(paging, SwapStore::new(open_disk(), 16).unwrap());
     let mut memory = MemoryManager::new(pool, backend);
-    let arena = memory.kernel_allocate(64, 1).unwrap();
+    let arena = memory.kernel_allocate(KERNEL_HEAP_PAGES, 1).unwrap();
     let address = memory.kernel_address(&arena).unwrap();
-    ALLOCATOR.initialize(address as usize, 64 * 4096);
+    ALLOCATOR.initialize(address as usize, KERNEL_HEAP_BYTES);
+    #[cfg(feature = "network-socket-probe")]
+    machine::print(format_args!(
+        "NETWORK_KERNEL_HEAP pages={} bytes={} service={} tcp_reserve={} working={}\n",
+        KERNEL_HEAP_PAGES,
+        KERNEL_HEAP_BYTES,
+        core::mem::size_of::<crate::network_runtime::sockets::Service<'static>>(),
+        NETWORK_TCP_HEAP_BYTES,
+        NETWORK_HEAP_WORKING_BYTES
+    ));
     {
         let v = alloc::vec![1u64;64];
         assert_eq!(v[63], 1);
@@ -688,10 +762,21 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         .expect("USTAR boot volume");
     machine::print(format_args!("DATA_RECOVERY {:?}\n", volume.data_recovery()));
     let mut r = Processes::new(memory);
-    #[cfg(feature = "network-irq-probe")]
+    #[cfg(feature = "network-external-probe")]
+    let network = match network_probe::Probe::open(&mut r) {
+        Ok(probe) => probe,
+        Err(error) => {
+            machine::print(format_args!(
+                "NETWORK_STARTUP_REFUSED trusted_entropy={:?}\n",
+                error
+            ));
+            machine::exit(false);
+        }
+    };
+    #[cfg(all(feature = "network-irq-probe", not(feature = "network-external-probe")))]
     let network = network_probe::Probe::open(&mut r);
     #[cfg(feature = "network-irq-probe")]
-    let free = free - 6;
+    let free = free - network_probe::DMA_PAGES;
     pass("unified_boot_pool");
     let mut boots = [None; 16];
     let modes: &[usize] = if EXCEPTION_PROBES {
@@ -742,10 +827,14 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         context_spaces[boot.task.slot()] = Some(boot.space);
     }
     let mut k = Kernel {
+        #[cfg(feature = "entropy-probe")]
+        entropy_probe: false,
         #[cfg(feature = "device-async")]
         async_probe: false,
         runtime: r,
         io: Io {
+            #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+            entropy: platform_entropy::Platform::new(),
             #[cfg(feature = "network-irq-probe")]
             network,
             #[cfg(feature = "device-async")]
@@ -784,7 +873,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         shell_probe: false,
         #[cfg(feature = "service-manager")]
         services: None,
-        #[cfg(feature = "network-socket-probe")]
+        #[cfg(all(not(feature = "entropy-probe"), feature = "network-socket-probe"))]
         socket_probe: false,
         sdk_probe: false,
         thread_probe: false,
@@ -1017,6 +1106,15 @@ extern "C" fn process_interrupt(frame: *const u64, fx: *const u8, fs: u64) -> us
     if k.oom_probe == 1 && k.io.pressure_mask & 0x3 == 0x3 {
         k.oom_probe = 2;
         pressure_spawn(k, 2, 3, 1);
+        let free = k.runtime.stats().physical.free;
+        assert!(
+            free < PRESSURE_WORKING_PAGES,
+            "third pressure working set must require OOM"
+        );
+        machine::print(format_args!(
+            "RING3_OOM_CAPACITY phase=high free={} working={}\n",
+            free, PRESSURE_WORKING_PAGES
+        ));
     }
     if k.oom_probe == 2 && k.io.pressure_mask & 0x4 == 0x4 {
         assert!(
@@ -1063,6 +1161,13 @@ fn finish(k: &mut Kernel) -> usize {
     #[cfg(feature = "service-manager")]
     if k.services.is_some() {
         service_kernel::finish(k);
+    }
+    #[cfg(feature = "entropy-probe")]
+    if k.entropy_probe {
+        entropy_probe::finish(k);
+        k.entropy_probe = false;
+        k.shell_probe = true;
+        return launch_file(k, "/bin/shell", &[b"shell"]);
     }
     #[cfg(feature = "device-async")]
     if k.async_probe {
@@ -1112,12 +1217,17 @@ fn finish(k: &mut Kernel) -> usize {
     }
     #[cfg(feature = "network-socket-probe")]
     if k.socket_probe {
-        for i in 0..2 {
-            assert_eq!(
-                k.runtime.reap_root(k.boots[i].unwrap().pid).unwrap(),
-                Exit::Code(80),
-                "RING3_SOCKET_PROGRAM"
-            );
+        let results = core::array::from_fn::<_, 2, _>(|i| {
+            k.runtime.reap_root(k.boots[i].unwrap().pid).unwrap()
+        });
+        for (i, result) in results.into_iter().enumerate() {
+            machine::print(format_args!(
+                "RING3_SOCKET_EXIT index={} result={:?}\n",
+                i, result
+            ));
+        }
+        for result in results {
+            assert_eq!(result, Exit::Code(80), "RING3_SOCKET_PROGRAM");
         }
         k.io.network.socket_done();
         assert_eq!(
@@ -1127,8 +1237,42 @@ fn finish(k: &mut Kernel) -> usize {
         );
         assert_eq!(k.io.volume.open_descriptions(), 0);
         assert_eq!(k.io.volume.bound_processes(), 0);
-        pass(if cfg!(feature = "network-tcp-probe") {
+        pass(if cfg!(feature = "network-dhcp-dns-probe") {
+            "ring3_dhcp_dns_applied_query_binding_revocation"
+        } else if cfg!(feature = "network-rx-owner-probe") {
+            "ring3_udp_rx_owner_exact_peer_wait_fallback_inherited"
+        } else if cfg!(feature = "network-tcp-rx-probe") {
+            "ring3_tcp4_established_rx_data_ack_wait_and_wire_charge"
+        } else if cfg!(feature = "network-external-probe") {
+            "ring3_external_dns_tcp_http_original_runtime"
+        } else if cfg!(feature = "network-user-edns-probe") {
+            "ring3_edns_explicit_wire_permission_deadline_reclaim"
+        } else if cfg!(feature = "network-user-dns-pipeline-probe") {
+            "ring3_dns_persistent_pipeline_permission_cancel_reclaim"
+        } else if cfg!(feature = "network-user-dns-probe") {
+            "ring3_dns_udp_tc_tcp_explicit_permission_and_reclaim"
+        } else if cfg!(feature = "network-process-fair-probe") {
+            "ring3_byte_fair_parent_child_continuous_backlog"
+        } else if cfg!(feature = "network-fair-probe") {
+            "ring3_byte_fair_two_socket_continuous_backlog"
+        } else if cfg!(feature = "network-listener6-probe") {
+            "ring3_tcp6_backlog_accept_and_independent_stream_lifetimes"
+        } else if cfg!(feature = "network-listener-probe") {
+            "ring3_tcp_backlog_accept_and_independent_stream_lifetimes"
+        } else if cfg!(feature = "network-tcp6-finwait-rx-probe") {
+            "ring3_tcp6_finwait_exact_phase_actual_owner_and_payload"
+        } else if cfg!(feature = "network-tcp6-fin-rx-probe") {
+            "ring3_tcp6_first_fin_rx_wait_actual_owner_and_eof"
+        } else if cfg!(feature = "network-tcp6-rx-probe") {
+            "ring3_tcp6_established_rx_data_ack_wait_and_wire_charge"
+        } else if cfg!(feature = "network-tcp6-probe") {
+            "ring3_tcp6_ethernet_dad_nd_stream_fork_exec_reclaim"
+        } else if cfg!(feature = "network-tcp-probe") {
             "ring3_tcp_capability_usercopy_blocking_and_half_close"
+        } else if cfg!(feature = "network-udp6-rx-owner-probe") {
+            "ring3_udp6_rx_owner_exact_peer_wait_fallback_inherited"
+        } else if cfg!(feature = "network-udp6-probe") {
+            "ring3_udp6_ethernet_dad_nd_capability_fork_exec_reclaim"
         } else {
             "ring3_udp_capability_usercopy_blocking_dup_and_reclaim"
         });
@@ -1137,6 +1281,8 @@ fn finish(k: &mut Kernel) -> usize {
         return launch_file(k, "/bin/shell", &[b"shell"]);
     }
     if k.shell_probe {
+        #[cfg(feature = "network-shell-probe")]
+        k.io.entropy.finish();
         assert_eq!(
             k.runtime.reap_root(k.boots[0].unwrap().pid).unwrap(),
             Exit::Code(47),
@@ -1145,6 +1291,27 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.io.volume.open_descriptions(), 0);
         assert_eq!(k.io.volume.bound_processes(), 0);
         assert_eq!(k.runtime.stats().physical.free, k.free);
+        #[cfg(feature = "network-shell-probe")]
+        if !cfg!(feature = "network-shell-denied-control") {
+            k.io.network.socket_done();
+            pass(if cfg!(feature = "network-ping6-probe") {
+                "ring3_shell_ping6_literal_initial_grant_dad_nd_and_reader_charge"
+            } else if cfg!(feature = "network-echo6-rx-probe") {
+                "ring3_echo6_rx_actual_reader_wait_inheritance_and_control"
+            } else if cfg!(feature = "network-echo-rx-probe") {
+                "ring3_echo4_rx_actual_reader_wait_inheritance_and_control"
+            } else if cfg!(feature = "network-diagnostic-only-control") {
+                "ring3_shell_ss_diagnostic_only_no_socket_or_query"
+            } else if cfg!(feature = "network-diagnostic-query-control") {
+                "ring3_shell_ss_query_without_diagnostic"
+            } else if cfg!(feature = "network-diagnostic-probe") {
+                "ring3_shell_ss_ipv4_live_descriptions"
+            } else if cfg!(feature = "network-config-probe") {
+                "ring3_shell_ip_dhcp_control_inherited_network"
+            } else {
+                "ring3_shell_getent_curl_inherited_network"
+            });
+        }
         pass("interactive_user_shell_uart_cat_spawn_exec");
         #[cfg(feature = "service-manager")]
         {
@@ -1156,7 +1323,7 @@ fn finish(k: &mut Kernel) -> usize {
             #[cfg(feature = "network-irq-probe")]
             {
                 k.io.network.stop(&mut k.runtime);
-                k.free += 6;
+                k.free += network_probe::DMA_PAGES;
                 assert_eq!(k.runtime.stats().physical.free, k.free);
             }
             machine::print(format_args!("USER_ACCEPTANCE_OK ticks={} switches={} faults={} free={} cpu-irqs={:?} migrations={}\n",k.runtime.now(),k.switches,k.faults,k.free,k.cpu_irqs,k.ran_cpus.iter().filter(|m|**m==3).count()));
@@ -1181,11 +1348,20 @@ fn finish(k: &mut Kernel) -> usize {
         ));
         pass("ring3_physical_exhaustion_oom_stop_offcpu_retry");
         k.oom_probe = 0;
+        #[cfg(feature = "entropy-probe")]
+        {
+            k.entropy_probe = true;
+            return entropy_probe::launch(k);
+        }
         #[cfg(feature = "network-socket-probe")]
         {
+            if cfg!(feature = "network-shell-probe") {
+                k.shell_probe = true;
+                return launch_file(k, "/bin/shell", &[b"shell"]);
+            }
             return launch_network(k);
         }
-        #[cfg(not(feature = "network-socket-probe"))]
+        #[cfg(all(not(feature = "entropy-probe"), not(feature = "network-socket-probe")))]
         {
             k.shell_probe = true;
             return launch_file(k, "/bin/shell", &[b"shell"]);
@@ -1225,11 +1401,16 @@ fn finish(k: &mut Kernel) -> usize {
         pass("multithread_exec_offcpu_commit_tid_budget_cloexec");
         k.exec_probe = false;
         k.oom_probe = 1;
-        assert!(
-            k.free > 2 * 512 + 64 && k.free < 3 * 506,
-            "pressure VM memory must permit lows but require OOM for highs"
-        );
         pressure_spawn(k, 0, 2, 200);
+        let free = k.runtime.stats().physical.free;
+        assert!(
+            free >= 2 * PRESSURE_WORKING_PAGES,
+            "both low pressure working sets must fit"
+        );
+        machine::print(format_args!(
+            "RING3_OOM_CAPACITY phase=lows free={} working={} tasks=2\n",
+            free, PRESSURE_WORKING_PAGES
+        ));
         let next = k.runtime.dispatch_on(0).unwrap().unwrap();
         return resume(context_for(k, next));
     }
@@ -1533,14 +1714,64 @@ fn launch_network(k: &mut Kernel) -> usize {
     k.io.volume.bind(parent.pid).unwrap();
     let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
     let env = format!("ELARA_STDOUT={output}");
+    // Both programs run concurrently. A real inherited local stream orders
+    // listen before connect; scheduler/storage timing is not readiness proof.
+    let ready =
+        cfg!(feature = "network-tcp-probe").then(|| k.runtime.pipe(parent.pid, true).unwrap());
     for i in 0..2 {
         k.runtime.tick().unwrap();
         let role: &[u8] = if i == 0 { b"0" } else { b"1" };
-        let args: &[&[u8]] = if cfg!(feature = "network-tcp-probe") {
-            &[b"network", b"tcp", role]
+        let endpoint = ready.map(|pair| pair[i]);
+        let ready_text = format!("{}", endpoint.unwrap_or(0));
+        let args: &[&[u8]] = if cfg!(feature = "network-external-probe") {
+            &[b"network", b"external", role]
+        } else if cfg!(feature = "network-user-edns-probe") {
+            let deny: &[u8] = if cfg!(feature = "network-user-edns-deny-control") {
+                b"1"
+            } else {
+                b"0"
+            };
+            &[b"network", b"dns-user", role, ready_text.as_bytes(), deny]
+        } else if cfg!(feature = "network-user-dns-pipeline-probe") {
+            let deny: &[u8] = if cfg!(feature = "network-user-dns-pipeline-deny-control") {
+                b"1"
+            } else {
+                b"0"
+            };
+            &[
+                b"network",
+                b"dns-pipeline",
+                role,
+                ready_text.as_bytes(),
+                deny,
+            ]
+        } else if cfg!(feature = "network-user-dns-probe") {
+            let deny: &[u8] = if cfg!(feature = "network-user-dns-deny-control") {
+                b"1"
+            } else {
+                b"0"
+            };
+            &[b"network", b"dns-user", role, ready_text.as_bytes(), deny]
+        } else if cfg!(feature = "network-process-fair-probe") {
+            let retain: &[u8] = if cfg!(feature = "network-process-retain-control") {
+                b"1"
+            } else {
+                b"0"
+            };
+            &[b"network", b"fair-process", role, retain]
+        } else if cfg!(feature = "network-fair-probe") {
+            &[b"network", b"fair", role]
+        } else if cfg!(feature = "network-listener-probe") {
+            &[b"network", b"backlog", role, ready_text.as_bytes()]
+        } else if cfg!(feature = "network-tcp-rx-probe") {
+            &[b"network", b"tcp-rx", role, ready_text.as_bytes()]
+        } else if cfg!(feature = "network-tcp-probe") {
+            &[b"network", b"tcp", role, ready_text.as_bytes()]
         } else {
             &[b"network", role]
         };
+        let inherited = [output, endpoint.unwrap_or(0)];
+        let inherited = &inherited[..if endpoint.is_some() { 2 } else { 1 }];
         let child = k
             .runtime
             .spawn_path(
@@ -1548,7 +1779,7 @@ fn launch_network(k: &mut Kernel) -> usize {
                 "/bin/network",
                 args,
                 &[env.as_bytes()],
-                &[output],
+                inherited,
                 &mut k.io,
             )
             .unwrap();
@@ -1572,10 +1803,52 @@ fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
         path,
         "/bin/shell" | "/bin/sdk" | "/bin/kthreads" | "/bin/exec_threads"
     ) {
-        let input = k.runtime.grant(parent.pid, 3, true, false).unwrap();
-        let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
+        // A network Shell already owns UART input and output authority. Sharing
+        // that endpoint leaves one slot for its explicit read-only seed grant.
+        let duplex = cfg!(feature = "network-shell-probe") && path == "/bin/shell";
+        let input = k.runtime.grant(parent.pid, 3, true, duplex).unwrap();
+        let output = if duplex {
+            input
+        } else {
+            k.runtime.grant(parent.pid, 1, false, true).unwrap()
+        };
         let env_in = format!("ELARA_STDIN={input}");
         let env_out = format!("ELARA_STDOUT={output}");
+        #[cfg(feature = "network-shell-probe")]
+        if path == "/bin/shell" {
+            let entropy = k
+                .runtime
+                .grant(parent.pid, k.io.entropy.identity().object, true, false)
+                .expect("explicit Shell read-only entropy capability");
+            let env_entropy = format!("ELARA_ENTROPY={entropy}");
+            let identity = k.io.entropy.identity();
+            machine::print(format_args!("NETWORK_CLI_UART_DUPLEX object=3 token={} stream_handles=1\n", input));
+            machine::print(format_args!("NETWORK_CLI_ENTROPY_GRANT instance={} generation={} object={} token={} readable=true inherited={}\n",
+                identity.instance, identity.generation, identity.object, entropy, !cfg!(feature = "network-cli-entropy-denied-control")));
+            let inherited: &[u64] = if cfg!(feature = "network-cli-entropy-denied-control") {
+                &[input]
+            } else {
+                &[input, entropy]
+            };
+            k.runtime.spawn_path(
+                parent.pid,
+                path,
+                args,
+                &[env_in.as_bytes(), env_out.as_bytes(), env_entropy.as_bytes()],
+                inherited,
+                &mut k.io,
+            )
+        } else {
+            k.runtime.spawn_path(
+                parent.pid,
+                path,
+                args,
+                &[env_in.as_bytes(), env_out.as_bytes()],
+                &[input, output],
+                &mut k.io,
+            )
+        }
+        #[cfg(not(feature = "network-shell-probe"))]
         k.runtime.spawn_path(
             parent.pid,
             path,
@@ -1593,6 +1866,8 @@ fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
         k.runtime
             .bind_terminal(child.pid, 3)
             .expect("shell terminal");
+        #[cfg(feature = "network-shell-probe")]
+        k.io.network.shell_start(&mut k.runtime, child.pid);
     }
     k.runtime.exit(parent.pid, Exit::Code(0)).unwrap();
     k.runtime.flush_io(&mut k.io).unwrap();

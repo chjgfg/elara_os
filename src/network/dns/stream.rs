@@ -1,8 +1,6 @@
 //! Optional automatic UDP-TC fallback on the caller's existing TCP service.
 //! One bounded exchange at a time; no host resolver, extra stack or Runtime.
-use super::{
-    wire, Answer, Failure, PollReport, QueryId, Resolver, Retirement, Transport, MESSAGE_BYTES,
-};
+use super::{Answer, Failure, PollReport, QueryId, Resolver, Retirement, Transport, MESSAGE_BYTES};
 use crate::network::{tcp, Network, QUEUE_DEPTH};
 use core::matches;
 
@@ -91,7 +89,7 @@ impl Resolver {
             closed: false,
         })
     }
-    fn request_tcp(&mut self) {
+    pub(super) fn request_tcp(&mut self) {
         for p in self.pending.iter_mut().flatten() {
             if p.transport == Transport::Udp && p.result == Some(Err(Failure::TcpRequired)) {
                 p.transport = Transport::WaitingTcp;
@@ -262,7 +260,7 @@ impl TcpChannel<'_> {
                 generation: p.generation,
             };
             let mut query = [0; MESSAGE_BYTES];
-            let length = wire::query(p.nonce, p.name, p.kind, &mut query);
+            let length = resolver.encode_query(p.nonce, p.name, p.kind, &mut query);
             self.query[..2].copy_from_slice(&(length as u16).to_be_bytes());
             self.query[2..length + 2].copy_from_slice(&query[..length]);
             self.query_len = length + 2;
@@ -309,13 +307,12 @@ impl TcpChannel<'_> {
         &mut self,
         service: &mut tcp::Service<'_>,
         network: &Network,
-        resolver: &Resolver,
+        resolver: &mut Resolver,
         now: u64,
         limit: usize,
         report: &mut TcpReport,
     ) -> Result<Option<Answer>, Failure> {
-        let p = resolver.pending[resolver.slot(self.active.expect("active exchange"))?]
-            .expect("active query");
+        let slot = resolver.slot(self.active.expect("active exchange"))?;
         for _ in 0..limit {
             if self.sent < self.query_len {
                 report.phase = TcpPhase::Writing;
@@ -361,7 +358,7 @@ impl TcpChannel<'_> {
             }
             if self.prefix_len == 2 && self.received == self.expected {
                 let (resolution, ttl) =
-                    wire::tcp_response(&self.response[..self.expected], p.nonce, p.name, p.kind)?;
+                    resolver.parse_response(slot, &self.response[..self.expected], true)?;
                 let valid_until_ms = now
                     .checked_add(u64::from(ttl.min(resolver.config.max_ttl_seconds)) * 1000)
                     .ok_or(Failure::TimeOverflow)?;

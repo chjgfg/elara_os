@@ -101,6 +101,44 @@ impl<'a> LinkPlan<'a> {
     pub fn new(set: &'a ExecutableSet<'a>) -> Result<Self, ElfError> {
         Self::at(set, USER_BASE, LIBRARY_WINDOW, 0, 0)
     }
+    #[cfg(feature = "large-exec")]
+    pub(super) fn large_single(
+        set: &'a ExecutableSet<'a>,
+        snapshot_pages: usize,
+        page_limit: usize,
+    ) -> Result<Self, ElfError> {
+        if set.main.len() <= super::EXEC_BYTES
+            || set.main.len() > super::large_exec::MAX_BYTES
+            || set.libraries.iter().any(Option::is_some)
+            || set.interpreter.is_some()
+            || snapshot_pages != set.main.len().div_ceil(PAGE_SIZE as usize)
+        {
+            return Err(ElfError::Capacity);
+        }
+        // The original parser, dependency, relocation and W^X gates all run.
+        // Missing NEEDED/interpreter snapshots fail normally in at_bounded.
+        let plan = Self::at_bounded(
+            set,
+            USER_BASE,
+            LIBRARY_WINDOW,
+            0,
+            0,
+            (super::large_exec::MAX_BYTES, super::large_exec::MAX_BYTES),
+        )?;
+        let mut pages = snapshot_pages
+            .checked_add(super::STACK_PAGES)
+            .ok_or(ElfError::Capacity)?;
+        if plan.tls {
+            pages = pages.checked_add(2).ok_or(ElfError::Capacity)?;
+        }
+        for segment in plan.images.iter().flatten().flat_map(Image::segments) {
+            pages = pages.checked_add(segment.pages).ok_or(ElfError::Capacity)?;
+        }
+        if pages > page_limit {
+            return Err(ElfError::Capacity);
+        }
+        Ok(plan)
+    }
     pub fn at(
         set: &'a ExecutableSet<'a>,
         base: u64,
@@ -108,8 +146,25 @@ impl<'a> LinkPlan<'a> {
         module_base: usize,
         used: u64,
     ) -> Result<Self, ElfError> {
-        if set.bytes() > super::EXEC_SET_BYTES
-            || set.main.len() > super::EXEC_BYTES
+        Self::at_bounded(
+            set,
+            base,
+            window,
+            module_base,
+            used,
+            (super::EXEC_BYTES, super::EXEC_SET_BYTES),
+        )
+    }
+    fn at_bounded(
+        set: &'a ExecutableSet<'a>,
+        base: u64,
+        window: u64,
+        module_base: usize,
+        used: u64,
+        limits: (usize, usize),
+    ) -> Result<Self, ElfError> {
+        if set.bytes() > limits.1
+            || set.main.len() > limits.0
             || set
                 .libraries
                 .iter()
@@ -130,7 +185,15 @@ impl<'a> LinkPlan<'a> {
             tls_used: used,
         };
         p.images[0] = Some(if module_base == 0 {
-            Image::parse(set.main)?
+            #[cfg(feature = "large-exec")]
+            let image = if set.main.len() > super::EXEC_BYTES {
+                Image::parse_large(set.main)?
+            } else {
+                Image::parse(set.main)?
+            };
+            #[cfg(not(feature = "large-exec"))]
+            let image = Image::parse(set.main)?;
+            image
         } else {
             Image::parse_library(set.main, base)?
         });

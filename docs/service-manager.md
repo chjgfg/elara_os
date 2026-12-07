@@ -1,10 +1,10 @@
 # init／系统服务管理账本
 
-本文件是本模块能力、边界、成本、接入和验收的唯一账本。2026-12-01 开发基线是本地 main 已提交的 61a975a06b9e230768ccf18517926eaa9035fa84，开发分支 codex/service-manager，独立 worktree。旧用户运行、内存、设备及网络回执只背书各自源码，不能替代本轮证据。
+本文件是本模块能力、边界、成本、接入和验收的唯一账本。初次开发基线是本地 main 已提交的 61a975a06b9e230768ccf18517926eaa9035fa84，开发分支 codex/service-manager，独立 worktree。2026-12-07 集成基线为 main 的 5fe0ff407e427e32961f0d0b4ddd1c33a344e0b7；网络与大型 ELF 的已提交增量完整保留，其他工作区的未提交 Shell 改动不纳入。旧用户运行、内存、设备及网络回执只背书各自源码，不能替代本轮证据。
 
 ## 当前交付口径
 
-真正的 Ring3 /bin/init 读取配置和命令文件，经 Elara syscall 63 操作受保护监督器；service-a、service-b 是不同 ELF、真实 Pid、独立地址空间的 Ring3 服务。策略在内核受保护适配层，用户 init 是管理入口，Windows/Linux 宿主测试只验证策略及 Runtime 适配，三者不能混称。正式冻结验收及 Git 集成正在收口；结果未齐前不宣称全通过，更不表示整个操作系统完成。
+真正的 Ring3 /bin/init 读取配置和命令文件，经 Elara syscall 63 操作受保护监督器；service-a、service-b 是不同 ELF、真实 Pid、独立地址空间的 Ring3 服务。策略在内核受保护适配层，用户 init 是管理入口，Windows/Linux 宿主测试只验证策略及 Runtime 适配，三者不能混称。2026-12-07 集成冻结矩阵已经完成，本账本列出的约定范围通过；Git 发布以本次集成提交和两个远端 main 的实际核验为准。这不表示整个操作系统完成。
 
 ## 实现入口和接线
 
@@ -35,6 +35,15 @@ python -X utf8 -B -u tools/service_manager/acceptance.py compatibility
 python -X utf8 -B -u tools/service_manager/acceptance.py report
 ~~~
 
+完整串行矩阵使用已纳入源码摘要的 [matrix.ps1](../tools/service_manager/matrix.ps1)：
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/service_manager/matrix.ps1
+Get-Content target/service-manager/matrix-status.json
+~~~
+
+矩阵控制进程持续输出每阶段开始、退出码及最终 SERVICE_MATRIX_COMPLETE；失败立即停止。状态文件保存 state、pid、开始和更新时间、当前阶段、已完成阶段及退出码。running 还应以对应 PID 的实际存活核验，不能只凭陈旧状态文件推断任务仍运行；本会话使用命令会话持续等待结束并报告。没有定时任务或自动化。正式命令及完整输出仍由各阶段 commands-*.json 保存，状态文件只用于进度观察。
+
 每条命令检查 $LASTEXITCODE，失败不算通过。negative 保留每份源码及摘门副本，同摘要实验目录存在时拒绝覆盖。report 只接收所有阶段同源证据；源码变化必须重跑。build-kernel 先编译原 SDK、Rust fixture、Shell contract 和统一内核，再编译 init 与两服务，执行严格 Rust Clippy 和 C -Werror/-Wall/-Wextra。
 
 linux 是公开阶段名，一次完成 Linux 严格 Clippy、测试 ELF 交叉编译和 Linux VM 内测试，同时生成 linux-build.json、linux.json；没有单独的 service_manager linux-build 命令。
@@ -42,6 +51,10 @@ linux 是公开阶段名，一次完成 Linux 严格 Clippy、测试 ELF 交叉�
 Windows Clippy、库测试、默认构建及 CLI 对照从 target/service-manager/workspace/<源码摘要> 的逐文件校验副本执行，Cargo 输出在 workspace-cargo/<源码摘要>，原 CARGO_MANIFEST_DIR 测试夹具也留在该副本的 target 内。基线副本只由起始提交 git archive 导入。注册表缓存复制到私有 cargo-home，不争用其他会话的 Cargo 锁。早期本轮宿主测试曾产生外层 target/test-data，现已保留全部 4585 文件、7545646 字节并迁入 target/service-manager/legacy-test-data；逐文件哈希迁移核对见 target/service-manager/isolation-migration.json，不据旧证据证明新源码。
 
 baremetal 两次运行同一磁盘：首次 Empty/epoch 1，重启 Committed/epoch 2；检查配置归档字节不变、服务 PID 和实例代际均改变，原 19 个用户内核场景仍执行。SSE 与 AVX 使用不同磁盘，互不占用镜像。
+
+2026-12-07 验收入口适配：主线新增 socket 测试依赖 network/network_runtime/device/timekeeping；完整独立测试入口放在 [tests/service_manager/harness.rs](../tests/service_manager/harness.rs)，从私有 Cargo 输出取得真实锁定 smoltcp rlib。摘门副本编译使用同一经哈希核验的协议库，原用户运行 harness 保留 no_std 构建。Windows 和 Linux 扩展覆盖网络库回归。宿主测试线程栈沿用主线 M1 正式环境的 RUST_MIN_STACK=16777216，并写入命令环境；首次使用系统默认小栈的网络 DHCP 测试发生栈溢出，属于宿主验收环境不一致，不算通过。Elara 内核 trap 栈仍为 64 KiB。
+
+共享装载入口保留主线 load_authorized_path 和大型 ELF 的授权、快照收费及释放流程。受限服务使用原小型 ELF 装载流程，在 spawn_set 时直接应用经父权限核验的服务页数、优先级和 I/O 限制，不先启动再削减权限。大型服务 ELF 仍受小型装载上限约束；普通 spawn 的 large-exec 能力不受服务管理接线替换。另编译、严格 Clippy 检查默认、network-shell-probe 和 large-exec 三种内核，并在 Windows 对 large-exec 下的服务策略/适配重跑测试；这三种附加构建不能写成三种实际网络或大型 ELF 来宾运行验收。
 
 ### 真正的管理入口
 
@@ -146,11 +159,24 @@ x86-64 实测 Config=7880、Manager=15048、Record=304、Control=15080 字节。
 
 ## 正式证据
 
-冻结矩阵正在执行，结果未齐前不宣称全通过。工作证据 target/service-manager 的逐命令 JSON 保留命令、环境、cwd、完整 stdout、退出码、耗时和源码 SHA-256。正式导出计划为 docs/service-manager-acceptance-2026-12-01.json；所有阶段同源、绑定产物后，重新导入完整对象相等、重编码字节及 SHA-256 相等。
+2026-12-07 21:39:24 至 22:15:02（北京时间），完整串行矩阵结束，进程退出码 0，状态 completed，最终输出 SERVICE_MATRIX_COMPLETE。正式证据为 [12 月 7 日集成回执](service-manager-acceptance-2026-12-07.json)，5742745 字节，SHA-256=e38717a2cc695c26e2382b2129af0c72ea3e6f8f221dcdd46a1652e92c55c952。全部 1102 个源码文件同源，摘要 64f86b09500c28cada11bf456d5e2c0b962cca54e9362ac7d7c660be1f9b7c78；重新导入完整对象相等，重编码字节与哈希一致。逐命令 JSON 保留命令、关键有效环境、cwd、完整 stdout、退出码、耗时、测试身份和源码 SHA-256。
+
+| 本轮实际覆盖 | 结果 |
+| --- | --- |
+| 独立共享策略测试／no_std | 1256 项通过，no_std 编译成功 |
+| Windows | 格式、默认与 large-exec 严格全目标 Clippy、默认构建通过；相关六组 1196 项通过；large-exec 服务另 28 项通过 |
+| Linux 隔离 VM | 严格全目标 Clippy、ELF 构建与来宾哈希核对、六组 1196 项通过；VM 正常关停、基础镜像不变 |
+| 统一用户内核 | service-manager、默认、network-shell-probe、large-exec 四种构建与严格 Clippy 通过；后三者仅附加构建覆盖 |
+| Elara Ring3 AVX／SSE | 各两次、共 4 次启动，每次原 19 场景和服务监督场景通过；同盘 epoch 1→2，配置不变，服务 PID／代际不复用 |
+| 资源 | 四次 SERVICE_ACCEPTANCE_OK tasks=0 pages=1200 fd=0 ipc=0 device=0 timers=0；重复启停与失败重试恢复基线 |
+| 必要性对照 | 11 项全部先编译 exit0，再精确命中原断言 exit101、0 passed/1 failed |
+| 当前主线 CLI 对照 | 基线及当前各 37 项（FD 5、执行 26、任务 6）通过；原测试逐字一致，无新增或既存失败 |
+
+[12 月 1 日回执](service-manager-acceptance-2026-12-01.json)保留历史证据：282 项策略、Windows/Linux 相关 307 项与当时的四次 Ring3 启动；其旧 CLI 基线失败不能表述为本轮失败，也不能拿旧结果替代集成验收。
 
 11 项必要性对照仅改 target 源码副本：就绪代际、期限、管理者、回滚范围、停止顺序、崩溃限额、活动 CR3、设备 drain、Ready 即提交、init 失联取消 timer、域信号身份。每项先 rustc -D warnings 成功，再一个原 exact 测试精确断言失败（exit101、0 passed/1 failed）。编译失败、无关崩溃、超时无效。
 
-Windows CLI 的原测试与基线 main 的错误输出通道有不一致，不能省略后称全部回归绿。compatibility 用 git archive 将起始基线导入 target，原测试逐字不变，分别实跑基线/新源码；每侧的退出码必须与本侧失败集合一致，且当前失败集合必须是基线失败集合的子集，任何新增失败都拒绝回执。当前通过的基线旧失败不记成回归；旧失败仍需如实记录，不能算通过。
+2026-12-01 的 Windows CLI 原测试与当时基线 main 的错误输出通道有不一致，不能省略后称全部回归绿。compatibility 用 git archive 导入已提交基线，原测试逐字不变，分别实跑基线/新源码；每侧的退出码必须与本侧失败集合一致，且当前失败集合必须是基线失败集合的子集，任何新增失败都拒绝回执。2026-12-07 对照改用集成基线 5fe0ff4，因为主线已修复并更新这些 CLI 原测试；不能把起始基线的旧测试字面值当成当前主线的接口契约。起始开发基线与集成基线在正式回执分别记录。旧失败仍保留历史意义，不借用其结果证明本轮通过。
 
 兼容性判据修订记录（2026-12-01）：本轮重放发现旧基线有两项失败在当前源码通过。此前要求两侧失败集合和退出码完全相同，会把消失的旧失败误报为回归。现改为逐侧校验退出码与失败集合一致，并要求当前失败集合是基线失败集合的子集；任何新增失败仍拒绝。`execution_cli` 的 `proc_jobs` 若基线与当前结果不同，只允许在同一冻结基线二进制上并发重放 16 次，要求复现原断言通过和原第 680 行取消 stderr 断言失败，每次输出完整保留；其他非基线差异仍拒绝。原 Rust 断言未修改。
 
@@ -160,4 +186,4 @@ Windows CLI 的原测试与基线 main 的错误输出通道有不一致，不�
 
 借出原 Runtime/DeviceIo，绑定唯一 init Control，原单调 tick/trap 调 poll，保留原 dispatch/off-CPU/设备取消顺序。不要另建默认调度/内存/I/O 实例，不要绕开服务收集去 reap_root，不要重配 Control 偷重置窗口。daemon 主进程 own-generation 后以同代 notify，task 正常成功退出。
 
-main 已协调网络先提交整合及双远端核验，本会话随后整合最新 main 并重跑受影响验收；不覆盖网络提交、不复制未提交代码。Git 最终状态验收后追加，目前尚未声称合入或推送。
+本轮先核验网络会话已经结束，以及本地、Gitee、GitHub 的 main 同为 5fe0ff407e427e32961f0d0b4ddd1c33a344e0b7，再在本 worktree 整合并执行上述新矩阵。原项目目录仍留在其网络分支，Shell 未提交文件保持原样。当前集成提交承接两个父历史，不丢弃网络提交；发布流程是在独立窗口将本地 main 快进到本提交，分别推送 Gitee/GitHub，再逐端 git ls-remote 核对。最终提交身份用 git log --merges --oneline --grep=服务管理 查询，远端交付以实际 ref 为准，验收回执不预写远端成功标记。

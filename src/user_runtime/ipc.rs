@@ -7,7 +7,9 @@ static IDS: AtomicU64 = AtomicU64::new(1);
 pub(super) enum Kind {
     External,
     Network,
+    NetworkEcho,
     NetworkStream,
+    NetworkListener,
     PipeRead,
     PipeWrite,
     SocketA,
@@ -15,7 +17,14 @@ pub(super) enum Kind {
 }
 impl Kind {
     pub(super) fn is_stream(self) -> bool {
-        !core::matches!(self, Self::External | Self::Network | Self::NetworkStream)
+        !core::matches!(
+            self,
+            Self::External
+                | Self::Network
+                | Self::NetworkEcho
+                | Self::NetworkStream
+                | Self::NetworkListener
+        )
     }
 }
 #[derive(Clone, Copy)]
@@ -146,7 +155,11 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                         Kind::PipeWrite => h.kind == Kind::PipeRead,
                         Kind::SocketA => h.kind == Kind::SocketB,
                         Kind::SocketB => h.kind == Kind::SocketA,
-                        Kind::External | Kind::Network | Kind::NetworkStream => false,
+                        Kind::External
+                        | Kind::Network
+                        | Kind::NetworkEcho
+                        | Kind::NetworkStream
+                        | Kind::NetworkListener => false,
                     }
             });
         let stream = self.streams[index].as_mut().expect("stream");

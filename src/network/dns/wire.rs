@@ -1,5 +1,8 @@
 //! DNS codec with fixed storage, bounded work and backwards-only pointers.
-use super::{Address, Failure, Name, RecordType, Resolution, ADDRESSES, MESSAGE_BYTES};
+use super::{
+    Address, EdnsConfig, EdnsFallback, EdnsStatus, Failure, Name, RecordType, Resolution,
+    ADDRESSES, MESSAGE_BYTES,
+};
 const RECORDS: usize = 32;
 fn word(bytes: &[u8], at: usize) -> Result<u16, Failure> {
     let b = bytes.get(at..at + 2).ok_or(Failure::Malformed)?;
@@ -153,6 +156,41 @@ fn response_bounded(
     kind: RecordType,
     maximum: usize,
 ) -> Result<(Resolution, u32), Failure> {
+    decode_response(
+        bytes,
+        id,
+        wanted,
+        kind,
+        maximum,
+        None,
+        maximum > MESSAGE_BYTES,
+    )
+    .map(|(answer, _)| answer)
+}
+pub(super) fn edns_response(
+    bytes: &[u8],
+    id: u16,
+    wanted: Name,
+    kind: RecordType,
+    config: EdnsConfig,
+    tcp: bool,
+) -> Result<((Resolution, u32), EdnsStatus), Failure> {
+    let maximum = if tcp {
+        65_535
+    } else {
+        config.udp_payload_size() as usize
+    };
+    decode_response(bytes, id, wanted, kind, maximum, Some(config), tcp)
+}
+fn decode_response(
+    bytes: &[u8],
+    id: u16,
+    wanted: Name,
+    kind: RecordType,
+    maximum: usize,
+    edns: Option<EdnsConfig>,
+    tcp: bool,
+) -> Result<((Resolution, u32), EdnsStatus), Failure> {
     if bytes.len() < 12 || bytes.len() > maximum {
         return Err(Failure::Malformed);
     }
@@ -178,11 +216,21 @@ fn response_bounded(
         return Err(Failure::Capacity);
     }
     let mut records = [None; RECORDS];
+    let mut opt = None;
     for (i, slot) in records
         .iter_mut()
         .enumerate()
         .take(answers + authorities + additional)
     {
+        let mut peek = cursor;
+        name(bytes, &mut peek)?;
+        if word(bytes, peek)? == 41 {
+            if edns.is_none() || opt.is_some() || i < answers + authorities {
+                return Err(Failure::Malformed);
+            }
+            opt = Some(super::edns::read_opt(bytes, &mut cursor)?);
+            continue;
+        }
         *slot = Some(read_record(
             bytes,
             &mut cursor,
@@ -193,7 +241,26 @@ fn response_bounded(
     if cursor != bytes.len() {
         return Err(Failure::Malformed);
     }
-    let rcode = flags & 15;
+    let status = match (&opt, edns) {
+        (Some(opt), _) => EdnsStatus::Negotiated(opt.metadata),
+        (None, Some(config)) => {
+            if config.fallback() == EdnsFallback::RequireEdns {
+                return Err(Failure::EdnsRequired);
+            }
+            if !tcp && bytes.len() > MESSAGE_BYTES {
+                return Err(Failure::Capacity);
+            }
+            EdnsStatus::LegacyResponse
+        }
+        (None, None) => EdnsStatus::NotRequested,
+    };
+    let rcode = (flags & 15)
+        | opt
+            .as_ref()
+            .map_or(0, |opt| u16::from(opt.extended_rcode) << 4);
+    if rcode > 15 {
+        return Err(Failure::ExtendedServer(rcode));
+    }
     if rcode != 0 && rcode != 3 {
         return Err(Failure::Server(rcode as u8));
     }
@@ -253,11 +320,14 @@ fn response_bounded(
             return Err(Failure::Malformed);
         }
         return Ok((
-            Resolution::Addresses {
-                canonical,
-                addresses,
-            },
-            minimum,
+            (
+                Resolution::Addresses {
+                    canonical,
+                    addresses,
+                },
+                minimum,
+            ),
+            status,
         ));
     }
     // RFC 2308: absent SOA means no negative caching, never a made-up TTL.
@@ -274,11 +344,14 @@ fn response_bounded(
         return Err(Failure::IncompleteAlias);
     }
     Ok((
-        if rcode == 3 {
-            Resolution::NameError
-        } else {
-            Resolution::NoData
-        },
-        negative_ttl.unwrap_or(0),
+        (
+            if rcode == 3 {
+                Resolution::NameError
+            } else {
+                Resolution::NoData
+            },
+            negative_ttl.unwrap_or(0),
+        ),
+        status,
     ))
 }

@@ -1,12 +1,19 @@
 //! Caller-owned DNS over this module's UDP; never host name resolution.
 //! Authorized server, ephemeral port, unpredictable IDs and time are supplied
 //! by the caller. No resolver, worker, entropy source or fallback is invented.
+mod edns;
+mod pipeline;
 mod stream;
 mod wire;
 use super::{Endpoint, Error, InterfaceId, Ipv4, Network, SendOutcome, SocketId, UDP_BYTES};
 use core::{
     matches,
     sync::atomic::{AtomicU64, Ordering},
+};
+pub use edns::{EdnsConfig, EdnsFallback, EdnsMetadata, EdnsStatus};
+pub use pipeline::{
+    PipelineCancel, PipelineConfig, PipelineConnection, PipelineReport, PipelineRetirement,
+    TcpPipeline,
 };
 pub use stream::{CombinedReport, PortCredit, TcpChannel, TcpPhase, TcpReport};
 pub const MESSAGE_BYTES: usize = 512;
@@ -24,6 +31,8 @@ pub enum Failure {
     TcpRequired,
     IncompleteAlias,
     Server(u8),
+    ExtendedServer(u16),
+    EdnsRequired,
     Timeout,
     NonceReused,
     StaleQuery,
@@ -174,6 +183,7 @@ impl Config {
 }
 #[derive(Clone, Copy)]
 struct Pending {
+    edns_status: EdnsStatus,
     name: Name,
     kind: RecordType,
     nonce: u16,
@@ -215,6 +225,7 @@ pub struct Resolver {
     socket: SocketId,
     interface: InterfaceId,
     config: Config,
+    edns: Option<EdnsConfig>,
     pending: [Option<Pending>; QUERIES],
     generations: [u64; QUERIES],
     cache: [Option<CacheEntry>; CACHE_ENTRIES],
@@ -242,6 +253,7 @@ impl Resolver {
             socket,
             interface,
             config,
+            edns: None,
             pending: [None; QUERIES],
             generations: [0; QUERIES],
             cache: [None; CACHE_ENTRIES],
@@ -300,13 +312,18 @@ impl Resolver {
         }
         self.used[word] |= bit;
         let mut bytes = [0; MESSAGE_BYTES];
-        let length = wire::query(nonce, name, kind, &mut bytes);
+        let length = self.encode_query(nonce, name, kind, &mut bytes);
         let sent = match network.send_udp(self.socket, self.config.server, &bytes[..length], now)? {
             SendOutcome::Queued { .. } => 1,
             SendOutcome::Resolving { .. } => 0,
         };
         self.generations[slot] = generation;
         self.pending[slot] = Some(Pending {
+            edns_status: if self.edns.is_some() {
+                EdnsStatus::AwaitingResponse
+            } else {
+                EdnsStatus::NotRequested
+            },
             name,
             kind,
             nonce,
@@ -454,7 +471,7 @@ impl Resolver {
                 continue;
             };
             let p = self.pending[slot].expect("matched pending query");
-            let result = match wire::response(&bytes[..info.bytes], p.nonce, p.name, p.kind) {
+            let result = match self.parse_response(slot, &bytes[..info.bytes], false) {
                 Ok((resolution, ttl)) => {
                     let duration = u64::from(ttl.min(self.config.max_ttl_seconds)) * 1000;
                     match now.checked_add(duration) {
@@ -466,7 +483,11 @@ impl Resolver {
                     }
                 }
                 Err(
-                    error @ (Failure::TcpRequired | Failure::Server(_) | Failure::IncompleteAlias),
+                    error @ (Failure::TcpRequired
+                    | Failure::Server(_)
+                    | Failure::ExtendedServer(_)
+                    | Failure::EdnsRequired
+                    | Failure::IncompleteAlias),
                 ) => Err(error),
                 Err(_) => {
                     report.ignored += 1;
@@ -498,7 +519,7 @@ impl Resolver {
                 .checked_add(self.config.retry_ms)
                 .ok_or(Failure::TimeOverflow)?;
             let mut query = [0; MESSAGE_BYTES];
-            let length = wire::query(p.nonce, p.name, p.kind, &mut query);
+            let length = self.encode_query(p.nonce, p.name, p.kind, &mut query);
             work += 1;
             match network.send_udp(self.socket, self.config.server, &query[..length], now) {
                 Ok(SendOutcome::Queued { .. }) => {

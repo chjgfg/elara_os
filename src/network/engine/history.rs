@@ -65,6 +65,14 @@ impl Network {
         id: InterfaceId,
         predicate: impl Fn(SentOrigin) -> bool,
     ) {
+        self.revoke_sent_origin_matching(id, predicate, |_| true);
+    }
+    pub(super) fn revoke_sent_origin_matching(
+        &mut self,
+        id: InterfaceId,
+        predicate: impl Fn(SentOrigin) -> bool,
+        ambiguous: impl Fn(&icmp::QuotedPacket) -> bool,
+    ) {
         self.sent_history.revoke(id, &predicate, false);
         let Ok(at) = self.interface_index(id) else {
             return;
@@ -75,7 +83,7 @@ impl Network {
             let notice = queue.pop().expect("bounded notification queue");
             let discard = match notice.association {
                 IcmpAssociation::Candidate(p) => predicate(p.origin),
-                IcmpAssociation::Ambiguous { .. } => true,
+                IcmpAssociation::Ambiguous { .. } => ambiguous(&notice.error.quote),
                 IcmpAssociation::Unmatched(_) => false,
             };
             if discard {
@@ -96,14 +104,10 @@ impl Network {
         now: u64,
     ) -> Result<Prepared, Error> {
         let at = self.interface_index(id)?;
-        let bytes = match self.interface(at).config.link {
-            Link::Loopback => frame.as_bytes(),
-            Link::Ethernet(_) => {
-                let ethernet = wire::ethernet(frame.as_bytes())?;
-                if ethernet.protocol != 0x0800 {
-                    return Ok(Prepared::Exempt(TrackingExemption::NotIpv4));
-                }
-                ethernet.data
+        let bytes = match wire::network_payload(self.interface(at).config.link, frame.as_bytes())? {
+            wire::NetworkPayload::Ipv4(bytes) => bytes,
+            wire::NetworkPayload::Ipv6(_) | wire::NetworkPayload::Other => {
+                return Ok(Prepared::Exempt(TrackingExemption::NotIpv4));
             }
         };
         let ip = wire::ip_header(bytes)?;
@@ -117,8 +121,9 @@ impl Network {
             17 => {
                 let port = wire::word(ip.data, 0);
                 let slot = self.sockets.iter().position(|s| {
-                    s.as_ref()
-                        .is_some_and(|s| s.interface == id && s.port == port)
+                    s.as_ref().is_some_and(|s| {
+                        s.interface == id && s.family == AddressFamily::Ipv4 && s.port == port
+                    })
                 });
                 let Some(slot) = slot else {
                     return Ok(Prepared::Exempt(TrackingExemption::UnsupportedOrigin));
@@ -132,6 +137,10 @@ impl Network {
             6 if self.interface(at).tcp_active => SentOrigin::Tcp {
                 transport_epoch: self.interface(at).tcp_epoch,
                 local_port: wire::word(ip.data, 0),
+                peer: Endpoint {
+                    address: ip.destination,
+                    port: wire::word(ip.data, 2),
+                },
             },
             1 if icmp::is_error(ip.data[0]) => {
                 return Ok(Prepared::Exempt(TrackingExemption::IcmpError))
@@ -160,14 +169,24 @@ impl Network {
         now: u64,
         submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
     ) -> Result<RecordedTransmit<E>, Error> {
+        self.transmit_recorded_at_with(interface, 0, budget, now, submit)
+    }
+    pub(super) fn transmit_recorded_at_with<E>(
+        &mut self,
+        interface: InterfaceId,
+        position: usize,
+        budget: &mut Budget,
+        now: u64,
+        submit: impl FnOnce(&[u8]) -> TransmitStatus<E>,
+    ) -> Result<RecordedTransmit<E>, Error> {
         self.interface_index(interface)?;
         self.time(now)?;
-        let frame = self.transmit_head(interface, budget)?;
+        let frame = self.transmit_at(interface, position, budget)?;
         let prepared = self.prepare_sent(interface, &frame, now)?;
         let status = submit(frame.as_bytes());
         match status {
             TransmitStatus::Accepted => {
-                self.commit_transmit(interface, budget)?;
+                self.commit_transmit_at(interface, position, budget)?;
                 Ok(RecordedTransmit::Accepted(
                     self.sent_history.commit(prepared),
                 ))

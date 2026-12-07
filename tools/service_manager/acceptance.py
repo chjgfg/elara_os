@@ -23,6 +23,9 @@ OUT = ROOT / 'target/service-manager'
 OUT.mkdir(parents=True, exist_ok=True)
 (OUT/'temp').mkdir(exist_ok=True)
 for name in ['TEMP','TMP','TMPDIR']:os.environ[name]=str(OUT/'temp')
+# Match the current mainline native acceptance environment for network fixtures.
+# This is a host test-thread stack, independent of the kernel's 64 KiB trap stack.
+os.environ['RUST_MIN_STACK']='16777216'
 isolation.cargo_home(ROOT,OUT)
 sys.path.insert(0, str(ROOT / 'tools/user_runtime'))
 spec = importlib.util.spec_from_file_location('user_acceptance', ROOT / 'tools/user_runtime/acceptance.py')
@@ -34,10 +37,12 @@ os.environ['ZIG_LOCAL_CACHE_DIR'] = str(OUT / 'zig-cache')
 os.environ['ZIG_GLOBAL_CACHE_DIR'] = str(OUT / 'zig-global-cache')
 save, require, digest = a.save, a.require, a.digest
 BASELINE = '61a975a06b9e230768ccf18517926eaa9035fa84'
+INTEGRATION_BASELINE = '5fe0ff407e427e32961f0d0b4ddd1c33a344e0b7'
 CAPTURE = a.capture
 COMMANDS = []
 PHASE = ''
 SOURCE = ''
+ORIGINAL_SNAPSHOT = a.snapshot
 def record(result):
     result['source_sha256']=SOURCE
     COMMANDS.append(result)
@@ -48,7 +53,15 @@ def capture(args, **kw):
 a.capture = capture
 a.base.capture = capture
 def snapshot():
-    return a.snapshot()
+    source = ORIGINAL_SNAPSHOT()
+    for path in sorted((ROOT/'tools/service_manager').glob('*.ps1')):
+        source['files'].append(dict(path=path.relative_to(ROOT).as_posix(),bytes=path.stat().st_size,sha256=digest(path)))
+    source['files'].sort(key=lambda entry: entry['path'])
+    source['count'] = len(source['files'])
+    source['sha256'] = hashlib.sha256(chr(10).join(f"{p['path']}:{p['bytes']}:{p['sha256']}" for p in source['files']).encode()).hexdigest()
+    return source
+
+a.snapshot = snapshot
 
 def test(args, **kw):
     result = capture(args, **kw)
@@ -59,12 +72,21 @@ def test(args, **kw):
     return result
 def policy():
     before = snapshot()
+    workspace = isolation.source_workspace(ROOT, OUT, before, require)
+    env = os.environ.copy()
+    env['CARGO_TARGET_DIR'] = str(OUT / 'workspace-cargo' / before['sha256'])
+    dependencies = capture(['cargo','build','--offline','--locked','--lib','--message-format=json-render-diagnostics'],env=env,cwd=workspace)
+    artifacts = [json.loads(line) for line in dependencies['stdout'].splitlines() if line.startswith('{')]
+    protocol = [Path(name) for item in artifacts if item.get('reason') == 'compiler-artifact' and item.get('target',{}).get('name') == 'smoltcp' for name in item['filenames'] if name.endswith('.rlib')]
+    require(len(protocol) == 1, 'exact locked smoltcp artifact required')
+    library = protocol[0]
+    flags = ['--extern','smoltcp='+str(library),'-L','dependency='+str(library.parent)]
     binary = OUT / 'policy-tests.exe'
-    build = capture(['rustc', '--edition', '2021', '-D', 'warnings', '--test', ROOT/'src/user_runtime/harness.rs', '-o', binary])
+    build = capture(['rustc', '--edition', '2021', '-D', 'warnings', *flags, '--test', ROOT/'tests/service_manager/harness.rs', '-o', binary])
     no_std = capture(['rustc', '--edition', '2021', '-D', 'warnings', '--crate-type', 'lib', ROOT/'src/user_runtime/harness.rs', '-o', OUT/'libuser.rlib'])
     result = a.test([binary, '--test-threads=1', '--nocapture'])
     require(before == snapshot(), 'source changed')
-    save(OUT/'policy.json', dict(source=before, build=build, no_std=no_std, result=result))
+    save(OUT/'policy.json', dict(source=before, dependencies=dependencies, protocol=dict(path=str(library),sha256=digest(library),flags=flags), build=build, no_std=no_std, result=result))
 def windows():
     before = snapshot()
     workspace = isolation.source_workspace(ROOT, OUT, before, require)
@@ -73,7 +95,9 @@ def windows():
     paths=[*sorted((ROOT/'src/service_manager').glob('*.rs')),*sorted((ROOT/'tests/service_manager').glob('*.rs')),ROOT/'tools/service_manager/rustc_wrapper.rs',*[ROOT/p for p in ['src/lib.rs','src/user_runtime/mod.rs','src/user_runtime/harness.rs','src/user_runtime/tests.rs','src/user_runtime/program.rs','src/user_runtime/process.rs','src/user_runtime/baremetal/main.rs','src/memory/virtual_memory.rs','src/task_runtime/policy/preempt.rs','src/task_runtime/policy/bandwidth.rs']]]
     report = dict(source=before, format=capture(['rustfmt','--edition','2021','--config','skip_children=true','--check',*paths]), results=[])
     report['clippy'] = capture(['cargo','clippy','--offline','--locked','--all-targets','--','-D','warnings'], env=env, cwd=workspace)
-    for filt in ['service_manager::','user_runtime::','memory::','task_runtime::']:
+    report['large_clippy'] = capture(['cargo','clippy','--offline','--locked','--all-targets','--features','large-exec','--','-D','warnings'], env=env, cwd=workspace)
+    report['large_service_tests'] = test(['cargo','test','--offline','--locked','--lib','--features','large-exec','service_manager','--','--test-threads=1','--nocapture'], env=env, cwd=workspace)
+    for filt in ['service_manager::','user_runtime::','memory::','task_runtime::','network::','network_runtime::']:
         report['results'].append(test(['cargo','test','--offline','--locked','--lib',filt,'--','--test-threads=1','--nocapture'], env=env, cwd=workspace))
     report['build'] = capture(['cargo','build','--offline','--locked'], env=env, cwd=workspace)
     isolation.source_workspace(ROOT, OUT, before, require)
@@ -91,6 +115,12 @@ def build_kernel():
     require(before == snapshot(), 'source changed')
     report=json.loads((OUT/'kernel-build.json').read_text(encoding='utf-8'))
     report['users']={n:dict(bytes=(OUT/'users'/n).stat().st_size,sha256=digest(OUT/'users'/n)) for n in ['init','service-a','service-b']}
+    report['integration_builds'] = {}
+    for name, features in [('default',[]),('network-shell',['network-shell-probe']),('large-exec',['large-exec'])]:
+        output = OUT/'integration-kernels'/name
+        a.build_kernel(output=output,features=features)
+        report['integration_builds'][name] = json.loads((output/'kernel-build.json').read_text(encoding='utf-8'))
+    require(before == snapshot(), 'source changed during integration builds')
     save(OUT/'kernel-build.json',report)
     return binary
 def definition(name, mode, *, requires='-', after='-', restart='never', kind='daemon', path='/bin/service-a', start=100, stop=15):
@@ -208,8 +238,8 @@ def report():
     require(all(r['source']==source for r in results.values()),'mixed source receipts')
     commands={p:json.loads((OUT/f'commands-{p}.json').read_text(encoding='utf-8'))for p in ['policy','windows','linux','build-kernel','baremetal','baremetal-sse','negative','compatibility']}
     require(all(c['source_sha256']==source['sha256'] for phase in commands.values()for c in phase),'mixed source command logs')
-    receipt=dict(module='service_manager',baseline=BASELINE,status='complete_with_documented_bounds',source=source,phases=results,commands=commands)
-    path=ROOT/'docs/service-manager-acceptance-2026-12-01.json'
+    receipt=dict(module='service_manager',baseline=BASELINE,integration_baseline=INTEGRATION_BASELINE,status='complete_with_documented_bounds',source=source,phases=results,commands=commands)
+    path=ROOT/'docs/service-manager-acceptance-2026-12-07.json'
     encoded=(json.dumps(receipt,ensure_ascii=False,indent=2)+'\n').encode('utf-8')
     path.write_bytes(encoded)
     raw=path.read_bytes();restored=json.loads(raw)
@@ -222,4 +252,4 @@ if __name__=='__main__':
     a.QEMU=opt.platform_tools/'qemu-20260811/qemu-system-x86_64.exe';a.ZIG=opt.platform_tools/'zig-x86_64-windows-0.14.1/zig.exe'
     SOURCE=snapshot()['sha256']
     if opt.phase in ['build-kernel','baremetal','baremetal-sse']:require(a.QEMU.is_file() and a.ZIG.is_file(),'verified platform tools required')
-    {'policy':policy,'windows':windows,'linux':lambda:service_linux.run(ROOT,OUT,opt.platform_tools,a,capture,snapshot),'build-kernel':build_kernel,'baremetal':baremetal,'baremetal-sse':lambda:baremetal('qemu64,+nx'),'negative':lambda:experiments.run(ROOT,OUT,snapshot,capture,require,save),'compatibility':lambda:compatibility.run(ROOT,OUT,BASELINE,capture,snapshot,save,require,record),'report':report}[opt.phase]()
+    {'policy':policy,'windows':windows,'linux':lambda:service_linux.run(ROOT,OUT,opt.platform_tools,a,capture,snapshot),'build-kernel':build_kernel,'baremetal':baremetal,'baremetal-sse':lambda:baremetal('qemu64,+nx'),'negative':lambda:experiments.run(ROOT,OUT,snapshot,capture,require,save),'compatibility':lambda:compatibility.run(ROOT,OUT,INTEGRATION_BASELINE,capture,snapshot,save,require,record),'report':report}[opt.phase]()

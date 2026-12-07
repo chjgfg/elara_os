@@ -8,7 +8,7 @@ static inline el_u64 el_strlen(const char *p);
 enum { EL_TLS_MODULES=11 };
 enum { EL_READ=1, EL_WRITE=2, EL_CREATE=4, EL_EXCLUSIVE=8,
        EL_TRUNCATE=16, EL_APPEND=32, EL_CLOEXEC=64 };
-enum { EL_INTR=4, EL_AGAIN=11, EL_NOMEM=12, EL_FAULT=14, EL_BUSY=16, EL_INVALID=22 };
+enum { EL_INTR=4, EL_AGAIN=11, EL_NOMEM=12, EL_FAULT=14, EL_BUSY=16, EL_INVALID=22, EL_STALE=116 };
 typedef struct { const void *data; el_u64 size; } el_string;
 typedef struct {
     el_string path;
@@ -89,6 +89,14 @@ static inline el_i64 el_udp_send(el_u64 h,const void *p,el_u64 n,int blocking) {
 static inline el_i64 el_udp_receive(el_u64 h,void *p,el_u64 n,int blocking) {
     el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,2,(el_u64)r,sizeof(r));
 }
+/* Connected UDP6: explicit independent IPv6 grant, 1452 bytes at MTU1500
+ * (1232 at MTU1280). Same send/receive and short-buffer/close semantics.
+ * Address is sixteen network-order bytes; request words are little-endian. */
+static inline el_i64 el_udp6_open(el_u64 port,const unsigned char ipv6[16],el_u64 peer,el_u64 rights,int cloexec) {
+    el_u64 high=0,low=0;
+    for (int i=0;i<8;i++) {high=(high<<8)|ipv6[i];low=(low<<8)|ipv6[i+8];}
+    el_u64 r[8]={5,port,high,low,rights,(el_u64)cloexec,peer,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
 /* Bounded TCP4 byte streams use the same syscall 49 request frame. Connect
  * takes a fixed peer; listen uses a zero IPv4/port tuple. open rights are
  * EL_READ|EL_WRITE, and send/receive may complete partially. */
@@ -98,12 +106,46 @@ static inline el_i64 el_tcp_connect(el_u64 local_port,el_u64 ipv4,el_u64 peer_po
 static inline el_i64 el_tcp_listen(el_u64 local_port,el_u64 rights,int cloexec) {
     el_u64 r[8]={3,local_port,0,0,rights,(el_u64)cloexec,0,0};return el_call(49,0,(el_u64)r,sizeof(r));
 }
+/* TCP6 requires its own explicit grant. Address is sixteen network-order
+ * bytes; send/receive/shutdown/quiescence reuse the original stream calls.
+ * el_tcp6_listen is one passive stream, without shared-port backlog. */
+static inline el_i64 el_tcp6_connect(el_u64 port,const unsigned char ipv6[16],el_u64 peer,el_u64 rights,int cloexec) {
+    el_u64 high=0,low=0;
+    for (int i=0;i<8;i++) {high=(high<<8)|ipv6[i];low=(low<<8)|ipv6[i+8];}
+    el_u64 r[8]={6,port,high,low,rights,(el_u64)cloexec,peer,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_tcp6_listen(el_u64 port,el_u64 rights,int cloexec) {
+    el_u64 r[8]={7,port,0,0,rights,(el_u64)cloexec,0,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
+/* Backlog listeners are independent of accepted streams. backlog=1..4.
+ * peer may be null; otherwise it receives exactly eight bytes. Closing the
+ * listener retains accepted streams. The older el_tcp_listen is one stream. */
+typedef struct { unsigned char ipv4[4]; unsigned short port,reserved; } el_socket_address;
+_Static_assert(sizeof(el_socket_address)==8,"socket peer ABI");
+static inline el_i64 el_tcp_listen_backlog(el_u64 port,el_u64 backlog,el_u64 rights,int cloexec) {
+    el_u64 r[8]={4,port,0,0,rights,(el_u64)cloexec,backlog,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_tcp_accept(el_u64 listener,el_socket_address *peer,el_u64 rights,int cloexec,int blocking) {
+    el_u64 r[8]={listener,(el_u64)peer,rights,(el_u64)cloexec,(el_u64)blocking,0,0,0};return el_call(49,4,(el_u64)r,sizeof(r));
+}
+/* IPv6 uses the same four-buffer pool and independent TCP6 grant. A wrong
+ * address-family accept fails before dequeue. peer may be null, or 20 bytes. */
+typedef struct { unsigned char ipv6[16]; unsigned short port,reserved; } el_socket_address6;
+_Static_assert(sizeof(el_socket_address6)==20,"IPv6 socket peer ABI");
+static inline el_i64 el_tcp6_listen_backlog(el_u64 port,el_u64 backlog,el_u64 rights,int cloexec) {
+    el_u64 r[8]={8,port,0,0,rights,(el_u64)cloexec,backlog,0};return el_call(49,0,(el_u64)r,sizeof(r));
+}
+static inline el_i64 el_tcp6_accept(el_u64 listener,el_socket_address6 *peer,el_u64 rights,int cloexec,int blocking) {
+    el_u64 r[8]={listener,(el_u64)peer,rights,(el_u64)cloexec,(el_u64)blocking,0,0,0};return el_call(49,6,(el_u64)r,sizeof(r));
+}
 static inline el_i64 el_tcp_send(el_u64 h,const void *p,el_u64 n,int blocking) {
     el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,1,(el_u64)r,sizeof(r));
 }
 static inline el_i64 el_tcp_receive(el_u64 h,void *p,el_u64 n,int blocking) {
     el_u64 r[8]={h,(el_u64)p,n,(el_u64)blocking,0,0,0,0};return el_call(49,2,(el_u64)r,sizeof(r));
 }
+enum {EL_TCP_PENDING=0,EL_TCP_FIN_ACKNOWLEDGED=1,EL_TCP_CLOSED_UNCONFIRMED=2};
+static inline el_i64 el_tcp_quiescence(el_u64 h) {el_u64 r[8]={h,0,0,0,0,0,0,0};return el_call(49,5,(el_u64)r,64);}
 static inline el_i64 el_tcp_shutdown_write(el_u64 h) {
     el_u64 r[8]={h,0,0,0,0,0,0,0};return el_call(49,3,(el_u64)r,sizeof(r));
 }

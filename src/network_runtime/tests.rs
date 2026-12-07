@@ -346,14 +346,65 @@ fn short_core_budget_history_full_and_empty_queue_have_no_shared_charge() {
     }
     queue(&mut n, s);
     let before = r.io_totals();
+    let credit = b.remaining();
+    let mut expected = Vec::new();
+    assert_eq!(
+        n.transmit_with::<()>(i, &mut b, |frame| {
+            expected.extend_from_slice(frame);
+            TransmitStatus::Backpressured
+        }),
+        Ok(TransmitStatus::Backpressured)
+    );
+    for now in [0, crate::network::SENT_PACKET_MS - 1] {
+        assert_eq!(
+            Session::open(&mut r, &mut n, o, i)
+                .unwrap()
+                .transmit::<()>(&mut b, now, |_| panic!("history full backend")),
+            Err(Error::SentHistoryFull)
+        );
+        assert_eq!(r.io_totals(), before);
+        assert_eq!(b.remaining(), credit);
+        assert_eq!(n.stats(i).unwrap().tx_frames, 32);
+        assert_eq!(n.sent_stats().expired, 0);
+    }
+    let mut calls = 0;
     assert_eq!(
         Session::open(&mut r, &mut n, o, i)
             .unwrap()
-            .transmit::<()>(&mut b, 0, |_| panic!("history full backend")),
-        Err(Error::SentHistoryFull)
+            .transmit::<()>(&mut b, crate::network::SENT_PACKET_MS, |frame| {
+                calls += 1;
+                assert_eq!(frame, expected.as_slice());
+                TransmitStatus::Accepted
+            })
+            .map(|result| match result {
+                Transmit::Accepted { charged, .. } => charged,
+                other => panic!("unexpected retry: {other:?}"),
+            }),
+        Ok(expected.len() as u64)
     );
-    assert_eq!(r.io_totals(), before);
-    assert_eq!(n.stats(i).unwrap().tx_frames, 32);
+    assert_eq!(calls, 1);
+    assert_eq!(
+        r.io_totals(),
+        (
+            before.0 + expected.len() as u64,
+            before.1 + expected.len() as u64
+        )
+    );
+    assert_eq!(
+        b.remaining().transmit_bytes,
+        credit.transmit_bytes - expected.len()
+    );
+    assert_eq!(b.remaining().packets, credit.packets - 1);
+    assert_eq!(n.stats(i).unwrap().tx_frames, 33);
+    assert_eq!(n.sent_stats().expired, 32);
+    assert_eq!(
+        Session::open(&mut r, &mut n, o, i).unwrap().transmit::<()>(
+            &mut b,
+            crate::network::SENT_PACKET_MS,
+            |_| panic!("duplicate retry backend")
+        ),
+        Err(Error::WouldBlock)
+    );
 }
 #[test]
 fn valid_and_malformed_ingress_charge_received_bytes_before_parse() {
@@ -680,3 +731,180 @@ mod dma_tests;
 
 #[path = "sockets/tests.rs"]
 mod socket_tests;
+
+#[test]
+fn ingress_observer_reports_actual_admission_owner_once_even_for_parse_failure() {
+    let mut r = runtime(1000);
+    let a = spawn(&mut r, 1000);
+    let b = spawn(&mut r, 1000);
+    let session_owner = r.io_owner(a.pid).unwrap();
+    let charged_owner = r.io_owner(b.pid).unwrap();
+    assert_ne!(session_owner, charged_owner);
+    let (mut n, i, s) = network();
+    queue(&mut n, s);
+    let frame = n.take_transmit(i, &mut budget()).unwrap();
+    let mut witnesses = Vec::new();
+    let mut credit = budget();
+    assert_eq!(
+        Session::open(&mut r, &mut n, session_owner, i)
+            .unwrap()
+            .ingest_attributed_observed(
+                charged_owner,
+                frame.as_bytes(),
+                &mut credit,
+                0,
+                |owner, charged| witnesses.push((owner, charged)),
+            ),
+        Ok(Ingest::Processed {
+            result: Ok(Receive::Udp),
+            charged: 33,
+        })
+    );
+    for (bytes, charged) in [(&[0u8; 18][..], 18), (&[][..], 1)] {
+        assert_eq!(
+            Session::open(&mut r, &mut n, session_owner, i)
+                .unwrap()
+                .ingest_attributed_observed(
+                    charged_owner,
+                    bytes,
+                    &mut credit,
+                    0,
+                    |owner, charged| witnesses.push((owner, charged)),
+                ),
+            Ok(Ingest::Processed {
+                result: Err(Error::Packet(PacketError::Truncated)),
+                charged,
+            })
+        );
+    }
+    assert_eq!(
+        witnesses,
+        [(charged_owner, 33), (charged_owner, 18), (charged_owner, 1)]
+    );
+    assert_eq!(r.io_totals(), (52, 51));
+    assert_eq!(n.stats(i).unwrap().rx_frames, 3);
+    let mut out = [0; 5];
+    assert_eq!(n.receive_udp(s, &mut out).unwrap().bytes, 5);
+    assert_eq!(&out, b"hello");
+}
+
+#[test]
+fn ingress_observer_wait_is_silent_and_same_frame_retry_has_one_witness() {
+    let mut r = runtime(1000);
+    let boot = spawn(&mut r, 33);
+    let owner = r.io_owner(boot.pid).unwrap();
+    let (mut n, i, s) = network();
+    queue(&mut n, s);
+    let frame = n.take_transmit(i, &mut budget()).unwrap();
+    assert!(matches!(
+        r.service_io(owner, 1, || ((), 0)),
+        ServiceIo::Complete { .. }
+    ));
+    let mut credit = budget();
+    let before = credit.remaining();
+    let mut witnesses = Vec::new();
+    assert_eq!(
+        Session::open(&mut r, &mut n, owner, i)
+            .unwrap()
+            .ingest_attributed_observed(
+                owner,
+                frame.as_bytes(),
+                &mut credit,
+                0,
+                |owner, charged| witnesses.push((owner, charged))
+            ),
+        Ok(Ingest::Wait { until: 1 })
+    );
+    assert!(witnesses.is_empty());
+    assert_eq!(credit.remaining(), before);
+    assert_eq!(r.io_totals(), (1, 0));
+    assert_eq!(n.stats(i).unwrap().rx_frames, 0);
+    assert_eq!(n.receive_udp(s, &mut [0; 5]), Err(Error::WouldBlock));
+    r.tick().unwrap();
+    assert_eq!(
+        Session::open(&mut r, &mut n, owner, i)
+            .unwrap()
+            .ingest_attributed_observed(
+                owner,
+                frame.as_bytes(),
+                &mut credit,
+                0,
+                |owner, charged| witnesses.push((owner, charged))
+            ),
+        Ok(Ingest::Processed {
+            result: Ok(Receive::Udp),
+            charged: 33
+        })
+    );
+    assert_eq!(witnesses, [(owner, 33)]);
+    assert_eq!(r.io_totals(), (34, 33));
+    assert_eq!(n.receive_udp(s, &mut [0; 5]).unwrap().bytes, 5);
+}
+
+#[test]
+fn ingress_observer_denied_is_silent_and_preserves_credit() {
+    let mut r = runtime(1000);
+    let boot = spawn(&mut r, 10);
+    let owner = r.io_owner(boot.pid).unwrap();
+    let (mut n, i, _) = network();
+    let mut credit = budget();
+    let before = credit.remaining();
+    let mut witnesses = Vec::new();
+    assert_eq!(
+        Session::open(&mut r, &mut n, owner, i)
+            .unwrap()
+            .ingest_attributed_observed(owner, &[0; 18], &mut credit, 0, |owner, charged| {
+                witnesses.push((owner, charged))
+            }),
+        Ok(Ingest::Denied(ServiceIoError::Admission(
+            crate::task_runtime::policy::IoError::TooLarge
+        )))
+    );
+    assert!(witnesses.is_empty());
+    assert_eq!(credit.remaining(), before);
+    assert_eq!(r.io_totals(), (0, 0));
+    assert_eq!(n.stats(i).unwrap().rx_frames, 0);
+}
+
+#[test]
+fn ingress_observer_preflight_failure_is_silent_before_admission() {
+    let mut r = runtime(1000);
+    let boot = spawn(&mut r, 1000);
+    let owner = r.io_owner(boot.pid).unwrap();
+    let (mut n, i, _) = network();
+    let mut witnesses = Vec::new();
+    assert_eq!(
+        Session::open(&mut r, &mut n, owner, i)
+            .unwrap()
+            .ingest_attributed_observed(
+                owner,
+                &[0; 18],
+                &mut Budget::new(17, 0, 1),
+                7,
+                |owner, charged| witnesses.push((owner, charged))
+            ),
+        Err(Error::BudgetExhausted)
+    );
+    assert_eq!(n.expire_fragments(6), Err(Error::ClockReversed));
+    n.expire_fragments(10).unwrap();
+    assert_eq!(
+        Session::open(&mut r, &mut n, owner, i)
+            .unwrap()
+            .ingest_attributed_observed(owner, &[0; 18], &mut budget(), 9, |owner, charged| {
+                witnesses.push((owner, charged))
+            }),
+        Err(Error::ClockReversed)
+    );
+    n.set_link(i, false).unwrap();
+    assert_eq!(
+        Session::open(&mut r, &mut n, owner, i)
+            .unwrap()
+            .ingest_attributed_observed(owner, &[0; 18], &mut budget(), 10, |owner, charged| {
+                witnesses.push((owner, charged))
+            }),
+        Err(Error::LinkDown)
+    );
+    assert!(witnesses.is_empty());
+    assert_eq!(r.io_totals(), (0, 0));
+    assert_eq!(n.stats(i).unwrap().rx_frames, 0);
+}

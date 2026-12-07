@@ -5,6 +5,7 @@ use super::{device_hardware, machine, pass, Processes};
 use crate::device::{interrupt::routes::Routing, CompletionMode};
 use core::{format_args, matches};
 use device_hardware::net::{Receive, Stack, Transmit, TransmitState};
+pub const DMA_PAGES: usize = 6;
 pub struct Probe {
     stack: Stack,
     previous_routes: Routing,

@@ -54,6 +54,20 @@ pub struct InterfaceConfig {
     pub(crate) mtu: usize,
 }
 impl InterfaceConfig {
+    /// Ethernet with IPv4 disabled. Only the dedicated DHCP bootstrap path may
+    /// use 0.0.0.0; ordinary IPv4 routing and ingress remain closed. IPv6 may be
+    /// configured independently on the same interface identity.
+    pub fn ethernet_unconfigured(mac: Mac, mtu: usize) -> Result<Self, Error> {
+        if !mac.unicast() || !(576..=MTU).contains(&mtu) {
+            return Err(Error::InvalidConfig);
+        }
+        Ok(Self {
+            link: Link::Ethernet(mac),
+            address: Ipv4([0; 4]),
+            prefix: 0,
+            mtu,
+        })
+    }
     pub fn loopback() -> Self {
         Self {
             link: Link::Loopback,
@@ -140,6 +154,9 @@ pub struct InterfaceStats {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PacketError {
+    Dhcp,
+    Ipv6,
+    ExtensionHeader,
     Tcp,
     Truncated,
     Oversize,
@@ -155,6 +172,9 @@ pub enum PacketError {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    AddressTentative,
+    DuplicateAddress,
+    AddressFamilyMismatch,
     TransportInUse,
     StaleTransport,
     InvalidConfig,
@@ -196,6 +216,8 @@ impl From<PacketError> for Error {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ignore {
+    UnsolicitedNeighbor,
+    TentativeAddress,
     Filtered,
     NotForUs,
     UnsupportedProtocol,
@@ -204,6 +226,8 @@ pub enum Ignore {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Receive {
+    Dhcp(super::dhcp::Event),
+    DuplicateAddress,
     IcmpError,
     ErrorReply {
         reason: Ignore,
@@ -215,16 +239,17 @@ pub enum Receive {
     EchoReply,
     ReplyQueued,
     NeighborLearned,
+    RouterAdvertisement,
     Ignored(Ignore),
 }
 /// Resolving never retains the caller's payload. Retry explicitly at retry_at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SendOutcome {
+pub enum SendOutcome<A = Ipv4> {
     Queued {
         bytes: usize,
     },
     Resolving {
-        next_hop: Ipv4,
+        next_hop: A,
         retry_at: u64,
         probes_sent: u8,
     },
@@ -321,8 +346,32 @@ impl Budget {
         Ok(())
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddressFamily {
+    Ipv4,
+    Ipv6,
+}
+#[derive(Clone, Copy)]
+pub(crate) enum DatagramSource {
+    Ipv4(Endpoint),
+    Ipv6(super::Endpoint6),
+}
+impl DatagramSource {
+    pub fn v4(self) -> Result<Endpoint, Error> {
+        match self {
+            Self::Ipv4(peer) => Ok(peer),
+            Self::Ipv6(_) => Err(Error::AddressFamilyMismatch),
+        }
+    }
+    pub fn v6(self) -> Result<super::Endpoint6, Error> {
+        match self {
+            Self::Ipv6(peer) => Ok(peer),
+            Self::Ipv4(_) => Err(Error::AddressFamilyMismatch),
+        }
+    }
+}
 pub(crate) struct Datagram {
-    pub source: Endpoint,
+    pub source: DatagramSource,
     pub len: usize,
     pub bytes: [u8; UDP_BYTES],
 }

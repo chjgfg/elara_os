@@ -298,22 +298,22 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             .as_mut()
             .expect("caller")
             .managed = true;
-        let permit = match self.io.admit(p.task, EXEC_SET_BYTES as u64, self.now()) {
-            IoAdmission::Permit(p) => p,
-            IoAdmission::Wait { .. } => return Err(Errno::Again),
-            _ => return Err(Errno::Invalid),
-        };
-        let loaded = files.executable_set(parent, path, EXEC_SET_BYTES);
-        let transferred = loaded.as_ref().map_or(0, |b| b.bytes());
-        assert!(
-            transferred <= EXEC_SET_BYTES,
-            "service exceeded executable reservation"
-        );
-        self.io
-            .complete(permit, transferred as u64)
-            .expect("image permit");
-        let boot = self
-            .spawn_set(
+        let boot = if restricted {
+            let permit = match self.io.admit(p.task, EXEC_SET_BYTES as u64, self.now()) {
+                IoAdmission::Permit(p) => p,
+                IoAdmission::Wait { .. } => return Err(Errno::Again),
+                _ => return Err(Errno::Invalid),
+            };
+            let loaded = files.executable_set(parent, path, EXEC_SET_BYTES);
+            let transferred = loaded.as_ref().map_or(0, |b| b.bytes());
+            assert!(
+                transferred <= EXEC_SET_BYTES,
+                "service exceeded executable reservation"
+            );
+            self.io
+                .complete(permit, transferred as u64)
+                .expect("image permit");
+            self.spawn_set(
                 &loaded?,
                 Spawn {
                     parent: Some(parent),
@@ -333,7 +333,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                     realtime: None,
                 },
             )
-            .map_err(as_errno)?;
+            .map_err(as_errno)?
+        } else {
+            self.load_authorized_path(parent, path, args, env, files)?
+        };
         let install = (|| {
             inherit_services(io, parent, boot.pid)?;
             self.processes[boot.task.slot()]
@@ -387,6 +390,52 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         }
         Ok(boot)
     }
+    fn load_authorized_path(
+        &mut self,
+        parent: Pid,
+        path: &str,
+        args: &[&[u8]],
+        env: &[&[u8]],
+        files: &mut dyn super::FileServices,
+    ) -> Result<Boot, Errno> {
+        let p = self.process(parent).map_err(as_errno)?;
+        #[cfg(feature = "large-exec")]
+        match files.large_executable_info(parent, path)? {
+            super::large_exec::ExecutableKind::Small => {}
+            super::large_exec::ExecutableKind::Large(info) => {
+                return self.load_large_authorized(parent, path, args, env, files, info);
+            }
+        }
+        let permit = match self.io.admit(p.task, EXEC_SET_BYTES as u64, self.now()) {
+            IoAdmission::Permit(p) => p,
+            IoAdmission::Wait { .. } => return Err(Errno::Again),
+            _ => return Err(Errno::Invalid),
+        };
+        let loaded = files.executable_set(parent, path, EXEC_SET_BYTES);
+        let transferred = loaded.as_ref().map_or(0, |b| b.bytes());
+        assert!(
+            transferred <= EXEC_SET_BYTES,
+            "service exceeded executable reservation"
+        );
+        self.io
+            .complete(permit, transferred as u64)
+            .expect("image permit");
+        let boot = self
+            .spawn_set(
+                &loaded?,
+                Spawn {
+                    parent: Some(parent),
+                    priority: p.priority,
+                    pages: p.limit,
+                    bandwidth: p.bandwidth,
+                    args,
+                    env,
+                    realtime: None,
+                },
+            )
+            .map_err(as_errno)?;
+        Ok(boot)
+    }
 }
 
 pub(super) fn retain_reference(
@@ -398,7 +447,10 @@ pub(super) fn retain_reference(
     }
     if matches!(
         handle.kind,
-        super::ipc::Kind::Network | super::ipc::Kind::NetworkStream
+        super::ipc::Kind::Network
+            | super::ipc::Kind::NetworkEcho
+            | super::ipc::Kind::NetworkStream
+            | super::ipc::Kind::NetworkListener
     ) {
         io.sockets().ok_or(Errno::Permission)?.retain(handle.object)
     } else {
@@ -408,7 +460,10 @@ pub(super) fn retain_reference(
 fn close_retired(io: &mut impl DeviceIo, reference: Retired) {
     if matches!(
         reference.kind,
-        super::ipc::Kind::Network | super::ipc::Kind::NetworkStream
+        super::ipc::Kind::Network
+            | super::ipc::Kind::NetworkEcho
+            | super::ipc::Kind::NetworkStream
+            | super::ipc::Kind::NetworkListener
     ) {
         io.sockets()
             .expect("bound socket service")

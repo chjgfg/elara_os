@@ -22,6 +22,10 @@ impl Backend for Ram {
         self.active == Some(s) || self.remote.get() == Some(s)
     }
     fn prepare(&mut self, _: SpaceId, _: u64) -> Result<(), BackendError> {
+        #[cfg(large_exec_m1_acceptance)]
+        if crate::large_exec_m1_allocator::backend_prepare_fails() {
+            return Err(BackendError::Capacity);
+        }
         if self.fail {
             Err(BackendError::Capacity)
         } else {
@@ -48,6 +52,8 @@ mod archive_tests;
 mod async_io_tests;
 #[path = "blocking_tests.rs"]
 mod blocking_tests;
+#[path = "entropy/runtime_tests.rs"]
+mod entropy_tests;
 #[path = "environment_tests.rs"]
 mod environment_tests;
 #[path = "interpreter_tests.rs"]
@@ -56,6 +62,9 @@ mod interpreter_tests;
 mod ipc_tests;
 #[path = "journal_tests.rs"]
 mod journal_tests;
+#[cfg(feature = "large-exec")]
+#[path = "large_exec_tests.rs"]
+mod large_exec_tests;
 #[path = "lifecycle_tests.rs"]
 mod lifecycle_tests;
 #[path = "link_tests.rs"]
@@ -664,3 +673,7 @@ fn same_virtual_address_has_independent_bytes_and_task_identity() {
     let foreign = runtime().spawn(&elf(), Spawn::default()).unwrap();
     assert_eq!(r.state(foreign.pid), Err(Error::Stale));
 }
+
+#[cfg(all(feature = "large-exec", large_exec_m1_acceptance))]
+#[path = "large_exec_m1_tests.rs"]
+mod large_exec_m1_tests;
