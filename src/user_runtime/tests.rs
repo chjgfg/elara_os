@@ -86,7 +86,7 @@ fn large_linked_spawn_identity_covers_the_complete_owned_snapshot() {
     let pages = bytes.len().div_ceil(PAGE_SIZE as usize);
     let plan = super::linker::LinkPlan::large_single(&set, pages, 128).unwrap();
     let mut r = runtime();
-    let boot = r.spawn_plan(plan, Spawn::default()).unwrap();
+    let boot = r.spawn_plan(&plan, Spawn::default()).unwrap();
     let expected = super::image_identity::sha256(&bytes);
     assert_ne!(
         expected,

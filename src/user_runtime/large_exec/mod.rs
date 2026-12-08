@@ -100,6 +100,7 @@ pub struct SnapshotRead {
 impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     Runtime<B, F, V, M, C>
 {
+    #[inline(never)]
     pub(super) fn load_large_authorized(
         &mut self,
         parent: Pid,
@@ -140,7 +141,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 .map_err(|e| super::program::as_errno(Error::Elf(e)))?;
             let loaded = self
                 .spawn_plan(
-                    image,
+                    &image,
                     Spawn {
                         parent: Some(parent),
                         priority: p.priority,

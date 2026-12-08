@@ -1,0 +1,95 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#undef assert
+#define assert(condition) do { if(!(condition)){fprintf(stderr,"TLS_BOUNDARY_RED line=%d: %s\n",__LINE__,#condition);exit(97);} } while(0)
+#include "../elara.h"
+static el_i64 fake_call(el_u64,el_u64,el_u64,el_u64);
+#define EL_ENTROPY_SYSCALL fake_call
+#include "platform.h"
+static el_u64 pid=1,tid=2,tick;
+static unsigned mode,reads,freed;
+static unsigned char allocation[131072];
+static el_u64 fake_pid(void){return pid;}
+static el_u64 fake_tid(void){return tid;}
+static el_u64 fake_ticks(void){return tick;}
+static void *fake_calloc(el_u64 count,el_u64 bytes){
+    assert(count*bytes<=sizeof(allocation));memset(allocation,0,(size_t)(count*bytes));return allocation;
+}
+static el_i64 fake_free(void *p){
+    assert(p==allocation);for(unsigned i=0;i<64;i++)assert(!allocation[i]);freed++;return 0;
+}
+static el_i64 fake_call(el_u64 call,el_u64 handle,el_u64 out,el_u64 count){
+    assert(call==50&&handle==7&&count>=49&&count<=256);reads++;
+    unsigned char *p=(unsigned char *)out;memset(p,0,(size_t)count);
+    memcpy(p,"ERS1",4);p[4]=1;p[6]=48;p[8]=p[10]=p[12]=1;
+    p[16]=3;p[24]=2;p[32]=4;p[40]=(unsigned char)(count-48);
+    memset(p+48,0x5a,(size_t)(count-48));
+    if(mode==1)return -13;
+    if(mode==2)return (el_i64)count-1;
+    if(mode==3)p[0]=0;
+    if(mode==4)p[12]=0;
+    if(mode==5)p[24]=9;
+    if(mode==6)tick=100;
+    if(mode==7)tid=9;
+    return (el_i64)count;
+}
+#define el_getpid fake_pid
+#define el_gettid fake_tid
+#define el_ticks fake_ticks
+#define el_calloc fake_calloc
+#define el_free fake_free
+#define el_memset memset
+#define el_memcpy memcpy
+#include "platform.c"
+static void begin(void){
+    pid=1;tid=2;tick=0;mode=0;reads=0;freed=0;
+    assert(!el_tls_platform_begin(7,100,1));
+}
+static el_tls_platform_report end(void){
+    el_tls_platform_report r={0};assert(!el_tls_platform_end(&r));return r;
+}
+static void zeros(const unsigned char *p,size_t n){for(size_t i=0;i<n;i++)assert(!p[i]);}
+int main(void){
+    unsigned cases=0;unsigned char seed[32];size_t bits;
+    begin();memset(seed,0xa5,sizeof(seed));bits=9;
+    assert(!mbedtls_platform_get_entropy(0,&bits,seed,sizeof(seed)));
+    assert(bits==256&&reads==1);for(unsigned i=0;i<32;i++)assert(seed[i]==0x5a);
+    el_tls_platform_report r=end();assert(r.calls==1&&r.seed_bytes==32&&r.source.generation==2);cases++;
+    for(unsigned failure=1;failure<=7;failure++){
+        if(failure==5)continue; /* A first nonzero generation is valid provenance. */
+        begin();mode=failure;memset(seed,0xa5,sizeof(seed));bits=9;
+        assert(mbedtls_platform_get_entropy(0,&bits,seed,sizeof(seed))==PSA_ERROR_INSUFFICIENT_ENTROPY);
+        assert(!bits&&reads==1);zeros(seed,sizeof(seed));
+        tid=2;r=end();assert(r.source_error<0&&!r.seed_bytes);cases++;
+    }
+    begin();assert(!mbedtls_platform_get_entropy(0,&bits,seed,sizeof(seed)));
+    mode=5;memset(seed,0xa5,sizeof(seed));
+    assert(mbedtls_platform_get_entropy(0,&bits,seed,sizeof(seed))==PSA_ERROR_INSUFFICIENT_ENTROPY);
+    zeros(seed,sizeof(seed));r=end();assert(r.source_error==-EL_STALE&&r.seed_bytes==32);cases++;
+    begin();for(unsigned i=0;i<4;i++)assert(!mbedtls_platform_get_entropy(0,&bits,seed,sizeof(seed)));
+    memset(seed,0xa5,sizeof(seed));
+    assert(mbedtls_platform_get_entropy(0,&bits,seed,sizeof(seed))==PSA_ERROR_INSUFFICIENT_ENTROPY);
+    zeros(seed,sizeof(seed));assert(reads==4);r=end();assert(r.calls==4&&r.source_error==-EL_AGAIN);cases++;
+    begin();tick=100;memset(seed,0xa5,sizeof(seed));
+    assert(mbedtls_platform_get_entropy(0,&bits,seed,sizeof(seed))==PSA_ERROR_INSUFFICIENT_ENTROPY);
+    zeros(seed,sizeof(seed));assert(!reads);r=end();assert(r.source_error==-EL_INTR);cases++;
+    for(unsigned invalid=0;invalid<3;invalid++){
+        begin();if(invalid==0)pid=9;if(invalid==1)tid=9;
+        memset(seed,0xa5,sizeof(seed));bits=9;
+        assert(mbedtls_platform_get_entropy(invalid==2?1:0,&bits,seed,sizeof(seed))==PSA_ERROR_INSUFFICIENT_ENTROPY);
+        zeros(seed,sizeof(seed));assert(!bits&&!reads);pid=1;tid=2;end();cases++;
+    }
+    begin();void *p=el_tls_calloc(2,32);assert(p&&platform.report.live_bytes==64);
+    assert(!el_tls_calloc(1,131073));memset(p,0x5a,64);el_tls_free(p);
+    assert(freed==1);r=end();assert(!r.live_bytes&&r.peak_bytes==64&&r.allocations==1);cases++;
+    begin();p=el_tls_calloc(1,64);memset(p,0x5a,64);tid=9;el_tls_free(p);
+    assert(!freed&&allocation[0]==0x5a);tid=2;el_tls_free(p);
+    assert(freed==1);r=platform.report;assert(r.cleanup_error==-EL_BUSY);
+    assert(el_tls_platform_end(&r)==-EL_BUSY);el_tls_zeroize(&platform,sizeof(platform));cases++;
+    printf("TLS_PLATFORM_NATIVE_OK cases=%u transport=modeled_only\n",cases);return 0;
+}

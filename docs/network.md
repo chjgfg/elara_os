@@ -1,5 +1,43 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-08：P1 freestanding TLS provider（r5有限正式验收通过）
+
+当前开发分支 codex/network-tls-provider，基线为已交付的 b7c2ab0。
+本块按完整计划 P1 接入未修改的 Mbed TLS 4.1.2 / TF-PSA-Crypto 1.1.2，
+来源、许可证、同步单owner、64槽/128 KiB堆、四次熵调用和deadline边界见
+[TLS SDK说明](../src/user_runtime/sdk/tls/README.md)。真实Ring3 probe只运行DRBG、
+417字节随机生成/擦除和ClientHello计数回调；没有网络对端、可信墙钟、根证书或成功握手。
+这不构成P1出口或HTTPS交付。现有TLS/证书覆盖矩阵的未交付状态保持。
+
+provider装载暴露固定64 KiB trap栈上大型plan/Stack临时副本与journal事务快照的叠加。
+修订直接填充调用者Stack、借用LinkPlan/事务快照、将原large页额度校验合入同一构造帧，
+并隔离大栈帧调用；原参数、页额度、W^X、I/O预算与装载失败回滚门保留。
+独立probe只显式提高父进程I/O burst以覆盖真实ELF字节，不改变原准入机制。
+底部4096字节哨兵只证明已执行路径未侵入保留余量，不宣称完整静态栈上界。
+
+冻结前契约：严格freestanding provider构建及静态ELF/来源核对；15项同源宿主C边界及
+5项严格编译后指定业务失败的摘门；1375项共享large-exec Rust、4项no_std与格式/Clippy；
+approved AVX/SSE各真实同盘冷暖、无grant/未批准源/无RDSEED/部分源各一次，共8次provider启动；
+受装载器/journal修改影响的原默认AVX/SSE冷暖及原网络Shell冷暖共6次兼容启动。
+所有本块结果须属于同一源码冻结；独立进程重算源码、实际kernel.bin、ELF、boot archive和
+完整原场景，并拒绝12项观察篡改；导出包逐成员重导入后再次审计。
+旧开发目录不能抵充冻结正式结果，尤其不能把kernel.bin摘要与其ELF摘要混比。
+
+正式入口为 tools/network/tls_provider_acceptance.py --out-dir 后接全新target目录；
+独立入口为 tools/network/tls_provider_verify.py --out-dir，并可显式--roundtrip选择新目录。
+[正式回执](network-tls-provider-mainline-acceptance-2026-12-08.json)记录r5同源8次provider与
+6次兼容启动、1375项共享、4 no_std、15项C和5摘门全部通过；独立进程重核及12种篡改拒绝通过。
+导出包1,447成员、105,972,787字节，SHA256为c2720e39f9aec99c458760209e925060bfd5685a3a8b644c414e0baebf84683a，
+已逐件导入后再次审计。冻结源码为4655c90fb1c71e2bab29c24b05794d9d8ec6236edbc160461aab900b1c8dc414。
+r1因UART观察误判主动停止；r2汇总往返失败；r3为规范Git输入LF前历史通过。
+r4在approved-avx暖启动原SDK的/data/scratch写入遭遇ATA超时（status=0xd0、Complete、5秒），
+provider未执行。同内核和失败盘副本5次诊断通过，但根因仍未确定，没有改ATA阈值或实现。
+r4/stopped.json和recovered-console-failure-r3.json保留真实失败，两个较早检索文件标invalid。
+r5补充失败原始输出留存，重新冻结完整矩阵；历史批次不抵充r5。
+Git提交、main复验及双远端交付事实另记target/network-tls-provider/delivery-r5.json，
+正式回执中的git_delivery仅记录回执创建时点，当前发布事实须读取独立交付回执。
+本块不修改Windows网络配置，provider网络传输为none，公网验收连接为0；P1可信时间/根证书和P2 HTTPS继续。
+
 ## 2026-12-08：P1 netd 接入现有服务监督（有限正式验收通过）
 
 本块基于 main `7b1a6523b90f416d8005edffd7019a045b7c71a0`，开发分支 `codex/network-netd-supervision`。M1 已结束，继续执行 [完整计划 P1](network-completion-plan.md#p1把-https-所需系统依赖接通)。真实 Ring3 `netd --supervised` 通过原 syscall63 获取服务代际、经原 DHCP SDK 成功验证状态后通知同代就绪；原 Manager 负责依赖、退出收集、停止、20/40/80 tick 退避和三次重启上限。就绪表示授权循环已开始，不代表已 Bound。

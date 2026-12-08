@@ -208,14 +208,17 @@ impl Journal {
             .find(|i| self.name(*i) == path.as_bytes())
             .ok_or(Errno::NotFound)
     }
-    fn commit(&mut self, disk: &mut impl SectorDevice, bytes: [u8; BYTES]) -> Result<(), Errno> {
+    // Borrow the transaction image: passing its 36 KiB array by value can
+    // retain a second copy on the bounded kernel trap stack.
+    #[inline(never)]
+    fn commit(&mut self, disk: &mut impl SectorDevice, bytes: &[u8; BYTES]) -> Result<(), Errno> {
         self.live()?;
         let sequence = self.sequence.checked_add(1).ok_or(Errno::Io)?;
         let bank = 1 - self.bank;
         let mut header = [0; 512];
         header[..8].copy_from_slice(MAGIC);
         header[8..16].copy_from_slice(&sequence.to_le_bytes());
-        header[16..24].copy_from_slice(&hash(&bytes).to_le_bytes());
+        header[16..24].copy_from_slice(&hash(bytes).to_le_bytes());
         let checksum = hash(&header[..24]);
         header[24..32].copy_from_slice(&checksum.to_le_bytes());
         let result = (|| {
@@ -235,7 +238,7 @@ impl Journal {
             self.poisoned = true;
             return Err(Errno::Io);
         }
-        self.bytes = bytes;
+        self.bytes.copy_from_slice(bytes);
         self.bank = bank;
         self.sequence = sequence;
         self.recovery = Recovery::Committed { sequence };
@@ -244,6 +247,7 @@ impl Journal {
     pub fn create(&mut self, disk: &mut impl SectorDevice, path: &str) -> Result<usize, Errno> {
         self.create_kind(disk, path, false)
     }
+    #[inline(never)]
     pub fn create_kind(
         &mut self,
         disk: &mut impl SectorDevice,
@@ -264,7 +268,7 @@ impl Journal {
         next[at..at + 8].copy_from_slice(&(path.len() as u64).to_le_bytes());
         next[at + 16..at + 16 + path.len()].copy_from_slice(path.as_bytes());
         next[at + 511] = u8::from(directory);
-        self.commit(disk, next)?;
+        self.commit(disk, &next)?;
         Ok(i)
     }
     pub fn length(&self, i: usize) -> Result<u64, Errno> {
@@ -286,6 +290,7 @@ impl Journal {
         }
         Ok(n)
     }
+    #[inline(never)]
     pub fn write_file(
         &mut self,
         disk: &mut impl SectorDevice,
@@ -305,9 +310,10 @@ impl Journal {
         let at = i * RECORD;
         next[at + 512 + position as usize..at + 512 + end as usize].copy_from_slice(data);
         next[at + 8..at + 16].copy_from_slice(&size.max(end).to_le_bytes());
-        self.commit(disk, next)?;
+        self.commit(disk, &next)?;
         Ok(data.len())
     }
+    #[inline(never)]
     pub fn truncate(
         &mut self,
         disk: &mut impl SectorDevice,
@@ -325,7 +331,7 @@ impl Journal {
         let at = i * RECORD;
         next[at + 512 + size as usize..at + RECORD].fill(0);
         next[at + 8..at + 16].copy_from_slice(&size.to_le_bytes());
-        self.commit(disk, next)
+        self.commit(disk, &next)
     }
     pub fn sync(&mut self, disk: &mut impl SectorDevice) -> Result<(), Errno> {
         self.live()?;
@@ -373,6 +379,7 @@ impl Journal {
             mode: if directory { 0o700 } else { 0o600 },
         })
     }
+    #[inline(never)]
     pub fn remove(
         &mut self,
         disk: &mut impl SectorDevice,
@@ -398,8 +405,9 @@ impl Journal {
         }
         let mut next = self.bytes;
         next[i * RECORD..(i + 1) * RECORD].fill(0);
-        self.commit(disk, next)
+        self.commit(disk, &next)
     }
+    #[inline(never)]
     pub fn rename(
         &mut self,
         disk: &mut impl SectorDevice,
@@ -442,6 +450,6 @@ impl Journal {
                 next[at + 16 + to.len()..at + 16 + n].copy_from_slice(suffix);
             }
         }
-        self.commit(disk, next)
+        self.commit(disk, &next)
     }
 }

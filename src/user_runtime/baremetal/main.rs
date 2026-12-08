@@ -12,7 +12,10 @@ mod acpi;
 #[path = "../../memory/baremetal/allocator.rs"]
 mod allocator;
 mod cpu;
-#[cfg(feature = "entropy-probe")]
+#[cfg(all(feature = "entropy-probe", not(feature = "network-tls-provider-probe")))]
+mod entropy_probe;
+#[cfg(feature = "network-tls-provider-probe")]
+#[path = "tls_provider_probe.rs"]
 mod entropy_probe;
 #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
 mod platform_entropy;
@@ -720,6 +723,8 @@ fn restore_pic() {
 }
 
 fn context_for(k: &mut Kernel, next: Boot) -> usize {
+    #[cfg(feature = "network-tls-provider-probe")]
+    entropy_probe::check_stacks();
     assert!(smp::cpu() < RING3_CPU_CAPACITY, "Ring3 CPU capacity");
     cache_diagnostics(k, next.pid);
     if k.last != Some(next.pid) {
@@ -1038,6 +1043,8 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         oom_probe: 0,
         oom_retries: 0,
     };
+    #[cfg(feature = "network-tls-provider-probe")]
+    entropy_probe::prepare_stacks();
     let next = k.runtime.dispatch().unwrap().unwrap();
     let context = context_for(k, next);
     KERNEL_READY.store(true, Ordering::Release);
@@ -1518,6 +1525,11 @@ fn resume(context: usize) -> usize {
 fn finish(k: &mut Kernel) -> usize {
     machine::out8(0x21, 255);
     k.runtime.flush_io(&mut k.io).unwrap();
+    #[cfg(feature = "network-tls-provider-probe")]
+    machine::print(format_args!(
+        "TLS_PROVIDER_STAGE entropy={} link={} oom={} shell={}\n",
+        k.entropy_probe, k.link_probe, k.oom_probe, k.shell_probe
+    ));
     #[cfg(feature = "service-manager")]
     if k.services.is_some() {
         service_kernel::finish(k);
@@ -2248,6 +2260,10 @@ fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
         k.runtime
             .spawn_path(parent.pid, path, args, &[], &[], &mut k.io)
     }
+    .inspect_err(|_| {
+        #[cfg(feature = "network-tls-provider-probe")]
+        entropy_probe::check_stacks();
+    })
     .expect("boot path launch");
     if path == "/bin/shell" {
         k.runtime
@@ -2400,6 +2416,8 @@ extern "C" fn kernel_fatal() -> ! {
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
     let _ = machine::serial_write_bounded(b"FAIL panic\n");
+    #[cfg(feature = "network-tls-provider-probe")]
+    machine::print(format_args!("TLS_PROVIDER_PANIC {_info}\n"));
     if EXCEPTION_PROBES {
         exception_shutdown();
     }

@@ -416,13 +416,26 @@ impl Stack {
         entry: u64,
         aux: &[(u64, u64)],
     ) -> Result<Self, ElfError> {
-        if args.len() + env.len() > 32 {
-            return Err(ElfError::Arguments);
-        }
         let mut stack = Self {
             bytes: [0; 4096],
             pointer: 0,
         };
+        stack.initialize(args, env, entry, aux)?;
+        Ok(stack)
+    }
+    /// Fill the caller's storage without returning additional 4 KiB temporaries.
+    pub(super) fn initialize(
+        &mut self,
+        args: &[&[u8]],
+        env: &[&[u8]],
+        entry: u64,
+        aux: &[(u64, u64)],
+    ) -> Result<(), ElfError> {
+        if args.len() + env.len() > 32 {
+            return Err(ElfError::Arguments);
+        }
+        self.bytes.fill(0);
+        self.pointer = 0;
         let mut cursor = 4096usize;
         let mut pointers = [0u64; 32];
         for (i, s) in args.iter().chain(env.iter()).enumerate() {
@@ -433,14 +446,14 @@ impl Stack {
                 .checked_sub(s.len() + 1)
                 .filter(|n| *n >= 1024)
                 .ok_or(ElfError::Arguments)?;
-            stack.bytes[cursor..cursor + s.len()].copy_from_slice(s);
+            self.bytes[cursor..cursor + s.len()].copy_from_slice(s);
             pointers[i] = USER_END - 4096 + cursor as u64;
         }
         let words = 1 + args.len() + 1 + env.len() + 1 + 6 + aux.len() * 2;
         cursor = cursor.checked_sub(words * 8).ok_or(ElfError::Arguments)? & !15;
         let mut at = cursor;
         let mut put = |v: u64| {
-            stack.bytes[at..at + 8].copy_from_slice(&v.to_le_bytes());
+            self.bytes[at..at + 8].copy_from_slice(&v.to_le_bytes());
             at += 8;
         };
         put(args.len() as u64);
@@ -461,7 +474,7 @@ impl Stack {
         }
         put(0);
         put(0);
-        stack.pointer = USER_END - 4096 + cursor as u64;
-        Ok(stack)
+        self.pointer = USER_END - 4096 + cursor as u64;
+        Ok(())
     }
 }

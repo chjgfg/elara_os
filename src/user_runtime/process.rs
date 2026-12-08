@@ -283,17 +283,24 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
     pub fn spawn(&mut self, bytes: &[u8], config: Spawn<'_>) -> Result<Boot, Error> {
         self.spawn_set(&ExecutableSet::single(bytes), config)
     }
+    // A LinkPlan is a bounded but large value. Do not inline its storage into
+    // callers that retain their own frame across a nested spawn/exec path.
+    #[inline(never)]
     pub fn spawn_set(&mut self, set: &ExecutableSet<'_>, config: Spawn<'_>) -> Result<Boot, Error> {
         let image = super::linker::LinkPlan::new(set)?;
-        self.spawn_plan(image, config)
+        self.spawn_plan(&image, config)
     }
     pub(super) fn spawn_plan(
         &mut self,
-        image: super::linker::LinkPlan<'_>,
+        image: &super::linker::LinkPlan<'_>,
         config: Spawn<'_>,
     ) -> Result<Boot, Error> {
         let loader = image.lifecycle()?;
-        let stack = image.stack(config.args, config.env)?;
+        let mut stack = super::Stack {
+            bytes: [0; 4096],
+            pointer: 0,
+        };
+        image.initialize_stack(&mut stack, config.args, config.env)?;
         let parent = match config.parent {
             Some(p) => {
                 let p = self.process(p)?;

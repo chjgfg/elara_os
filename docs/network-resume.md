@@ -2,6 +2,28 @@
 
 ## 当前接续入口（2026-12-08）
 
+当前工作按完整计划P1推进freestanding TLS provider，开发分支codex/network-tls-provider，
+基线HEAD/main为b7c2ab0a2749881f3afa1f0828aee6e3950ef18e；netd块已经交付，不重复合并。
+TLS provider与装载栈修订尚未提交；权威范围见网络账本顶部。
+r5完整正式矩阵及独立进程重核、12项篡改拒绝、1,447成员导出再导入已通过。
+正式命令已退出0：python -X utf8 -B -u tools/network/tls_provider_acceptance.py --out-dir target/network-tls-provider/formal-r5。
+独立命令已退出0：python -X utf8 -B -u tools/network/tls_provider_verify.py --out-dir target/network-tls-provider/formal-r5 --roundtrip target/network-tls-provider/roundtrip-r5。
+不要重复启动这两个已存在的正式目录；Git交付与main复验按target/network-tls-provider/delivery-r5.json记录实际状态。
+r3有限正式验收及独立往返通过，但提交前规范LF后须重验。r4在approved-avx暖启动的原SDK
+/data/scratch写入发生ATA 5秒超时，provider尚未启动；同内核/失败盘副本5次诊断通过，
+根因未定，不宣称修复。r4/stopped.json及recovered-console-failure-r3.json保留真实失败；
+两个较早recovered-console检索文件已明确标invalid，不能用于验收。r5增加失败原始输出留存，
+没有修改ATA实现、阈值或重试策略；r4不抵充r5。
+矩阵为8次provider和6次原兼容启动、1375项共享、4 no_std、15项C及5项摘门、
+独立重核及导出再导入。正式与独立核验已通过；单提交/main验收和双推仍以实际交付回执为准。
+可信时间、根证书、成功TLS、HTTPS及网络整体尚未交付。
+旧netd与M1证据、共享缓存、所有旧worktree保留。用户已批准73项target清理；
+72个旧开发/预检目录已完整归档并逐文件校验，另1项为可重建incremental。
+删除在执行前被策略拒绝，未由本会话释放空间；详见target/network-netd-supervision/
+target-cleanup-blocked-2026-12-08-r6.json。该清理不阻断P1开发。
+
+### 上一块netd交付前的历史接续
+
 当前工作为 [P1 netd 接入原服务监督](network.md#2026-12-08p1-netd-接入现有服务监督有限正式验收通过)，分支 `codex/network-netd-supervision`，基线 `7b1a6523b90f416d8005edffd7019a045b7c71a0`。不再扩展 M1 核对。同源正式8次监督启动与6次兼容启动、独立审计及1321成员导出再导入已通过，正式回执为 `docs/network-netd-supervision-mainline-acceptance-2026-12-08.json`。原执行命令：`python -X utf8 -B -u tools/network/netd_supervision_acceptance.py --out-dir target/network-netd-supervision/formal-r5 --stage full`。命令拒绝复用已存在的 full 批次目录，接续应先检查实际会话与产物，不重复启动。
 
 正式出口为8次服务启动、6次兼容启动、2037项原生检查与22项先编译成功的摘门、1368项共享Rust、三项no_std、严格格式/Clippy及独立证据导出再导入。独立命令：`python -X utf8 -B -u tools/network/netd_supervision_verify.py --out-dir target/network-netd-supervision/formal-r5 --roundtrip target/network-netd-supervision/roundtrip-r5`。正式结果及独立复验均已通过；Git交付以 `target/network-netd-supervision/delivery-r5.json` 的实际记录为准，不能从正式通过推定已推送。r1暴露network_runtime no_std缺失已合入模块的注册；r2/r3在冻结前置审查时主动停止，r4在补正独立拒权观察器与导出依赖闭包前主动停止；这些批次均保留原件，不抵充r5。

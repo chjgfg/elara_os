@@ -16,3 +16,24 @@
 /tools/network/netd_supervision_verify.py text eol=lf
 /src/network_runtime/harness.rs text eol=lf
 /docs/network-netd-supervision-mainline-acceptance-2026-12-08.json text eol=lf
+
+# Preserve TLS provider acceptance inputs across Git checkouts.
+/src/user_runtime/elf.rs text eol=lf
+/src/user_runtime/journal.rs text eol=lf
+/src/user_runtime/large_exec/mod.rs text eol=lf
+/src/user_runtime/linker.rs text eol=lf
+/src/user_runtime/process.rs text eol=lf
+/src/user_runtime/program.rs text eol=lf
+/src/user_runtime/tests.rs text eol=lf
+/src/user_runtime/baremetal/tls_provider_probe.rs text eol=lf
+/src/user_runtime/apps/tls_provider_probe/mod.c text eol=lf
+/src/user_runtime/sdk/tls/platform.c text eol=lf
+/src/user_runtime/sdk/tls/platform.h text eol=lf
+/src/user_runtime/sdk/tls/config.h text eol=lf
+/src/user_runtime/sdk/tls/crypto_config.h text eol=lf
+/src/user_runtime/sdk/tls/tests.c text eol=lf
+/src/user_runtime/sdk/tls/README.md text eol=lf
+/tools/network/tls_provider.py text eol=lf
+/tools/network/tls_provider_acceptance.py text eol=lf
+/tools/network/tls_provider_verify.py text eol=lf
+/docs/network-tls-provider-mainline-acceptance-2026-12-08.json text eol=lf

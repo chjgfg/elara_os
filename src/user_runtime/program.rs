@@ -398,7 +398,7 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         env: &[&[u8]],
         files: &mut dyn super::FileServices,
     ) -> Result<Boot, Errno> {
-        let p = self.process(parent).map_err(as_errno)?;
+        self.process(parent).map_err(as_errno)?;
         #[cfg(feature = "large-exec")]
         match files.large_executable_info(parent, path)? {
             super::large_exec::ExecutableKind::Small => {}
@@ -406,6 +406,20 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
                 return self.load_large_authorized(parent, path, args, env, files, info);
             }
         }
+        self.load_small_authorized(parent, args, env, files, path)
+    }
+    // Keep the small linker plan out of the large-image dispatch frame. Both
+    // alternatives run on the same bounded kernel trap stack.
+    #[inline(never)]
+    fn load_small_authorized(
+        &mut self,
+        parent: Pid,
+        args: &[&[u8]],
+        env: &[&[u8]],
+        files: &mut dyn super::FileServices,
+        path: &str,
+    ) -> Result<Boot, Errno> {
+        let p = self.process(parent).map_err(as_errno)?;
         let permit = match self.io.admit(p.task, EXEC_SET_BYTES as u64, self.now()) {
             IoAdmission::Permit(p) => p,
             IoAdmission::Wait { .. } => return Err(Errno::Again),

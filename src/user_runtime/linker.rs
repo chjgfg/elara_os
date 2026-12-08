@@ -102,6 +102,7 @@ impl<'a> LinkPlan<'a> {
         Self::at(set, USER_BASE, LIBRARY_WINDOW, 0, 0)
     }
     #[cfg(feature = "large-exec")]
+    #[inline(never)]
     pub(super) fn large_single(
         set: &'a ExecutableSet<'a>,
         snapshot_pages: usize,
@@ -117,27 +118,18 @@ impl<'a> LinkPlan<'a> {
         }
         // The original parser, dependency, relocation and W^X gates all run.
         // Missing NEEDED/interpreter snapshots fail normally in at_bounded.
-        let plan = Self::at_bounded(
+        Self::at_bounded(
             set,
             USER_BASE,
             LIBRARY_WINDOW,
             0,
             0,
-            (super::large_exec::MAX_BYTES, super::large_exec::MAX_BYTES),
-        )?;
-        let mut pages = snapshot_pages
-            .checked_add(super::STACK_PAGES)
-            .ok_or(ElfError::Capacity)?;
-        if plan.tls {
-            pages = pages.checked_add(2).ok_or(ElfError::Capacity)?;
-        }
-        for segment in plan.images.iter().flatten().flat_map(Image::segments) {
-            pages = pages.checked_add(segment.pages).ok_or(ElfError::Capacity)?;
-        }
-        if pages > page_limit {
-            return Err(ElfError::Capacity);
-        }
-        Ok(plan)
+            (
+                super::large_exec::MAX_BYTES,
+                super::large_exec::MAX_BYTES,
+                Some((snapshot_pages, page_limit)),
+            ),
+        )
     }
     pub fn at(
         set: &'a ExecutableSet<'a>,
@@ -152,7 +144,7 @@ impl<'a> LinkPlan<'a> {
             window,
             module_base,
             used,
-            (super::EXEC_BYTES, super::EXEC_SET_BYTES),
+            (super::EXEC_BYTES, super::EXEC_SET_BYTES, None),
         )
     }
     fn at_bounded(
@@ -161,7 +153,7 @@ impl<'a> LinkPlan<'a> {
         window: u64,
         module_base: usize,
         used: u64,
-        limits: (usize, usize),
+        limits: (usize, usize, Option<(usize, usize)>),
     ) -> Result<Self, ElfError> {
         if set.bytes() > limits.1
             || set.main.len() > limits.0
@@ -295,6 +287,23 @@ impl<'a> LinkPlan<'a> {
         for i in 0..total {
             p.relocations(i, |_, _, _| Ok(()), |_| Ok(()))?;
         }
+        // Validate the original snapshot plus image commitment in the same
+        // construction frame; returning and rewrapping this plan retains large
+        // temporary copies on a bounded kernel trap stack.
+        if let Some((snapshot_pages, page_limit)) = limits.2 {
+            let mut pages = snapshot_pages
+                .checked_add(super::STACK_PAGES)
+                .ok_or(ElfError::Capacity)?;
+            if p.tls {
+                pages = pages.checked_add(2).ok_or(ElfError::Capacity)?;
+            }
+            for segment in p.images.iter().flatten().flat_map(Image::segments) {
+                pages = pages.checked_add(segment.pages).ok_or(ElfError::Capacity)?;
+            }
+            if pages > page_limit {
+                return Err(ElfError::Capacity);
+            }
+        }
         Ok(p)
     }
     fn image(&self, i: usize) -> &Image<'a> {
@@ -306,11 +315,16 @@ impl<'a> LinkPlan<'a> {
     pub fn entry(&self) -> u64 {
         self.image(self.interpreter.unwrap_or(0)).entry
     }
-    pub fn stack(&self, args: &[&[u8]], env: &[&[u8]]) -> Result<super::Stack, ElfError> {
+    pub(super) fn initialize_stack(
+        &self,
+        stack: &mut super::Stack,
+        args: &[&[u8]],
+        env: &[&[u8]],
+    ) -> Result<(), ElfError> {
         let main = self.image(0);
         if let Some(index) = self.interpreter {
             let headers = main.headers.ok_or(ElfError::Bounds)?;
-            super::Stack::with_aux(
+            stack.initialize(
                 args,
                 env,
                 main.entry,
@@ -323,7 +337,7 @@ impl<'a> LinkPlan<'a> {
                 ],
             )
         } else {
-            super::Stack::build(args, env, main.entry)
+            stack.initialize(args, env, main.entry, &[])
         }
     }
     pub fn tls(&self) -> u64 {

@@ -1,0 +1,79 @@
+{
+  "schema": "elara.tls-provider.acceptance.v1",
+  "status": "milestone_passed",
+  "scope": "freestanding provider build, real Ring3 DRBG and ClientHello generation, bounded entropy failures and reclamation",
+  "formal_acceptance": true,
+  "source": "4655c90fb1c71e2bab29c24b05794d9d8ec6236edbc160461aab900b1c8dc414",
+  "source_files": 1195,
+  "formal": {
+    "path": "target/network-tls-provider/formal-r5/full.json",
+    "sha256": "0f32b5d7aadd8aa58348e30343044e3361f20db9e3f1194405b8f41945c59b1e"
+  },
+  "verification": {
+    "path": "target/network-tls-provider/roundtrip-r5/verification.json",
+    "sha256": "9acb1fa60aed1e00fd663326ab862137f4b931601069bc1b8c302020d05f8e65",
+    "result": {
+      "source": "4655c90fb1c71e2bab29c24b05794d9d8ec6236edbc160461aab900b1c8dc414",
+      "provider_boots": 8,
+      "regression_boots": 6,
+      "shared_tests": 1375,
+      "native_checks": 15,
+      "production_controls": 5,
+      "no_std": 4,
+      "rejected_tampering": [
+        "missing-hello",
+        "wrong-source",
+        "leaked-heap",
+        "missing-oom",
+        "wrong-context",
+        "missing-reclaim",
+        "warm-kernel",
+        "warm-drive",
+        "warm-cpu",
+        "warm-m",
+        "warm-smp",
+        "foreign-uart"
+      ],
+      "roundtrip": {
+        "archive_sha256": "c2720e39f9aec99c458760209e925060bfd5685a3a8b644c414e0baebf84683a",
+        "members": 1447,
+        "bytes": 105972787
+      }
+    }
+  },
+  "upstream": {
+    "version": "4.1.2",
+    "psa_version": "1.1.2",
+    "sha256": "392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126"
+  },
+  "provider_elf": {
+    "bytes": 191152,
+    "sha256": "4d4ddc5ca143146a7bad73988e61f6102955b2ed07f960fd7cae09d05fc3eb27"
+  },
+  "provider_boots": 8,
+  "compatibility_boots": 6,
+  "shared_tests": 1375,
+  "no_std": 4,
+  "native_checks": 15,
+  "production_controls": 5,
+  "observer_tampering_rejected": 12,
+  "authenticated_tls": false,
+  "https": false,
+  "trusted_time": false,
+  "root_certificates": false,
+  "p1_complete": false,
+  "network_complete": false,
+  "host_network_configuration_changes": 0,
+  "public_acceptance_connections": 0,
+  "git_delivery": {
+    "record": "target/network-tls-provider/delivery-r5.json",
+    "state_at_receipt_creation": "not_started",
+    "note": "This immutable acceptance receipt records formal checks. Current Git publication facts are in the separate delivery record."
+  },
+  "prior_batches": {
+    "r1": "stopped: UART observer mismatch",
+    "r2": "failed: aggregation JSON tuple/list roundtrip",
+    "r3": "historical pass before LF normalization; not the delivered freeze",
+    "r4": "failed: original SDK ATA write timeout before provider; 5 diagnostic replays passed; root cause unresolved; no ATA implementation or threshold changes"
+  }
+}
