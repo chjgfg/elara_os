@@ -1,4 +1,7 @@
 #include "../../sdk/tls/platform.h"
+#ifdef ELARA_TLS_TIME_PROBE
+#include "../../sdk/tls/time.h"
+#endif
 #include <psa/crypto.h>
 #include <psa/crypto_extra.h>
 #include <mbedtls/ssl.h>
@@ -43,6 +46,21 @@ int bcmp(const void *a,const void *b,size_t n){return el_memcmp(a,b,n);}
 int el_main(el_u64 argc,char **argv,char **env){
     (void)argc;(void)argv;el_u64 output=setting(env,"ELARA_STDOUT=");
     unsigned denied=(unsigned)setting(env,"ELARA_EXPECT_DENIED=");
+#ifdef ELARA_TLS_TIME_PROBE
+    el_tls_time time={0};
+    el_u64 expected=setting(env,"ELARA_TIME_ERROR=");
+    el_u64 maximum=setting(env,"ELARA_TIME_UNCERTAIN=")?1:5000000000UL;
+    el_i64 clock=el_tls_time_read(setting(env,"ELARA_TLS_TIME="),maximum,&time);
+    if(clock!=(expected?-(el_i64)expected:0))return 135;
+    if(!clock&&(!el_tls_time_validity(&time,time.earliest,time.latest)||
+        el_tls_time_validity(&time,time.earliest+1,time.latest)||
+        el_tls_time_validity(&time,time.earliest,time.latest-1)))return 136;
+    value(output,"TLS_TIME_GATE error=",clock<0?(el_u64)-clock:0);
+    value(output," expected=",expected);value(output," generation=",time.generation);
+    value(output," uncertainty_ns=",time.uncertainty_ns);value(output," source=",time.source);
+    print(output,"\n",1);
+    if(clock)return output_failed?137:83;
+#endif
     if(address_vectors())return 134;
     if(el_tls_platform_begin(setting(env,"ELARA_ENTROPY="),el_ticks()+1000,1))return 130;
     int status=psa_crypto_init();unsigned error=0;

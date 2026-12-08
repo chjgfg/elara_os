@@ -80,15 +80,53 @@ pub fn launch(k: &mut Kernel) -> usize {
             feature = "entropy-partial-control"
         )))
     );
+    #[cfg(feature = "network-tls-time-probe")]
+    let time = {
+        k.io.time.prepare(k.runtime.now());
+        if cfg!(feature = "network-tls-time-denied-control") {
+            0
+        } else {
+            k.runtime
+                .grant(parent.pid, k.io.time.object(), true, false)
+                .unwrap()
+        }
+    };
+    #[cfg(not(feature = "network-tls-time-probe"))]
+    let time = 0;
+    #[cfg(feature = "network-tls-time-probe")]
+    let time_env = format!("ELARA_TLS_TIME={time}");
+    #[cfg(feature = "network-tls-time-probe")]
+    let time_error = format!(
+        "ELARA_TIME_ERROR={}",
+        super::platform_time::Platform::expected_error()
+    );
+    #[cfg(feature = "network-tls-time-probe")]
+    let time_uncertain = format!(
+        "ELARA_TIME_UNCERTAIN={}",
+        usize::from(cfg!(feature = "network-tls-time-uncertain-control"))
+    );
+    #[cfg(feature = "network-tls-time-probe")]
+    let environment = [
+        input.as_bytes(),
+        out.as_bytes(),
+        denied.as_bytes(),
+        time_env.as_bytes(),
+        time_error.as_bytes(),
+        time_uncertain.as_bytes(),
+    ];
+    #[cfg(not(feature = "network-tls-time-probe"))]
+    let environment = [input.as_bytes(), out.as_bytes(), denied.as_bytes()];
     let handles = if cfg!(feature = "network-tls-provider-denied-control") {
-        [output, 0]
+        [output, 0, 0]
     } else {
-        [output, entropy]
+        [output, entropy, time]
     };
     let handles = if cfg!(feature = "network-tls-provider-denied-control") {
         &handles[..1]
-    } else {
+    } else if time != 0 {
         &handles[..]
+    } else {
+        &handles[..2]
     };
     let child = k
         .runtime
@@ -96,7 +134,7 @@ pub fn launch(k: &mut Kernel) -> usize {
             parent.pid,
             "/bin/tls_provider_probe",
             &[b"tls_provider_probe"],
-            &[input.as_bytes(), out.as_bytes(), denied.as_bytes()],
+            &environment,
             handles,
             &mut k.io,
         )
@@ -117,7 +155,20 @@ pub fn finish(k: &mut Kernel) {
         "real Mbed TLS provider expected operation and complete cleanup"
     );
     let stats = k.io.entropy.stats();
-    if cfg!(feature = "network-tls-provider-denied-control") {
+    #[cfg(feature = "network-tls-time-probe")]
+    k.io.time.finish();
+    #[cfg(feature = "network-tls-time-probe")]
+    let time_failed = super::platform_time::Platform::expected_error() != 0;
+    #[cfg(not(feature = "network-tls-time-probe"))]
+    let time_failed = false;
+    if time_failed {
+        assert_eq!(
+            k.io.entropy.reads(),
+            0,
+            "failed time gate must not initialize cryptography"
+        );
+        assert_eq!(stats.attempts, 0);
+    } else if cfg!(feature = "network-tls-provider-denied-control") {
         assert_eq!(k.io.entropy.reads(), 0, "missing grant reaches no provider");
         assert_eq!(stats.attempts, 0);
     } else if cfg!(any(

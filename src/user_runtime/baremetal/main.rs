@@ -19,6 +19,14 @@ mod entropy_probe;
 mod entropy_probe;
 #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
 mod platform_entropy;
+#[cfg(feature = "network-tls-time-probe")]
+mod platform_time;
+#[cfg(feature = "network-tls-time-probe")]
+use device::rtc as rtc_device;
+#[cfg(feature = "network-tls-time-probe")]
+#[allow(dead_code)]
+#[path = "../../device/baremetal/rtc.rs"]
+mod rtc_hardware;
 #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
 pub use user_runtime::entropy::seed as entropy;
 #[cfg(feature = "device-model")]
@@ -192,6 +200,8 @@ static mut STACKS: [Stack; RING3_CPU_CAPACITY] = [Stack([0; 65536]); RING3_CPU_C
 static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
 static mut SIGNAL_CONTEXTS: [Option<(TaskKey, memory::SpaceId, Context)>; 16] = [None; 16];
 struct Io {
+    #[cfg(feature = "network-tls-time-probe")]
+    time: platform_time::Platform,
     #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
     entropy: platform_entropy::Platform,
     #[cfg(feature = "network-irq-probe")]
@@ -236,6 +246,10 @@ impl Io {
     }
 }
 impl DeviceIo for Io {
+    #[cfg(feature = "network-tls-time-probe")]
+    fn read_tls_time(&mut self, object: u64, ticks: u64, output: &mut [u8]) -> IoResult {
+        self.time.read(object, ticks, output)
+    }
     #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
     fn read_entropy(&mut self, object: u64, output: &mut [u8]) -> IoResult {
         self.entropy.read(object, output)
@@ -991,6 +1005,8 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         #[cfg(feature = "device-async")]
         async_probe: false,
         io: Io {
+            #[cfg(feature = "network-tls-time-probe")]
+            time: platform_time::Platform::new(),
             #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
             entropy: platform_entropy::Platform::new(),
             #[cfg(feature = "network-irq-probe")]

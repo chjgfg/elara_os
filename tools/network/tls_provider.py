@@ -177,7 +177,7 @@ def build(fetch=False):
           'elf_bytes=' + str(binary.stat().st_size), flush=True)
 
 
-def ring3(output, branch, cpu_profile='max', repeats=1):
+def ring3(output, branch, cpu_profile='max', repeats=1, *, extra_features=(), probe=None):
     before = source_identity()
     import unified_irq_acceptance as unified
     import build_cache
@@ -199,8 +199,9 @@ def ring3(output, branch, cpu_profile='max', repeats=1):
     }[branch]
     if extra:
         features.append(extra)
+    features.extend(extra_features)
     kernel = app.build_kernel(output=output, features=features)
-    shutil.copyfile(BASE / 'tls_provider_probe.elf', output / 'probe.elf')
+    shutil.copyfile(probe or BASE / 'tls_provider_probe.elf', output / 'probe.elf')
     disk, original, _ = unified.disk(app, output)
     stream = io.BytesIO()
     with tarfile.open(fileobj=io.BytesIO(original)) as old:

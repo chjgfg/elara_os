@@ -2,9 +2,28 @@
 
 ## 当前接续入口（2026-12-08）
 
+当前在 `codex/network-tls-time` 推进P1 TLS时间用途授权门，基线HEAD/main及双远端为
+`e329a709290c1e37af6f9fc94a0bffc29e1a8383`。provider前置提交已交付，但不含认证时间、
+根证书或HTTPS。formal-r2执行结果曾生成，后续独立SDK审查发现C SDK有效期计算未复核
+公开快照字段、日租约和分数纳秒边界；r2据此判为无效验收并保留原件。
+
+当前已修正SDK区间重算；真实Zig `-Wall -Wextra -Werror` native命令为
+`python -X utf8 -B -u tools/network/tls_time.py --native`，本轮实测输出
+`TLS_TIME_NATIVE_OK cases=76 transport=modeled_only`及
+`TLS_TIME_NATIVE_GATES_OK c=76 rust=10 controls=16`，11个C摘门均编译后命中业务红断言，
+Rust原时钟测试10项通过。formal-r5已退出0，覆盖1384项共享测试、10次时间门Ring3启动、
+8次provider启动和6次兼容回归；独立核验退出0，拒绝20项证据篡改，1686成员证据包
+往返验证通过。回执为[网络TLS时间门正式回执](network-tls-time-acceptance-2026-12-08.json)，
+原始结果在`target/network-tls-time/formal-r5/`与`roundtrip-r5/`。本结果只证明明确标记的
+fixture时间断言；生产可信时间、根证书来源、认证TLS握手、HTTPS及公网闭环仍未完成。
+共享缓存仍为`target/network-guest-build-cache`，不更改Windows网络配置。无关Shell/README
+改动和其它工作树须保留，不纳入网络提交。
+
+### 已交付provider的历史冻结与失败记录
+
 当前工作按完整计划P1推进freestanding TLS provider，开发分支codex/network-tls-provider，
 基线HEAD/main为b7c2ab0a2749881f3afa1f0828aee6e3950ef18e；netd块已经交付，不重复合并。
-TLS provider与装载栈修订尚未提交；权威范围见网络账本顶部。
+provider已提交并合main，双远端实际核对为e329a709290c1e37af6f9fc94a0bffc29e1a8383；main额外冷暖通过。
 r5完整正式矩阵及独立进程重核、12项篡改拒绝、1,447成员导出再导入已通过。
 正式命令已退出0：python -X utf8 -B -u tools/network/tls_provider_acceptance.py --out-dir target/network-tls-provider/formal-r5。
 独立命令已退出0：python -X utf8 -B -u tools/network/tls_provider_verify.py --out-dir target/network-tls-provider/formal-r5 --roundtrip target/network-tls-provider/roundtrip-r5。

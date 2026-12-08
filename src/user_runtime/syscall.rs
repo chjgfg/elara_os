@@ -76,6 +76,14 @@ pub trait DeviceIo {
             error: Errno::NotImplemented,
         }
     }
+    /// Fixed ETM1 snapshot, only after explicit per-handle read authorization.
+    /// A short or failed backend result is never partially published to userspace.
+    fn read_tls_time(&mut self, _object: u64, _ticks: u64, _out: &mut [u8]) -> IoResult {
+        IoResult::Failed {
+            completed: 0,
+            error: Errno::NotImplemented,
+        }
+    }
     fn read(&mut self, object: u64, out: &mut [u8]) -> IoResult;
     fn write(&mut self, object: u64, data: &[u8]) -> IoResult;
     /// Platform crash store; Runtime authorizes raw access before calling.
@@ -258,7 +266,7 @@ pub(super) fn execute<
             Err(e) => SysResult::Error(e),
         },
         28..=32 => super::threads::execute(r, pid, call),
-        0 | 1 | 50 => transfer(r, pid, call, io),
+        0 | 1 | 50 | 52 => transfer(r, pid, call, io),
         22..=27 => super::blocking::execute(r, pid, call, io),
         2 => match r.exit(pid, Exit::Code(a as i32)) {
             Ok(()) => SysResult::Exited,
@@ -387,19 +395,24 @@ pub(super) fn transfer<
         return SysResult::Error(Errno::Invalid);
     }
     let entropy = call.number == 50;
-    if entropy && h.kind != super::ipc::Kind::External {
+    let time = call.number == 52;
+    let atomic = entropy || time;
+    if atomic && h.kind != super::ipc::Kind::External {
         return SysResult::Error(Errno::Invalid);
     }
     let input = call.number != 1;
     if if input { !h.read } else { !h.write } {
         return SysResult::Error(Errno::Permission);
     }
-    if input && !entropy && h.kind == super::ipc::Kind::External {
+    if input && !atomic && h.kind == super::ipc::Kind::External {
         if let Err(e) = r.terminal_read(pid, h.object) {
             return SysResult::Error(e);
         }
     }
-    if c > 256 || (entropy && c <= super::entropy::HEADER_BYTES as u64) {
+    if c > 256
+        || (entropy && c <= super::entropy::HEADER_BYTES as u64)
+        || (time && c != super::time::PACKET_BYTES as u64)
+    {
         return SysResult::Error(Errno::Invalid);
     }
     let count = c as usize;
@@ -444,6 +457,8 @@ pub(super) fn transfer<
             super::entropy::cost(count)
                 .expect("validated seed packet length")
                 .admission_bytes
+        } else if time {
+            512
         } else if h.kind == super::ipc::Kind::External {
             io.reservation(h.object, input, count)
         } else {
@@ -472,6 +487,8 @@ pub(super) fn transfer<
             r.stream_transfer(*h, input, &mut buffer[..count])
         } else if entropy {
             io.read_entropy(h.object, &mut buffer[..count])
+        } else if time {
+            io.read_tls_time(h.object, r.now(), &mut buffer[..count])
         } else if input {
             io.read(h.object, &mut buffer[..count])
         } else {
@@ -485,7 +502,7 @@ pub(super) fn transfer<
             IoResult::Failed { completed, error } => (completed, Some(error)),
         };
         assert!(external <= count, "device exceeded authorized buffer");
-        let done = if entropy && (error.is_some() || external != count) {
+        let done = if atomic && (error.is_some() || external != count) {
             error = Some(error.unwrap_or(Errno::Io));
             0
         } else {

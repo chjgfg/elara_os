@@ -1,0 +1,65 @@
+{
+  "schema": "elara.tls-time.acceptance.v1",
+  "status": "milestone_passed",
+  "scope": "TLS time-use interval validation and failure gating with an explicit Ring3 fixture assertion; no production time authentication or TLS handshake",
+  "formal_acceptance": true,
+  "source": "e51e18b7054cd406e2414686aa395a26e40c59ba2198ffb32184aa6200d5a044",
+  "source_files": 1205,
+  "formal": {
+    "path": "target/network-tls-time/formal-r5/full.json",
+    "sha256": "036be4e2981f047c0e8446999eb1b53e5e005bc5a78d463b89b291792967b4db"
+  },
+  "verification": {
+    "path": "target/network-tls-time/roundtrip-r5/verification.json",
+    "sha256": "6dc754bf2a5b40d77201873bd0b3f2dbc1c3294be72ad9512f0ea4ac3e0ee8cd",
+    "result": {
+      "source": "e51e18b7054cd406e2414686aa395a26e40c59ba2198ffb32184aa6200d5a044",
+      "provider_boots": 8,
+      "regression_boots": 6,
+      "shared_tests": 1384,
+      "native_checks": 15,
+      "production_controls": 5,
+      "no_std": 4,
+      "time_boots": 10,
+      "time_c_checks": 76,
+      "clock_tests": 10,
+      "time_controls": 16,
+      "production_time_source": false,
+      "certificate_callback": false,
+      "rejected_tampering": [
+        "missing-hello",
+        "wrong-source",
+        "leaked-heap",
+        "missing-oom",
+        "wrong-context",
+        "missing-reclaim",
+        "warm-kernel",
+        "warm-drive",
+        "warm-cpu",
+        "warm-m",
+        "warm-smp",
+        "foreign-uart",
+        "time-error",
+        "time-generation",
+        "rtc-write",
+        "source-label",
+        "source-kind",
+        "failed-entropy",
+        "denied-backend",
+        "expiry-error"
+      ],
+      "roundtrip": {
+        "archive_sha256": "4f0dfa3a33bef63a664cf9d54b48634070252294ee0e6c1519471a5681484372",
+        "members": 1686,
+        "bytes": 123207180
+      }
+    }
+  },
+  "authenticated_tls": false,
+  "https": false,
+  "trusted_time": false,
+  "root_certificates": false,
+  "network_transport": "none",
+  "public_connections": 0,
+  "host_network_configuration_changes": 0
+}

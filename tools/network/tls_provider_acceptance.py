@@ -54,7 +54,7 @@ def command(args, env=None, timeout=1800, show_output=True):
     return dict(command=args, exit_code=result.returncode, output=output)
 
 
-def native(out):
+def native(out, expected_tests=1375, extra_rust=()):
     out.mkdir(parents=True)
     dependency_dir = CACHE / 'native/trusted-entropy/dependencies/debug/deps'
     libraries = list(dependency_dir.glob('libsmoltcp-*.rlib'))
@@ -69,10 +69,10 @@ def native(out):
                                    ROOT/'src/network_runtime/harness.rs', '-o', target], env)
     evidence['listing'] = command([target, '--list', '--format', 'terse'], env, show_output=False)
     names = re.findall(r'^([A-Za-z0-9_:]+): test$', evidence['listing']['output'], re.M)
-    require(len(names) == len(set(names)) == 1375, 'complete shared large-exec test identities')
+    require(len(names) == len(set(names)) == expected_tests, 'complete shared large-exec test identities')
     evidence['identities'] = names
     evidence['run'] = command([target, '--test-threads=1', '--quiet'], env)
-    require('1375 passed; 0 failed; 0 ignored;' in evidence['run']['output'], 'complete shared run')
+    require(str(expected_tests)+' passed; 0 failed; 0 ignored;' in evidence['run']['output'], 'complete shared run')
     evidence['binary_sha256'] = sha(target)
     evidence['no_std'] = {}
     for name, root, features in [('network', 'src/network/standalone.rs', []),
@@ -86,11 +86,11 @@ def native(out):
             'src/user_runtime/tests.rs', 'src/user_runtime/baremetal/main.rs',
             'src/user_runtime/baremetal/tls_provider_probe.rs']
     evidence['format'] = command(['rustfmt', '--check', '--edition=2021', '--config',
-                                  'skip_children=true,reorder_modules=false', *[ROOT/p for p in rust]], env)
+                                  'skip_children=true,reorder_modules=false', *[ROOT/p for p in rust+list(extra_rust)]], env)
     evidence['clippy'] = command(['cargo', 'clippy', '--offline', '--locked', '--lib', '--bins',
                                   '--', '-D', 'warnings'], build_cache.native_environment(env, CACHE))
     save(out/'native.json', evidence)
-    print('TLS_PROVIDER_SHARED_OK tests=1375 no_std=4', flush=True)
+    print('TLS_PROVIDER_SHARED_OK tests='+str(expected_tests)+' no_std=4', flush=True)
 
 
 def full(out):

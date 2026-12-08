@@ -90,7 +90,7 @@ def elf(path):
             executable |= bool(flags & 1)
     require(executable, 'real executable code')
 
-def audit(out, root=ROOT):
+def audit(out, root=ROOT, expected_tests=1375):
     full = load(out/'full.json')
     require(full['schema'] == 'elara.tls-provider.v1' and full['status'] == 'formal_results_complete_pending_independent_verification', 'producer state')
     require(full['provider_boots'] == 8 and full['regression_boots'] == 6, 'complete matrix')
@@ -120,9 +120,9 @@ def audit(out, root=ROOT):
     n = load(out/'native/native.json')
     require(sha(root/n['dependency']['path']) == n['dependency']['sha256'], 'locked native dependency')
     for key in ['compile','listing','run','format','clippy']: succeeded(n[key])
-    require(len(n['no_std']) == 4 and len(n['identities']) == len(set(n['identities'])) == 1375, 'native roster')
+    require(len(n['no_std']) == 4 and len(n['identities']) == len(set(n['identities'])) == expected_tests, 'native roster')
     for record in n['no_std'].values(): succeeded(record)
-    require('1375 passed; 0 failed; 0 ignored;' in n['run']['output'], 'native tests executed')
+    require(str(expected_tests)+' passed; 0 failed; 0 ignored;' in n['run']['output'], 'native tests executed')
     original = scenarios(root); total = 0
     require(full['profiles'] == [['approved-avx','approved','max',2],['approved-sse','approved','max,-avx,-avx2,-xsave',2],['denied','denied','max',1],['unapproved','unapproved','max',1],['unsupported','unsupported','max',1],['partial','partial','max',1]], 'exact profiles')
     for name,branch,cpu,repeats in full['profiles']:
@@ -168,7 +168,7 @@ def audit(out, root=ROOT):
         original_config.observation_guard(observation,run,observation['identity'])
         require(observation['identity']['kernel_sha256'] == sha(out/'regressions/config/kernel32.elf'), 'network Shell observed exact kernel')
     return dict(source=full['source']['sha256'], provider_boots=8, regression_boots=6,
-                shared_tests=1375, native_checks=15, production_controls=5, no_std=4)
+                shared_tests=expected_tests, native_checks=15, production_controls=5, no_std=4)
 
 def controls(out,root=ROOT):
     original = scenarios(root); record = load(out/'approved-avx/boot.json'); rejected=[]
@@ -193,7 +193,7 @@ def controls(out,root=ROOT):
     else: raise AssertionError('accepted non-loopback UART')
     return rejected
 
-def roundtrip(out,destination):
+def roundtrip(out,destination,auditor=audit):
     require(not destination.exists(), 'fresh roundtrip directory'); destination.mkdir(parents=True)
     full=load(out/'full.json')
     files={'source/'+name:ROOT/name for name in full['source']['entries']}
@@ -213,7 +213,7 @@ def roundtrip(out,destination):
             data=archive.extractfile(member).read(); expected=manifest[member.name]
             require(len(data)==expected['bytes'] and hashlib.sha256(data).hexdigest()==expected['sha256'], 'reimported exact bytes')
             path=restored/member.name; path.parent.mkdir(parents=True,exist_ok=True); path.write_bytes(data)
-    result=audit(restored/'evidence',restored/'source')
+    result=auditor(restored/'evidence',restored/'source')
     receipt=dict(archive_sha256=sha(archive_path),members=manifest,reimported_audit=result)
     (destination/'roundtrip.json').write_text(json.dumps(receipt,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     require(load(destination/'roundtrip.json')==receipt, 'roundtrip receipt')

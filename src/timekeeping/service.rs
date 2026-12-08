@@ -27,8 +27,12 @@ pub struct TimeService {
     instance: u64,
     clock: WallClock,
     offset: i16,
+    trust: super::trust::State,
 }
 impl TimeService {
+    pub const fn tls_time_object(&self) -> u64 {
+        0x5000_0000_0000_0000 | self.instance
+    }
     /// Creates an isolated clock and capabilities for composition or a test fixture.
     /// It does not grant authority over another service instance or a global device.
     /// The OS must keep this service and its capabilities inside kernel composition;
@@ -39,11 +43,15 @@ impl TimeService {
         let id = NEXT
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| ClockError::Overflow)?;
+        if id >= 0x1000_0000_0000_0000 {
+            return Err(ClockError::Overflow);
+        }
         Ok((
             Self {
                 instance: id,
                 clock: WallClock::new(domain),
                 offset: 0,
+                trust: super::trust::State::new(),
             },
             ClockControl { instance: id },
             RtcWritePermit { instance: id },
@@ -84,7 +92,7 @@ impl TimeService {
         control: &ClockControl,
     ) -> Result<Correction, ServiceError> {
         self.authorize(control)?;
-        Ok(self.clock.set(
+        let correction = self.clock.set(
             sample,
             utc,
             ns,
@@ -94,7 +102,43 @@ impl TimeService {
             } else {
                 1
             },
-        )?)
+        )?;
+        // Any successful correction invalidates the previous accuracy assertion,
+        // including a same-value set. Failed or unauthorized writes leave it live.
+        self.trust.revoke();
+        Ok(correction)
+    }
+    pub fn approve_tls_time(
+        &mut self,
+        sample: MonotonicSample,
+        policy: super::TlsTimePolicy,
+        control: &ClockControl,
+    ) -> Result<(), super::TlsTimeError> {
+        self.authorize(control)
+            .map_err(|_| super::TlsTimeError::Unauthorized)?;
+        let reading = self
+            .clock
+            .read(sample)
+            .map_err(super::TlsTimeError::Clock)?;
+        self.trust.approve(sample, reading, policy)
+    }
+    pub fn revoke_tls_time(&mut self, control: &ClockControl) -> Result<(), super::TlsTimeError> {
+        self.authorize(control)
+            .map_err(|_| super::TlsTimeError::Unauthorized)?;
+        self.trust.revoke();
+        Ok(())
+    }
+    pub fn tls_time(
+        &mut self,
+        sample: MonotonicSample,
+        max_uncertainty_ns: u64,
+    ) -> Result<super::TlsTimeReading, super::TlsTimeError> {
+        let reading = self
+            .clock
+            .read(sample)
+            .map_err(super::TlsTimeError::Clock)?;
+        self.trust
+            .read(self.instance, sample, reading, max_uncertainty_ns)
     }
     pub fn set_offset(&mut self, minutes: i16, control: &ClockControl) -> Result<(), ServiceError> {
         self.authorize(control)?;

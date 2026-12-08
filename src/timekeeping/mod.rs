@@ -5,6 +5,7 @@ mod command;
 mod format;
 mod rtc;
 mod service;
+mod trust;
 
 pub use calendar::{
     CalendarError, Seconds, UtcDateTime, UtcTimestamp, MAX_UNIX_SECONDS, MIN_UNIX_SECONDS,
@@ -19,6 +20,7 @@ pub use rtc::{
     decode_rtc, encode_rtc, CenturyPolicy, RtcError, RtcFields, RtcMode, RtcRetryReason,
 };
 pub use service::{ClockControl, RtcWritePermit, ServiceError, TimeService};
+pub use trust::{TlsTimeError, TlsTimePolicy, TlsTimeReading};
 
 #[cfg(test)]
 #[path = "../../tests/timekeeping/core.rs"]

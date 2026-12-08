@@ -1,5 +1,41 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-08：P1 TLS时间用途门（r5正式验收与独立复核通过）
+
+基于已交付的provider提交e329a709290c1e37af6f9fc94a0bffc29e1a8383，开发分支为codex/network-tls-time。
+前置provider的本地main/Gitee/GitHub main已分别ls-remote核对一致，main额外两次同盘冷暖
+与独立重核通过；实际交付记录为target/network-tls-provider/delivery-r5.json。
+
+本块复用TimeService、ClockControl和原有理数单调时钟域，增加独立的、需显式批准的
+时间用途门。批准包含误差、漂移、相对tick期限和32字节来源标识；同值校时也撤销批准，
+失败或无权校时不撤销，改变显示偏移不影响批准。普通RTC/Manual/External质量标签保持，
+来源标识只是审计ID，不是签名。没有自动批准RTC或宣称已实现网络认证授时。
+
+Ring3只读syscall52复用原handle权限、用户页校验/pin与I/O预算，160字节ETM1包只允许
+完整成功发布；不开放批准、校时或RTC写入。SDK要求整个不确定时间区间落在证书有效期内。
+真实来宾组合只在BSP启动时读现有CMOS驱动，明确标记fixture_operator_assertion；
+无授权、未批准、期限届满、校时撤销、未初始化或误差过大时不得初始化密码库/读取熵。
+生产可信时间来源及证书链实际时间验证继续待办，本块不能替代P1完整出口。
+
+修订记录：formal-r2的正式执行产物曾报告矩阵完成，但独立SDK审查发现公开的
+`el_tls_time` 可被构造为不一致的字段组合，且有效期计算存在未验证的快照字段与
+舍入边界。因此r2不构成正式验收，原始结果保留，不覆盖、不抵充后续批次。
+
+当前修订在 `el_tls_time_validity()` 重验ETM1自描述区间、最长86400秒期限及漂移上限，
+并用分离的秒/纳秒向外取整，避免构造绝对纳秒时间。完整正式批次r5退出0：同一源码快照
+覆盖1,384项共享测试、15项native provider检查及5项生产门必要性对照、4项no_std、
+10次时间门Ring3启动、8次provider启动、6次兼容回归、76项C SDK检查、10项Rust时钟测试
+及16项生产门控制。正式结果见 [`formal-r5/full.json`](../target/network-tls-time/formal-r5/full.json)。
+独立核验及证据往返也退出0，20种篡改均被拒绝；导出包1,686个成员、123,207,180字节，
+SHA256为`4f0dfa3a33bef63a664cf9d54b48634070252294ee0e6c1519471a5681484372`。
+汇总回执见[网络TLS时间门正式回执](network-tls-time-acceptance-2026-12-08.json)，
+完整独立结果见[`roundtrip-r5/verification.json`](../target/network-tls-time/roundtrip-r5/verification.json)。
+
+这只验收显式标记为 `fixture_operator_assertion` 的时间用途授权与失效门，不是生产可信授时；
+正式清单仍明确 `production_time_source=false`、`certificate_callback=false`、
+`authenticated_tls=false`、`https=false`、公网连接0、Windows网络配置变更0。真实证书链
+的时间验证、根证书来源、认证TLS握手和HTTPS仍未完成。
+
 ## 2026-12-08：P1 freestanding TLS provider（r5有限正式验收通过）
 
 当前开发分支 codex/network-tls-provider，基线为已交付的 b7c2ab0。
@@ -62,9 +98,9 @@ M1 功能提交为 `5fe0ff407e427e32961f0d0b4ddd1c33a344e0b7`，本轮现场核�
 
 服务管理提交 `2d79ce9030d4356c3f7b74ea51ecf951030f8ec3` 与系统诊断提交 `722446c656a03df69441521b8e79c41e3b2e28ee` 均已包含于上述主线；集成范围分别见 [服务管理账本](service-manager.md) 和 [系统诊断账本](diagnostics.md)。P1 必须基于这些现有能力继续，不能另造通用监督器，也不能将“netd 尚未接入监督”表述为系统没有服务管理器。当前现场仅列出原项目工作区及 system-lifecycle worktree；没有执行任何旧 worktree 清理。
 
-P1 下一块先接真实 Ring3 netd 的独立服务身份、DHCP 授权、启动就绪、退出监督和有界退避。现有服务装载不继承输出句柄，netd 原入口依赖 Shell 输出与 DHCP grant，不能只改配置便认领完成。用户程序容量已有 M1 的受限 boot ELF 证据；`/data` 单文件 4 KiB、8 条目且不可执行；TimeService 的 RTC/外部来源仍显式 Unverified，不能推定具备 TLS 所需可信墙钟。可信熵的消费者范围、根证书来源及成熟 TLS provider 的真实 Ring3 构建继续按 P1 分别核实。
+以上P1接续盘点记录的是M1交付时的状态。之后netd监督和freestanding provider均已有各自正式交付；时间用途门也已通过r4有限正式验收。仍未满足的P1前置包括生产可信时间来源、根证书的可信来源及其更新权限、认证TLS实际验证。`/data` 单文件4 KiB且不可执行，不能作为根证书或大型可执行文件持久化能力的替代证明。
 
-M1 仍只证明受限的大型 boot ELF 快照读取和装载。TLS、HTTPS、用户指定 `www.baidu.com` / `www.youtube.com` 的公网 HTTPS 闭环及完整网络子系统均未完成。本轮新增编译、VM、公网验收连接和 Windows 网络配置修改均为 0。
+M1仍只证明受限的大型boot ELF快照读取和装载。当前provider只通过DRBG/ClientHello探针，时间门也只使用明确标记的fixture断言；认证TLS、HTTPS、用户指定`www.baidu.com` / `www.youtube.com`的公网HTTPS闭环及完整网络子系统均未完成。上述P1时间门批次使用QEMU `-net none`，公网验收连接和Windows网络配置修改均为0。
 
 <!-- large-exec-M1-revision5-pending-contract -->
 ## 2026-12-06：ping6 交付与 large-exec M1 冻结前验收契约

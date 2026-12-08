@@ -37,3 +37,36 @@
 /tools/network/tls_provider_acceptance.py text eol=lf
 /tools/network/tls_provider_verify.py text eol=lf
 /docs/network-tls-provider-mainline-acceptance-2026-12-08.json text eol=lf
+
+# Preserve TLS time-gate acceptance inputs byte-for-byte across checkouts.
+/src/timekeeping/mod.rs text eol=lf
+/src/timekeeping/clock.rs text eol=lf
+/src/timekeeping/service.rs text eol=lf
+/src/timekeeping/trust/mod.rs text eol=lf
+/src/timekeeping/trust/tests.rs text eol=lf
+/src/user_runtime/time/mod.rs text eol=lf
+/src/user_runtime/time/tests.rs text eol=lf
+/src/user_runtime/syscall.rs text eol=lf
+/src/user_runtime/mod.rs text eol=lf
+/src/user_runtime/baremetal/platform_time.rs text eol=lf
+/src/user_runtime/baremetal/tls_provider_probe.rs text eol=lf
+/src/user_runtime/apps/tls_provider_probe/mod.c text eol=lf
+/src/user_runtime/sdk/tls/time.h text eol=lf
+/src/user_runtime/sdk/tls/time_tests.c text eol=lf
+/tools/network/tls_time.py text eol=lf
+/tools/network/tls_time_acceptance.py text eol=lf
+/tools/network/tls_time_verify.py text eol=lf
+/docs/network.md text eol=lf
+/docs/network-resume.md text eol=lf
+/docs/network-tls-time-acceptance-2026-12-08.json text eol=lf
+
+# Preserve mixed historical line endings used by the TLS time-gate source freeze.
+/src/network/engine/query/mod.rs -text
+/src/network/engine/query/tests.rs -text
+/src/network/tcp/mod.rs -text
+/src/network_runtime/sockets/dhcp_control/mod.rs -text
+/src/network_runtime/sockets/query/mod.rs -text
+/src/network_runtime/sockets/tcp_lifecycle/tests.rs -text
+/src/network_runtime/sockets/udp6/mod.rs -text
+/src/user_runtime/baremetal/socket_probe.rs -text
+/src/user_runtime/apps/network_tcp6.c -text

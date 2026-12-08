@@ -9,7 +9,9 @@ mod dload;
 mod dynamic;
 mod diagnostics;
 mod image_identity;
-pub use diagnostics::{DIAG_ALL, DIAG_CLEAR, DIAG_LOG, DIAG_OWN, DIAG_PROFILE, DIAG_RAW, DIAG_SYSTEM, DIAG_TRACE};
+pub use diagnostics::{
+    DIAG_ALL, DIAG_CLEAR, DIAG_LOG, DIAG_OWN, DIAG_PROFILE, DIAG_RAW, DIAG_SYSTEM, DIAG_TRACE,
+};
 mod elf;
 pub mod entropy;
 mod environment;
@@ -43,6 +45,7 @@ pub use sockets::{
     Udp6Open, UdpOpen,
 };
 mod threads;
+mod time;
 mod versions;
 pub use elf::{
     ElfError, Image, ProgramHeaders, Segment, Stack, AT_ELARA_LINKER, IMAGE_END, STACK_BASE,

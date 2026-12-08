@@ -104,6 +104,8 @@ mod blocking_tests;
 mod diagnostics_tests;
 #[path = "entropy/runtime_tests.rs"]
 mod entropy_tests;
+#[path = "time/tests.rs"]
+mod time_tests;
 #[path = "environment_tests.rs"]
 mod environment_tests;
 #[path = "interpreter_tests.rs"]
