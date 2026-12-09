@@ -1,5 +1,84 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-09：固定NSS根库与Ring3证书验证（正式验收通过）
+
+当前分支 codex/network-tls-ca-store；本块在 f6b5eb96a454dc1109807f4370d4133f88d08636 基线上完成开发，随后由本提交交付。
+本块已通过 formal-r2 正式矩阵、独立证据审计与导出再导入往返核验；正式回执为 docs/network-tls-root-store-acceptance-2026-12-09.json。
+
+根库正例8次、时间场景10次、provider场景8次、既有回归6次启动均完成；独立核验确认113张根证书、33类篡改拒绝、1916个归档成员往返一致。证据目录为 target/network-tls-root-store/formal-r2/ 与 target/network-tls-root-store/roundtrip-r2/。
+
+开发批次dev-r44/r45/r46已在真实Ring3读取并解析113根，固定百度及YouTube服务器链直接
+使用生产NSS候选返回result=0 flags=0 candidates=1；错误签名的生产候选被拒绝。
+隔离合成链覆盖主机名、有效期、ServerAuth EKU、坏签名、不可信根和distrust-after拒绝。
+SDK存活分配128槽、TLS live bytes上限128KiB，实际峰值116槽、27982字节，退出live_bytes=0；
+SDK探针覆盖128槽成功、第129次拒绝、内容保持、逆序释放及复用清零。普通进程页额度不变；
+SDK/TLS容量探针局部额度512页，裸机VMA元数据容量256。
+
+实际命令 `python -X utf8 -B -u tools/network/tls_root_store.py --output target/network-tls-root-store/dev-r48 --case controls`
+退出0，缺失及篡改两次QEMU均exit33：缺失errno2；仅翻转首条distrust元数据的篡改在第113条
+整库摘要核验返回errno22；均发布0候选、ClientHello0、live_bytes0，物理页回到1126并通过完整Shell回归。
+`python -X utf8 -B -u tools/network/tls_root_store.py --output target/network-tls-root-store/dev-r49 --case necessity`
+退出0；仅摘除整库摘要比较命中error10，仅摘除失败候选计数清零命中error17。两者严格编译成功，
+用户态退出133触发内核预期83断言，QEMU exit35，未把编译失败、页故障或超时当成必要性通过。
+
+最新日期修正避免12月越界读取，并加入12月31日、合法闰日及非法闰日检查；旧批次不能抵充
+修改后正式结果。正式命令为 `python -X utf8 -B -u tools/network/tls_root_store_acceptance.py --out-dir target/network-tls-root-store/formal-r2`；
+独立复核入口 tls_root_store_verify.py 覆盖逐证据身份、拒绝篡改及导出再导入；formal-r2 已完成。
+
+所有上述证书结果均为-net none离线fixture，时间标签fixture_operator_assertion，RTC原始质量Unverified。
+根库目前仅进入专用探针启动归档，未接默认发行镜像；生产可信时间、认证TLS握手、HTTPS、公网
+www.baidu.com / www.youtube.com及必需联网闭环仍待办，不能认领P1出口。本块正式通过只证明受限根库读取、摘要失败关闭、Ring3 CA callback及时间用途门在离线 fixture 中的边界行为。
+修订记录：dev-r33仅证明合成链和错误签名NSS候选拒绝；dev-r44起才直接验证固定有效服务器链。
+r45时间观察器、r46缺失回调断言、r47夹具重复释放及此前失败现场全部保留，不抵充通过。
+
+## 历史开发记录（dev-r33，后续修订以上节为准）
+
+更新：真实 Ring3 `dev-r33` 的证书链callback fixture通过正链及拒绝对照。输出
+`TLS_ROOT_CHAIN_VALID status=0 flags=0`；错误主机名 `flags=4`、过期 `flags=1`、未来
+`flags=512`、客户端用途通过密码学链验证但 ServerAuth 用途门拒绝 (`usage=10240`)、坏签名
+`flags=8`、不受信任根 `flags=8`、distrust-after `flags=8`。汇总
+`TLS_ROOT_CHAIN_FIXTURES_OK valid=1 host=1 expired=1 future=1 eku=1 signature=1 untrusted=1 distrust=1`；
+其余结果为113根解析、CA callback 正反例、时间 callback 四场景通过，provider `error=0`、
+`live_bytes=0`、峰值27,982字节。批次命令：`python -X utf8 -B -u tools/network/tls_root_store.py
+--output target/network-tls-root-store/dev-r33 --repeats 1`；证据保存在对应目录的
+`development.json`、`boot.json`、`kernel-build.json`、`kernel.bin`、`probe.elf` 与
+`unified-irq.raw`。这是合成测试 CA/证书链的 `-net none` 开发fixture，测试根与113张生产候选根分开。
+`mbedtls_x509_crt_verify_with_ca_cb` 实际调用生产 `el_tls_root_ca_callback` 搜索 NSS 根库；测试包装器释放
+生产候选，然后仅向该次合成链注入隔离的 fixture root，并用 fixture root fingerprint/cutoff 驱动时间回调。
+因此它证明 Mbed TLS callback 入口、NSS 根库扫描/issuer候选读取、合成链签名、主机名、有效期、ServerAuth EKU、
+不可信根与 distrust-after 的组合可运行。新增 production-candidate 对照让真实 NSS 候选直接进入验证器，并以 `flags=8` 拒绝错误签名；这不证明任何有效 NSS 生产根已验证服务器链，也没有使用真实公网证书链。
+验证上下文对至多8个、序列化长度不超过512字节的无匹配 issuer 记忆精确规范化后的名称；超出范围的名称仍完整
+扫描根库，正匹配不缓存候选。provider 退出时 `live_bytes=0`。本结果不证明生产时间可信、真实 TLS 握手、HTTPS、
+默认镜像根库集成或公网连接。
+
+基于当前开发分支 `codex/network-tls-ca-store`，HEAD 与本地 `main` 为
+`f6b5eb96a454dc1109807f4370d4133f88d08636`，Gitee `main` 现场核对相同；本次 GitHub `ls-remote`
+以 `SSL_ERROR_SYSCALL` 失败，故当前 GitHub 状态未核实。本节记录未提交开发结果，不改变已交付能力状态。
+固定 Mozilla NSS `NSS_3_135_RTM` 根库为113张 ServerAuth Trusted Delegator，4张含
+`server distrust-after`，完整根库SHA256 `76096577343d7bdc6ea6d7476e207a70e04a5a14bddcf54079a30014804e9f8d`。
+真实Ring3 `dev-r17`从只读boot VFS读取全库并逐张以Mbed TLS解析，哈希检查和解析均通过；CA callback
+真实正例将根证书subject作为child issuer并命中相同DER候选，虚构CN issuer的负例返回空候选；时间callback
+验证有效期、未来证书、过期证书和distrust-after拒绝四种情形。
+probe结束provider `error=0`、`live_bytes=0`、峰值27,982字节。固定根DER最大2007字节，工作缓冲上限
+2048字节；256字节单次VFS读取保持不变，根库有限扫描期限为1800 tick。证书解析可用PSA SHA-1
+解码三张SHA-1自签根，但TLS配置使用Mbed TLS默认X.509 profile（SHA-256及以上）、AEAD套件白名单及
+不含SHA-1的握手签名白名单。
+
+`dev-r17`输出 `TLS_ROOT_TIME_VALID status=0 flags=0`、`FUTURE flags=512`、`EXPIRED flags=1`、
+`DISTRUST flags=8`，provider `error=0`、`live_bytes=0`、峰值27,982字节、ClientHello 223字节；
+时间服务读取5次，QEMU以预期exit 33结束。此前`dev-r15/r16`暴露10秒fixture租期在全库扫描期间过期；
+验证器现保留时间服务实际错误码，根库专用fixture租期为60秒，过期控制仍单独保留。此修订只改善fixture
+覆盖和故障诊断，不构成生产授时能力。
+
+上述结果仍属于单次 `-net none` 开发fixture，时间标签为 `fixture_operator_assertion`。根库仍只打入专用probe，
+尚未进入默认发行镜像；合成链不是 `www.baidu.com` 或 `www.youtube.com` 的真实服务器链。没有执行认证TLS
+握手、HTTPS或公网连接。正式验收、独立冷核和往返核验尚未运行，因此不能标记P1 TLS出口、HTTPS或完整联网闭环。
+此前解析失败r1-r7、callback栈保护页失败r10、编译失败r12、时间fixture租期失败r14-r16、证书链读取/顺序
+失败r18-r21、callback错误信任中间证书的r23、超时r24、缓存头编译错误r25、根证书缓存触发栈保护页的r26、
+根缓存超过provider分配槽导致清退失败的r29均保留原件，不抵充通过；r27编译失败、r28同一编译错误也保留。
+下一步按P1继续接通生产所需根库分发与可信时间来源，再验证真实服务器链并进入TLS握手；测试 CA 必须持续与
+生产信任源隔离。
+
 ## 2026-12-08：P1 TLS时间用途门（r5正式验收与独立复核通过）
 
 基于已交付的provider提交e329a709290c1e37af6f9fc94a0bffc29e1a8383，开发分支为codex/network-tls-time。

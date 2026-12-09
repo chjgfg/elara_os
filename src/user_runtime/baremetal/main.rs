@@ -152,7 +152,7 @@ fn open_disk() -> BootDisk {
         disk::Ata::identify().expect("boot disk")
     }
 }
-type Processes = Runtime<Swapping<paging::Paging, BootDisk, 16>, 32768, 128, 2048, 8>;
+type Processes = Runtime<Swapping<paging::Paging, BootDisk, 16>, 32768, 256, 2048, 8>;
 const APP: &[u8] = include_bytes!(env!("ELARA_USER_ELF"));
 const EXCEPTION_PROBES: bool = cfg!(feature = "exception-probes");
 // The unchanged pressure ELF maps and touches 256 + 250 physical pages.
@@ -2212,7 +2212,19 @@ fn launch_network(k: &mut Kernel) -> usize {
     resume(context_for(k, next))
 }
 fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
-    let parent = k.runtime.spawn(APP, Spawn::default()).unwrap();
+    let parent = k
+        .runtime
+        .spawn(
+            APP,
+            Spawn {
+                // The SDK fixture keeps 128 one-page allocations live alongside
+                // its image, stack and TLS mappings. Bound the larger quota to
+                // that explicit capacity probe.
+                pages: if path == "/bin/sdk" { 512 } else { 128 },
+                ..Spawn::default()
+            },
+        )
+        .unwrap();
     k.io.volume.bind(parent.pid).unwrap();
     let child = if matches!(
         path,

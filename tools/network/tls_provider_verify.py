@@ -90,7 +90,7 @@ def elf(path):
             executable |= bool(flags & 1)
     require(executable, 'real executable code')
 
-def audit(out, root=ROOT, expected_tests=1375):
+def audit(out, root=ROOT, expected_tests=1375, expected_native_checks=15):
     full = load(out/'full.json')
     require(full['schema'] == 'elara.tls-provider.v1' and full['status'] == 'formal_results_complete_pending_independent_verification', 'producer state')
     require(full['provider_boots'] == 8 and full['regression_boots'] == 6, 'complete matrix')
@@ -111,7 +111,7 @@ def audit(out, root=ROOT, expected_tests=1375):
     succeeded(build['link']); succeeded(build['archive']); succeeded(native['build']); succeeded(native['run'])
     for name,digest in native['source_sha256'].items():
         require(entries['src/user_runtime/sdk/tls/'+name] == digest, 'native platform source freeze')
-    require('TLS_PLATFORM_NATIVE_OK cases=15 transport=modeled_only' in native['run']['output'], 'native boundary cases')
+    require('TLS_PLATFORM_NATIVE_OK cases='+str(expected_native_checks)+' transport=modeled_only' in native['run']['output'], 'native boundary cases')
     require([c['name'] for c in native['controls']] == ['owner','completion_deadline','identity','call_limit','free_zeroize'], 'exact necessity controls')
     for control in native['controls']:
         succeeded(control['build'])
@@ -168,11 +168,13 @@ def audit(out, root=ROOT, expected_tests=1375):
         original_config.observation_guard(observation,run,observation['identity'])
         require(observation['identity']['kernel_sha256'] == sha(out/'regressions/config/kernel32.elf'), 'network Shell observed exact kernel')
     return dict(source=full['source']['sha256'], provider_boots=8, regression_boots=6,
-                shared_tests=expected_tests, native_checks=15, production_controls=5, no_std=4)
+                shared_tests=expected_tests, native_checks=expected_native_checks, production_controls=5, no_std=4)
 
 def controls(out,root=ROOT):
     original = scenarios(root); record = load(out/'approved-avx/boot.json'); rejected=[]
-    for name,old,new in [('missing-hello','clienthello_bytes=219','clienthello_bytes=0'),('wrong-source','source_error=0','source_error=13'),('leaked-heap','live_bytes=0','live_bytes=1'),('missing-oom','PASS ring3_physical_exhaustion_oom_stop_offcpu_retry','OMITTED'),('wrong-context','CONTEXT_MODE xsave-avx','CONTEXT_MODE fxsave-sse'),('missing-reclaim','TLS_PROVIDER_RING3_RECLAIM_OK','OMITTED_RECLAIM')]:
+    hello = re.findall(r'clienthello_bytes=([0-9]+)',record['stdout'])
+    require(len(hello)==1 and int(hello[0])>0,'actual positive ClientHello tamper target')
+    for name,old,new in [('missing-hello','clienthello_bytes='+hello[0],'clienthello_bytes=0'),('wrong-source','source_error=0','source_error=13'),('leaked-heap','live_bytes=0','live_bytes=1'),('missing-oom','PASS ring3_physical_exhaustion_oom_stop_offcpu_retry','OMITTED'),('wrong-context','CONTEXT_MODE xsave-avx','CONTEXT_MODE fxsave-sse'),('missing-reclaim','TLS_PROVIDER_RING3_RECLAIM_OK','OMITTED_RECLAIM')]:
         changed=copy.deepcopy(record); require(old in changed['stdout'], 'tamper target '+name)
         changed['stdout']=changed['stdout'].replace(old,new,1)
         try: provider_log(changed,'approved','max',original)

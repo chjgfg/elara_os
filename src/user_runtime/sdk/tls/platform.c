@@ -5,7 +5,7 @@ static struct {
     el_u64 pid,tid,entropy,deadline;
     unsigned active,virtualized;
     el_tls_platform_report report;
-    struct {void *p;size_t bytes;} allocations[64];
+    struct {void *p;size_t bytes;} allocations[EL_TLS_ALLOCATION_SLOTS];
 } platform;
 void el_tls_zeroize(void *p,size_t n){
     volatile unsigned char *b=p;while(n--)*b++=0;
@@ -27,25 +27,30 @@ int el_tls_platform_begin(el_u64 entropy,el_u64 deadline,unsigned virtualized){
     platform.active=1;return 0;
 }
 void *el_tls_calloc(size_t count,size_t bytes){
-    if(!owner()||!count||!bytes||bytes>131072/count)return 0;
+    if(!owner()||!count||!bytes)return 0;
+    if(bytes>131072/count){platform.report.byte_limit_exhaustions++;return 0;}
     size_t size=count*bytes;
-    if(size>131072-platform.report.live_bytes)return 0;
-    unsigned slot=0;while(slot<64&&platform.allocations[slot].p)slot++;
-    if(slot==64)return 0;
-    void *p=el_calloc(count,bytes);if(!p)return 0;
+    if(size>131072-platform.report.live_bytes){platform.report.byte_limit_exhaustions++;return 0;}
+    unsigned slot=0;while(slot<EL_TLS_ALLOCATION_SLOTS&&platform.allocations[slot].p)slot++;
+    if(slot==EL_TLS_ALLOCATION_SLOTS){platform.report.slot_exhaustions++;return 0;}
+    void *p=el_calloc(count,bytes);if(!p){platform.report.allocator_failures++;return 0;}
     platform.allocations[slot].p=p;platform.allocations[slot].bytes=size;
     platform.report.allocations++;platform.report.live_bytes+=size;
+    platform.report.active_allocations++;
+    if(platform.report.active_allocations>platform.report.peak_allocations)
+        platform.report.peak_allocations=platform.report.active_allocations;
     if(platform.report.live_bytes>platform.report.peak_bytes)platform.report.peak_bytes=platform.report.live_bytes;
     return p;
 }
 void el_tls_free(void *p){
     if(!p)return;
     if(!owner()){platform.report.cleanup_error=-EL_BUSY;return;}
-    for(unsigned i=0;i<64;i++)if(platform.allocations[i].p==p){
+    for(unsigned i=0;i<EL_TLS_ALLOCATION_SLOTS;i++)if(platform.allocations[i].p==p){
         size_t bytes=platform.allocations[i].bytes;el_tls_zeroize(p,bytes);
         el_i64 result=el_free(p);
         if(result){platform.report.cleanup_error=result;return;}
-        platform.report.live_bytes-=bytes;platform.allocations[i].p=0;return;
+        platform.report.live_bytes-=bytes;platform.report.active_allocations--;
+        platform.allocations[i].p=0;return;
     }
     platform.report.cleanup_error=-EL_INVALID;
 }

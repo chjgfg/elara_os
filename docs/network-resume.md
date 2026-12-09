@@ -1,5 +1,144 @@
 # 网络任务开发与历史接续记录
 
+## 当前有效入口（2026-12-09：固定NSS根库与Ring3证书验证已正式通过）
+
+工作区为 D:/develop/workspace/rust_workspace/elara_os，分支 codex/network-tls-ca-store。
+本块在 f6b5eb96a454dc1109807f4370d4133f88d08636 基线上完成开发，随后由本提交交付。
+本块已通过 formal-r2 正式矩阵、独立审计和导出再导入往返核验；正式回执为 docs/network-tls-root-store-acceptance-2026-12-09.json。其他会话的 README、Shell 文件、network-interactive.md 和 interactive.py 保留。
+
+实际命令 `python -X utf8 -B -u tools/network/tls_root_store.py --output target/network-tls-root-store/dev-r48 --case controls`
+已退出0，两个 QEMU 来宾均退出33。缺失根库返回 errno2；篡改首条 distrust 元数据在完整113条读取后的摘要核对返回
+errno22；CA回调均未发布候选，provider live_bytes=0、clienthello_bytes=0、物理页回到1126，原始Shell回归通过。
+dev-r45失败于时间读取次数观察器；r46漏接缺失库回调断言；r47篡改对照暴露probe借用issuer的重复释放；这些原件保留。
+候选清理失败时将 candidate_count 和候选元数据清零的修正已加入 production verify.c。
+
+已执行并退出0：`python -X utf8 -B -u tools/network/tls_root_store.py --output target/network-tls-root-store/dev-r49 --case necessity`。
+它在target内构造两个仅摘除生产门的ELF：完整根库摘要、失败候选计数清零；必须严格编译后命中指定 error10/error17，
+而非编译错误、超时或用户态页故障。两项均命中预期业务红，necessity.json保留。
+最新日期12月边界与合法/非法闰日检查已由dev-r50正例确认：runner退出0、QEMU33，
+207.047秒，时间读取38次，分配峰值116槽/27982字节，最终live_bytes0和physical_free1126。
+formal-r1已退出0，32次启动及共享原生矩阵全部结束；roundtrip-r1也退出0，33项篡改拒绝，
+1916成员往返重核通过，包137556721字节，SHA256 29a8a7d7aa75d5ae008f5b2c728ffafdbebca0741d58be77edd8119772cf6e03。
+但根库复核结果继承旧时间门certificate_callback=false，和root_extension=true语义矛盾；
+已在根库audit返回中明确certificate_callback=True。由于复核器也在冻结内，r1仅保留修订前证据。
+formal-r2 的完整正式命令为 python -X utf8 -B -u tools/network/tls_root_store_acceptance.py --out-dir target/network-tls-root-store/formal-r2，执行句柄18512 已退出0。
+.gitattributes已固定本轮新增/修改输入的换行和二进制规则，不更改历史混合换行输入。
+formal-r2 已完成并退出0：根库8次、时间10次、provider8次、回归6次启动；独立审计退出0，33项篡改拒绝和1916成员导出再导入往返核验通过。随后按单中文提交、main验证、双推和 git ls-remote 交付；公网HTTPS与完整联网闭环仍待办。
+
+正例dev-r44/r45/r46验证113张NSS根以及百度/YouTube固定服务器证书链；时间仍为 fixture_operator_assertion、
+网络为 -net none。根库仅在专用probe归档中，默认发行镜像集成、生产可信时间、成功TLS握手、HTTPS与必需联网闭环仍待办。
+全程不改Windows网络配置，保留旧worktree和既有D盘共享构建缓存。后续章节均为历史记录，不据旧“当前/最新”措辞认领状态。
+
+## 历史快照（dev-r22，2026-12-09 CA 根库与时间 callback 开发）
+
+历史批次 `dev-r22` 已通过真实 Ring3 `-net none` 测试链 fixture：有效合成链返回
+`status=0 flags=0`；错主机名、过期、未来、客户端用途、坏签名、不受信任根和 distrust-after
+均按各自预期分支被拒绝。此前 `dev-r21` 的 `CN_MISMATCH` 根因是 intermediate 先于 leaf 加入
+Mbed TLS chain；将 leaf 作为首证书、intermediate 追加其后后，`dev-r22` 正链通过。该fixture不含
+真实公网端点，也没有实际 TLS 握手、生产可信时间或默认镜像根库集成。结果位于
+`target/network-tls-root-store/dev-r22/`，运行命令为
+`python -X utf8 -B -u tools/network/tls_root_store.py --output target/network-tls-root-store/dev-r22 --repeats 1`。
+`development.json` 报告 `development_boot_passed`；runner 退出码0，QEMU 以预期退出码33结束。
+它仍是开发验证，不能作为正式验收回执。r18-r21失败批次保持原样。
+注意 fixture 边界：合成链验证直接指定测试根为 trust CA 并手工配置 fingerprint/cutoff；NSS CA callback
+只另做 issuer 候选筛选正反例，未作为该链验证的候选来源。ServerAuth EKU 也在链验证后单独调用用途函数。
+故当前结果未证明 production root-store callback、EKU 与 el_tls_root_ssl_config 已端到端接通。
+
+## 历史接续（2026-12-09 生产NSS候选直接验证拒绝路径）
+当前 branch HEAD、本地 `main` 与 Gitee `main` 均核对为 `f6b5eb96a454dc1109807f4370d4133f88d08636`；本次 GitHub
+`git ls-remote` 因 `SSL_ERROR_SYSCALL` 失败，不能确认其当前 head。正式交付前必须重试并核对双远端。
+
+`dev-r33` 命令为：`python -X utf8 -B -u tools/network/tls_root_store.py --output target/network-tls-root-store/dev-r33 --repeats 1`。
+runner 退出码为0，QEMU预期退出码33，运行97.344秒。新增证书的 issuer 取自固定 NSS 根库首张
+`DigiCert TLS ECC P384 Root G5` subject，但由独立错误私钥签名；Mbed TLS `verify_with_ca_cb` 直接使用
+生产 `el_tls_root_ca_callback`，收到1个真实 NSS 候选并因签名错误拒绝：`result=9984 flags=8 candidates=1`，
+输出 `TLS_ROOT_PRODUCTION_CANDIDATE_REJECT_OK direct=1 wrong_signature=1`。原隔离合成链完整正反例继续通过，
+113根逐张解析、时间callback、provider清退也通过，`error=0 live_bytes=0 physical_free=1131`。
+
+该批次只证明真实 NSS 候选进入验证器并拒绝错误签名，不能证明有效生产证书链已通过，也不证明实际 TLS 握手。
+`dev-r32` 因新增夹具未加入 boot archive 而失败，`dev-r31` 因根库 magic 识别错误在启动前失败，原件均保留。
+
+## 历史接续（2026-12-09 callback链路与有界 miss cache）
+
+dev-r30 重新跑通了 callback 真实入口，命令为：
+python -X utf8 -B -u tools/network/tls_root_store.py --output target/network-tls-root-store/dev-r30 --repeats 1。
+runner 退出码为0，QEMU预期退出码33，运行87.219秒。mbedtls_x509_crt_verify_with_ca_cb 对合成
+leaf→intermediate 链实际调用 production el_tls_root_ca_callback；为避免多场景对同一无匹配 issuer 重扫113根库，
+单个 verify context 加入最多8项、每项最大512字节的规范化 issuer miss cache。超界名称不缓存而完整扫描；匹配
+候选仍从经过整体SHA校验的根库读取。TLS verify callback 现对 depth 0 leaf 检查 ServerAuth EKU。输出正链通过；
+错误主机名、过期、未来、客户端EKU、错误签名、不受信任根和distrust-after均失败；摘要为
+TLS_ROOT_CHAIN_FIXTURES_OK valid=1 host=1 expired=1 future=1 eku=1 signature=1 untrusted=1 distrust=1。
+根库113张解析、CA callback正反例、时间callback四场景通过，provider error=0、live_bytes=0、峰值27982字节；
+终端输出 TLS_PROVIDER_RING3_RECLAIM_OK reads=2 attempts=32 words=32 physical_free=1131。
+
+证据边界：production NSS callback 确实在 Mbed TLS 链验证期间被调用，但 fixture wrapper 释放 production callback
+的候选，只把独立合成测试根作为本测试链的信任候选，并填入该测试根 fingerprint/cutoff。因此该运行没有证明
+NSS 根实际验证证书链。时间标签仍为 fixture_operator_assertion，根库仍没有进入默认发行镜像，也没有真实公网证书、
+TLS握手、HTTPS或公网验收；正式契约、独立冷核、证据往返仍未运行。dev-r23因将 intermediate 误作 trust anchor
+令不可信对照失败；dev-r24重复扫描超180秒；dev-r26堆栈保护页故障；dev-r29超过provider的64个分配槽且
+未清退；dev-r25/dev-r27/dev-r28编译现场同样保留。下一步把NSS候选直接用于fixture链，不再注入测试CA信任，并继续解决
+生产可信时间及默认镜像根库交付。所有目标/失败目录均保留。
+
+现场开发目录为 D:/develop/workspace/rust_workspace/elara_os，分支为
+codex/network-tls-ca-store；HEAD、本地 main、Gitee main、GitHub main 均为
+f6b5eb96a454dc1109807f4370d4133f88d08636。远端名是 gitee 与 github。
+必需闭环“启动→DHCP→DNS→认证HTTPS→续租或恢复→再次HTTPS→重启恢复”尚未完成；完整范围按
+network-completion-plan.md 的 P1/P2/P3 及 network.md 唯一账本继续。
+
+已交付历史包括 M1、netd 接入现有服务监督、Mbed TLS provider、TLS 时间用途授权门；这些不等于
+TLS 握手或生产可信授时。当前开发增量包含固定 Mozilla NSS NSS_3_135_RTM 根库（113 张
+ServerAuth Trusted Delegator，其中 4 张带 server distrust-after）、确定性生成器、只读 VFS
+读取器和 Mbed TLS CA/time callback。根库目前打入专用 probe 镜像，尚未进入默认发行启动归档；
+实际链、主机名、有效期、distrust-after 和认证握手均未完成正式验收。NSS 源缓存位于既有构建缓存
+target/network-guest-build-cache/native/tls-roots/certdata.txt。
+
+已修正 tools/network/tls_roots.py 的严格解析：固定源下载先验 SHA256，octal 逐行全匹配，重复属性、
+重复对象、NSS DER SHA1 身份、issuer/serial 不一致和错误 distrust-after 类型均拒绝；113 根清单保持固定。
+已实际运行并通过：python -X utf8 -m py_compile tools/network/tls_roots.py；
+python -X utf8 -B -u tools/network/tls_roots.py --self-test（6 cases）；
+python -X utf8 -B -u tools/network/tls_roots.py --verify src/user_runtime/sdk/tls/roots
+（verified，root=113，distrust=4，PEM=168733 bytes，idx=4526 bytes）。真实 Ring3 `dev-r4`
+定位到第 49 张（零基索引 48）`Certum Trusted Network CA` 使用 `sha1WithRSAEncryption`，原配置因
+未启用 PSA SHA-1 而返回 `-0x2100`。固定集合还有 `ACCVRAIZ1` 和 `TWCA Root Certification Authority`
+两张 SHA-1 自签根。已为证书解析启用 SHA-1，并配置 Mbed TLS 默认 X.509 profile（只允许 SHA-256 及以上）、
+AEAD 套件白名单和不含 SHA-1 的握手签名白名单；将根库验证配置移到 `mbedtls_ssl_config_defaults`
+之后，避免默认初始化覆盖授权门。真实 Ring3 `dev-r5` 在 900 tick 有界期限内解析约 91 张后超时；
+请求 4096 字节读取被 boot VFS 以 `-EL_INVALID` 拒绝，保留 256 字节上限。`dev-r7` 精确记录
+第 91 张时 `ticks=900` 返回 `-EL_INTR`。将仅 probe 的根库读取及验证期限设为 1800 tick 后，
+`dev-r8` 开发运行通过：`TLS_ROOT_STORE_RING3_OK roots=113 authenticated_bundle=1 parsed=113`，
+provider `error=0`、分配归零、峰值 27,982 字节；`server-auth-roots.bin` SHA256 为
+`76096577343d7bdc6ea6d7476e207a70e04a5a14bddcf54079a30014804e9f8d`。这仍是单次开发 probe，
+时间质量为 `fixture_operator_assertion`，不构成正式验收。probe 的 DER 栈上界已按固定集合实测最大
+2007字节收紧为2048字节。`dev-r10` 直接执行 CA callback 时在真实 Ring3 栈保护页缺页，失败现场保留；
+修订后 `dev-r13` 通过：`TLS_ROOT_CA_CALLBACK_RING3_OK positive=1 negative=1`，同次执行完成113张解析，
+provider `error=0`、`live_bytes=0`、峰值27982字节。正例以真实根证书 subject 作 child issuer，要求候选中
+包含同一 DER 根；负例使用固定不存在的 CN issuer，要求空候选。`dev-r14`首次加入时间callback后以error=15失败；
+`dev-r15`加入逐项日志，但时间源在根库扫描后过期；`dev-r16`确认底层返回EL_STALE。
+`dev-r17`将根库专用fixture授权租期设为60秒，并让verify callback保留time service的实际错误码。真实Ring3
+输出`TLS_ROOT_TIME_VALID status=0 flags=0`、`FUTURE status=0 flags=512`、`EXPIRED status=0 flags=1`、
+`DISTRUST status=0 flags=8`；CA候选正反例通过，113张解析，provider `error=0`、`live_bytes=0`、
+峰值27982字节、ClientHello 223字节，时间服务读取5次，QEMU以预期exit 33结束。入口：
+`python -X utf8 -B -u tools/network/tls_root_store.py --output target/network-tls-root-store/dev-r17 --repeats 1`。
+此`-net none` fixture仍使用`fixture_operator_assertion`；根库只在probe镜像中，不证明生产可信时间、
+真实证书链/主机名/ServerAuth用途校验、认证TLS、HTTPS或公网验收。正式验收契约、独立冷核和证据往返未运行。
+
+失败现场r1-r7、r10、r12、r14-r16保留且不抵充通过；开发通过原件r8、r11、r13、r17保留。下一步依照P1
+继续验证真实证书链，并完成主机名、用途、过期/未来、distrust-after拒绝对照，再冻结正式验收和独立冷核。
+
+本轮必须保留其他会话文件 README.md、docs/shell-scripting.md、tests/script_cli.rs、
+docs/examples/shell-lab/、docs/network-interactive.md、tools/network/interactive.py 及现有
+pycache；不得还原或加入网络提交。当前网络开发文件还包括 src/user_runtime/baremetal/platform_time.rs、
+`tls_provider_probe.rs`、`tls_provider_probe/mod.c`、`src/user_runtime/sdk/tls/roots/`、
+`src/user_runtime/sdk/tls/config.h`、`crypto_config.h`、`roots/verify.c`、
+`src/user_runtime/baremetal/Cargo.toml`、`tools/network/tls_provider.py`、`tls_root_store.py`、
+`tls_roots.py`，以及本接续记录和唯一账本。逐文件暂存前仍须对照现场git status/diff，不能依此清单直接整体暂存。只使用既有 D 盘构建缓存，旧 worktree、正式
+证据与失败现场保留。绝不修改 Windows 网卡、IP、DNS、路由、代理、防火墙、服务、驱动或注册表。
+公网目标仍为 www.baidu.com 和 www.youtube.com，来宾 fixture 与公网证据分开。每个里程碑完成正式
+验收和独立核验后，点名文件单一中文提交、合 main、分别推送两个远端并用 git ls-remote 核对。
+
+会话接近容量或发生压缩时，以本节和计划/唯一账本恢复工作；每个有意义的里程碑变更后更新本节的
+当前命令、失败点和下一步，不要求用户手工整理聊天摘要。目标保持 active，直到计划各项均完成。
+
 ## 当前接续入口（2026-12-08）
 
 当前在 `codex/network-tls-time` 推进P1 TLS时间用途授权门，基线HEAD/main及双远端为

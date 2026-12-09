@@ -16,6 +16,7 @@
 #define MBEDTLS_SSL_ALPN
 #define MBEDTLS_X509_USE_C
 #define MBEDTLS_X509_CRT_PARSE_C
+#define MBEDTLS_X509_TRUSTED_CERTIFICATE_CALLBACK
 /* Freestanding libc headers do not supply a linked inet_pton. Select the
  * provider's original software IPv4/IPv6 parser, including IP SAN matching. */
 #define MBEDTLS_TEST_SW_INET_PTON

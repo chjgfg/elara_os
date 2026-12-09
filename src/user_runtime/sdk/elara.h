@@ -182,6 +182,8 @@ void *el_memcpy(void *,const void *,el_u64);
 void *el_memmove(void *,const void *,el_u64);
 void *el_memset(void *,int,el_u64);
 int el_memcmp(const void *,const void *,el_u64);
+/* Concurrent SDK allocations remain bounded and consume ordinary user VMAs. */
+#define EL_SDK_MAX_LIVE_ALLOCATIONS 128U
 void *el_malloc(el_u64);
 void *el_calloc(el_u64,el_u64);
 void *el_realloc(void *,el_u64);

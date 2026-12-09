@@ -51,6 +51,8 @@ def source_identity():
                      and '__pycache__' not in path.parts
                      and path.relative_to(ROOT).as_posix() != 'tools/network/interactive.py'
                      and path.suffix in {'.rs', '.c', '.h', '.S', '.ld', '.toml', '.lock', '.py'})
+    roots = ROOT/'src/user_runtime/sdk/tls/roots'
+    files.extend(path for path in roots.rglob('*') if path.is_file())
     return {path.relative_to(ROOT).as_posix(): digest(path) for path in sorted(set(files))}
 
 
@@ -165,7 +167,9 @@ def build(fetch=False):
     result = run([*common, '-static', '-Wl,-e,_start,--gc-sections,-s,--build-id=none,-z,max-page-size=4096,--no-undefined',
                   '-Wl,-T,' + str(ROOT / 'src/user_runtime/apps/link.ld'),
                   SDK / 'start.S', SDK / 'runtime.c', SDK / 'threads.c', SDK / 'thread.S',
-                  PLATFORM / 'platform.c', ROOT / 'src/user_runtime/apps/tls_provider_probe/mod.c',
+                  PLATFORM / 'platform.c', PLATFORM / 'roots/store.c',
+                  PLATFORM / 'roots/verify.c',
+                  ROOT / 'src/user_runtime/apps/tls_provider_probe/mod.c',
                   library, '-o', binary])
     require(binary.stat().st_size <= 1024 * 1024, 'provider exceeds M1 single-image bound')
     require(source_identity() == before, 'provider source changed during build')
@@ -177,15 +181,23 @@ def build(fetch=False):
           'elf_bytes=' + str(binary.stat().st_size), flush=True)
 
 
-def ring3(output, branch, cpu_profile='max', repeats=1, *, extra_features=(), probe=None):
+def ring3(output, branch, cpu_profile='max', repeats=1, *, extra_features=(), probe=None,
+          expected_probe_error=None):
     before = source_identity()
     import unified_irq_acceptance as unified
     import build_cache
     qemu = ROOT / 'target/platform-tools/qemu-20260811/qemu-system-x86_64.exe'
     require(qemu.is_file(), 'existing QEMU required')
-    require(output.is_relative_to((ROOT / 'target').resolve()) and not output.exists(),
-            'fresh evidence directory under target required')
-    output.mkdir(parents=True)
+    require(output.is_relative_to((ROOT / 'target').resolve()),
+            'evidence directory under target required')
+    if output.exists():
+        require(output.is_dir() and {item.name for item in output.iterdir()} <=
+                {'test-chain', 'root-store-archive.json'} and 'test-chain' in
+                {item.name for item in output.iterdir()}
+                and (output/'test-chain'/'manifest.json').is_file(),
+                'pre-existing output may contain only generated test-chain fixtures')
+    else:
+        output.mkdir(parents=True)
     app = unified.users(qemu, ZIG)
     app.snapshot = source_identity
     build_cache.wrap_guest_capture(app, CACHE)
@@ -206,12 +218,75 @@ def ring3(output, branch, cpu_profile='max', repeats=1, *, extra_features=(), pr
     stream = io.BytesIO()
     with tarfile.open(fileobj=io.BytesIO(original)) as old:
         with tarfile.open(fileobj=stream, mode='w', format=tarfile.USTAR_FORMAT) as new:
+            original_names = {member.name for member in old.getmembers()}
             for member in old.getmembers():
                 new.addfile(member, old.extractfile(member))
             payload = (output / 'probe.elf').read_bytes()
             member = tarfile.TarInfo('bin/tls_provider_probe')
             member.mode, member.size = 0o111, len(payload)
             new.addfile(member, io.BytesIO(payload))
+            if 'network-tls-root-store-probe' in extra_features:
+                root_path = PLATFORM / 'roots/server-auth-roots.bin'
+                require('etc/tls/server-auth-roots.bin' not in original_names,
+                        'base archive has no conflicting TLS root-store path')
+                for directory in ['etc', 'etc/tls']:
+                    if directory not in original_names:
+                        parent = tarfile.TarInfo(directory)
+                        parent.type, parent.mode, parent.size = tarfile.DIRTYPE, 0o555, 0
+                        new.addfile(parent)
+                missing = 'network-tls-root-store-missing-control' in extra_features
+                corrupt = 'network-tls-root-store-corrupt-control' in extra_features
+                require(not (missing and corrupt), 'one root-store control per Ring3 image')
+                root_payload = root_path.read_bytes()
+                mutation = None
+                if not missing:
+                    require(root_payload[:6] == b'ETB1\x00\x71' and len(root_payload) == 124718,
+                            'pinned root-store bundle shape')
+                    if corrupt:
+                        # Flip only the least-significant byte of the first distrust cutoff.
+                        # The entry remains parseable; the full bundle digest must reject it.
+                        mutation = 45
+                        changed = bytearray(root_payload)
+                        changed[mutation] ^= 1
+                        require(root_payload != bytes(changed) and
+                                sum(a != b for a, b in zip(root_payload, changed)) == 1,
+                                'single metadata-byte corruption')
+                        root_payload = bytes(changed)
+                    root_member = tarfile.TarInfo('etc/tls/server-auth-roots.bin')
+                    root_member.mode, root_member.size = 0o444, len(root_payload)
+                    new.addfile(root_member, io.BytesIO(root_payload))
+                save(output / 'root-store-archive.json', dict(
+                    control='missing' if missing else 'corrupt' if corrupt else 'positive',
+                    source_sha256=digest(root_path), payload_sha256=hashlib.sha256(root_payload).hexdigest(),
+                    payload_bytes=len(root_payload), mutation_offset=mutation,
+                    archive_contains_root=not missing, authenticated_tls=False))
+            if 'network-tls-cert-chain-probe' in extra_features:
+                test_folder = output/'test-chain'
+                names = ['root.der','root-untrusted.der','intermediate.der','leaf-valid.der','leaf-expired.der',
+                         'leaf-future.der','leaf-client-auth.der','leaf-bad-signature.der',
+                         'leaf-production-issuer-wrong-signature.der']
+                for directory in ['etc/tls/test-chain']:
+                    if directory not in original_names:
+                        parent = tarfile.TarInfo(directory)
+                        parent.type, parent.mode, parent.size = tarfile.DIRTYPE, 0o555, 0
+                        new.addfile(parent)
+                for name in names:
+                    test_path = test_folder/name
+                    require(test_path.is_file(), 'explicit test-chain fixture '+name)
+                    payload = test_path.read_bytes()
+                    entry = tarfile.TarInfo('etc/tls/test-chain/'+name)
+                    entry.mode, entry.size = 0o444, len(payload)
+                    new.addfile(entry, io.BytesIO(payload))
+                public_sources = PLATFORM/'roots/fixtures/public-2026-12-09'
+                public_files = {'public-baidu-leaf.der':'baidu-leaf.der',
+                    'public-baidu-issuer.der':'baidu-issuer.der',
+                    'public-youtube-leaf.der':'youtube-leaf.der',
+                    'public-youtube-issuer.der':'youtube-issuer.der'}
+                for name, source_name in public_files.items():
+                    payload = (public_sources/source_name).read_bytes()
+                    entry = tarfile.TarInfo('etc/tls/test-chain/'+name)
+                    entry.mode, entry.size = 0o444, len(payload)
+                    new.addfile(entry, io.BytesIO(payload))
     volume = stream.getvalue()
     require(len(volume) <= 1024 * 1024, 'original boot archive capacity')
     with disk.open('r+b') as handle:
@@ -231,7 +306,10 @@ def ring3(output, branch, cpu_profile='max', repeats=1, *, extra_features=(), pr
     def capture_boot(label):
         observed = []
         try:
-            return app.capture_vm(command, expected=33, on_line=observed.append)
+            # Certificate fixtures parse a complete trust store under QEMU TCG;
+            # keep a finite extended wall bound for this TLS-specific boot.
+            return app.capture_vm(command, expected=33 if expected_probe_error is None else 35,
+                                  on_line=observed.append, timeout=600)
         except BaseException as error:
             save(output / ('failed-' + label + '.json'),
                  dict(branch=branch, features=features,
@@ -241,6 +319,27 @@ def ring3(output, branch, cpu_profile='max', repeats=1, *, extra_features=(), pr
 
     result = capture_boot('boot')
     save(output / 'boot.json', result)
+    if expected_probe_error is not None:
+        require(repeats == 1, 'gate-removal controls use one cold image')
+        require(re.findall(r'^PASS (\S+)', result['stdout'], re.M) == app.SCENARIOS[:-1],
+                'gate-removal control completes every original pre-provider scenario')
+        rows = re.findall(r'^TLS_PROVIDER .*$', result['stdout'], re.M)
+        require(len(rows) == 1 and f' error={expected_probe_error} ' in rows[0]
+                and ' live_bytes=0 ' in rows[0] and ' clienthello_bytes=0 ' in rows[0],
+                'gate removal reaches exact business assertion after provider cleanup')
+        require('left: Code(133)' in result['stdout'] and
+                'right: Code(83)' in result['stdout'] and
+                'real Mbed TLS provider expected operation and complete cleanup' in result['stdout']
+                and 'USER_FAULT mode=' not in result['stdout'].split('TLS_TIME_GATE')[-1],
+                'test rejects designated exit133 rather than a user fault or timeout')
+        require(source_identity() == before, 'unchanged production source during gate control')
+        save(output / 'necessity.json', dict(status='designated_business_failure',
+             expected_probe_error=expected_probe_error, source_sha256=before,
+             kernel_sha256=digest(kernel), elf_sha256=digest(output/'probe.elf'),
+             archive_bytes=len(volume), archive_sha256=hashlib.sha256(volume).hexdigest(),
+             cpu=cpu, features=features))
+        print('TLS_ROOT_GATE_REMOVAL_RED error='+str(expected_probe_error), flush=True)
+        return
     expected = [*app.SCENARIOS[:-1], 'ring3_mbedtls_provider_drbg_clienthello_reclaim',
                 app.SCENARIOS[-1]]
     require(re.findall(r'^PASS (\S+)', result['stdout'], re.M) == expected,
@@ -297,7 +396,7 @@ def native():
                  directory / 'tls/tests.c', '-o', binary]
     built = run(command)
     result = run([binary])
-    require('TLS_PLATFORM_NATIVE_OK cases=15 transport=modeled_only' in result['output'],
+    require('TLS_PLATFORM_NATIVE_OK cases=16 transport=modeled_only' in result['output'],
             'native boundary roster incomplete')
     original = (PLATFORM / 'platform.c').read_text(encoding='utf-8')
     mutations = [

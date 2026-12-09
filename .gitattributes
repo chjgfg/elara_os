@@ -70,3 +70,16 @@
 /src/network_runtime/sockets/udp6/mod.rs -text
 /src/user_runtime/baremetal/socket_probe.rs -text
 /src/user_runtime/apps/network_tcp6.c -text
+
+# Preserve the exact root-store acceptance inputs, including binary trust data.
+/src/user_runtime/sdk/runtime.c text eol=lf
+/src/user_runtime/sdk/elara.h text eol=lf
+/src/user_runtime/apps/sdk.c text eol=crlf
+/tools/user_runtime/acceptance.py text eol=crlf
+/tools/user_runtime/completion.py text eol=crlf
+/src/user_runtime/sdk/tls/roots/** -text
+/src/user_runtime/sdk/tls/roots/manifest.json text eol=crlf
+/tools/network/tls_root_store.py text eol=lf
+/tools/network/tls_root_store_acceptance.py text eol=lf
+/tools/network/tls_root_store_verify.py text eol=lf
+/tools/network/tls_roots.py text eol=lf

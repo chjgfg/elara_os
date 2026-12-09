@@ -256,7 +256,7 @@ wait高32位tag0=exit原i32位模式，tag1=fault vector，tag2=stop（0Exited/1
 - ATA使用PIT channel 2校准的TSC实时时限，普通命令Ready/Data/Complete为5秒、Flush为15秒；不自动重发不确定写入/flush。QMP/blkdebug延迟验证见[ata_delay.py](../tools/user_runtime/ata_delay.py)，正常硬件验收发现ATA_ERROR即失败，不能把swap设备错误降级后的OOM结果计作完整通过；不承诺内核陷阱可抢占或磁盘实时延迟上界。 六秒暂停对照要求正式实现恢复后完成全部16场景；仅把Flush退回五秒的严格编译副本须在5000ms超时并命中指定SDK断言。该反例启动去掉debug-exit设备，以免暂停请求与QEMU退出排空互相等待；观察断言、释放请求后再QMP quit，宿主退出码0不冒充来宾成功。
 - Raw内核线程的栈/TLS由调用者提供：entry须可执行，stack须处于用户区、可写且模16等于8，非零TLS须可读；入口以rdi接收argument，必须显式kthread_exit，不能直接返回。成功join前不得unmap栈/TLS。多线程或仍有未join上下文的exec先完整装载及quota/pin预检；失败保留旧线程，成功冻结后由调度入口等待全CPU切离再提交。调用者保留Tid/TaskKey，原owner不复活、不重置C/I/O预算；兄弟上下文及未join状态在提交时回收。fork只保留调用上下文及其TLS。旧M:1 SDK调度器和现有malloc元数据不支持多个内核线程并发使用，不承诺完整pthread/libc。
 - 旧M:1 SDK最多主线程加7用户线程，共用进程/调度/物理/I/O预算；栈/TLS分配走原map/unmap，分配元数据不驻留于被释放映射。TLS复制装载模板并重定位TCB/DTV，fork保留调用线程，归一为子进程初始线程，仍可再创建7线程；其entry返回以结果退出子进程，exec重新初始化运行库。
-- SDK分配器最多64个活跃分配，单次1..1048576字节，仍受用户窗口、VMA及原进程预算限制；每个分配单独页对齐映射。calloc检查乘法溢出；realloc失败保留原块；free拒绝内部/外来/重复指针，free(NULL)=0。接口为el_前缀的freestanding运行库，不提供完整libc兼容承诺。
+- SDK分配器最多128个活跃分配，单次1..1048576字节，仍受用户窗口、VMA及原进程预算限制；每个分配单独页对齐映射。calloc检查乘法溢出；realloc失败保留原块；free拒绝内部/外来/重复指针，free(NULL)=0。接口为el_前缀的freestanding运行库，不提供完整libc兼容承诺。
 - 真Ring3物理耗尽：先运行2个低优先级、再运行1个高优先级进程，各映射并填充506页不可压缩xorshift数据；真实触发RetryAfterStop，停止受害者→切离CPU/CR3→回收→重试故障指令。历史V3实测victims=1、survivors=2、retries=1、completed=0x7、最终free1274页；未用内核保留大块物理内存冒充用户压力。
 - #XM(mode13)/#AC(mode15)已在Bochs3.1单核32MiB的FXSAVE/SSE、XSAVE/AVX两个显式能力路径真实投递，分别核对vector/error=19/0、17/0及ELF故障指令地址。复用生产ELF装载、IDT/汇编trap、Runtime、CR3和回收路径；未使用软件int伪造异常。当前TCG仍不投递，在默认双核回归中继续保留UNVERIFIED标记，不能将该标记视为Bochs专项失败，也不能把单核Bochs证据写成双核Bochs通过。WHPX此前初始化失败，未修改宿主Hyper-V或重启配置。
 

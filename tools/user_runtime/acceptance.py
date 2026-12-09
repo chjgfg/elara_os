@@ -159,7 +159,7 @@ def uart_control_ready(event, observed, line):
     observed.update(marker for marker in markers if marker in line)
     return bool(markers) and all(marker in observed for marker in markers)
 
-def capture_vm(args,expected,on_line=None):
+def capture_vm(args,expected,on_line=None,timeout=180):
     args=list(map(str,args))
     listener=socket.socket();listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(30)
     args[args.index("-serial")+1]="chardev:uart"
@@ -172,9 +172,9 @@ def capture_vm(args,expected,on_line=None):
     expired=threading.Event()
     def stop():
         expired.set();child.kill()
-    watchdog=threading.Timer(180,stop);watchdog.start()
+    watchdog=threading.Timer(timeout,stop);watchdog.start()
     try:
-        connection,_=listener.accept();connection.settimeout(180)
+        connection,_=listener.accept();connection.settimeout(timeout)
         stream=connection.makefile("r",encoding="utf-8",errors="replace")
         while True:
             try:line=stream.readline()

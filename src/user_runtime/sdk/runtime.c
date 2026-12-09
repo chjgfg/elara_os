@@ -69,10 +69,11 @@ int el_memcmp(const void *a,const void *b,el_u64 n) {
 #include "compiler_memory/mod.h"
 /* Metadata stays out of freed mappings. Each allocation is a kernel VMA and
  * charges the existing process/physical budget. No hidden static heap pool. */
-static struct {void *pointer;el_u64 bytes;} allocations[64];
+static struct {void *pointer;el_u64 bytes;} allocations[EL_SDK_MAX_LIVE_ALLOCATIONS];
 void *el_malloc(el_u64 n) {
     if(!n||n>256UL*4096)return 0;
-    el_u64 slot=0;while(slot<64&&allocations[slot].pointer)slot++;if(slot==64)return 0;
+    el_u64 slot=0;while(slot<EL_SDK_MAX_LIVE_ALLOCATIONS&&allocations[slot].pointer)slot++;
+    if(slot==EL_SDK_MAX_LIVE_ALLOCATIONS)return 0;
     el_u64 pages=(n+4095)/4096,first=(el_u64)el_info(0);
     for(el_u64 p=first;p+pages*4096<=0x407fb000UL;p+=4096) {
         el_i64 r=el_map(p,pages);
@@ -83,7 +84,7 @@ void *el_malloc(el_u64 n) {
 }
 el_i64 el_free(void *p) {
     if(!p)return 0;
-    for(el_u64 i=0;i<64;i++)if(allocations[i].pointer==p){
+    for(el_u64 i=0;i<EL_SDK_MAX_LIVE_ALLOCATIONS;i++)if(allocations[i].pointer==p){
         el_i64 r=el_unmap((el_u64)p);if(!r)allocations[i].pointer=0;return r;
     }
     return -EL_INVALID;
@@ -95,7 +96,7 @@ void *el_calloc(el_u64 count,el_u64 bytes) {
 void *el_realloc(void *p,el_u64 bytes) {
     if(!p)return el_malloc(bytes);
     if(!bytes){el_free(p);return 0;}
-    for(el_u64 i=0;i<64;i++)if(allocations[i].pointer==p) {
+    for(el_u64 i=0;i<EL_SDK_MAX_LIVE_ALLOCATIONS;i++)if(allocations[i].pointer==p) {
         void *q=el_malloc(bytes);if(!q)return 0;
         el_memcpy(q,p,bytes<allocations[i].bytes?bytes:allocations[i].bytes);
         if(el_free(p)){el_free(q);return 0;}

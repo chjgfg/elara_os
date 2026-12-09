@@ -13,15 +13,24 @@ static el_i64 fake_call(el_u64,el_u64,el_u64,el_u64);
 #include "platform.h"
 static el_u64 pid=1,tid=2,tick;
 static unsigned mode,reads,freed;
-static unsigned char allocation[131072];
+static unsigned char allocation[EL_TLS_ALLOCATION_SLOTS][64];
+static size_t allocation_bytes[EL_TLS_ALLOCATION_SLOTS];
 static el_u64 fake_pid(void){return pid;}
 static el_u64 fake_tid(void){return tid;}
 static el_u64 fake_ticks(void){return tick;}
 static void *fake_calloc(el_u64 count,el_u64 bytes){
-    assert(count*bytes<=sizeof(allocation));memset(allocation,0,(size_t)(count*bytes));return allocation;
+    assert(count*bytes<=sizeof(allocation[0]));
+    for(unsigned i=0;i<EL_TLS_ALLOCATION_SLOTS;i++)if(!allocation_bytes[i]){
+        allocation_bytes[i]=(size_t)(count*bytes);memset(allocation[i],0,allocation_bytes[i]);return allocation[i];
+    }
+    return NULL;
 }
 static el_i64 fake_free(void *p){
-    assert(p==allocation);for(unsigned i=0;i<64;i++)assert(!allocation[i]);freed++;return 0;
+    for(unsigned slot=0;slot<EL_TLS_ALLOCATION_SLOTS;slot++)if(p==allocation[slot]){
+        for(size_t i=0;i<allocation_bytes[slot];i++)assert(!allocation[slot][i]);
+        allocation_bytes[slot]=0;freed++;return 0;
+    }
+    assert(0);return -1;
 }
 static el_i64 fake_call(el_u64 call,el_u64 handle,el_u64 out,el_u64 count){
     assert(call==50&&handle==7&&count>=49&&count<=256);reads++;
@@ -87,8 +96,18 @@ int main(void){
     begin();void *p=el_tls_calloc(2,32);assert(p&&platform.report.live_bytes==64);
     assert(!el_tls_calloc(1,131073));memset(p,0x5a,64);el_tls_free(p);
     assert(freed==1);r=end();assert(!r.live_bytes&&r.peak_bytes==64&&r.allocations==1);cases++;
+    begin();void *slots[EL_TLS_ALLOCATION_SLOTS];
+    for(unsigned i=0;i<EL_TLS_ALLOCATION_SLOTS;i++){slots[i]=el_tls_calloc(1,1);assert(slots[i]);}
+    assert(!el_tls_calloc(1,1)&&platform.report.live_bytes==EL_TLS_ALLOCATION_SLOTS);
+    assert(platform.report.active_allocations==EL_TLS_ALLOCATION_SLOTS&&
+           platform.report.peak_allocations==EL_TLS_ALLOCATION_SLOTS&&
+           platform.report.slot_exhaustions==1);
+    for(unsigned i=0;i<EL_TLS_ALLOCATION_SLOTS;i++)el_tls_free(slots[i]);
+    r=end();assert(!r.live_bytes&&!r.active_allocations&&r.peak_bytes==EL_TLS_ALLOCATION_SLOTS&&
+                   r.peak_allocations==EL_TLS_ALLOCATION_SLOTS&&r.allocations==EL_TLS_ALLOCATION_SLOTS);
+    assert(freed==EL_TLS_ALLOCATION_SLOTS);cases++;
     begin();p=el_tls_calloc(1,64);memset(p,0x5a,64);tid=9;el_tls_free(p);
-    assert(!freed&&allocation[0]==0x5a);tid=2;el_tls_free(p);
+    assert(!freed&&allocation[0][0]==0x5a);tid=2;el_tls_free(p);
     assert(freed==1);r=platform.report;assert(r.cleanup_error==-EL_BUSY);
     assert(el_tls_platform_end(&r)==-EL_BUSY);el_tls_zeroize(&platform,sizeof(platform));cases++;
     printf("TLS_PLATFORM_NATIVE_OK cases=%u transport=modeled_only\n",cases);return 0;

@@ -37,6 +37,49 @@ static el_i64 worker(void *argument) {
     }
     return (el_i64)value+20;
 }
+static int allocation_capacity_probe(void) {
+    void *blocks[EL_SDK_MAX_LIVE_ALLOCATIONS];
+    unsigned count=0;
+    for(unsigned i=0;i<EL_SDK_MAX_LIVE_ALLOCATIONS;i++)blocks[i]=0;
+    for(unsigned i=0;i<EL_SDK_MAX_LIVE_ALLOCATIONS;i++) {
+        blocks[i]=el_calloc(1,1);
+        if(!blocks[i]||((el_u64)blocks[i]&4095)||*(unsigned char *)blocks[i]) {
+            while(count)el_free(blocks[--count]);
+            trace("SDK_ALLOC_CAPACITY_FAIL stage=allocate\n");
+            return 126;
+        }
+        count++;
+        *(unsigned char *)blocks[i]=(unsigned char)(i+1);
+    }
+    if(el_malloc(1)) {
+        while(count)el_free(blocks[--count]);
+        trace("SDK_ALLOC_CAPACITY_FAIL stage=bound\n");
+        return 127;
+    }
+    for(unsigned i=0;i<EL_SDK_MAX_LIVE_ALLOCATIONS;i++)
+        if(*(unsigned char *)blocks[i]!=(unsigned char)(i+1)) {
+            while(count)el_free(blocks[--count]);
+            trace("SDK_ALLOC_CAPACITY_FAIL stage=retention\n");
+            return 128;
+        }
+    for(unsigned i=EL_SDK_MAX_LIVE_ALLOCATIONS;i>0;i--)
+        if(el_free(blocks[i-1])) {
+            trace("SDK_ALLOC_CAPACITY_FAIL stage=release\n");
+            return 129;
+        }
+    void *reused=el_calloc(1,1);
+    if(!reused||*(unsigned char *)reused) {
+        if(reused)el_free(reused);
+        trace("SDK_ALLOC_CAPACITY_FAIL stage=reuse\n");
+        return 130;
+    }
+    if(el_free(reused)) {
+        trace("SDK_ALLOC_CAPACITY_FAIL stage=reuse_release\n");
+        return 130;
+    }
+    trace("SDK_ALLOC_CAPACITY_OK slots=128\n");
+    return 0;
+}
 static el_i64 open_retry(const char *path,el_u64 flags) {
     el_i64 fd;do{fd=el_open(path,el_strlen(path),flags);if(fd==-EL_AGAIN)el_sleep_until(el_ticks()+1);}while(fd==-EL_AGAIN);
     return fd;
@@ -91,6 +134,7 @@ int el_main(el_u64 argc,char **argv,char **envp) {
     if(el_free(q+1)!=-EL_INVALID||el_calloc(~0UL,2)||el_realloc(q,~0UL))return 115;
     if(el_free(q)||el_free(q)!=-EL_INVALID||el_free(0))return 116;
     trace("SDK_ALLOC_OK\n");
+    if(allocation_capacity_probe())return 131;
     thread_value=41;el_thread a,b,c;el_i64 result;
     if(el_thread_create(&a,worker,(void *)1)||el_thread_create(&b,worker,(void *)2))return 117;
     if(el_thread_join(a,&result)||result!=21||el_thread_join(b,&result)||result!=22||thread_value!=41)return 118;

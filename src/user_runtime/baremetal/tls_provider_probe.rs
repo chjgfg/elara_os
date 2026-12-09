@@ -54,6 +54,10 @@ pub fn launch(k: &mut Kernel) -> usize {
         .spawn(
             super::APP,
             Spawn {
+                // The bounded TLS allocator maps live objects into ordinary
+                // user pages; reserve enough quota for the linked image and
+                // certificate-parser peak in this dedicated fixture.
+                pages: 512,
                 bandwidth: crate::runtime_policy::Bandwidth {
                     bytes: crate::user_runtime::large_exec::MAX_BYTES as u64,
                     period: 1,
@@ -71,6 +75,17 @@ pub fn launch(k: &mut Kernel) -> usize {
     let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
     let input = format!("ELARA_ENTROPY={entropy}");
     let out = format!("ELARA_STDOUT={output}");
+    #[cfg(feature = "network-tls-root-store-probe")]
+    let root_failure = format!(
+        "ELARA_TLS_ROOT_STORE_EXPECT_FAILURE={}",
+        if cfg!(feature = "network-tls-root-store-missing-control") {
+            1
+        } else if cfg!(feature = "network-tls-root-store-corrupt-control") {
+            2
+        } else {
+            0
+        }
+    );
     let denied = format!(
         "ELARA_EXPECT_DENIED={}",
         usize::from(cfg!(any(
@@ -113,6 +128,8 @@ pub fn launch(k: &mut Kernel) -> usize {
         time_env.as_bytes(),
         time_error.as_bytes(),
         time_uncertain.as_bytes(),
+        #[cfg(feature = "network-tls-root-store-probe")]
+        root_failure.as_bytes(),
     ];
     #[cfg(not(feature = "network-tls-time-probe"))]
     let environment = [input.as_bytes(), out.as_bytes(), denied.as_bytes()];

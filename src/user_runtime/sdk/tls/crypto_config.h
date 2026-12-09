@@ -12,6 +12,9 @@
 #define PSA_WANT_ALG_SHA_256 1
 #define PSA_WANT_ALG_SHA_384 1
 #define PSA_WANT_ALG_SHA_512 1
+/* Parse legacy trust-anchor self-signatures. Verification profiles and TLS
+ * signature negotiation explicitly continue to reject SHA-1. */
+#define PSA_WANT_ALG_SHA_1 1
 #define PSA_WANT_ALG_HMAC 1
 #define PSA_WANT_ALG_HKDF 1
 #define PSA_WANT_ALG_HKDF_EXTRACT 1
@@ -19,6 +22,7 @@
 #define PSA_WANT_ALG_TLS12_PRF 1
 #define PSA_WANT_ECC_SECP_R1_256 1
 #define PSA_WANT_ECC_SECP_R1_384 1
+#define PSA_WANT_ECC_SECP_R1_521 1
 #define PSA_WANT_ECC_MONTGOMERY_255 1
 #define PSA_WANT_KEY_TYPE_AES 1
 #define PSA_WANT_KEY_TYPE_CHACHA20 1

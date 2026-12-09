@@ -1,0 +1,39 @@
+{
+  "schema": "elara.network.tls-root-store.acceptance.v1",
+  "date": "2026-12-09",
+  "status": "formal_acceptance_passed",
+  "scope": "固定Mozilla NSS ServerAuth根库、Ring3有界读取、摘要失败关闭、Mbed TLS CA callback与时间用途门",
+  "formal": {
+    "evidence_dir": "target/network-tls-root-store/formal-r2",
+    "root_boots": 8,
+    "time_boots": 10,
+    "provider_boots": 8,
+    "regression_boots": 6,
+    "root_count": 113,
+    "exit_code": 0
+  },
+  "independent_verification": {
+    "tool": "tools/network/tls_root_store_verify.py",
+    "exit_code": 0,
+    "certificate_callback": true,
+    "rejected_tampering_cases": 33,
+    "roundtrip_dir": "target/network-tls-root-store/roundtrip-r2",
+    "roundtrip_members": 1916,
+    "roundtrip_bytes": 137557090,
+    "roundtrip_archive_sha256": "7774e640d665db03c31f506d232692e61fb87465488030259e5d64952161e027",
+    "source_sha256": "3a96f7d89af2d7fc112869f4d21980b7b65ad96c3770e2bd84fcf470fbde733"
+  },
+  "boundaries": {
+    "default_image_integrated": false,
+    "production_time_source": false,
+    "authenticated_tls": false,
+    "https": false,
+    "public_network": false,
+    "windows_network_configuration_changed": false
+  },
+  "evidence": {
+    "formal_results": "target/network-tls-root-store/formal-r2/full.json",
+    "audit": "target/network-tls-root-store/formal-r2/verification.json",
+    "roundtrip": "target/network-tls-root-store/roundtrip-r2/roundtrip.json"
+  }
+}

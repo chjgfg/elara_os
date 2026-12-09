@@ -62,8 +62,18 @@ impl Platform {
                 self.domain.sample(at),
                 TlsTimePolicy {
                     uncertainty_ns: 1_000_000_000,
-                    drift_ppm: 100_000,
-                    valid_for_ticks: if expired { 1 } else { 1000 },
+                    drift_ppm: if cfg!(feature = "network-tls-root-store-probe") {
+                        1_000
+                    } else {
+                        100_000
+                    },
+                    valid_for_ticks: if expired {
+                        1
+                    } else if cfg!(feature = "network-tls-root-store-probe") {
+                        60_000
+                    } else {
+                        1_000
+                    },
                     provenance: [0x51; 32],
                 },
                 &self.control,
@@ -113,10 +123,40 @@ impl Platform {
         }
     }
     pub fn finish(&self) {
+        if cfg!(feature = "network-tls-cert-chain-probe")
+            && !cfg!(feature = "network-tls-time-denied-control")
+            && !cfg!(feature = "network-tls-provider-denied-control")
+            && Self::expected_error() == 0
+        {
+            assert!(
+                (11..=43).contains(&self.reads),
+                "certificate verifier must make bounded authorized time reads"
+            );
+            super::machine::print(format_args!(
+                "TLS_TIME_KERNEL_GATE_OK reads={} object={} rtc_writes=0\n",
+                self.reads,
+                self.object()
+            ));
+            return;
+        }
         assert_eq!(
             self.reads,
             if cfg!(feature = "network-tls-time-denied-control") {
                 0
+            } else if cfg!(feature = "network-tls-root-store-probe")
+                && cfg!(any(
+                    feature = "network-tls-root-store-missing-control",
+                    feature = "network-tls-root-store-corrupt-control"
+                ))
+                && !cfg!(feature = "network-tls-provider-denied-control")
+                && Self::expected_error() == 0
+            {
+                1
+            } else if cfg!(feature = "network-tls-root-store-probe")
+                && !cfg!(feature = "network-tls-provider-denied-control")
+                && Self::expected_error() == 0
+            {
+                8
             } else {
                 1
             }
