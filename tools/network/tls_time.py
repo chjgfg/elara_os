@@ -102,7 +102,8 @@ def build():
         '-Wl,-e,_start,--gc-sections,-s,--build-id=none,-z,max-page-size=4096,--no-undefined',
         '-Wl,-T,'+str(ROOT/'src/user_runtime/apps/link.ld'),
         sdk/'start.S',sdk/'runtime.c',sdk/'threads.c',sdk/'thread.S',
-        provider.PLATFORM/'platform.c',ROOT/'src/user_runtime/apps/tls_provider_probe/mod.c',
+        provider.PLATFORM/'platform.c',provider.PLATFORM/'transport.c',
+        ROOT/'src/user_runtime/apps/tls_provider_probe/mod.c',
         provider.BASE/'libelara-mbedtls.a','-o',binary])
     provider.require(binary.stat().st_size<=1048576,'original ELF bound')
     provider.save(BASE/'build.json',dict(link=result,source=provider.source_identity(),

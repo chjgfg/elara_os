@@ -47,7 +47,7 @@ def build(mutation: str | None = None) -> Path:
         '-Wl,-e,_start,--gc-sections,-s,--build-id=none,-z,max-page-size=4096,--no-undefined',
         '-Wl,-T,' + str(ROOT / 'src/user_runtime/apps/link.ld'),
         sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
-        platform/'platform.c', store, verify,
+        platform/'platform.c', platform/'transport.c', store, verify,
         ROOT/'src/user_runtime/apps/tls_provider_probe/mod.c',
         BASE/'libelara-mbedtls.a', '-o', binary,
     ])

@@ -167,7 +167,8 @@ def build(fetch=False):
     result = run([*common, '-static', '-Wl,-e,_start,--gc-sections,-s,--build-id=none,-z,max-page-size=4096,--no-undefined',
                   '-Wl,-T,' + str(ROOT / 'src/user_runtime/apps/link.ld'),
                   SDK / 'start.S', SDK / 'runtime.c', SDK / 'threads.c', SDK / 'thread.S',
-                  PLATFORM / 'platform.c', PLATFORM / 'roots/store.c',
+                  PLATFORM / 'platform.c', PLATFORM / 'transport.c',
+                  PLATFORM / 'roots/store.c',
                   PLATFORM / 'roots/verify.c',
                   ROOT / 'src/user_runtime/apps/tls_provider_probe/mod.c',
                   library, '-o', binary])
@@ -388,7 +389,8 @@ def native():
     (directory / 'elara.h').write_text(abi, encoding='utf-8')
     (directory / 'entropy/entropy.h').write_bytes((SDK / 'entropy/entropy.h').read_bytes())
     sources = {}
-    for name in ['platform.c', 'platform.h', 'config.h', 'crypto_config.h', 'tests.c']:
+    for name in ['platform.c', 'platform.h', 'transport.c', 'transport.h',
+                 'config.h', 'crypto_config.h', 'tests.c', 'transport_tests.c']:
         path = PLATFORM / name
         (directory / 'tls' / name).write_bytes(path.read_bytes())
         sources[name] = digest(path)
@@ -402,6 +404,14 @@ def native():
     result = run([binary])
     require('TLS_PLATFORM_NATIVE_OK cases=16 transport=modeled_only' in result['output'],
             'native boundary roster incomplete')
+    transport_binary = BASE / 'transport-tests.exe'
+    transport_command = [ZIG, 'cc', '-target', 'x86_64-windows-gnu', '-std=c11', '-O2',
+                         '-Wall', '-Wextra', '-Werror', '-I', directory / 'tls', *includes,
+                         directory / 'tls' / 'transport_tests.c', '-o', transport_binary]
+    transport_build = run(transport_command)
+    transport_run = run([transport_binary])
+    require('TLS_TRANSPORT_NATIVE_OK cases=12 io_cap=1472' in transport_run['output'],
+            'native transport boundary roster incomplete')
     original = (PLATFORM / 'platform.c').read_text(encoding='utf-8')
     mutations = [
         ('owner', 'platform.tid==el_gettid()', 'platform.tid!=0'),
@@ -432,7 +442,9 @@ def native():
     finally:
         (directory / 'tls/platform.c').write_bytes((PLATFORM / 'platform.c').read_bytes())
     save(BASE / 'platform-native.json', dict(formal=False, source_sha256=sources,
-         build=built, run=result, controls=controls, binary_sha256=digest(binary), hardware_entropy_proven=False))
+         build=built, run=result, controls=controls, binary_sha256=digest(binary),
+         transport_build=transport_build, transport_run=transport_run,
+         hardware_entropy_proven=False))
     print('TLS_PLATFORM_NECESSITY_OK controls=' + str(len(controls)), flush=True)
 
 
