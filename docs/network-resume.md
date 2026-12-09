@@ -1,5 +1,16 @@
 # 网络任务开发与历史接续记录
 
+## 当前接续（2026-12-10：HTTPS SDK 外层范围正式验收通过）
+
+当前分支 `codex/network-default-trust` 的本地 `main`、Gitee 和 GitHub `main`
+均为 `04ef4a83f05e70bb056d9682b2f5557b7c2ee382`。本轮新增 HTTPS SDK 外层和
+46 场景同源原生边界验收，回执为 `target/network-https-client/dev-r5/development.json`。
+
+该增量只正式证明 HTTPS 客户端编排和资源清退边界；尚未证明真实 TLS 握手、Shell
+`https://`、TCP 443 capability、Ring3 私有 TLS endpoint、公网 HTTPS 或
+DHCP/续租/断网恢复/重启联网闭环。下一步接入 443 policy、时间 handle 和大型
+HTTPS 用户 ELF，再做私有 QEMU TLS endpoint；公网目标仍单独记录。
+
 ## 当前有效入口（2026-12-09：生产根库已接入普通启动归档）
 
 本块正式验收通过：固定 Mozilla NSS ServerAuth 根库现在随普通 Ring3 启动归档提供，归档路径为 etc/tls/server-auth-roots.bin，固定摘要为 76096577343d7bdc6ea6d7476e207a70e04a5a14bddcf54079a30014804e9f8d。正式回执为 docs/network-default-trust-acceptance-2026-12-09.json，证据目录为 target/network-default-trust/formal-r1/，独立往返证据为 target/network-default-trust/roundtrip-r1/。普通启动与同盘重启均通过，四种网络归档包装也通过固定根库审计；缺失和单字节篡改都失败关闭。提交、main 合入、双远端核对完成后，下一块继续按 docs/network-completion-plan.md 核查 P1 剩余依赖并推进 TLS/TCP 适配；已有 netd 启动监督不重复开发，生产可信时间和租约持久化各按实际验收边界记账。

@@ -205,6 +205,7 @@ int el_tls_root_ca_callback(void *opaque, const mbedtls_x509_crt *child,
 
 failed:
     context->last_error = status;
+    context->failure_stage = 4;
     context->candidate_count = 0;
     zero(context->candidates, sizeof(context->candidates));
     (void)el_tls_root_store_close(&store);

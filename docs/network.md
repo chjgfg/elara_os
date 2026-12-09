@@ -1,5 +1,31 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-10：HTTPS SDK 外层传输边界（范围正式验收通过，未宣称真实 HTTPS）
+
+新增 `src/user_runtime/sdk/net/https/`，把 HTTPS GET 的外层状态机接到现有
+TLS provider、根库验证配置、TCP transport 和生产 HTTP/1.1 解码器。它固定
+TCP 443、SNI/hostname、单一绝对 deadline、熵/时间 capability 输入，并覆盖
+短读写、`WANT_READ`/`WANT_WRITE`、取消、超时、证书/根库/时间/权限错误、
+`Content-Length`/chunked/EOF/截断响应、TLS `close_notify`、TCP 半关闭、
+FIN ACK、关闭失败时句柄保留以及 provider 资源清退。根库 CA callback 的失败
+路径也保留 `failure_stage=4`，让根库读取、摘要或解析失败不会被误报成成功。
+
+同源原生命令：
+
+`python -X utf8 -B -u tools/network/https_client.py --output target/network-https-client/dev-r5`
+
+实际结果为 `HTTPS_NATIVE_OK cases=46 tls=scripted http=production transport=production`，
+并通过 `HTTPS_CLIENT_FORMAL_OK scope=sdk-orchestration cases=46 actual_tls_handshake=false`
+及 freestanding 客户端对象编译。结果回执
+位于 `target/network-https-client/dev-r5/development.json`，往返读取通过。
+独立复核命令为 `python -X utf8 -B -u tools/network/https_client_verify.py --receipt target/network-https-client/dev-r4/development.json`，
+输出 `HTTPS_CLIENT_RECEIPT_OK scope=sdk-orchestration cases=46 actual_tls_handshake=false`。
+
+这块的证据等级是客户端外层开发验收：`actual_tls_handshake=false`、
+`ring3=false`、`public_https=false`。它没有接入 Shell 的 URL 解析、TCP 443
+policy、时间 handle 继承、真实 TLS endpoint、DHCP/DNS 生命周期或公网
+`www.baidu.com`/`www.youtube.com`；这些仍是后续 P2/P3 工作。
+
 ## 2026-12-09：固定生产根库接入普通启动归档（正式验收通过）
 
 本块把固定的 Mozilla NSS ServerAuth 根库接入普通 Ring3 启动归档，路径为 etc/tls/server-auth-roots.bin。归档目录 etc、etc/tls 为 0555，根库为 0444，内容为固定的 124718 字节、SHA-256 76096577343d7bdc6ea6d7476e207a70e04a5a14bddcf54079a30014804e9f8d；构建器拒绝重复路径、可写父目录、符号链接、缺失或未审查来源，并拒绝把测试 CA 放入普通归档。
