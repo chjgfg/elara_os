@@ -1,5 +1,13 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-09：固定生产根库接入普通启动归档（正式验收通过）
+
+本块把固定的 Mozilla NSS ServerAuth 根库接入普通 Ring3 启动归档，路径为 etc/tls/server-auth-roots.bin。归档目录 etc、etc/tls 为 0555，根库为 0444，内容为固定的 124718 字节、SHA-256 76096577343d7bdc6ea6d7476e207a70e04a5a14bddcf54079a30014804e9f8d；构建器拒绝重复路径、可写父目录、符号链接、缺失或未审查来源，并拒绝把测试 CA 放入普通归档。
+
+正式入口为 tools/network/default_trust_acceptance.py，独立复核入口为 tools/network/default_trust_verify.py，正式回执为 docs/network-default-trust-acceptance-2026-12-09.json。正式结果在真实 Ring3/QEMU 中完成普通启动与同盘重启各 1 次（均退出 33，完整 19 个用户运行场景），并对 unified IRQ、Shell、配置和 netd 四种归档包装逐字节检查；缺失根库与单字节元数据篡改均失败关闭，不发布候选、不产生 ClientHello，live bytes 清零。13 项归档单元测试、5 次根库相关启动和 1352 个导出成员往返复核通过。
+
+这块只证明生产根库已经进入普通启动归档并且 Ring3 能稳定读取；authenticated_tls=false、https=false、public_network=false、生产可信时间仍未成立。它不能认领 DHCP→DNS→HTTPS、续租/断网恢复后的再次 HTTPS 或重启后自动联网闭环。
+
 ## 2026-12-09：固定NSS根库与Ring3证书验证（正式验收通过）
 
 当前分支 codex/network-tls-ca-store；本块在 f6b5eb96a454dc1109807f4370d4133f88d08636 基线上完成开发，随后由本提交交付。
@@ -26,7 +34,7 @@ SDK/TLS容量探针局部额度512页，裸机VMA元数据容量256。
 独立复核入口 tls_root_store_verify.py 覆盖逐证据身份、拒绝篡改及导出再导入；formal-r2 已完成。
 
 所有上述证书结果均为-net none离线fixture，时间标签fixture_operator_assertion，RTC原始质量Unverified。
-根库目前仅进入专用探针启动归档，未接默认发行镜像；生产可信时间、认证TLS握手、HTTPS、公网
+本段历史验收时根库仅进入专用探针启动归档；普通启动归档接入已由上方新里程碑验收。生产可信时间、认证TLS握手、HTTPS、公网
 www.baidu.com / www.youtube.com及必需联网闭环仍待办，不能认领P1出口。本块正式通过只证明受限根库读取、摘要失败关闭、Ring3 CA callback及时间用途门在离线 fixture 中的边界行为。
 修订记录：dev-r33仅证明合成链和错误签名NSS候选拒绝；dev-r44起才直接验证固定有效服务器链。
 r45时间观察器、r46缺失回调断言、r47夹具重复释放及此前失败现场全部保留，不抵充通过。

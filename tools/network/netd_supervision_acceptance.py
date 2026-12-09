@@ -153,7 +153,9 @@ def disk(out, denied, untrusted=False, cpu='max'):
         for name, data, mode in entries:
             info = tarfile.TarInfo(name); info.size, info.mode, info.mtime = len(data), mode, 0
             archive.addfile(info, io.BytesIO(data))
-    volume = stream.getvalue(); require(len(volume) <= 1048576, 'bounded boot archive')
+        config.u.boot_trust.add(archive, ROOT)
+    volume = stream.getvalue(); config.u.boot_trust.audit(volume)
+    require(len(volume) <= 1048576, 'bounded boot archive')
     path = out / (('untrusted-' if untrusted else 'services-')+cpu.replace(',', '_')+'.raw')
     require(not path.exists(), 'new disk only')
     with path.open('xb') as f:

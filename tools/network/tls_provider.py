@@ -220,6 +220,9 @@ def ring3(output, branch, cpu_profile='max', repeats=1, *, extra_features=(), pr
         with tarfile.open(fileobj=stream, mode='w', format=tarfile.USTAR_FORMAT) as new:
             original_names = {member.name for member in old.getmembers()}
             for member in old.getmembers():
+                if ('network-tls-root-store-probe' in extra_features and
+                    member.name == 'etc/tls/server-auth-roots.bin'):
+                    continue
                 new.addfile(member, old.extractfile(member))
             payload = (output / 'probe.elf').read_bytes()
             member = tarfile.TarInfo('bin/tls_provider_probe')
@@ -227,8 +230,9 @@ def ring3(output, branch, cpu_profile='max', repeats=1, *, extra_features=(), pr
             new.addfile(member, io.BytesIO(payload))
             if 'network-tls-root-store-probe' in extra_features:
                 root_path = PLATFORM / 'roots/server-auth-roots.bin'
-                require('etc/tls/server-auth-roots.bin' not in original_names,
-                        'base archive has no conflicting TLS root-store path')
+                app.boot_trust.audit(original)
+                require('etc/tls/server-auth-roots.bin' in original_names,
+                        'root probe derives from the ordinary production trust archive')
                 for directory in ['etc', 'etc/tls']:
                     if directory not in original_names:
                         parent = tarfile.TarInfo(directory)

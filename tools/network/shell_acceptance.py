@@ -100,6 +100,7 @@ def disk(a, output):
             info.size, info.mode, info.mtime = len(data), 0o444, 0
             archive.addfile(info, io.BytesIO(data))
     volume = stream.getvalue()
+    a.boot_trust.audit(volume)
     n.require(len(volume) <= 1024*1024, 'original one-MiB boot archive limit')
     with path.open('r+b') as f:
         f.seek(1024*1024)

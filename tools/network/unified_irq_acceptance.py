@@ -46,6 +46,9 @@ def module(name, path):
     return value
 
 
+boot_trust = module('elara_boot_trust', ROOT/'tools/user_runtime/boot_trust.py')
+
+
 def users(qemu, zig):
     # completion.py binds this exact original userspace acceptance instance.
     previous = sys.modules.get('acceptance')
@@ -91,7 +94,9 @@ def disk(a, output):
             info = tarfile.TarInfo(name)
             info.size, info.mode, info.mtime = len(payload), permissions, 0
             archive.addfile(info, io.BytesIO(payload))
+        a.boot_trust.add(archive, ROOT)
     volume = stream.getvalue()
+    a.boot_trust.audit(volume)
     n.require(len(volume) <= 1024*1024, 'original one-MiB boot archive')
     path = output/'unified-irq.raw'
     fixture = bytearray(512)

@@ -133,7 +133,8 @@ def disk(a, output):
             data = (output / 'users' / name).read_bytes()
             info = tarfile.TarInfo('bin/' + name); info.size, info.mode, info.mtime = len(data), 0o111, 0
             archive.addfile(info, io.BytesIO(data))
-    volume = stream.getvalue(); n.require(len(volume) <= 1024 * 1024, 'original one-MiB boot archive limit')
+    volume = stream.getvalue(); a.boot_trust.audit(volume)
+    n.require(len(volume) <= 1024 * 1024, 'original one-MiB boot archive limit')
     with path.open('r+b') as target:
         target.seek(1024 * 1024); target.write(volume)
     return path, fixture, dict(bytes=len(volume), sha256=hashlib.sha256(volume).hexdigest())

@@ -1,0 +1,52 @@
+{
+  "schema": "elara.network.default-trust.acceptance.v1",
+  "date": "2026-12-09",
+  "status": "formal_acceptance_passed",
+  "scope": "固定生产NSS ServerAuth根库接入普通Ring3启动归档并验证失败关闭",
+  "formal": {
+    "evidence_dir": "target/network-default-trust/formal-r1",
+    "command": "python -X utf8 -B -u tools/network/default_trust_acceptance.py --out-dir target/network-default-trust/formal-r1",
+    "default_boots": 2,
+    "root_positive_boots": 1,
+    "root_failure_boots": 2,
+    "wrapper_archives": 4,
+    "unit_tests": 13,
+    "exit_code": 0,
+    "result_marker": "DEFAULT_TRUST_FORMAL_RESULTS_OK boots=5 archives=4",
+    "results_sha256": "4c51b7b8fb60cb34b731ebba60fcef308a27af076c0c86462498759707ad46cf"
+  },
+  "independent_verification": {
+    "tool": "tools/network/default_trust_verify.py",
+    "command": "python -X utf8 -B -u tools/network/default_trust_verify.py --out-dir target/network-default-trust/formal-r1 --roundtrip target/network-default-trust/roundtrip-r1",
+    "exit_code": 0,
+    "roundtrip_members": 1352,
+    "roundtrip_archive_sha256": "b0520208a83296939dd98e72c02afbc07e543004695062e2e5e2f60dfd7fcabc",
+    "result_marker": "DEFAULT_TRUST_VERIFIED",
+    "verification_sha256": "bdd0b2dd95a9bdafbb5d9c8e5952d49f1a42fe6300a6be70a8856a4145fb9094"
+  },
+  "trust_contract": {
+    "path": "etc/tls/server-auth-roots.bin",
+    "bytes": 124718,
+    "sha256": "76096577343d7bdc6ea6d7476e207a70e04a5a14bddcf54079a30014804e9f8d",
+    "file_mode": "0444",
+    "directory_mode": "0555",
+    "root_count": 113,
+    "test_ca_in_default_image": false
+  },
+  "boundaries": {
+    "default_image_integrated": true,
+    "authenticated_tls": false,
+    "https": false,
+    "public_network": false,
+    "production_time_source": false,
+    "dhcp_dns_https_recovery_loop": false,
+    "windows_network_configuration_changed": false
+  },
+  "evidence": {
+    "formal_results": "target/network-default-trust/formal-r1/full.json",
+    "archive_checks": "target/network-default-trust/formal-r1/archive-checks.json",
+    "unit_tests": "target/network-default-trust/formal-r1/unit.json",
+    "roundtrip": "target/network-default-trust/roundtrip-r1/verification.json"
+  },
+  "reproduction_note": "证据目录和往返目录均为target下新建产物；本回执不包含构建产物本身。"
+}

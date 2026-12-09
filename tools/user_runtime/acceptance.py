@@ -23,6 +23,9 @@ OUTPUT.mkdir(parents=True, exist_ok=True)
 spec = importlib.util.spec_from_file_location("memory_acceptance",ROOT/"tools/memory/acceptance.py")
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
+trust_spec = importlib.util.spec_from_file_location("boot_trust", ROOT/"tools/user_runtime/boot_trust.py")
+boot_trust = importlib.util.module_from_spec(trust_spec)
+trust_spec.loader.exec_module(boot_trust)
 capture,save,require,digest,test = base.capture,base.save,base.require,base.digest,base.test
 QEMU,ZIG = base.QEMU,base.ZIG
 KERNEL = ROOT/"src/user_runtime/baremetal"
@@ -232,7 +235,9 @@ def baremetal(candidate=None,failure=None,cpu="max"):
         for name,payload,mode in files:
             info=tarfile.TarInfo(name);info.size=len(payload);info.mode=mode;info.mtime=0
             archive.addfile(info,io.BytesIO(payload))
+        boot_trust.add(archive, ROOT)
     volume=stream.getvalue()
+    boot_trust.audit(volume)
     require(len(volume)<=1024*1024,"boot archive too large")
     with disk.open("wb")as f:
         f.truncate(16*1024*1024);f.seek(1024*1024);f.write(volume)

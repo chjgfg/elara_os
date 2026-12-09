@@ -1,4 +1,12 @@
 # Keep the historical reconciliation verifier and its receipt byte-stable.
+# Preserve default trust source bytes used by the formal integration freeze.
+/tools/user_runtime/boot_trust.py text eol=lf
+/tools/user_runtime/boot_trust_tests.py text eol=lf
+/tools/network/default_trust_acceptance.py text eol=lf
+/tools/network/default_trust_verify.py text eol=lf
+/tools/network/config_ring3_acceptance.py text eol=crlf
+/tools/network/shell_acceptance.py text eol=crlf
+/tools/network/unified_irq_acceptance.py text eol=crlf
 /tools/network/m1_delivery_reconciliation.py text eol=lf
 /docs/network-large-exec-m1-delivery-reconciliation-2026-12-08.json text eol=lf
 

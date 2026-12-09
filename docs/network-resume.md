@@ -1,6 +1,12 @@
 # 网络任务开发与历史接续记录
 
-## 当前有效入口（2026-12-09：固定NSS根库与Ring3证书验证已正式通过）
+## 当前有效入口（2026-12-09：生产根库已接入普通启动归档）
+
+本块正式验收通过：固定 Mozilla NSS ServerAuth 根库现在随普通 Ring3 启动归档提供，归档路径为 etc/tls/server-auth-roots.bin，固定摘要为 76096577343d7bdc6ea6d7476e207a70e04a5a14bddcf54079a30014804e9f8d。正式回执为 docs/network-default-trust-acceptance-2026-12-09.json，证据目录为 target/network-default-trust/formal-r1/，独立往返证据为 target/network-default-trust/roundtrip-r1/。普通启动与同盘重启均通过，四种网络归档包装也通过固定根库审计；缺失和单字节篡改都失败关闭。提交、main 合入、双远端核对完成后，下一块继续按 docs/network-completion-plan.md 核查 P1 剩余依赖并推进 TLS/TCP 适配；已有 netd 启动监督不重复开发，生产可信时间和租约持久化各按实际验收边界记账。
+
+本块的边界是根证书来源前置：还没有完成认证 TLS 握手、HTTPS、生产可信时间、公网请求或完整联网闭环；不把 www.baidu.com、www.youtube.com 的离线证书链 fixture 当作公网请求。
+
+## 历史入口（2026-12-09：固定NSS根库与Ring3证书验证已正式通过）
 
 功能提交 474f22eb2fa33e98c5c641aed2fa90f67fa3fbb5 已合 main 且 Gitee/GitHub 经 ls-remote 同值核对。后续证据订正提交保留已推历史，修正正式回执摘要末位、审计路径和根库场景计数。main 独立 worktree 的1223份冻结输入逐字节一致，独立审计及33类篡改复核通过；额外 main-r1 启动在 QEMU 前因跨盘输出路径被工具拒绝，不计通过。最终双推状态以 target/network-tls-root-store/delivery-r1.json 为准。
 
