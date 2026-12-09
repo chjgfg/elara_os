@@ -10,7 +10,11 @@
     "provider_boots": 8,
     "regression_boots": 6,
     "root_count": 113,
-    "exit_code": 0
+    "exit_code": 0,
+    "results_sha256": "bda1d9cea0a4766359de9a7ebab5b8f8c9a1a5b956872bc5a212f1187df42591",
+    "root_positive_boots": 4,
+    "root_failure_boots": 2,
+    "root_necessity_boots": 2
   },
   "independent_verification": {
     "tool": "tools/network/tls_root_store_verify.py",
@@ -21,7 +25,8 @@
     "roundtrip_members": 1916,
     "roundtrip_bytes": 137557090,
     "roundtrip_archive_sha256": "7774e640d665db03c31f506d232692e61fb87465488030259e5d64952161e027",
-    "source_sha256": "3a96f7d89af2d7fc112869f4d21980b7b65ad96c3770e2bd84fcf470fbde733"
+    "source_sha256": "3a96f7d89af2d7fc112869f4d21980b7b65ad96c3770e2bd84fcf470fbde733e",
+    "audit_sha256": "ec0ccb32672c7123ba9edd3600524861d0414144f4f0cc929bb096bcfb5b4962"
   },
   "boundaries": {
     "default_image_integrated": false,
@@ -33,7 +38,85 @@
   },
   "evidence": {
     "formal_results": "target/network-tls-root-store/formal-r2/full.json",
-    "audit": "target/network-tls-root-store/formal-r2/verification.json",
+    "audit": "target/network-tls-root-store/roundtrip-r2/verification.json",
     "roundtrip": "target/network-tls-root-store/roundtrip-r2/roundtrip.json"
-  }
+  },
+  "formal_acceptance": true,
+  "verification_result": {
+    "source": "3a96f7d89af2d7fc112869f4d21980b7b65ad96c3770e2bd84fcf470fbde733e",
+    "provider_boots": 8,
+    "regression_boots": 6,
+    "shared_tests": 1384,
+    "native_checks": 16,
+    "production_controls": 5,
+    "no_std": 4,
+    "time_boots": 10,
+    "time_c_checks": 76,
+    "clock_tests": 10,
+    "time_controls": 16,
+    "production_time_source": false,
+    "certificate_callback": true,
+    "root_positive_boots": 4,
+    "root_failure_boots": 2,
+    "root_necessity_boots": 2,
+    "root_count": 113,
+    "default_image_integrated": false,
+    "authenticated_tls": false,
+    "https": false,
+    "rejected_tampering": [
+      "missing-hello",
+      "wrong-source",
+      "leaked-heap",
+      "missing-oom",
+      "wrong-context",
+      "missing-reclaim",
+      "warm-kernel",
+      "warm-drive",
+      "warm-cpu",
+      "warm-m",
+      "warm-smp",
+      "foreign-uart",
+      "time-error",
+      "time-generation",
+      "rtc-write",
+      "source-label",
+      "source-kind",
+      "failed-entropy",
+      "denied-backend",
+      "expiry-error",
+      "root-census",
+      "baidu-chain",
+      "youtube-chain",
+      "host-reject",
+      "eku-reject",
+      "time-quality",
+      "missing-errno",
+      "digest-reject",
+      "candidate-publication",
+      "control-no-hello",
+      "control-cleanup",
+      "root-peak_allocations",
+      "root-peak_bytes"
+    ],
+    "roundtrip": {
+      "archive_sha256": "7774e640d665db03c31f506d232692e61fb87465488030259e5d64952161e027",
+      "members": 1916,
+      "bytes": 137557090
+    }
+  },
+  "reproduction": [
+    "python -X utf8 -B -u tools/network/tls_root_store_acceptance.py --out-dir target/network-tls-root-store/formal-r2",
+    "python -X utf8 -B -u tools/network/tls_root_store_verify.py --out-dir target/network-tls-root-store/formal-r2 --roundtrip target/network-tls-root-store/roundtrip-r2"
+  ],
+  "reproduction_note": "fresh output directories required; recorded paths are immutable evidence",
+  "main_verification": {
+    "evidence": "target/network-tls-root-store/main-r1-verification.json",
+    "sha256": "1b291e8a4d51ebb8c690f8847c467bf0f064cc9352688d5e6f3f2791a56ef09b",
+    "frozen_source_files": 1223,
+    "byte_identical": true,
+    "independent_audit": true,
+    "additional_boots_passed": 0,
+    "additional_boot_attempt": "main-r1 rejected before QEMU: resolved D: output not relative to C: worktree; original 32-boot formal evidence remains authoritative"
+  },
+  "revision_note": "Corrected truncated source digest, audit path and root scenario census; retained already pushed feature commit 474f22eb2fa33e98c5c641aed2fa90f67fa3fbb5 without rewriting history."
 }

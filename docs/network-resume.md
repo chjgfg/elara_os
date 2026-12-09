@@ -2,6 +2,8 @@
 
 ## 当前有效入口（2026-12-09：固定NSS根库与Ring3证书验证已正式通过）
 
+功能提交 474f22eb2fa33e98c5c641aed2fa90f67fa3fbb5 已合 main 且 Gitee/GitHub 经 ls-remote 同值核对。后续证据订正提交保留已推历史，修正正式回执摘要末位、审计路径和根库场景计数。main 独立 worktree 的1223份冻结输入逐字节一致，独立审计及33类篡改复核通过；额外 main-r1 启动在 QEMU 前因跨盘输出路径被工具拒绝，不计通过。最终双推状态以 target/network-tls-root-store/delivery-r1.json 为准。
+
 工作区为 D:/develop/workspace/rust_workspace/elara_os，分支 codex/network-tls-ca-store。
 本块在 f6b5eb96a454dc1109807f4370d4133f88d08636 基线上完成开发，随后由本提交交付。
 本块已通过 formal-r2 正式矩阵、独立审计和导出再导入往返核验；正式回执为 docs/network-tls-root-store-acceptance-2026-12-09.json。其他会话的 README、Shell 文件、network-interactive.md 和 interactive.py 保留。

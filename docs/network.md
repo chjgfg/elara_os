@@ -3,9 +3,9 @@
 ## 2026-12-09：固定NSS根库与Ring3证书验证（正式验收通过）
 
 当前分支 codex/network-tls-ca-store；本块在 f6b5eb96a454dc1109807f4370d4133f88d08636 基线上完成开发，随后由本提交交付。
-本块已通过 formal-r2 正式矩阵、独立证据审计与导出再导入往返核验；正式回执为 docs/network-tls-root-store-acceptance-2026-12-09.json。
+本块已通过 formal-r2 正式矩阵、独立证据审计与导出再导入往返核验；正式回执为 [根库正式JSON](network-tls-root-store-acceptance-2026-12-09.json)。
 
-根库正例8次、时间场景10次、provider场景8次、既有回归6次启动均完成；独立核验确认113张根证书、33类篡改拒绝、1916个归档成员往返一致。证据目录为 target/network-tls-root-store/formal-r2/ 与 target/network-tls-root-store/roundtrip-r2/。
+根库8次（正例4次、失败关闭2次、摘门必要性2次）、时间场景10次、provider场景8次、既有回归6次启动均完成；独立核验确认113张根证书、33类篡改拒绝、1916个归档成员往返一致。证据目录为 target/network-tls-root-store/formal-r2/ 与 target/network-tls-root-store/roundtrip-r2/。
 
 开发批次dev-r44/r45/r46已在真实Ring3读取并解析113根，固定百度及YouTube服务器链直接
 使用生产NSS候选返回result=0 flags=0 candidates=1；错误签名的生产候选被拒绝。
