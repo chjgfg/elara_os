@@ -38,7 +38,11 @@ impl Service<'_> {
                 read: request.read,
                 write: request.write,
             }),
-            Protocol::Udp | Protocol::Udp6 | Protocol::Echo | Protocol::Echo6 => false,
+            Protocol::Tcp443
+            | Protocol::Udp
+            | Protocol::Udp6
+            | Protocol::Echo
+            | Protocol::Echo6 => false,
         };
         if !allowed {
             return Err(Errno::Permission);
@@ -63,7 +67,11 @@ impl Service<'_> {
             Protocol::Tcp6 => {
                 pool.bind_listener6(&mut self.network, request.local_port, request.backlog)
             }
-            Protocol::Udp | Protocol::Udp6 | Protocol::Echo | Protocol::Echo6 => {
+            Protocol::Tcp443
+            | Protocol::Udp
+            | Protocol::Udp6
+            | Protocol::Echo
+            | Protocol::Echo6 => {
                 unreachable!("TCP policy checked")
             }
         }
@@ -157,7 +165,11 @@ impl Service<'_> {
                     description.policy.allows_endpoint6(accepted.peer),
                 )
             }
-            Protocol::Udp | Protocol::Udp6 | Protocol::Echo | Protocol::Echo6 => {
+            Protocol::Tcp443
+            | Protocol::Udp
+            | Protocol::Udp6
+            | Protocol::Echo
+            | Protocol::Echo6 => {
                 unreachable!("listener family checked")
             }
         };

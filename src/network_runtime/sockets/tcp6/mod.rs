@@ -61,7 +61,7 @@ impl Service<'_> {
             .map(|(_, pool)| pool)
             .ok_or(Errno::NotImplemented)?;
         Ok(match description.policy.protocol {
-            Protocol::Tcp => match pool
+            Protocol::Tcp | Protocol::Tcp443 => match pool
                 .peer(&self.network, description.channel)
                 .map_err(tcp_errno)?
             {

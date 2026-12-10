@@ -1,4 +1,5 @@
 use super::*;
+use crate::network_runtime::sockets::PolicySet;
 use crate::user_runtime::{TcpBoundedError, TcpBoundedOpen, TcpPorts};
 use core::assert_eq;
 
@@ -162,6 +163,112 @@ fn bounded_tcp_narrow_policy_exhausts_without_escaping_to_adjacent_ports() {
             Err(TcpBoundedError::Errno(Errno::Permission))
         );
         assert_eq!(service.stats().sockets, 0);
+    });
+}
+
+#[test]
+fn exact_tcp_443_grant_coexists_with_http_without_widening_either_port() {
+    fixture(|service, runtime, interface, stranger, client| {
+        let udp = Policy::udp(
+            interface,
+            [53000; 2],
+            Ipv4::LOOPBACK,
+            32,
+            [53; 2],
+            [true; 2],
+        )
+        .unwrap();
+        let http = Policy::tcp(
+            interface,
+            [54000, 54015],
+            Ipv4::LOOPBACK,
+            32,
+            [80; 2],
+            [true; 2],
+        )
+        .unwrap();
+        let https =
+            Policy::tcp_443(interface, [54000, 54015], Ipv4::LOOPBACK, 32, [true; 2]).unwrap();
+        service
+            .authorize_policies(
+                runtime,
+                client,
+                PolicySet::triple(udp, http, https).unwrap(),
+            )
+            .unwrap();
+
+        assert_eq!(
+            service.preflight_tcp_bounded(client, request(54000, 54001)),
+            Ok(())
+        );
+        let port443 = TcpBoundedOpen {
+            peer: SocketAddress {
+                port: 443,
+                ..request(54000, 54001).peer
+            },
+            ..request(54000, 54001)
+        };
+        assert_eq!(service.preflight_tcp_bounded(client, port443), Ok(()));
+        let stream443 = service
+            .open_tcp(
+                client,
+                TcpOpen {
+                    local_port: 54002,
+                    peer: Some(port443.peer),
+                    read: true,
+                    write: true,
+                },
+            )
+            .unwrap();
+        service.close(stream443);
+        for port in [81, 442, 444] {
+            let denied = TcpBoundedOpen {
+                peer: SocketAddress {
+                    port,
+                    ..request(54000, 54001).peer
+                },
+                ..request(54000, 54001)
+            };
+            assert_eq!(
+                service.preflight_tcp_bounded(client, denied),
+                Err(TcpBoundedError::Errno(Errno::Permission)),
+                "port {port} must not inherit either exact grant"
+            );
+        }
+
+        service
+            .authorize(
+                runtime,
+                stranger,
+                Policy::tcp(
+                    interface,
+                    [54000, 54015],
+                    Ipv4::LOOPBACK,
+                    32,
+                    [80, 443],
+                    [true; 2],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            service.preflight_tcp_bounded(stranger, port443),
+            Err(TcpBoundedError::Errno(Errno::Permission)),
+            "an HTTP-only process cannot open TCP 443"
+        );
+        assert_eq!(
+            service.open_tcp(
+                stranger,
+                TcpOpen {
+                    local_port: 54002,
+                    peer: Some(port443.peer),
+                    read: true,
+                    write: true,
+                },
+            ),
+            Err(Errno::Permission),
+            "a broad ordinary TCP interval cannot substitute for the explicit HTTPS grant"
+        );
     });
 }
 

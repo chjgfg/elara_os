@@ -76,7 +76,7 @@
 
 ### P2：交付真实 HTTPS（对应类别 7）
 
-- 可拆分前置（2026-12-10）：HTTPS SDK 外层编排已完成范围正式验收，覆盖生产 HTTP/1.1 解码器、TCP 443 传输边界、TLS 重试/关闭、取消、deadline、错误分类与 provider 清退；其回执明确不包含真实 TLS 握手、Ring3、Shell、443 capability 或公网。后续仍必须完成以下真实 HTTPS 出口。
+- 可拆分前置（2026-12-10）：HTTPS SDK 外层编排已完成范围正式验收，覆盖生产 HTTP/1.1 解码器、TCP 443 传输边界、TLS 重试/关闭、取消、deadline、错误分类与 provider 清退；[独立 TCP/443 capability](network-https-tcp443-acceptance-2026-12-10.json) 也已单独验收。SDK 回执仍明确不包含真实 TLS 握手、Ring3、Shell、443 capability 或公网；443 回执只证明授权分槽，不证明 Shell、TLS、Ring3 或公网。后续仍必须完成以下真实 HTTPS 出口。
 - 完成类别 7 的握手、验证、传输、取消、密钥清理和错误场景，接入真实 Shell 客户端及原用户网络 ABI。
 - 先在可控 TLS 端点验证成功与必须失败的情况，再做明确记录的外网 HTTPS 请求；fixture 与公网结果分别记账。
 - 出口：Ring3 真实请求成功；证书、主机名、时间、熵、权限等关键门摘除或条件破坏时，必须按约定失败。

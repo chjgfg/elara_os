@@ -76,6 +76,7 @@ static OBJECTS: AtomicU64 = AtomicU64::new(1);
 enum Protocol {
     Udp,
     Tcp,
+    Tcp443,
     Udp6,
     Tcp6,
     Echo,
@@ -144,6 +145,19 @@ impl Policy {
         policy.protocol = Protocol::Tcp;
         Ok(policy)
     }
+    /// A separate, exact remote-port grant for TLS-capable clients.
+    /// It cannot widen the ordinary TCP policy to an interval containing 443.
+    pub fn tcp_443(
+        interface: InterfaceId,
+        local: [u16; 2],
+        network: Ipv4,
+        prefix: u8,
+        rights: [bool; 2],
+    ) -> Result<Self, Errno> {
+        let mut policy = Self::tcp(interface, local, network, prefix, [443; 2], rights)?;
+        policy.protocol = Protocol::Tcp443;
+        Ok(policy)
+    }
     pub fn echo(
         interface: InterfaceId,
         network: Ipv4,
@@ -178,7 +192,7 @@ impl Policy {
             && (!request.write || self.write)
     }
     fn allows_tcp(self, request: TcpOpen) -> bool {
-        self.protocol == Protocol::Tcp
+        matches!(self.protocol, Protocol::Tcp | Protocol::Tcp443)
             && (self.local[0]..=self.local[1]).contains(&request.local_port)
             && (request.read || request.write)
             && (!request.read || self.read)
@@ -508,6 +522,12 @@ impl<'a> Service<'a> {
             .policies
             .ok_or(Errno::Permission)?
             .get(protocol)
+    }
+    fn tcp_policy(&self, caller: Pid, peer_port: Option<u16>) -> Result<Policy, Errno> {
+        if peer_port == Some(443) {
+            return self.policy(caller, Protocol::Tcp443);
+        }
+        self.policy(caller, Protocol::Tcp)
     }
     pub fn advance(&mut self, now_ms: u64) -> Result<(), Error> {
         if now_ms < self.now_ms {
@@ -1064,7 +1084,7 @@ impl SocketServices for Service<'_> {
         self.open6(caller, request)
     }
     fn open_tcp(&mut self, caller: Pid, request: TcpOpen) -> Result<u64, Errno> {
-        let policy = self.policy(caller, Protocol::Tcp)?;
+        let policy = self.tcp_policy(caller, request.peer.map(|peer| peer.port))?;
         if !policy.allows_tcp(request) {
             return Err(Errno::Permission);
         }

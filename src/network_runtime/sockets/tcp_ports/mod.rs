@@ -30,7 +30,7 @@ impl Service<'_> {
         request: TcpBoundedOpen,
     ) -> Result<Prepared, TcpBoundedError> {
         let prepare = || {
-            let policy = self.policy(caller, Protocol::Tcp)?;
+            let policy = self.tcp_policy(caller, Some(request.peer.port))?;
             for port in request.ports.bounds() {
                 if !policy.allows_tcp(TcpOpen {
                     local_port: port,

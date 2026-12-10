@@ -1,5 +1,17 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-10：HTTPS TCP/443 独立能力槽（原生正式回归通过，未宣称 HTTPS）
+
+网络 Socket Service 现在把 HTTPS 所需的远端 `443` 授权表示为独立的 `Protocol::Tcp443` policy 槽。普通 `Protocol::Tcp` 仍保持原有 HTTP 远端端口边界；即使普通 TCP policy 的远端区间意外覆盖 `443`，也不能替代显式的 `tcp_443` 授权。一个进程可以同时持有 UDP、HTTP TCP 和 HTTPS TCP 三个独立 policy，范围不会合并。
+
+原生回归命令：
+
+`$env:CARGO_TARGET_DIR='target/network-guest-build-cache/rust'; $env:RUST_MIN_STACK='16777216'; cargo test --lib socket_tests`
+
+结果：`251 passed; 0 failed`。新增正反向场景确认：显式 `443` grant 可打开 TCP/443；`80`、`81`、`442`、`444` 及未获显式 `443` grant 的进程均不能借用该能力。严格 Clippy（`cargo clippy --lib --tests -- -D warnings`）和裸机 `network-shell-probe` release 检查也通过。
+
+本块只完成授权模型前置，不代表 Shell 已接受 `https://`、大型 HTTPS helper 已安装、真实 TLS 握手、Ring3 私有 TLS endpoint、公网 HTTPS 或 DHCP 生命周期闭环。
+
 ## 2026-12-10：HTTPS SDK 外层传输边界（范围正式验收通过，未宣称真实 HTTPS）
 
 新增 `src/user_runtime/sdk/net/https/`，把 HTTPS GET 的外层状态机接到现有

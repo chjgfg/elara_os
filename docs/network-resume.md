@@ -1,15 +1,12 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-10：HTTPS SDK 外层范围正式验收通过）
+## 当前接续（2026-12-10：HTTPS TCP/443 独立授权前置验收通过）
 
-当前分支 `codex/network-default-trust` 的本地 `main`、Gitee 和 GitHub `main`
-均为 `04ef4a83f05e70bb056d9682b2f5557b7c2ee382`。本轮新增 HTTPS SDK 外层和
-46 场景同源原生边界验收，回执为 `target/network-https-client/dev-r5/development.json`。
+本轮在 Socket Service 中为 HTTPS 远端 TCP/443 增加独立 Protocol::Tcp443 capability；普通 HTTP Protocol::Tcp 与它分槽，普通 TCP 即使配置区间覆盖 443 也不能替代显式 HTTPS grant。回归覆盖显式授权成功、HTTP 权限保持独立，以及 81、442、444 和未获授权进程的拒绝。正式回执为 [network-https-tcp443-acceptance-2026-12-10.json](network-https-tcp443-acceptance-2026-12-10.json)。
 
-该增量只正式证明 HTTPS 客户端编排和资源清退边界；尚未证明真实 TLS 握手、Shell
-`https://`、TCP 443 capability、Ring3 私有 TLS endpoint、公网 HTTPS 或
-DHCP/续租/断网恢复/重启联网闭环。下一步接入 443 policy、时间 handle 和大型
-HTTPS 用户 ELF，再做私有 QEMU TLS endpoint；公网目标仍单独记录。
+当前源码已通过原生 socket_tests（251 passed）、严格 Clippy，以及裸机 network-shell-probe release 检查。本轮开始前，codex/network-default-trust、本地 main、Gitee main 和 GitHub main 均在 7b52223bff404b56ae03b030e8c047d15dcfffc5；本轮的最终本地与双远端同步状态须以 git refs 和 git ls-remote 实际核对为准。
+
+先前 HTTPS SDK 外层范围验收仍只证明客户端编排和资源清退边界。当前 TCP/443 capability 也只完成授权前置；真实 TLS 握手、Shell https://、大型 HTTPS 用户 ELF、Ring3 私有 TLS endpoint、公网 HTTPS 以及 DHCP/续租/断网恢复/重启联网闭环仍未完成。后续继续按 docs/network-completion-plan.md 接通 Shell 与 provider，再做私有 QEMU TLS endpoint；公网目标仍单独记录。
 
 ## 当前有效入口（2026-12-09：生产根库已接入普通启动归档）
 

@@ -108,8 +108,10 @@ impl Service<'_> {
             record(&mut bytes, &mut count, 1, 1, interface, local, remote)?;
         }
         for description in self.tcp_descriptions.iter().flatten() {
-            if description.policy.protocol != Protocol::Tcp
-                || !grant.interfaces.contains(&Some(description.interface))
+            if !matches!(
+                description.policy.protocol,
+                Protocol::Tcp | Protocol::Tcp443
+            ) || !grant.interfaces.contains(&Some(description.interface))
                 || description.backend.retired()
                 || matches!(description.access, TcpAccess::Denied)
             {

@@ -4,6 +4,7 @@ use crate::network::{
     ingress::{Tcp4Ingress, Tcp6Ingress},
     tcp::channels::{IngressBinding, ReadBinding6, ReadPhase6},
 };
+use core::matches;
 #[cfg(test)]
 use core::{assert, assert_eq};
 
@@ -185,7 +186,7 @@ impl Service<'_> {
         };
         if d.references == 0
             || !d.read
-            || d.policy.protocol != Protocol::Tcp
+            || !matches!(d.policy.protocol, Protocol::Tcp | Protocol::Tcp443)
             || !matches!(d.access, TcpAccess::Allowed)
             || !d.policy.allows_endpoint(ingress.peer())
             || !(d.policy.local[0]..=d.policy.local[1]).contains(&ingress.local().port)

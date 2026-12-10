@@ -1,0 +1,37 @@
+{
+  "schema": "elara.network-https-tcp443-acceptance.v1",
+  "date": "2026-12-10",
+  "scope": "independent_tcp443_capability_prerequisite",
+  "formal_acceptance": true,
+  "actual_tls_handshake": false,
+  "shell_https": false,
+  "ring3_tls_endpoint": false,
+  "public_https": false,
+  "windows_network_configuration_modified": false,
+  "evidence": {
+    "native_socket_tests": {
+      "command": "$env:CARGO_TARGET_DIR='target/network-guest-build-cache/rust'; $env:RUST_MIN_STACK='16777216'; cargo test --lib socket_tests",
+      "passed": 251,
+      "failed": 0
+    },
+    "strict_clippy": {
+      "command": "$env:CARGO_TARGET_DIR='target/network-guest-build-cache/rust'; cargo clippy --lib --tests -- -D warnings",
+      "exit_code": 0
+    },
+    "baremetal_release_check": {
+      "command": "$env:ELARA_USER_ELF='D:\\develop\\workspace\\rust_workspace\\elara_os\\target\\network-guest-build-cache\\users\\shell'; cargo check --offline --locked --manifest-path src/user_runtime/baremetal/Cargo.toml --release --target x86_64-unknown-none --features network-shell-probe --target-dir target/network-guest-build-cache/https-policy-kernel",
+      "exit_code": 0
+    },
+    "specific_boundary_test": {
+      "name": "exact_tcp_443_grant_coexists_with_http_without_widening_either_port",
+      "passed": true,
+      "assertions": [
+        "explicit TCP/443 grant opens TCP/443",
+        "ordinary TCP/80 remains independently bounded",
+        "81, 442 and 444 are rejected",
+        "HTTP-only and ordinary intervals covering 443 cannot substitute for the explicit HTTPS grant"
+      ]
+    }
+  },
+  "boundary": "This receipt covers only the separate TCP/443 authorization slot. It does not claim HTTPS URL parsing, a TLS handshake, a Ring3 TLS endpoint, public HTTPS, or the DHCP/DNS/recovery/reboot closure."
+}

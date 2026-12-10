@@ -1,17 +1,17 @@
-//! One explicit grant per transport; combining grants never combines bounds.
+//! One explicit grant per transport/port class; combining grants never combines bounds.
 use super::{Errno, Policy, Protocol};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PolicySet {
-    policies: [Option<Policy>; 6],
+    policies: [Option<Policy>; 7],
 }
 impl PolicySet {
     pub fn single(policy: Policy) -> Self {
-        let mut policies = [None; 6];
+        let mut policies = [None; 7];
         policies[Self::index(policy.protocol)] = Some(policy);
         Self { policies }
     }
-    /// Exactly two different transports. No duplicate, implicit, or merged grant.
+    /// Exactly two different grant classes. No duplicate, implicit, or merged grant.
     pub fn pair(first: Policy, second: Policy) -> Result<Self, Errno> {
         if first.protocol == second.protocol {
             return Err(Errno::Invalid);
@@ -20,7 +20,7 @@ impl PolicySet {
         result.policies[Self::index(second.protocol)] = Some(second);
         Ok(result)
     }
-    /// Three distinct transport/address-family grants; bounds never merge.
+    /// Three distinct grant classes; bounds never merge.
     pub fn triple(first: Policy, second: Policy, third: Policy) -> Result<Self, Errno> {
         let mut result = Self::pair(first, second)?;
         if third.protocol == first.protocol || third.protocol == second.protocol {
@@ -29,7 +29,7 @@ impl PolicySet {
         result.policies[Self::index(third.protocol)] = Some(third);
         Ok(result)
     }
-    /// Four distinct transport/address-family grants; no bound is widened.
+    /// Four distinct grant classes; no bound is widened.
     pub fn quadruple(
         first: Policy,
         second: Policy,
@@ -54,6 +54,7 @@ impl PolicySet {
             Protocol::Tcp6 => 3,
             Protocol::Echo => 4,
             Protocol::Echo6 => 5,
+            Protocol::Tcp443 => 6,
         }
     }
     pub(super) fn get(self, protocol: Protocol) -> Result<Policy, Errno> {
