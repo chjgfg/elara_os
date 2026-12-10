@@ -1,12 +1,12 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-10：HTTPS TCP/443 独立授权前置验收通过）
+## 当前接续（2026-12-11：Shell HTTPS 真实 Ring3 fixture 已正式验收）
 
-本轮在 Socket Service 中为 HTTPS 远端 TCP/443 增加独立 Protocol::Tcp443 capability；普通 HTTP Protocol::Tcp 与它分槽，普通 TCP 即使配置区间覆盖 443 也不能替代显式 HTTPS grant。回归覆盖显式授权成功、HTTP 权限保持独立，以及 81、442、444 和未获授权进程的拒绝。正式回执为 [network-https-tcp443-acceptance-2026-12-10.json](network-https-tcp443-acceptance-2026-12-10.json)。
+当前正式回执：[network-https-ring3-acceptance-2026-12-11.json](network-https-ring3-acceptance-2026-12-11.json)。正式矩阵命令 `python -X utf8 -B -u tools/network/https_ring3_acceptance.py --out-dir target/network-https-helper/formal-r2` 已通过 9 个真实 QEMU/Ring3 场景；TLS 1.2/1.3 loopback fixture 成功，错误主机名、过期/不可信证书、TCP/443/时间/熵拒绝和损坏握手均按门失败。独立复核与往返命令为 `python -X utf8 -B -u tools/network/https_ring3_verify.py --out-dir target/network-https-helper/formal-r2 --roundtrip target/network-https-helper/roundtrip-r2 --receipt docs/network-https-ring3-acceptance-2026-12-11.json`，2,526 个成员导出、重新导入并逐项核验通过。
 
-当前源码已通过原生 socket_tests（251 passed）、严格 Clippy，以及裸机 network-shell-probe release 检查。本轮开始前，codex/network-default-trust、本地 main、Gitee main 和 GitHub main 均在 7b52223bff404b56ae03b030e8c047d15dcfffc5；本轮的最终本地与双远端同步状态须以 git refs 和 git ls-remote 实际核对为准。
+本块严格属于隔离 TLS fixture：`public_https=false`、`production_time=false`、`production_roots=false`，没有公网连接，也没有修改 Windows 网络配置。它证明 Shell 到真实 Ring3 TLS/HTTP 路径及关键拒绝门可用，不代表公网 HTTPS 或联网闭环。
 
-先前 HTTPS SDK 外层范围验收仍只证明客户端编排和资源清退边界。当前 TCP/443 capability 也只完成授权前置；真实 TLS 握手、Shell https://、大型 HTTPS 用户 ELF、Ring3 私有 TLS endpoint、公网 HTTPS 以及 DHCP/续租/断网恢复/重启联网闭环仍未完成。后续继续按 docs/network-completion-plan.md 接通 Shell 与 provider，再做私有 QEMU TLS endpoint；公网目标仍单独记录。
+正式验收源码摘要为 `d590d4cd38f6017e8e69f585ff9304c638506f5306a523874c626d08e1ece1f3`；唯一网络账本 `docs/network.md` 顶部本轮记录为权威。下一块继续按 `docs/network-completion-plan.md` 推进生产时间/根库的 TLS 请求、指定公网目标 `www.baidu.com` 与 `www.youtube.com`，再贯通 DHCP/DNS、续租或断网恢复、再次 HTTPS 和重启联网。任何公网结果须由实际来宾请求单独举证。
 
 ## 当前有效入口（2026-12-09：生产根库已接入普通启动归档）
 

@@ -75,6 +75,11 @@ network-tcp6-finwait-creator-probe = ["network-tcp6-finwait-rx-probe"]
 network-listener6-probe = ["network-listener-probe", "network-tcp6-probe"]
 network-external-probe = ["network-socket-probe"]
 network-shell-probe = ["network-external-probe"]
+# Real HTTPS command composition. RTC approval remains an explicit fixture assertion.
+network-https-shell-probe = ["network-shell-probe", "large-exec"]
+network-https-shell-denied-control = ["network-https-shell-probe"]
+network-https-shell-time-denied-control = ["network-https-shell-probe"]
+network-https-shell-entropy-denied-control = ["network-https-shell-probe"]
 network-nss-edns-seeded-probe = ["network-shell-probe"]
 # Independent CLI-provider controls preserve the original TCP startup seed.
 network-cli-entropy-unapproved-control = ["network-shell-probe"]

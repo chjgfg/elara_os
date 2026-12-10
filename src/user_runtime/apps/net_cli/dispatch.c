@@ -1,5 +1,7 @@
 #include "../../sdk/net/net.h"
 #include "arguments.h"
+#define EL_NET_CLI_HTTP_DEADLINE_TICKS 8000UL
+#define EL_NET_CLI_HTTPS_DEADLINE_TICKS 32000UL
 /* Public /bin entry. It selects an immutable image policy and carries one deadline. */
 static unsigned char selector[64];
 static el_u64 output,error_output;
@@ -47,31 +49,40 @@ static int read_selector(el_u64 deadline,int *mode){
 }
 int el_main(el_u64 argc,char **argv,char **env){
     output=error_output=0;unsigned out_count=0,err_count=0;
-    const char *entropy_env=0;
+    const char *entropy_env=0,*time_env=0;
     for(;env&&*env;env++){
         if(prefix(*env,"ELARA_STDOUT=")){if(out_count++)return 2;output=decimal(*env+13);}
         else if(prefix(*env,"ELARA_STDERR=")){if(err_count++)return 2;error_output=decimal(*env+13);if(!error_output)return 2;}
         else if(prefix(*env,"ELARA_ENTROPY=")){if(entropy_env)return 2;entropy_env=*env;}
+        else if(prefix(*env,"ELARA_TLS_TIME=")){if(time_env)return 2;time_env=*env;}
     }
     if(out_count!=1||!output)return 1;if(err_count>1)return 2;if(!error_output)error_output=output;
-    el_net_arguments parsed;if(!el_net_cli_arguments(argc,argv,&parsed)){emit(error_output,"usage: /bin/getent hosts NAME | /bin/curl [--http1.1] [-i] http://NAME/PATH\nHTTP only; HTTPS/TLS is unavailable.\n");return 2;}
-    el_u64 now=el_ticks(),deadline=now+8000;if(deadline<now)return failed("dns",EL_NET_INVALID);
+    el_net_arguments parsed;if(!el_net_cli_arguments(argc,argv,&parsed)){emit(error_output,"usage: /bin/getent hosts NAME | /bin/curl [--http1.1] [-i] http[s]://NAME/PATH\n");return 2;}
+    if(parsed.command==EL_NET_COMMAND_HTTPS){
+        if(!entropy_env||!decimal(entropy_env+14)){emit(error_output,"net: https error=3\n");return 1;}
+        if(!time_env||!decimal(time_env+15)){emit(error_output,"net: https error=13\n");return 1;}
+    }
+    el_u64 now=el_ticks();
+    el_u64 budget=parsed.command==EL_NET_COMMAND_HTTPS?EL_NET_CLI_HTTPS_DEADLINE_TICKS:EL_NET_CLI_HTTP_DEADLINE_TICKS;
+    el_u64 deadline=now+budget;if(deadline<now)return failed("dns",EL_NET_INVALID);
     int mode=0;el_net_result result=(el_net_result)read_selector(deadline,&mode);if(result!=EL_NET_OK)return failed("dns",result);
     if(el_ticks()>=deadline)return failed("dns",EL_NET_TIMEOUT);
     char deadline_env[48],out_env[40],err_env[40];
     el_string arguments[8];for(el_u64 i=0;i<argc;i++)arguments[i]=(el_string){argv[i],el_strlen(argv[i])};
-    el_string settings[4]={number_env(out_env,"ELARA_STDOUT=",output),number_env(err_env,"ELARA_STDERR=",error_output),number_env(deadline_env,"ELARA_NET_DEADLINE=",deadline)};
+    el_string settings[5]={number_env(out_env,"ELARA_STDOUT=",output),number_env(err_env,"ELARA_STDERR=",error_output),number_env(deadline_env,"ELARA_NET_DEADLINE=",deadline)};
     const char *path=mode==1?"/lib/net-cli-fixed":"/lib/net-cli-dhcp";
+    if(parsed.command==EL_NET_COMMAND_HTTPS)path=mode==1?"/lib/net-cli-fixed-https":"/lib/net-cli-dhcp-https";
     el_u64 count=argc,settings_count=3;
     if(mode==2){
         el_string selected[8]={{path,el_strlen(path)},{parsed.host,el_strlen(parsed.host)},
             {parsed.path?parsed.path:"/",parsed.path?el_strlen(parsed.path):1},
-            {parsed.command==EL_NET_COMMAND_HTTP?"1":"0",1},{parsed.include_headers?"1":"0",1},
+            {parsed.command==EL_NET_COMMAND_HTTPS?"2":parsed.command==EL_NET_COMMAND_HTTP?"1":"0",1},{parsed.include_headers?"1":"0",1},
             {parsed.http11?"1":"0",1},{"0",1},{deadline_env+19,el_strlen(deadline_env+19)}};
         for(unsigned i=0;i<8;i++)arguments[i]=selected[i];count=8;settings_count=2;
     }
     /* A numeric environment value carries data, never capability authority. */
     if(entropy_env)settings[settings_count++]=(el_string){entropy_env,el_strlen(entropy_env)};
+    if(parsed.command==EL_NET_COMMAND_HTTPS)settings[settings_count++]=(el_string){time_env,el_strlen(time_env)};
     const el_launch request={{path,el_strlen(path)},arguments,count,settings,settings_count,0,0};
     for(;;){if(el_ticks()>=deadline)return failed("exec",EL_NET_TIMEOUT);el_i64 status=el_exec(&request);
         if(status!=-EL_AGAIN)return status<0?failed("exec",status==-13?EL_NET_PERMISSION:EL_NET_IO):(int)status;

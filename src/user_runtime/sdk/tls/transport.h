@@ -22,6 +22,7 @@ typedef struct {
     el_u64 receives;
     el_u64 sent_bytes;
     el_u64 received_bytes;
+    el_u64 error_tick;
     el_u64 send_again;
     el_u64 receive_again;
     el_u64 deadline_hits;

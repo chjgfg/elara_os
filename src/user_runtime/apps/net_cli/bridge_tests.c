@@ -28,7 +28,8 @@ el_net_result el_net_nss_selected_load_dhcp(const el_net_nss_selected_transport 
     loads++;CHECK(p&&cap==4096&&t->dns.deadline==expected_deadline&&t->dns.udp_port==53000&&t->dns.fallback==EL_NET_DNS_UDP_ONLY&&t->attempts==3&&t->retry_ticks==10);
     memset(config,0,sizeof(*config));memset(report,0,sizeof(*report));config->mode=EL_NET_NSS_DHCP;if(late_load)tick=expected_deadline;return load_result;
 }
-el_net_result el_net_nss_selected_resolve_dhcp(const char *host,const el_net_nss_selected_config *config,unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_selected_report *report){
+el_net_result el_net_nss_selected_resolve_dhcp_seeded(const char *host,const el_net_nss_selected_config *config,unsigned char *p,el_u64 cap,el_u64 *ip,el_net_nss_selected_report *report,el_u64 entropy){
+    CHECK(entropy==0);
     queries++;if(rootdot_host)CHECK(config->mode==EL_NET_NSS_DHCP&&!strcmp(host,rootdot_host)&&p&&cap==4096&&report);
     else CHECK(config->mode==EL_NET_NSS_DHCP&&!strcmp(host,"www.baidu.com")&&p&&cap==4096&&report);*ip=0x01020304;if(late_query)tick=expected_deadline;return query_result;
 }
@@ -128,7 +129,7 @@ int main(void){
     const char *bad_stderr[]={"ELARA_STDERR=abc","ELARA_STDERR=0","ELARA_STDERR=","ELARA_STDERR=18446744073709551616"};
     for(unsigned i=0;i<sizeof(bad_stderr)/sizeof(*bad_stderr);i++){reset();selection_text="invalid";char *bad_env[]={"ELARA_STDOUT=11",(char *)bad_stderr[i],0};CASE(public_run(4,curl,bad_env)==2&&!opens&&!reads&&!writes&&!closes&&!execs&&!loads&&!queries&&!http_calls&&!fixed_calls&&!http_attempts&&!result_attempts);}
     reset();short_output=1;CASE(run(3,hosts)==23&&queries==1);
-    reset();char *invalid[]={"/bin/curl","https://www.baidu.com/"};CASE(run(2,invalid)==2&&!opens&&!execs);
+    reset();char *invalid[]={"/bin/curl","ftp://www.baidu.com/"};CASE(run(2,invalid)==2&&!opens&&!execs);
     reset();char *default_env[]={"ELARA_STDOUT=11",0};CASE(public_run(2,invalid,default_env)==2&&writes==1&&last_write==11&&!opens&&!reads&&!closes&&!execs&&!loads&&!queries&&!http_calls&&!fixed_calls&&strstr(captured,"usage:"));
     rootdot_bridge_cases();
     printf("NET_CLI_DHCP_BRIDGE_OK cases=%u checks=%u transport=modeled_only\n",cases,checks);return 0;

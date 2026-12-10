@@ -1,6 +1,9 @@
 #include "mod.h"
 #include "../../tls/platform.h"
 #include "../../tls/roots/verify.h"
+#if EL_NET_HTTPS_DIAGNOSTICS
+#include "../diagnostic/diagnostic.h"
+#endif
 #include <mbedtls/ssl.h>
 #include <psa/crypto.h>
 
@@ -25,6 +28,7 @@ typedef struct {
     el_net_https_cancel_token *cancel;
     el_tls_platform_report platform;
     el_i64 tcp_handle;
+    el_u64 local_port;
     unsigned platform_started;
     unsigned crypto_started;
     unsigned ssl_initialized;
@@ -93,6 +97,43 @@ static el_net_https_result cleanup(https_session *session,
                                    el_net_https_report *report,
                                    el_net_https_result result) {
     if (!session || !report) return EL_NET_HTTPS_CLOSE;
+    report->cleanup_tick = EL_NET_HTTPS_TICKS();
+    report->transport_sends = session->transport.sends;
+    report->transport_receives = session->transport.receives;
+    report->transport_sent_bytes = session->transport.sent_bytes;
+    report->transport_received_bytes = session->transport.received_bytes;
+    report->transport_error_tick = session->transport.error_tick;
+    report->verify_failure_stage = session->verify.failure_stage;
+    report->verify_failure_depth = session->verify.failure_depth;
+    report->verify_last_error = session->verify.last_error;
+#if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
+    report->ca_callback_count = session->verify.ca_callback_count;
+    report->ca_callback_begin_tick = session->verify.ca_callback_begin_tick;
+    report->ca_callback_end_tick = session->verify.ca_callback_end_tick;
+    report->root_entries_read = session->verify.root_entries_read;
+    report->root_entries_hashed = session->verify.root_entries_hashed;
+    report->root_entries_parsed = session->verify.root_entries_parsed;
+    report->root_candidate_count = session->verify.candidate_count;
+#endif
+#if EL_NET_HTTPS_DIAGNOSTICS
+    if (result != EL_NET_HTTPS_OK) {
+        el_net_diagnostic snapshot;
+        report->diagnostic_error = el_net_diagnostic_read(&snapshot);
+        if (!report->diagnostic_error) {
+            report->diagnostic_tcp_count = el_net_diagnostic_word(snapshot.bytes, 16);
+            for (unsigned i = 0; i < report->diagnostic_tcp_count; ++i) {
+                const unsigned char *row = snapshot.bytes + EL_NET_DIAGNOSTIC_HEADER +
+                    i * EL_NET_DIAGNOSTIC_RECORD;
+                if (el_net_diagnostic_word(row, 0) == 2 &&
+                    el_net_diagnostic_port(row, 32) == session->local_port &&
+                    el_net_diagnostic_port(row, 34) == 443) {
+                    report->diagnostic_tcp_state = el_net_diagnostic_word(row, 8);
+                    break;
+                }
+            }
+        }
+    }
+#endif
     if (session->ssl_initialized) {
         mbedtls_ssl_free(&session->ssl);
     }
@@ -111,6 +152,8 @@ static el_net_https_result cleanup(https_session *session,
         report->entropy_error = session->platform.source_error;
         report->live_bytes = session->platform.live_bytes;
         report->peak_bytes = session->platform.peak_bytes;
+        report->provider_allocations = session->platform.allocations;
+        report->provider_peak_allocations = session->platform.peak_allocations;
         report->active_allocations = session->platform.active_allocations;
         session->platform_started = 0;
         if (report->entropy_error &&
@@ -204,16 +247,41 @@ static el_net_https_result handshake(https_session *session,
                                      el_net_https_report *report) {
     while (EL_NET_HTTPS_TICKS() < session->transport.deadline) {
         if (cancelled(session)) return EL_NET_HTTPS_CANCELLED;
+#if defined(EL_NET_HTTPS_TRACE) && EL_NET_HTTPS_TRACE
+        /* Pinned-provider development observation only; state does not drive
+         * policy. Completion uses the public handshake-over predicate. */
+        el_u64 state = (el_u64)session->ssl.MBEDTLS_PRIVATE(state);
+        el_u64 begin = EL_NET_HTTPS_TICKS();
+        int result = mbedtls_ssl_handshake_step(&session->ssl);
+        if (report->trace_count < 32) {
+            el_u64 at = report->trace_count++;
+            report->trace[at].state = state;
+            report->trace[at].begin = begin;
+            report->trace[at].end = EL_NET_HTTPS_TICKS();
+            report->trace[at].result = result;
+        }
+#else
         int result = mbedtls_ssl_handshake(&session->ssl);
+#endif
         report->handshake_steps++;
         if (result == 0) {
-            if (mbedtls_ssl_get_verify_result(&session->ssl) != 0)
+#if defined(EL_NET_HTTPS_TRACE) && EL_NET_HTTPS_TRACE
+            if (!mbedtls_ssl_is_handshake_over(&session->ssl)) continue;
+#endif
+            if (mbedtls_ssl_get_verify_result(&session->ssl) != 0) {
+#if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
+                report->verify_flags = mbedtls_ssl_get_verify_result(&session->ssl);
+#endif
                 return EL_NET_HTTPS_VERIFY;
+            }
             report->verified = 1;
             return EL_NET_HTTPS_OK;
         }
         if (!want(result)) {
             report->tls_error = result;
+#if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
+            report->verify_flags = mbedtls_ssl_get_verify_result(&session->ssl);
+#endif
             return map_tls_error(session, result);
         }
         int waited = wait_io(session, result == MBEDTLS_ERR_SSL_WANT_WRITE);
@@ -328,6 +396,8 @@ el_net_https_result el_net_https_get(const char *host, const char *path,
     el_memset(&session, 0, sizeof(session));
     session.tcp_handle = EL_NET_HTTPS_TCP_CONNECT(config->local_port, config->ipv4,
                                                   443, EL_READ | EL_WRITE, 1);
+    session.local_port = config->local_port;
+    report->connect_tick = EL_NET_HTTPS_TICKS();
     report->tcp_handle = session.tcp_handle;
     if (session.tcp_handle < 0) {
         report->system_error = session.tcp_handle;
@@ -362,6 +432,7 @@ el_net_https_result el_net_https_get(const char *host, const char *path,
     status = mbedtls_ssl_set_hostname(&session.ssl, host);
     if (status) goto tls;
     el_tls_transport_bind(&session.ssl, &session.transport);
+    report->handshake_tick = EL_NET_HTTPS_TICKS();
     {
         el_net_https_result result = handshake(&session, report);
         if (result != EL_NET_HTTPS_OK) {

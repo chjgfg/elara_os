@@ -5,7 +5,9 @@ use crate::timekeeping::{
     TlsTimePolicy,
 };
 use crate::user_runtime::{Errno, IoResult};
-use core::{assert_eq, format_args};
+#[cfg(feature = "network-tls-time-probe")]
+use core::assert_eq;
+use core::format_args;
 pub struct Platform {
     domain: ClockDomain,
     service: TimeService,
@@ -62,14 +64,20 @@ impl Platform {
                 self.domain.sample(at),
                 TlsTimePolicy {
                     uncertainty_ns: 1_000_000_000,
-                    drift_ppm: if cfg!(feature = "network-tls-root-store-probe") {
+                    drift_ppm: if cfg!(any(
+                        feature = "network-tls-root-store-probe",
+                        feature = "network-https-shell-probe"
+                    )) {
                         1_000
                     } else {
                         100_000
                     },
                     valid_for_ticks: if expired {
                         1
-                    } else if cfg!(feature = "network-tls-root-store-probe") {
+                    } else if cfg!(any(
+                        feature = "network-tls-root-store-probe",
+                        feature = "network-https-shell-probe"
+                    )) {
                         60_000
                     } else {
                         1_000
@@ -122,6 +130,7 @@ impl Platform {
             },
         }
     }
+    #[cfg(feature = "network-tls-time-probe")]
     pub fn finish(&self) {
         if cfg!(feature = "network-tls-cert-chain-probe")
             && !cfg!(feature = "network-tls-time-denied-control")
@@ -167,6 +176,7 @@ impl Platform {
             self.object()
         ));
     }
+    #[cfg(feature = "network-tls-time-probe")]
     pub const fn expected_error() -> u64 {
         if cfg!(feature = "network-tls-time-denied-control") {
             9

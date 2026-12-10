@@ -1,5 +1,15 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-11：Shell HTTPS 的真实 Ring3 TLS fixture（正式验收与往返复核通过）
+
+Shell `curl https://…` 现在可以通过现有 NSS/hosts 解析与用户网络 ABI 启动有界 `net-https` ELF；helper 使用固定 TCP/443 授权、显式熵和 TLS 时间 capability，并在响应发布前要求证书验证、TLS 关闭、TCP FIN ACK、句柄关闭及 provider 内存清退全部成功。单映像仍受 1 MiB 启动归档上限约束。
+
+正式命令：`python -X utf8 -B -u tools/network/https_ring3_acceptance.py --out-dir target/network-https-helper/formal-r2`。真实 QEMU/Ring3 的 9 项矩阵通过：TLS 1.3 与 TLS 1.2 各完成一轮 HTTP 200/正文读取；错误主机名、过期证书、不可信根、TCP/443 拒绝、时间 capability 缺失、熵 capability 缺失及损坏握手均在不发布 HTTP 正文的情况下失败。矩阵退出 `HTTPS_RING3_FORMAL_RESULTS_OK cases=9 public_https=false`。
+
+独立审计与证据再导入命令：`python -X utf8 -B -u tools/network/https_ring3_verify.py --out-dir target/network-https-helper/formal-r2 --roundtrip target/network-https-helper/roundtrip-r2 --receipt docs/network-https-ring3-acceptance-2026-12-11.json`。结果为 `HTTPS_RING3_EVIDENCE_AUDIT_OK`，正式 JSON 状态 `milestone_passed`，9/9 案例逐项复核通过；导出包含 2,526 个成员、89,543,186 字节，SHA-256 为 `62e341afcc79916ccc161c8fe63faeb3fd4ab992f9acf91eab952c6bdc25e126`。
+
+本块是受限 loopback/guestfwd TLS fixture：`fixture_only=true`、`public_https=false`、`production_time=false`、`production_roots=false`、公网连接 0、Windows 网络配置变更 0。它验证了真实 Ring3 TLS/HTTP 路径与失败门，不证明公网连接或必需联网闭环。下一步要让标准启动卷的生产根库和已授权时间能力实际参与非夹具 TLS 请求，再验证指定公网目标及 DHCP/DNS、续租或断网恢复、再次 HTTPS 和重启恢复。
+
 ## 2026-12-10：HTTPS TCP/443 独立能力槽（原生正式回归通过，未宣称 HTTPS）
 
 网络 Socket Service 现在把 HTTPS 所需的远端 `443` 授权表示为独立的 `Protocol::Tcp443` policy 槽。普通 `Protocol::Tcp` 仍保持原有 HTTP 远端端口边界；即使普通 TCP policy 的远端区间意外覆盖 `443`，也不能替代显式的 `tcp_443` 授权。一个进程可以同时持有 UDP、HTTP TCP 和 HTTPS TCP 三个独立 policy，范围不会合并。
@@ -2729,9 +2739,9 @@ python -X utf8 -B -u tools/network/history_acceptance.py --qemu D:/develop/works
 | DNS / 缓存 / 策略 | 自有UDP客户端及自动TCP回退、A/AAAA/CNAME、有界解析、来源/事务/问题核对、正负TTL、原deadline和缓冲复用已有；原核心显式4槽持久/流水线TCP及EDNS0 typed legacy策略见顶部；Ring3用户库显式TC到TCP53回退、固定NSS及原VFS读取权限已接；用户态显式4槽持久/流水线TCP的独立同源正式门见顶部；用户EDNS parser/resolver/pipeline/NSS已有显式native入口；resolver与持久pipeline的真实Ring3 wire已通过顶部同源正式回执，seeded EDNS NSS已由c6e7759及正式4次来宾回执交付；默认CLI seeded EDNS已由99c75d8及正式6次来宾/独立复验交付，DNSSEC验签待实现；固定配置交互NSS已接；applied DHCP DNS绑定UDP已有正式验收，交互命令显式选择applied DNS的本批门见顶部；公共getent/curl的DNS事务ID已由e6ce01b及正式17次来宾回执接入受权熵种子；固定源端口53000、其余DNS调用方可信熵、通用CSPRNG、NSS文件自动发布/更新、DNSSEC及完整配置权限仍待接 | 部分实现 |
 | 无线管理 / 认证 | 驱动能力、扫描连接状态机、凭据授权与失败恢复 | 未实现 |
 | VPN 管理 | 隧道及密钥生命周期、显式路由策略与断线恢复 | 未实现 |
-| TLS / 证书库 | 可信随机、握手、主机名/证书/时间验证及密钥清退 | 未实现 |
-| HTTP 等应用协议 | 原Ring3 TCP4有界HTTP/1.0 GET、Content-Length/EOF及指定站点出网已接；HTTP/1.1 chunked、成功FIN/EOF/ACK及同次启动有界连续请求按顶部新同源正式门交付，开发回执不计完成；TLS、重定向、keep-alive及长期端口安全重用待补 | 部分实现 |
-| Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl、受权ip link/ip -4 addr/ip -4 route和netcfg dhcp已接入；命令固定NSS及有限IPv4静态私有网关ping已有正式回执；交互命令显式DHCP NSS的本批门见顶部；有限受权IPv4 ss -tun已由8b483e8及正式6次来宾回执交付，有限IPv6字面量ping6本批待正式native、30次同源来宾及独立复验；完整ss、公网IPv6/更广ping与受权抓包待补 | 部分实现，正式交付以顶部Shell和配置回执为准 |
+| TLS / 证书库 | Mbed TLS freestanding provider、固定NSS ServerAuth根库进入普通启动归档、显式TLS时间授权门、Ring3证书callback及HTTPS外层SDK已有正式验收；顶部2026-12-11完成真实Ring3 Shell TLS 1.2/1.3 loopback fixture 与证书/权限/坏握手拒绝矩阵。该握手使用fixture根和fixture时间，生产根库/可信时间参与的请求、公网HTTPS及联网闭环仍待验 | 部分实现 |
+| HTTP 等应用协议 | 原Ring3 TCP4有界HTTP/1.0 GET、Content-Length/EOF及指定站点出网已接；HTTP/1.1 chunked、成功FIN/EOF/ACK及同次启动有界连续请求按顶部新同源正式门交付；HTTPS Shell/Ring3路径已在隔离fixture完成TLS与HTTP响应验证，生产信任/时间、公网目标、重定向、keep-alive及长期端口安全重用仍待补 | 部分实现 |
+| Shell / 网络诊断 | 真实Ring3 getent hosts及有限HTTP curl、受权ip link/ip -4 addr/ip -4 route和netcfg dhcp已接入；命令固定NSS及有限IPv4静态私有网关ping已有正式回执；Shell HTTPS helper和真实TLS handshake已通过loopback fixture，不能外推为公网HTTPS；交互命令显式DHCP NSS的本批门见顶部；有限受权IPv4 ss -tun已由8b483e8及正式6次来宾回执交付，有限IPv6字面量ping6本批待正式native、30次同源来宾及独立复验；完整ss、公网IPv6/更广ping与受权抓包待补 | 部分实现，正式交付以顶部Shell和配置回执为准 |
 
 ## 后续连续接入顺序
 

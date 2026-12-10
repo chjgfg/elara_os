@@ -19,11 +19,20 @@ mod entropy_probe;
 mod entropy_probe;
 #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
 mod platform_entropy;
-#[cfg(feature = "network-tls-time-probe")]
+#[cfg(any(
+    feature = "network-tls-time-probe",
+    feature = "network-https-shell-probe"
+))]
 mod platform_time;
-#[cfg(feature = "network-tls-time-probe")]
+#[cfg(any(
+    feature = "network-tls-time-probe",
+    feature = "network-https-shell-probe"
+))]
 use device::rtc as rtc_device;
-#[cfg(feature = "network-tls-time-probe")]
+#[cfg(any(
+    feature = "network-tls-time-probe",
+    feature = "network-https-shell-probe"
+))]
 #[allow(dead_code)]
 #[path = "../../device/baremetal/rtc.rs"]
 mod rtc_hardware;
@@ -200,7 +209,10 @@ static mut STACKS: [Stack; RING3_CPU_CAPACITY] = [Stack([0; 65536]); RING3_CPU_C
 static mut CONTEXTS: [Context; 16] = [Context::EMPTY; 16];
 static mut SIGNAL_CONTEXTS: [Option<(TaskKey, memory::SpaceId, Context)>; 16] = [None; 16];
 struct Io {
-    #[cfg(feature = "network-tls-time-probe")]
+    #[cfg(any(
+        feature = "network-tls-time-probe",
+        feature = "network-https-shell-probe"
+    ))]
     time: platform_time::Platform,
     #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
     entropy: platform_entropy::Platform,
@@ -246,7 +258,10 @@ impl Io {
     }
 }
 impl DeviceIo for Io {
-    #[cfg(feature = "network-tls-time-probe")]
+    #[cfg(any(
+        feature = "network-tls-time-probe",
+        feature = "network-https-shell-probe"
+    ))]
     fn read_tls_time(&mut self, object: u64, ticks: u64, output: &mut [u8]) -> IoResult {
         self.time.read(object, ticks, output)
     }
@@ -1005,7 +1020,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         #[cfg(feature = "device-async")]
         async_probe: false,
         io: Io {
-            #[cfg(feature = "network-tls-time-probe")]
+            #[cfg(any(feature = "network-tls-time-probe", feature = "network-https-shell-probe"))]
             time: platform_time::Platform::new(),
             #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
             entropy: platform_entropy::Platform::new(),
@@ -1804,20 +1819,32 @@ fn finish(k: &mut Kernel) -> usize {
         assert_eq!(k.io.volume.bound_processes(), 0);
         assert_eq!(k.runtime.stats().physical.free, k.free);
         pass("multithread_exec_offcpu_commit_tid_budget_cloexec");
-        k.exec_probe = false;
-        k.oom_probe = 1;
-        pressure_spawn(k, 0, 2, 200);
-        let free = k.runtime.stats().physical.free;
-        assert!(
-            free >= 2 * PRESSURE_WORKING_PAGES,
-            "both low pressure working sets must fit"
-        );
-        machine::print(format_args!(
-            "RING3_OOM_CAPACITY phase=lows free={} working={} tasks=2\n",
-            free, PRESSURE_WORKING_PAGES
-        ));
-        let next = k.runtime.dispatch_on(0).unwrap().unwrap();
-        return resume(context_for(k, next));
+        #[cfg(feature = "network-https-shell-probe")]
+        {
+            machine::print(format_args!("HTTPS_OOM_SKIPPED free={} working={} kernel_pages={} reason=large_exec_reserve\n",
+                k.runtime.stats().physical.free, PRESSURE_WORKING_PAGES, KERNEL_HEAP_PAGES));
+            k.exec_probe = false;
+            k.oom_probe = 0;
+            k.shell_probe = true;
+            return launch_file(k, "/bin/shell", &[b"shell"]);
+        }
+        #[cfg(not(feature = "network-https-shell-probe"))]
+        {
+            k.exec_probe = false;
+            k.oom_probe = 1;
+            pressure_spawn(k, 0, 2, 200);
+            let free = k.runtime.stats().physical.free;
+            assert!(
+                free >= 2 * PRESSURE_WORKING_PAGES,
+                "both low pressure working sets must fit"
+            );
+            machine::print(format_args!(
+                "RING3_OOM_CAPACITY phase=lows free={} working={} tasks=2\n",
+                free, PRESSURE_WORKING_PAGES
+            ));
+            let next = k.runtime.dispatch_on(0).unwrap().unwrap();
+            return resume(context_for(k, next));
+        }
     }
     if k.sdk_probe {
         assert_eq!(
@@ -2220,7 +2247,20 @@ fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
                 // The SDK fixture keeps 128 one-page allocations live alongside
                 // its image, stack and TLS mappings. Bound the larger quota to
                 // that explicit capacity probe.
-                pages: if path == "/bin/sdk" { 512 } else { 128 },
+                pages: if path == "/bin/sdk" || cfg!(feature = "network-https-shell-probe") {
+                    512
+                } else {
+                    128
+                },
+                bandwidth: if cfg!(feature = "network-https-shell-probe") {
+                    runtime_policy::Bandwidth {
+                        bytes: 1048576,
+                        period: 1,
+                        burst: 1048576,
+                    }
+                } else {
+                    Spawn::default().bandwidth
+                },
                 ..Spawn::default()
             },
         )
@@ -2248,6 +2288,29 @@ fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
                 .grant(parent.pid, k.io.entropy.identity().object, true, false)
                 .expect("explicit Shell read-only entropy capability");
             let env_entropy = format!("ELARA_ENTROPY={entropy}");
+            #[cfg(feature = "network-https-shell-probe")]
+            {
+                k.io.time.prepare(k.runtime.now());
+                let time = k.runtime.grant(parent.pid, k.io.time.object(), true, false)
+                    .expect("explicit Shell read-only TLS time capability");
+                let env_time = format!("ELARA_TLS_TIME={time}");
+                let entropy_allowed =
+                    !cfg!(feature = "network-https-shell-entropy-denied-control");
+                let time_allowed =
+                    !cfg!(feature = "network-https-shell-time-denied-control");
+                let inherited: &[u64] = match (entropy_allowed, time_allowed) {
+                    (true, true) => &[input, entropy, time],
+                    (true, false) => &[input, entropy],
+                    (false, true) => &[input, time],
+                    (false, false) => &[input],
+                };
+                machine::print(format_args!("HTTPS_SHELL_GRANTS time={} entropy={} fixture_time=true\n", time, entropy));
+                k.runtime.spawn_path(parent.pid, path, args,
+                    &[env_in.as_bytes(), env_out.as_bytes(), env_entropy.as_bytes(), env_time.as_bytes()],
+                    inherited, &mut k.io)
+            }
+            #[cfg(not(feature = "network-https-shell-probe"))]
+            {
             let identity = k.io.entropy.identity();
             machine::print(format_args!("NETWORK_CLI_UART_DUPLEX object=3 token={} stream_handles=1\n", input));
             machine::print(format_args!("NETWORK_CLI_ENTROPY_GRANT instance={} generation={} object={} token={} readable=true inherited={}\n",
@@ -2265,6 +2328,7 @@ fn launch_file(k: &mut Kernel, path: &str, args: &[&[u8]]) -> usize {
                 inherited,
                 &mut k.io,
             )
+            }
         } else {
             k.runtime.spawn_path(
                 parent.pid,

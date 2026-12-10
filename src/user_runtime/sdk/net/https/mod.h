@@ -45,18 +45,48 @@ typedef struct {
     el_net_http_info response;
     el_u64 response_bytes;
     el_u64 handshake_steps;
+#if defined(EL_NET_HTTPS_TRACE) && EL_NET_HTTPS_TRACE
+    el_u64 trace_count;
+    struct { el_u64 state, begin, end; el_i64 result; } trace[32];
+#endif
     el_u64 writes;
     el_u64 reads;
     el_u64 sent_bytes;
     el_u64 received_bytes;
+    el_u64 transport_sends;
+    el_u64 transport_receives;
+    el_u64 transport_sent_bytes;
+    el_u64 transport_received_bytes;
+    el_u64 connect_tick;
+    el_u64 handshake_tick;
+    el_u64 cleanup_tick;
+    el_u64 transport_error_tick;
+    el_i64 diagnostic_error;
+    el_u64 diagnostic_tcp_state;
+    el_u64 diagnostic_tcp_count;
     el_i64 tcp_handle;
     el_i64 tls_error;
     el_i64 system_error;
+    el_i64 verify_last_error;
+    unsigned verify_failure_stage;
+    int verify_failure_depth;
+#if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
+    el_u64 verify_flags;
+    unsigned ca_callback_count;
+    el_u64 ca_callback_begin_tick;
+    el_u64 ca_callback_end_tick;
+    el_u64 root_entries_read;
+    el_u64 root_entries_hashed;
+    el_u64 root_entries_parsed;
+    unsigned root_candidate_count;
+#endif
     el_i64 close_error;
     el_i64 cleanup_error;
     el_i64 entropy_error;
     el_u64 live_bytes;
     el_u64 peak_bytes;
+    el_u64 provider_allocations;
+    el_u64 provider_peak_allocations;
     el_u64 active_allocations;
     unsigned verified;
     unsigned closed;

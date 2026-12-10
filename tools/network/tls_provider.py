@@ -132,7 +132,8 @@ def build(fetch=False):
     out.mkdir(exist_ok=True)
     crypto = UPSTREAM / 'tf-psa-crypto'
     sources = sorted((UPSTREAM / 'library').glob('*.c'))
-    for directory in ['core', 'dispatch', 'extras', 'platform', 'utilities', 'drivers/builtin/src']:
+    for directory in ['core', 'dispatch', 'extras', 'platform', 'utilities',
+                      'drivers/builtin/src']:
         sources += sorted((crypto / directory).glob('*.c'))
     common = flags()
     headers = {p.relative_to(SDK).as_posix(): digest(p) for p in sorted(SDK.rglob('*.h'))}
@@ -162,7 +163,13 @@ def build(fetch=False):
                 item.cancel()
             raise
     library = BASE / 'libelara-mbedtls.a'
-    archive = run([ZIG, 'ar', 'rcs', library, *objects])
+    # ar rcs updates an existing archive and retains removed members. Build
+    # a fresh archive before publication so changed source rosters cannot
+    # silently link stale code.
+    import uuid
+    candidate = BASE / ('libelara-mbedtls-' + uuid.uuid4().hex + '.a')
+    archive = run([ZIG, 'ar', 'rcs', candidate, *objects])
+    candidate.replace(library)
     binary = BASE / 'tls_provider_probe.elf'
     result = run([*common, '-static', '-Wl,-e,_start,--gc-sections,-s,--build-id=none,-z,max-page-size=4096,--no-undefined',
                   '-Wl,-T,' + str(ROOT / 'src/user_runtime/apps/link.ld'),

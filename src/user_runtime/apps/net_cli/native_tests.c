@@ -114,7 +114,7 @@ int main(void){
     CASE(run(3,get)==0&&config_calls==1&&dns_calls==1&&!http_calls&&strcmp(captured,"1.2.3.4 www.baidu.com\n")==0,"getent actual formatting and NSS call");
     CASE(run(2,curl)==0&&dns_calls==1&&http_calls==1&&strcmp(captured,"body")==0,"curl body only");
     CASE(run(3,head)==0&&strstr(captured,"HTTP/1.0 200 OK\r\n")&&strstr(captured,"\r\n\r\nbody"),"curl header inclusion");
-    const char *bad[]={"https://www.baidu.com/","http://user@www.baidu.com/","http://www.baidu.com:81/","http://www.baidu.com/#fragment","http://-bad/","http://bad-/","http://a..b/","http://www.baidu.com/\rInjected","http://www.baidu.com/?hello world","http://www.baidu.com?query"};
+    const char *bad[]={"ftp://www.baidu.com/","http://user@www.baidu.com/","http://www.baidu.com:81/","http://www.baidu.com/#fragment","http://-bad/","http://bad-/","http://a..b/","http://www.baidu.com/\rInjected","http://www.baidu.com/?hello world","http://www.baidu.com?query"};
     for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++){char *args[]={"curl",(char *)bad[i]};CASE(run(2,args)==2&&!config_calls&&!dns_calls&&!http_calls,"unsupported or unsafe URL emits no config or network request");}
     dns_error=EL_NET_TIMEOUT;CASE(run(2,curl)==28&&dns_calls==1&&!http_calls,"DNS timeout preserves stage and prevents HTTP");dns_error=EL_NET_NO_ADDRESS;CASE(run(3,get)==6&&!http_calls,"getent no-address failure");dns_error=EL_NET_OK;
     http_error=EL_NET_TOO_BIG;CASE(run(2,curl)==63&&http_calls==1&&!strstr(captured,"HTTP/1.0"),"partial response not printed as success");http_error=EL_NET_OK;

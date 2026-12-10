@@ -68,6 +68,7 @@ int el_tls_transport_send(void *opaque, const unsigned char *buffer, size_t leng
         return MBEDTLS_ERR_SSL_WANT_WRITE;
     }
     transport->last_error = result ? result : -EL_AGAIN;
+    transport->error_tick = EL_TLS_TRANSPORT_TICKS();
     return result == -EL_INTR ? MBEDTLS_ERR_SSL_TIMEOUT
                               : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 }

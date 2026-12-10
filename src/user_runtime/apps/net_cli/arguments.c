@@ -32,11 +32,14 @@ int el_net_cli_arguments(unsigned long argc,char **argv,el_net_arguments *out){
         else return 0;
     }
     const char *url=argv[at];if(!url)return 0;
-    const char *scheme="http://";for(unsigned i=0;i<7;i++)if(url[i]!=scheme[i])return 0;
-    const char *host=url+7;unsigned long n=0;
+    const char *scheme="http";for(unsigned i=0;i<4;i++)if(url[i]!=scheme[i])return 0;
+    unsigned start=4;enum el_net_command command=EL_NET_COMMAND_HTTP;
+    if(url[start]=='s'){start++;command=EL_NET_COMMAND_HTTPS;}
+    if(url[start++]!=':'||url[start++]!='/'||url[start++]!='/')return 0;
+    const char *host=url+start;unsigned long n=0;
     while(n<255&&host[n]&&host[n]!='/'&&host[n]!='?'&&host[n]!='#')n++;
     if(!hostname(host,n,out->host)||host[n]=='?'||host[n]=='#')return 0;
     const char *path=host[n]?host+n:"/";unsigned long size=0;
     while(path[size]){unsigned char c=(unsigned char)path[size];if(c<=32||c>=127||c=='#'||size>=1024)return 0;size++;}
-    out->command=EL_NET_COMMAND_HTTP;out->path=path;return 1;
+    out->command=command;out->path=path;return 1;
 }

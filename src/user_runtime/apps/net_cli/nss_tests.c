@@ -231,7 +231,7 @@ int main(void){
     reset(NORMAL);write_failure=1;CASE(el_main(3,http,env)==23&&http_closed==1);
     reset(NORMAL);char *duplicate[]={"curl","--http1.1","--http1.1","http://www.baidu.com/robots.txt"};
     CASE(el_main(4,duplicate,env)==2&&!opened&&!udp_opens&&!tcp_opens);
-    reset(NORMAL);char *tls[]={"curl","--http1.1","https://www.baidu.com/robots.txt"};
+    reset(NORMAL);char *tls[]={"curl","--http1.1","ftp://www.baidu.com/robots.txt"};
     CASE(el_main(3,tls,env)==2&&!opened&&!udp_opens&&!tcp_opens);
     reset(NORMAL);exec_failure=1;CASE(el_main(3,http,env)==1&&execs==1&&dns_closed==1&&!tcp_opens&&strstr(captured,"net: http error=10\n"));
     reset(NORMAL);exec_again=2;CASE(el_main(3,http,env)==0&&execs==3&&exec_sleeps==2&&tcp_opens==1&&!strcmp(captured,"body"));
@@ -314,7 +314,7 @@ int main(void){
     reset(NORMAL);write_failure=1;CASE(run(1,0,"www.baidu.com")==23&&tcp_opens==1);
     reset(NORMAL);short_output=1;CASE(run(1,0,"www.baidu.com")==23&&captured_size==3);
     reset(NORMAL);expected_host="www.youtube.com";CASE(run(0,0,"WWW.YOUTUBE.COM")==0&&udp_opens==1);
-    reset(NORMAL);char *bad[]={"/bin/curl","https://www.baidu.com/"};char *env[]={"ELARA_STDOUT=11",0};
+    reset(NORMAL);char *bad[]={"/bin/curl","ftp://www.baidu.com/"};char *env[]={"ELARA_STDOUT=11",0};
     CASE(el_main(2,bad,env)==2&&!opened&&!udp_opens&&!tcp_opens);
     rootdot_chain_cases();
     printf("NET_CLI_NSS_CHAIN_OK cases=%u checks=%u transport=modeled_only edns_default=0\n",cases,checks);return 0;

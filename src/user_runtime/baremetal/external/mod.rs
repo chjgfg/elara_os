@@ -235,7 +235,11 @@ impl Probe {
                 buffers,
                 0,
                 tcp_seed,
-                10000,
+                if cfg!(feature = "network-https-shell-probe") {
+                    600_000
+                } else {
+                    10_000
+                },
             )
             .unwrap();
             Box::new(Service::with_tcp_pools(network, [(interface, pool)]).unwrap())
@@ -503,7 +507,8 @@ impl Probe {
         #[cfg(all(
             not(feature = "network-dhcp-dns-probe"),
             not(feature = "network-echo6-rx-probe"),
-            not(feature = "network-ping6-probe")
+            not(feature = "network-ping6-probe"),
+            not(feature = "network-https-shell-probe")
         ))]
         let policies = if cfg!(feature = "network-ping-probe") {
             PolicySet::triple(
@@ -515,9 +520,24 @@ impl Probe {
         } else {
             PolicySet::pair(udp, tcp).unwrap()
         };
+        #[cfg(feature = "network-https-shell-probe")]
+        let policies = if cfg!(feature = "network-https-shell-denied-control") {
+            PolicySet::pair(udp, tcp).unwrap()
+        } else {
+            PolicySet::triple(
+                udp,
+                tcp,
+                Policy::tcp_443(self.interface, [54000; 2], Ipv4([0; 4]), 0, [true; 2]).unwrap(),
+            )
+            .unwrap()
+        };
         self.service
             .authorize_policies(runtime, pid, policies)
             .unwrap();
+        #[cfg(feature = "network-https-shell-probe")]
+        self.service
+            .authorize_diagnostic(runtime, pid, [self.interface])
+            .expect("HTTPS fixture read-only socket state grant");
         #[cfg(feature = "network-tcp-ports-probe")]
         machine::print(format_args!(
             "TCP_PORT_GRANT local={}..{} peer=80 original_service=true\n",
@@ -835,19 +855,28 @@ impl Probe {
             (0, 0, 0),
             "EXTERNAL_NETWORK_REFERENCES"
         );
-        if cfg!(feature = "network-diagnostic-only-control") {
+        let no_wire_expected = cfg!(any(
+            feature = "network-diagnostic-only-control",
+            feature = "network-https-shell-denied-control",
+            feature = "network-https-shell-time-denied-control"
+        ));
+        let low_wire_expected =
+            cfg!(feature = "network-https-shell-entropy-denied-control");
+        if no_wire_expected {
             assert_eq!(
                 (self.tx, self.rx, self.dropped),
                 (0, 0, 0),
-                "DIAGNOSTIC_ONLY_NO_WIRE"
+                "NO_WIRE_CONTROL"
             );
+        } else if low_wire_expected {
+            assert!(self.tx > 0 && self.rx > 0, "HTTPS_ENTROPY_DENIED_TCP_WIRE");
         } else {
             assert!(self.tx > 240 && self.rx > 240, "EXTERNAL_NETWORK_REAL_WIRE");
         }
         #[cfg(feature = "network-dhcp-dns-probe")]
         assert!(self.dhcp_bound && self.dhcp_stopped, "DHCP_RING3_LIFECYCLE");
         let irqs = self.stack.interrupt_count(0).unwrap();
-        if !cfg!(feature = "network-diagnostic-only-control") {
+        if !no_wire_expected {
             assert!(irqs > 0, "EXTERNAL_NETWORK_IRQ");
         }
         machine::print(format_args!("EXTERNAL_NETWORK_LIFECYCLE actors=0 sockets=0 references=0 tx={} rx={} dropped={} irq={}\n",self.tx,self.rx,self.dropped,irqs));

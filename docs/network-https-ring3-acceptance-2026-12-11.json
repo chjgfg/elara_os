@@ -1,0 +1,82 @@
+{
+  "schema": "elara.https-ring3.acceptance.v1",
+  "status": "milestone_passed",
+  "formal_acceptance": true,
+  "source_sha256": "d590d4cd38f6017e8e69f585ff9304c638506f5306a523874c626d08e1ece1f3",
+  "cases": [
+    {
+      "control": "allow",
+      "tls_version": "1.3",
+      "exit_code": 33,
+      "server_rows": 1,
+      "http_success": true
+    },
+    {
+      "control": "allow",
+      "tls_version": "1.2",
+      "exit_code": 33,
+      "server_rows": 1,
+      "http_success": true
+    },
+    {
+      "control": "wrong-host",
+      "tls_version": "1.3",
+      "exit_code": 33,
+      "server_rows": 0,
+      "http_success": false
+    },
+    {
+      "control": "expired-cert",
+      "tls_version": "1.3",
+      "exit_code": 33,
+      "server_rows": 0,
+      "http_success": false
+    },
+    {
+      "control": "untrusted-root",
+      "tls_version": "1.3",
+      "exit_code": 33,
+      "server_rows": 0,
+      "http_success": false
+    },
+    {
+      "control": "tcp-denied",
+      "tls_version": "1.3",
+      "exit_code": 33,
+      "server_rows": 0,
+      "http_success": false
+    },
+    {
+      "control": "time-denied",
+      "tls_version": "1.3",
+      "exit_code": 33,
+      "server_rows": 0,
+      "http_success": false
+    },
+    {
+      "control": "entropy-denied",
+      "tls_version": "1.3",
+      "exit_code": 33,
+      "server_rows": 0,
+      "http_success": false
+    },
+    {
+      "control": "bad-handshake",
+      "tls_version": "1.3",
+      "exit_code": 33,
+      "server_rows": 0,
+      "http_success": false
+    }
+  ],
+  "fixture_only": true,
+  "public_https": false,
+  "production_time": false,
+  "production_roots": false,
+  "host_network_configuration_changes": 0,
+  "public_connections": 0,
+  "roundtrip": {
+    "archive_sha256": "62e341afcc79916ccc161c8fe63faeb3fd4ab992f9acf91eab952c6bdc25e126",
+    "archive_bytes": 89543186,
+    "members": 2526
+  }
+}

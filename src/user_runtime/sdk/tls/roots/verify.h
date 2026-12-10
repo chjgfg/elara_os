@@ -26,6 +26,14 @@ typedef struct {
     el_i64 last_error;
     unsigned failure_stage;
     int failure_depth;
+#if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
+    unsigned ca_callback_count;
+    el_u64 ca_callback_begin_tick;
+    el_u64 ca_callback_end_tick;
+    el_u64 root_entries_read;
+    el_u64 root_entries_hashed;
+    el_u64 root_entries_parsed;
+#endif
 } el_tls_root_verify;
 
 void el_tls_root_verify_init(el_tls_root_verify *, el_u64 time_handle,
