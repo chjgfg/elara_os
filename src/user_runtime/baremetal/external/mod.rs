@@ -3,7 +3,8 @@
 mod netd;
 #[cfg(all(
     feature = "network-netd-supervision",
-    any(feature = "network-shell-probe", feature = "network-dhcp-dns-probe")
+    any(feature = "network-shell-probe", feature = "network-dhcp-dns-probe"),
+    not(feature = "network-https-lifecycle-probe")
 ))]
 core::compile_error!("netd supervision requires its independent DHCP service profile");
 #[cfg(feature = "network-ping6-probe")]
@@ -201,7 +202,10 @@ impl Probe {
         #[cfg(feature = "network-dhcp-dns-probe")]
         let service = Box::new(Service::new(network).unwrap());
         #[cfg(not(feature = "network-dhcp-dns-probe"))]
-        let service = if cfg!(feature = "network-netd-tcp-recovery-probe") {
+        let service = if cfg!(any(
+            feature = "network-netd-tcp-recovery-probe",
+            feature = "network-https-lifecycle-probe"
+        )) {
             // Reserve these same two socket buffers before the first DHCP lease.
             // Later family loss retires descriptors without rebuilding this pool.
             let storage = Box::leak(Box::new([SocketStorage::EMPTY; 2]));
@@ -291,6 +295,20 @@ impl Probe {
     }
     pub fn socket_start(&mut self, runtime: &mut Processes, pids: [Pid; 2]) {
         self.authorize(runtime, pids[0]);
+    }
+    #[cfg(feature = "network-https-lifecycle-probe")]
+    pub fn lifecycle_start(&mut self, runtime: &mut Processes, pid: Pid) {
+        self.authorize(runtime, pid);
+        if !cfg!(feature = "network-https-lifecycle-query-denied-control") {
+            self.service
+                .authorize_query(runtime, pid, [self.interface])
+                .unwrap();
+        }
+        machine::print(format_args!(
+            "HTTPS_LIFECYCLE_CLIENT_GRANT pid={} dhcp_control=false query={} tcp443=true\n",
+            pid.raw(),
+            !cfg!(feature = "network-https-lifecycle-query-denied-control")
+        ));
     }
     #[cfg(feature = "network-diagnostic-probe")]
     pub fn shell_start(&mut self, runtime: &mut Processes, pid: Pid) {
@@ -626,7 +644,10 @@ impl Probe {
             self.interface,
             runtime.now().checked_mul(10).unwrap(),
         );
-        #[cfg(feature = "network-netd-tcp-recovery-probe")]
+        #[cfg(any(
+            feature = "network-netd-tcp-recovery-probe",
+            feature = "network-https-lifecycle-probe"
+        ))]
         if matches!(
             self.service.tcp_pool_attachment(self.interface).unwrap(),
             crate::network::tcp::channels::Attachment::Suspended { epoch: 0 }

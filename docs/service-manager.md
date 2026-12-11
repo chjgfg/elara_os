@@ -14,6 +14,12 @@
 
 r2正式max重启后及SSE首启均在wait beta失败。追加仅修改init超时观察分支的max重启对照，确认beta曾发生StartTimeout，随后TERM并回滚；原SSE失败的具体Manager原因未由原件证明。r3只在诊断cache_diagnostics按同Runtime完整Stamp复用资源快照，减少持锁重复扫描32768物理项及映射表的成本；仍逐用户trap/新context获取实时CPU和完整身份，health保留原tick检测和独立stats读取，缓存只供取证。未修改1500tick命令deadline、服务启动期限或资源停止/回收门。target内单变量对照与正式r3分别各自通过max/SSE四boot，互不替代。正式max耗时43.015/37.687秒、SSE33.547/32.719秒，四次均exit33，原依赖/重启/强停/风暴/失败/重复生命周期及资源回收门保持通过。服务盘未提供独占诊断设备，DIAG_STORAGE Unavailable reason=Identify保持typed降级，不算持久化成功。原失败、对照、r3 ELF与语义审计的精确链接统一保留在诊断集成节。
 
+## 2026-12-12：受限服务网络域隔离与 netd/HTTPS 启动集成
+
+受限 spawn_path_limited 服务保留文件授权继承，但不再经 inherit_services 隐式继承管理者网络域；可信 binder 对精确 Pid/TaskKey/代际另授所需权限。普通 spawn_path 子进程保持原继承规则。此为后续网络集成范围，前文“未改网络实现”等语句只描述原服务里程碑。
+
+专用 network-https-lifecycle-probe 中，init 获显式 UART/熵/TLS 时间三句柄及 512 页预算，沿原终端进程组和普通 spawn 交接 Shell；netd 只获 DHCP control，真实 query/UDP/TCP443 均拒绝。新增原生继承正反例、摘除隔离门后指定断言变红和原监督 max/SSE 四次启动均通过；原始服务身份、启动卷及资源全回收由[网络正式回执](network-https-dhcp-boot-acceptance-2026-12-12.json)背书。未宣称生产可信时间、长期运行或 HTTPS 恢复全矩阵完成。
+
 ## 实现入口和接线
 
 - [模块入口](../src/service_manager/mod.rs)：集中导出配置、策略、状态和 ABI。

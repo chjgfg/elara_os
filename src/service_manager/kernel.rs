@@ -33,6 +33,11 @@ pub fn launch(k: &mut Kernel) -> usize {
         .spawn(
             APP,
             Spawn {
+                pages: if cfg!(feature = "network-https-lifecycle-probe") {
+                    512
+                } else {
+                    128
+                },
                 bandwidth: crate::task_runtime::policy::Bandwidth {
                     bytes: 1_048_576,
                     period: 1,
@@ -43,19 +48,60 @@ pub fn launch(k: &mut Kernel) -> usize {
         )
         .unwrap();
     k.io.volume.bind(parent.pid).unwrap();
-    let output = k.runtime.grant(parent.pid, 1, false, true).unwrap();
+    let output = k
+        .runtime
+        .grant(
+            parent.pid,
+            if cfg!(feature = "network-https-lifecycle-probe") {
+                3
+            } else {
+                1
+            },
+            cfg!(feature = "network-https-lifecycle-probe"),
+            true,
+        )
+        .unwrap();
     let env = format!("ELARA_STDOUT={output}");
+    #[cfg(feature = "network-https-lifecycle-probe")]
+    let (settings, handles) = {
+        let entropy = k
+            .runtime
+            .grant(parent.pid, k.io.entropy.identity().object, true, false)
+            .unwrap();
+        k.io.time.prepare(k.runtime.now());
+        let time = k
+            .runtime
+            .grant(parent.pid, k.io.time.object(), true, false)
+            .unwrap();
+        (
+            [
+                env.clone(),
+                format!("ELARA_ENTROPY={entropy}"),
+                format!("ELARA_TLS_TIME={time}"),
+            ],
+            [output, entropy, time],
+        )
+    };
+    #[cfg(feature = "network-https-lifecycle-probe")]
+    let (environment, inherited) = (settings.each_ref().map(|s| s.as_bytes()), &handles[..]);
+    #[cfg(not(feature = "network-https-lifecycle-probe"))]
+    let (environment, inherited) = ([env.as_bytes()], &[output][..]);
     let child = k
         .runtime
         .spawn_path(
             parent.pid,
             "/bin/init",
             &[b"init"],
-            &[env.as_bytes()],
-            &[output],
+            &environment,
+            inherited,
             &mut k.io,
         )
         .expect("real Ring3 init load");
+    #[cfg(feature = "network-https-lifecycle-probe")]
+    {
+        k.io.network.lifecycle_start(&mut k.runtime, child.pid);
+        k.runtime.bind_terminal(child.pid, 3).unwrap();
+    }
     k.runtime.exit(parent.pid, Exit::Code(0)).unwrap();
     k.runtime.flush_io(&mut k.io).unwrap();
     k.services = Some(Box::new(Control::bind(child.pid.raw(), child.task)));
@@ -76,6 +122,8 @@ pub fn finish(k: &mut Kernel) -> ! {
     assert_eq!(m.timers(), 0, "service timers leaked");
     #[cfg(feature = "network-netd-supervision")]
     {
+        #[cfg(feature = "network-https-lifecycle-probe")]
+        k.io.entropy.finish();
         k.io.network.supervision_done(&mut k.runtime);
         k.free += crate::network_probe::DMA_PAGES;
     }

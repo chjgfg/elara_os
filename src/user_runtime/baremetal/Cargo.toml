@@ -77,6 +77,8 @@ network-external-probe = ["network-socket-probe"]
 network-shell-probe = ["network-external-probe"]
 # Real HTTPS command composition. RTC approval remains an explicit fixture assertion.
 network-https-shell-probe = ["network-shell-probe", "large-exec"]
+network-https-lifecycle-probe = ["network-https-shell-probe", "network-netd-supervision"]
+network-https-lifecycle-query-denied-control = ["network-https-lifecycle-probe"]
 network-https-shell-denied-control = ["network-https-shell-probe"]
 network-https-shell-time-denied-control = ["network-https-shell-probe"]
 network-https-shell-entropy-denied-control = ["network-https-shell-probe"]

@@ -1,8 +1,26 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-12：受管 netd 冷启动 DHCP、系统 DNS、公网 HTTPS 与同盘重启（本块正式通过）
+
+专用真实 Ring3 启动配置 network-https-lifecycle-probe 从无 IPv4 地址、无默认路由开始，由已有服务管理器启动独立 netd；netd 完成实际 DHCP DORA，原网络服务发布 DNS，init 再通过普通 spawn 启动原 Shell。百度和 Chinaz 的 /robots.txt 均完成首次启动及同盘重启，四次均 HTTP/1.1 200、curl 0、QEMU 33。启动卷只提供 dhcp 1 0、hosts: dns 和空 hosts，没有 resolv.conf 或预置来宾地址。使用普通启动卷固定的 113 根生产 NSS ServerAuth 根库。专用配置验收不表示默认发行镜像已经采用该策略。
+
+init 只有 query 与受限 socket 权限，没有 DHCP control；netd 的 PID、TaskKey 和服务代际独立，只获 DHCP control，真实 query/UDP/TCP443 调用全部返回 Permission。受限服务装载现在只继承文件授权，不再隐式继承管理者网络域；普通子进程保持原继承规则。仅摘掉隔离门的严格编译副本，在指定权限断言真实变红（exit 101）。原两组 TCP 缓冲在首次租约后附着 epoch 1，没有重建缓冲；恢复后的再次附着仍待下一块。
+
+正式入口是 tools/network/https_lifecycle.py 的 --formal 模式，证据为 target/network-https-lifecycle/formal-r5。首轮 Chinaz 的 TLS 握手通过，但 HTTP 响应不完整，生产路径以 EL_NET_HTTPS_TRUNCATED=15 拒绝，未计通过；原日志和构建完整保留于 formal-r5/failed-chinaz-attempt-1。已归档的 formal-r5/resume-driver.py 核对同一 1248 项冻结输入后继续未完成阶段，先前通过项不重写、不放宽门。最终输出 HTTPS_DHCP_BOOT_FORMAL_RESULTS_OK positive=4 controls=2 regression=6 supervision=4 failed_public_attempts=1 production_time=false complete_p3=false。
+
+正式矩阵有 16 次通过启动：公网首次/重启 4 次、query 与 DHCP 权限拒绝 2 次、原默认 max/SSE 与网络配置首次/重启 6 次、原 netd 监督 max/SSE 首次/重启 4 次；另保留 1 次公网失败尝试。原生共享 1386 项、4 项 no_std、rustfmt 和严格 Clippy 通过。两个拒绝对照无网络报文、无静态回退；四次公网均完成原 Shell/终端场景，结束 actors/sockets/references 与 provider live_bytes 全为 0，DMA 回收 3 页。百度/Chinaz TLS 峰值分别为 55,980/63,874 字节，原 131,072 字节上限不变。
+
+监督验收工具改为只打包明确 17 个必需 ELF，启动卷保持 22 个普通文件，避免共享缓存累积的旧程序误入卷；原 32 文件容量不扩大。污染卷触发 TooManyFiles；同一失败内核只换明确清单启动卷后，原监督场景全部通过。本轮正式回归再次逐 ELF、卷摘要和文件清单核对。串口观察器只剥离插入统计行的完整 NIC 报文记录；把 live_bytes=0 改成 1 的真实日志仍被拒绝。
+
+独立命令为 python -X utf8 -B -u tools/network/https_lifecycle_verify.py --out-dir target/network-https-lifecycle/formal-r5 --roundtrip target/network-https-lifecycle/roundtrip-r5 --receipt docs/network-https-dhcp-boot-acceptance-2026-12-12.json。输出 HTTPS_DHCP_BOOT_EVIDENCE_AUDIT_OK；[正式回执](network-https-dhcp-boot-acceptance-2026-12-12.json) 为 milestone_passed。源码、工具、锁定依赖、原始串口、DORA/wire、服务归属、内核/启动卷和同盘代际独立核对通过，6 类篡改全部拒绝。导出 4079 个成员、118,590,258 字节，SHA-256 377a255944d938d2e52bd4aa912c32770db5182b602a0cb5b4bd3358adca9260；重新导入后再次完整审计通过。
+
+边界保持 fixture_time=true、production_time=false、complete_p3=false、renewal_recovery_verified=false、Windows 网络配置变更 0。RTC 仍是显式 fixture_operator_assertion；未认证生产时间，未验收同次运行中的 T1/T2、NAK/到期、链路恢复、地址/DNS 变化或服务重启后的再次 HTTPS。重启走真实重新 DHCP 获取，没有宣称持久租约恢复。下一块按 P3 补恢复路径，网络整体尚未完成。
+
+本次交付后执行已授权清理：211 个旧目录共 10,446,616,011 字节已归档为 2,064,177,716 字节，40,926 件逐文件重新读入核验通过；formal-r4 另 220,150,163 字节已归档为 49,660,038 字节，2,423 件核验通过。入口为 target/network-https-lifecycle 下 cleanup-inventory-2026-12-12.json、两个归档 manifest 和两个 cleanup apply 脚本。保留最终正式证据、归档、清单、共享缓存、全部旧 worktree 与其他会话文件；实际清理结果和 Git 交付身份读取该目录对应回执，双远端分别 ls-remote 核对。
+
 ## 2026-12-11：百度与 Chinaz 公网 HTTPS（正式验收与影响面复核通过）
 
-用户将第二个公网目标改为 `ping.chinaz.com`。当前真实 Ring3 Shell 已分别执行 `run /bin/curl -i https://www.baidu.com/robots.txt` 和 `run /bin/curl -i https://ping.chinaz.com/robots.txt`，两站均返回 HTTP/1.1 200、curl 状态 0、QEMU 退出 33，并完成原 Shell 场景与 DMA 回收。DNS wire 查询和 TLS ClientHello SNI 均为实际目标名；使用普通启动归档中的固定 113 根 NSS ServerAuth 根库，证书验证标志为 0。两站 provider 峰值分别为 55,980/63,874 字节，结束 live_bytes=0，槽位/字节额度耗尽和分配失败均为 0；TLS live-byte 上限保持 131,072，分配槽位上限为 192。
+2026-12-12 修订：本节保留 12-11 静态公网探针的历史边界，新增受管 DHCP 与同盘重启证据见本账本顶部。用户将第二个公网目标改为 `ping.chinaz.com`。当前真实 Ring3 Shell 已分别执行 `run /bin/curl -i https://www.baidu.com/robots.txt` 和 `run /bin/curl -i https://ping.chinaz.com/robots.txt`，两站均返回 HTTP/1.1 200、curl 状态 0、QEMU 退出 33，并完成原 Shell 场景与 DMA 回收。DNS wire 查询和 TLS ClientHello SNI 均为实际目标名；使用普通启动归档中的固定 113 根 NSS ServerAuth 根库，证书验证标志为 0。两站 provider 峰值分别为 55,980/63,874 字节，结束 live_bytes=0，槽位/字节额度耗尽和分配失败均为 0；TLS live-byte 上限保持 131,072，分配槽位上限为 192。
 
 正式命令：`python -X utf8 -B -u tools/network/https_public_acceptance.py --out-dir target/network-https-public/formal-baidu-chinaz-r23`，输出 `HTTPS_PUBLIC_FORMAL_RESULTS_OK cases=2 public_connections=2 production_time=false`。独立命令：`python -X utf8 -B -u tools/network/https_public_verify.py --out-dir target/network-https-public/formal-baidu-chinaz-r23 --roundtrip target/network-https-public/roundtrip-baidu-chinaz-r23 --receipt docs/network-https-public-acceptance-2026-12-11.json`，输出 `HTTPS_PUBLIC_EVIDENCE_AUDIT_OK`；[正式回执](network-https-public-acceptance-2026-12-11.json) 为 milestone_passed。归档 65,245,897 字节、1,221 个成员，SHA-256 `f45e9b9c930e29b6e7de465ed4808f09730b48fe1907cd4f5ec9d30267157cbb`；源码、工具、生产根库、实际启动卷/helper 与原始串口记录重新导入后再次独立审计通过，6 类回执篡改全部拒绝。
 

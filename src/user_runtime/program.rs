@@ -338,7 +338,16 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
             self.load_authorized_path(parent, path, args, env, files)?
         };
         let install = (|| {
-            inherit_services(io, parent, boot.pid)?;
+            if restricted {
+                // A managed service starts with its own empty network domain.
+                // The trusted service binding may grant that exact instance
+                // authority after launch; manager grants are not ambient rights.
+                io.files()
+                    .ok_or(Errno::NotImplemented)?
+                    .inherit(parent, boot.pid)?;
+            } else {
+                inherit_services(io, parent, boot.pid)?;
+            }
             self.processes[boot.task.slot()]
                 .as_mut()
                 .expect("child")

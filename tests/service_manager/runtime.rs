@@ -9,6 +9,108 @@ struct Files {
     reads: usize,
     actors: Vec<Pid>,
 }
+struct NetworkFiles {
+    files: Files,
+    sockets: crate::network_runtime::sockets::Service<'static>,
+}
+impl DeviceIo for NetworkFiles {
+    fn read(&mut self, _: u64, _: &mut [u8]) -> IoResult {
+        panic!("unexpected read")
+    }
+    fn write(&mut self, _: u64, _: &[u8]) -> IoResult {
+        panic!("unexpected write")
+    }
+    fn files(&mut self) -> Option<&mut dyn FileServices> {
+        Some(&mut self.files)
+    }
+    fn sockets(&mut self) -> Option<&mut dyn SocketServices> {
+        Some(&mut self.sockets)
+    }
+}
+#[test]
+fn restricted_service_does_not_inherit_controller_network_grants_but_ordinary_child_does() {
+    use crate::network::{InterfaceConfig, Ipv4, Mac, Network};
+    use crate::network_runtime::sockets::{Policy, Service};
+    use crate::user_runtime::sockets::{DhcpAction, SocketAddress, UdpOpen};
+    let mut r = runtime();
+    let owner = controller(&mut r);
+    let mut network = Network::new().unwrap();
+    let interface = network
+        .add_interface(
+            InterfaceConfig::ethernet(Mac([2, 0, 0, 0, 0, 1]), Ipv4([10, 0, 2, 15]), 24, 1500)
+                .unwrap(),
+        )
+        .unwrap();
+    let mut sockets = Service::new(network).unwrap();
+    sockets
+        .authorize(
+            &mut r,
+            owner.pid,
+            Policy::udp(
+                interface,
+                [53000; 2],
+                Ipv4([10, 0, 2, 3]),
+                32,
+                [53; 2],
+                [true; 2],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    sockets
+        .authorize_query(&mut r, owner.pid, [interface])
+        .unwrap();
+    sockets
+        .authorize_dhcp(
+            &mut r,
+            owner.pid,
+            interface,
+            crate::network::dhcp::Config::bounded(42),
+        )
+        .unwrap();
+    let mut io = NetworkFiles {
+        files: Files::new(owner.pid, 0),
+        sockets,
+    };
+    let normal = r
+        .spawn_path(owner.pid, "/bin/prog", &[b"prog"], &[], &[], &mut io)
+        .unwrap();
+    let service = ServiceAdapter {
+        runtime: &mut r,
+        io: &mut io,
+    }
+    .launch(owner_id(owner), domain(owner), &definition())
+    .unwrap();
+    let child = r.lookup(service.pid).unwrap();
+    let mut query = [0; 1024];
+    assert_eq!(
+        io.sockets.query_network(child, &mut query),
+        Err(Errno::Permission)
+    );
+    let mut status = [0; 256];
+    assert_eq!(
+        io.sockets
+            .control_dhcp(child, DhcpAction::Status, &mut status),
+        Err(Errno::Permission)
+    );
+    let request = UdpOpen {
+        local_port: 53000,
+        peer: SocketAddress {
+            ipv4: [10, 0, 2, 3],
+            port: 53,
+        },
+        read: true,
+        write: true,
+    };
+    assert_eq!(io.sockets.open_udp(child, request), Err(Errno::Permission));
+    io.sockets.query_network(normal.pid, &mut query).unwrap();
+    io.sockets
+        .control_dhcp(normal.pid, DhcpAction::Status, &mut status)
+        .unwrap();
+    let fd = io.sockets.open_udp(normal.pid, request).unwrap();
+    io.sockets.close(fd);
+    assert_eq!(io.sockets.stats().sockets, 0);
+}
 impl Files {
     fn new(actor: Pid, denied: u8) -> Self {
         Self {

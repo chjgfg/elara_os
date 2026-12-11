@@ -132,9 +132,17 @@ def build(out, denied):
     destination = out / ('denied' if denied else 'allowed'); destination.mkdir()
     shutil.copyfile(binary, destination / 'kernel32.elf')
     images = {}
-    for p in (CACHE / 'users').iterdir():
-        if p.is_file() and p.suffix != '.o':
-            shutil.copyfile(p, destination / p.name); images[p.name] = sha(p)
+    # Bind the boot archive to this build, never to unrelated shared-cache files.
+    names = [
+        'completion', 'exec_threads', 'init', 'interpreted', 'kthreads',
+        'ld-elara.so', 'libfourth.so', 'libsample.so', 'libsecond.so',
+        'libthird.so', 'life.so', 'linked', 'netd', 'plugin.so',
+        'sdk', 'service-a', 'shell',
+    ]
+    for name in names:
+        p = CACHE / 'users' / name
+        require(p.is_file(), 'required current service boot ELF '+name)
+        shutil.copyfile(p, destination / name); images[name] = sha(p)
     shutil.copyfile(CACHE / 'app/x86_64-unknown-none/release/elara-user-fixture', destination / 'prog')
     require(manifest['source'] == source(), 'source changed during build')
     save(destination / 'build.json', dict(source=manifest['source'], kernel=sha(destination / 'kernel32.elf'), images=images, manifest=manifest, prog=sha(destination / 'prog')))

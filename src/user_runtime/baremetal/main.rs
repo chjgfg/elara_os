@@ -1829,8 +1829,16 @@ fn finish(k: &mut Kernel) -> usize {
             ));
             k.exec_probe = false;
             k.oom_probe = 0;
-            k.shell_probe = true;
-            return launch_file(k, "/bin/shell", &[b"shell"]);
+            #[cfg(feature = "network-https-lifecycle-probe")]
+            {
+                k.shell_probe = false;
+                return service_kernel::launch(k);
+            }
+            #[cfg(not(feature = "network-https-lifecycle-probe"))]
+            {
+                k.shell_probe = true;
+                return launch_file(k, "/bin/shell", &[b"shell"]);
+            }
         }
         #[cfg(not(feature = "network-https-shell-probe"))]
         {
@@ -2512,7 +2520,11 @@ extern "C" fn kernel_fatal() -> ! {
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
     let _ = machine::serial_write_bounded(b"FAIL panic\n");
-    #[cfg(feature = "network-tls-provider-probe")]
+    #[cfg(any(
+        feature = "network-tls-provider-probe",
+        feature = "network-https-lifecycle-probe",
+        feature = "network-netd-supervision"
+    ))]
     machine::print(format_args!("TLS_PROVIDER_PANIC {_info}\n"));
     if EXCEPTION_PROBES {
         exception_shutdown();

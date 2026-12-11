@@ -25,9 +25,66 @@ static el_i64 load(const char *path,char *bytes,el_u64 cap){
 }
 static void resource(el_u64 out[16]){if(sm_call(9,(el_u64)out,128)<0)fail("resources");}
 static void wait_phase(el_u64 index,el_u64 phase){el_u64 deadline=el_ticks()+1500;for(;;){sm_status s;if(sm_query(index,&s)<0)fail("query");if(s.phase==phase)return;if(el_ticks()>=deadline)fail("wait phase timeout");el_sleep_until(el_ticks()+1);}}
+#ifdef EL_NET_HTTPS_LIFECYCLE
+#include "../user_runtime/sdk/net/dns_config/dns_config.h"
+static el_u64 entropy,time_source;
+static void network_unavailable(int denied){
+    el_dns_config snapshot;el_i64 result=el_dns_config_query(1,0,&snapshot);
+    if(denied){if(result!=-13)fail("query must be denied");print("HTTPS_LIFECYCLE_QUERY_DENIED errno=13\n");}
+    else{if(result||el_dns_config_word(snapshot.bytes,56)==EL_DNS_READY)fail("DHCP must be unavailable");print("HTTPS_LIFECYCLE_DHCP_UNAVAILABLE no_fallback=true\n");}
+}
+static void network_ready(void){
+    el_u64 deadline=el_ticks()+3000;el_dns_config snapshot;
+    for(;;){
+        el_i64 result=el_dns_config_query(1,0,&snapshot);
+        if(result<0)fail("network query authority");
+        if(el_dns_config_word(snapshot.bytes,56)==EL_DNS_READY)break;
+        if(el_ticks()>=deadline)fail("DHCP applied DNS timeout");
+        el_sleep_until(el_ticks()+1);
+    }
+    print("HTTPS_LIFECYCLE_READY publisher=");number(el_dns_config_word(snapshot.bytes,24));
+    print(" instance=");number(el_dns_config_word(snapshot.bytes,32));
+    print(" interface_generation=");number(el_dns_config_word(snapshot.bytes,40));
+    print(" publication_generation=");number(el_dns_config_word(snapshot.bytes,48));
+    print(" address=");for(unsigned i=0;i<4;i++){if(i)print(".");number(snapshot.bytes[88+i]);}
+    print(" dns=");for(unsigned i=0;i<4;i++){if(i)print(".");number(snapshot.bytes[80+i]);}print("\n");
+}
+static void setting(char out[64],const char *name,el_u64 value){
+    el_u64 at=0;while(*name)out[at++]=*name++;char digits[21];unsigned n=0;
+    do{digits[n++]=(char)('0'+value%10);value/=10;}while(value);
+    while(n)out[at++]=digits[--n];out[at]=0;
+}
+static void network_shell(void){
+    if(!entropy||!time_source)fail("TLS handles");
+    char settings[4][64];setting(settings[0],"ELARA_STDIN=",output);
+    setting(settings[1],"ELARA_STDOUT=",output);
+    setting(settings[2],"ELARA_ENTROPY=",entropy);
+    setting(settings[3],"ELARA_TLS_TIME=",time_source);
+    el_string environment[4];for(unsigned i=0;i<4;i++)environment[i]=(el_string){settings[i],el_strlen(settings[i])};
+    el_u64 handles[3]={output,entropy,time_source};el_string args[]={{"shell",5}};
+    el_launch launch={{"/bin/shell",10},args,1,environment,4,handles,3};
+    el_i64 pid;el_u64 deadline=el_ticks()+3000;
+    do{pid=el_spawn(&launch);if(pid==-EL_AGAIN)el_sleep_until(el_ticks()+1);}while(pid==-EL_AGAIN&&el_ticks()<deadline);
+    if(pid<0)fail("network shell spawn");
+    if(el_setpgid((el_u64)pid,(el_u64)pid)<0||el_tcsetpgrp((el_u64)pid)<0||el_killpg((el_u64)pid,EL_SIGCONT)<0)fail("network shell foreground");
+    el_i64 result;do{result=el_wait((el_u64)pid);if(result==-EL_AGAIN)el_sleep_until(el_ticks()+1);}while(result==-EL_AGAIN);
+    if(el_tcsetpgrp(el_getpid())<0)fail("init foreground return");
+    if(result!=47){print("HTTPS_LIFECYCLE_SHELL_EXIT ");number((el_u64)result);print("\n");fail("network shell exit");}
+    print("HTTPS_LIFECYCLE_SHELL_COMPLETE status=47\n");
+}
+#endif
 int el_main(el_u64 argc,char **argv,char **env){
-    for(;*env;env++)if(el_memcmp(*env,"ELARA_STDOUT=",13)==0)output=decimal(*env+13);
+    for(;*env;env++){
+        if(el_memcmp(*env,"ELARA_STDOUT=",13)==0)output=decimal(*env+13);
+#ifdef EL_NET_HTTPS_LIFECYCLE
+        if(el_memcmp(*env,"ELARA_ENTROPY=",14)==0)entropy=decimal(*env+14);
+        if(el_memcmp(*env,"ELARA_TLS_TIME=",15)==0)time_source=decimal(*env+15);
+#endif
+    }
     if(!output)return 122;
+#ifdef EL_NET_HTTPS_LIFECYCLE
+    if(el_setpgid(0,0)<0||el_tcsetpgrp(el_getpid())<0)fail("init foreground group");
+#endif
     epoch();
     el_i64 n=load("/etc/services",config,sizeof(config));if(n<=0||sm_call(0,(el_u64)config,(el_u64)n)<0)fail("configure");
     n=load(argc>1?argv[1]:"/etc/init.commands",commands,sizeof(commands));if(n<=0)fail("command file");
@@ -71,6 +128,13 @@ int el_main(el_u64 argc,char **argv,char **env){
             sm_status s;if(count!=2||sm_query((el_u64)index,&s)<0||s.failure!=3||s.restarts!=3)fail("storm bound");print("SERVICE_STORM_SUPPRESSED\n");
         }else if(el_equal(verb,"assert-failed")){
             sm_status s;if(count!=2||sm_query((el_u64)index,&s)<0||!s.failure)fail("failure reason");print("SERVICE_FAILURE_EXPLAINED\n");
+
+#ifdef EL_NET_HTTPS_LIFECYCLE
+        }else if(el_equal(verb,"network-ready")){if(count!=1)fail(verb);network_ready();
+        }else if(el_equal(verb,"network-shell")){if(count!=1)fail(verb);network_shell();
+        }else if(el_equal(verb,"network-query-denied")){if(count!=1)fail(verb);network_unavailable(1);
+        }else if(el_equal(verb,"network-unavailable")){if(count!=1)fail(verb);network_unavailable(0);
+#endif
         }else if(el_equal(verb,"quit")){
             el_u64 state[16];resource(state);if(!state[9])fail("quit while owned");print("SERVICE_INIT_COMPLETE\n");return 84;
         }else fail("unknown command");

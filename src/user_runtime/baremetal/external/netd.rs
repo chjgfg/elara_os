@@ -92,8 +92,51 @@ impl Probe {
             }
             self.supervision.binding = Binding::Granted(instance);
             self.supervision.lease = None;
+            #[cfg(feature = "network-https-lifecycle-probe")]
+            {
+                use crate::user_runtime::{SocketAddress, TcpOpen, UdpOpen};
+                assert_eq!(
+                    self.service.query_network(pid, &mut [0; 1024]),
+                    Err(Errno::Permission)
+                );
+                assert_eq!(
+                    self.service.open_udp(
+                        pid,
+                        UdpOpen {
+                            local_port: 53000,
+                            peer: SocketAddress {
+                                ipv4: [10, 0, 2, 3],
+                                port: 53
+                            },
+                            read: true,
+                            write: true
+                        }
+                    ),
+                    Err(Errno::Permission)
+                );
+                assert_eq!(
+                    self.service.open_tcp(
+                        pid,
+                        TcpOpen {
+                            local_port: 54000,
+                            peer: Some(SocketAddress {
+                                ipv4: [10, 0, 2, 80],
+                                port: 443
+                            }),
+                            read: true,
+                            write: true
+                        }
+                    ),
+                    Err(Errno::Permission)
+                );
+                machine::print(format_args!(
+                    "NETD_LIFECYCLE_ISOLATION pid={} query=denied udp=denied tcp443=denied\n",
+                    instance.pid
+                ));
+            }
             // Keep the existing NIC worker alive across netd exits. Its I/O owner
-            // is init; init receives no DHCP/query/socket authority.
+            // is init; init never receives DHCP control. The lifecycle client
+            // profile separately assigns bounded query/socket authority to init.
             let owner = runtime.lookup(control.pid).expect("live init");
             self.owner = Some(runtime.io_owner(owner).expect("init worker budget"));
             machine::print(format_args!("NETD_GRANT pid={} slot={} task_generation={} runtime={} generation={} dhcp_only=true\n",
@@ -128,6 +171,10 @@ impl Probe {
         // Original process exit/forget has already removed all grants.
         let stats = self.service.stats();
         assert_eq!((stats.actors, stats.sockets, stats.references), (0, 0, 0));
+        #[cfg(feature = "network-https-lifecycle-probe")]
+        machine::print(format_args!(
+            "HTTPS_LIFECYCLE_FINAL actors=0 sockets=0 references=0\n"
+        ));
         if matches!(self.supervision.binding, Binding::Granted(_)) {
             self.socket_done();
         }

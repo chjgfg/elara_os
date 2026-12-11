@@ -1,6 +1,16 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-11：百度与 Chinaz 公网 HTTPS 已正式验收，下一块接 P3）
+## 当前接续（2026-12-12：DHCP→DNS→公网 HTTPS→同盘重启本块正式通过，继续 P3 恢复）
+
+唯一状态入口是 [network.md](network.md) 顶部与[正式回执](network-https-dhcp-boot-acceptance-2026-12-12.json)。本块从无地址、无路由启动，受管 netd 完成 DORA、发布 DNS，再由原 Shell 请求百度和 Chinaz；两站各首次/同盘重启均 200/curl0/QEMU33。16 次通过启动、1386 原生、4 no_std、权限隔离摘门红、6 类篡改拒绝和证据导出再导入均通过。1 次 Chinaz 截断失败另保留，未计通过。正式原件为 target/network-https-lifecycle/formal-r5，独立往返为 roundtrip-r5；原命令和同冻结中断续跑依据见前者 continuation.json 与 resume-driver.py。
+
+分支 codex/network-https-lifecycle，基线 c1a420d6ba83af157b6d8432435e89948aeb2d70。本块按 16 文件清单单中文提交，快进 main 后逐项核对 1248 冻结输入，只容许明确列出的文本 CRLF/LF 差异；再独立审计、分别双推与 ls-remote。真实 Git/清理完成状态读取 target/network-https-lifecycle 下对应回执。15 件其他会话保护输入不变，旧 worktree 全部保留。
+
+提交后立即执行已授权的 cleanup-apply-2026-12-12.ps1（211 目录）和 cleanup-formal-r4-apply-2026-12-12.ps1（1 目录）。先核实主线/双远端交付、归档及原件哈希再删除。旧开发目录从 cleanup-archive-2026-12-12.tar.gz、cleanup-formal-r4-2026-12-12.tar.gz 按各自 manifest 恢复；成员路径相对 target，拒绝绝对路径、越界、链接与摘要不符。不要仅因历史记录引用旧开发目录就再构建一份。
+
+下一块从 src/user_runtime/baremetal/external/mod.rs 的初次 Attachment::Suspended { epoch: 0 } 接线继续，复用 src/network_runtime/sockets/tcp_lifecycle/mod.rs 的 typed Busy、suspend/resume 和原 TCP 缓冲，处理配置丢失后的退休、旧流关闭与恢复再附着，再贯通同次运行中的再次 HTTPS。先读原 netd_renewal 与 tcp_dhcp_recovery 工具及 fixture 的门，私网与公网分别记账。生产可信时间、租约持久化与完整 P3 仍未完成；不改 Windows 网络配置、不重写服务管理器。
+
+## 历史接续（2026-12-11：百度与 Chinaz 公网 HTTPS 已正式验收，下一块接 P3）
 
 用户将后续公网目标改为 www.baidu.com 与 ping.chinaz.com，沿用 /robots.txt 有界正文。formal-baidu-chinaz-r23 两站均真实 Ring3 HTTPS 200、curl0、QEMU33，生产 NSS 根库与 SNI/域名验证通过；9 项最终 TLS fixture formal-r7 及 33 次根库/时间/provider/回归启动 formal-public-r1 均通过，三套独立往返通过。正式入口为 network.md 顶部，以及 network-https-public-acceptance-2026-12-11.json、network-https-ring3-acceptance-2026-12-11-r7.json 和 network-https-public-impact-acceptance-2026-12-11.json。
 
