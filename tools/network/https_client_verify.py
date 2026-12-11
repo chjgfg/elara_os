@@ -27,7 +27,7 @@ def verify(receipt):
     require(value['status'] == 'formal_scope_passed', 'status')
     require(value['actual_tls_handshake'] is False and value['ring3'] is False
             and value['public_https'] is False, 'explicit evidence limits')
-    require('HTTPS_NATIVE_OK cases=47 tls=scripted http=production transport=production'
+    require('HTTPS_NATIVE_OK cases=57 tls=scripted http=production transport=production'
             in value['run']['output'], 'native roster')
     for key in ('binary_sha256', 'object_sha256'):
         path = ROOT / Path(value['run']['command'][0]).relative_to(ROOT)
@@ -35,7 +35,7 @@ def verify(receipt):
             path = ROOT / Path(value['freestanding']['command'][-1]).relative_to(ROOT)
         require(digest(path) == value[key], key)
     require(value['source_sha256'] == provider.source_identity(), 'source closure')
-    print('HTTPS_CLIENT_RECEIPT_OK scope=sdk-orchestration cases=47 actual_tls_handshake=false', flush=True)
+    print('HTTPS_CLIENT_RECEIPT_OK scope=sdk-orchestration cases=57 actual_tls_handshake=false', flush=True)
 
 
 if __name__ == '__main__':

@@ -21,7 +21,8 @@ typedef enum {
     EL_NET_HTTPS_TIME,
     EL_NET_HTTPS_ROOTS,
     EL_NET_HTTPS_TRUNCATED,
-    EL_NET_HTTPS_HTTP
+    EL_NET_HTTPS_HTTP,
+    EL_NET_HTTPS_PORT_EXHAUSTED
 } el_net_https_result;
 
 typedef struct {
@@ -115,5 +116,13 @@ typedef struct {
 el_net_https_result el_net_https_get(const char *, const char *,
     const el_net_https_config *, unsigned char *, el_u64, el_u64 *,
     el_net_https_report *);
+
+/* Select within [config->local_port,last] using the existing syscall49 op12
+ * policy. One absolute deadline and one connect attempt; no explicit-port
+ * fallback. At most 32 candidates, all covered by one original grant.
+ * Exhaustion is explicit and never clears transport port history. */
+el_net_https_result el_net_https_get_ports(const char *, const char *,
+    const el_net_https_config *, el_u64 last, unsigned char *, el_u64,
+    el_u64 *, el_net_https_report *);
 
 #endif

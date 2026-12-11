@@ -41,11 +41,12 @@ el_i64 el_write_all(el_u64 fd, const void *p, el_u64 size) {
     memcpy(printed + printed_size, p, (size_t)size); printed_size += size;
     printed[printed_size] = 0; return (el_i64)size;
 }
-el_net_https_result el_net_https_get(const char *host, const char *path,
-        const el_net_https_config *c, unsigned char *p, el_u64 cap,
+el_net_https_result el_net_https_get_ports(const char *host, const char *path,
+        const el_net_https_config *c, el_u64 last, unsigned char *p, el_u64 cap,
         el_u64 *used, el_net_https_report *r) {
     CHECK(!strcmp(host, "www.baidu.com") && !strcmp(path, "/robots.txt"));
     CHECK(c->ipv4 == 0x01020304 && c->local_port == 54000 && c->deadline == 32100);
+    CHECK(last == 54015);
     CHECK(c->entropy_handle == 13 && c->time_handle == 14 && c->max_time_error_ns == 5000000000ULL);
     CHECK(c->virtualized_entropy == 1 && !c->cancel && cap == 40960); ++calls;
     const char bytes[] = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nbody";
@@ -116,9 +117,10 @@ int main(void) {
     }
     time_error = 0; late = 1; CASE(run(6,argv,env) == 28 && time_reads == 1 && !calls);
     late = 0; CASE(run(6,argv,env) == 28 && !time_reads && !calls); tick = 100;
-    for (unsigned i = 1; i <= 16; ++i) {
+    for (unsigned i = 1; i <= EL_NET_HTTPS_PORT_EXHAUSTED; ++i) {
         sdk_result = (el_net_https_result)i; int expected = i == EL_NET_HTTPS_TIMEOUT ? 28 : i == EL_NET_HTTPS_TOO_BIG ? 63 : 1;
         CASE(run(6,argv,env) == expected && calls == 1 && !strstr(printed,"body"));
+        if(i==EL_NET_HTTPS_PORT_EXHAUSTED)CHECK(!strcmp(printed,"net: https error=17\n"));
     }
     sdk_result = EL_NET_HTTPS_OK;
     for (metadata = 1; metadata <= 14; ++metadata)

@@ -6,15 +6,21 @@
 #ifndef EL_NET_HTTPS_VIRTUALIZED_ENTROPY
 #define EL_NET_HTTPS_VIRTUALIZED_ENTROPY 1U
 #endif
-#ifndef EL_NET_HTTPS_LOCAL_PORT
-#define EL_NET_HTTPS_LOCAL_PORT 54000U
+#ifndef EL_NET_HTTPS_TCP_PORT_FIRST
+#define EL_NET_HTTPS_TCP_PORT_FIRST 54000U
+#endif
+#ifndef EL_NET_HTTPS_TCP_PORT_LAST
+#define EL_NET_HTTPS_TCP_PORT_LAST 54015U
 #endif
 #ifndef EL_NET_HTTPS_DIAGNOSTICS
 #define EL_NET_HTTPS_DIAGNOSTICS 0
 #endif
 #define EL_NET_HTTPS_DEADLINE_TICKS 32000UL
 _Static_assert(EL_NET_HTTPS_VIRTUALIZED_ENTROPY <= 1, "entropy profile");
-_Static_assert(EL_NET_HTTPS_LOCAL_PORT > 0 && EL_NET_HTTPS_LOCAL_PORT <= 65535, "local port");
+_Static_assert(EL_NET_HTTPS_TCP_PORT_FIRST > 0 &&
+    EL_NET_HTTPS_TCP_PORT_FIRST <= EL_NET_HTTPS_TCP_PORT_LAST &&
+    EL_NET_HTTPS_TCP_PORT_LAST <= 65535 &&
+    EL_NET_HTTPS_TCP_PORT_LAST - EL_NET_HTTPS_TCP_PORT_FIRST < 32, "local ports");
 
 static unsigned char response[40960];
 static int equal(const char *a, const char *b) {
@@ -212,10 +218,11 @@ int el_main(el_u64 argc, char **argv, char **env) {
     if (el_tls_time_read(values[3], 5000000000UL, &time))
         return failure(values[1], EL_NET_HTTPS_TIME);
     if (el_ticks() >= deadline) return failure(values[1], EL_NET_HTTPS_TIMEOUT);
-    const el_net_https_config config = {ip, EL_NET_HTTPS_LOCAL_PORT, deadline,
+    const el_net_https_config config = {ip, EL_NET_HTTPS_TCP_PORT_FIRST, deadline,
         values[2], values[3], 5000000000UL, EL_NET_HTTPS_VIRTUALIZED_ENTROPY, 0};
     el_net_https_report report = {0}; el_u64 used = 0;
-    el_net_https_result result = el_net_https_get(argv[1], argv[2], &config,
+    el_net_https_result result = el_net_https_get_ports(argv[1], argv[2], &config,
+        EL_NET_HTTPS_TCP_PORT_LAST,
         response, sizeof(response), &used, &report);
     if (result != EL_NET_HTTPS_OK) {
 #if EL_NET_HTTPS_DIAGNOSTICS

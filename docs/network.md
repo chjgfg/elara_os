@@ -1,5 +1,23 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-12：受管 netd 故障退避重启前后公网 HTTPS 与同盘重启（本块正式通过）
+
+真实 Ring3 专用 network-https-lifecycle-probe 从无 IPv4 地址和默认路由启动，受管 netd 完成 DORA，原系统发布 DNS，原 Shell 请求百度或 Chinaz 的 /robots.txt。第一次 HTTPS 成功后，init 对真实 netd PID 发送 SIGKILL；原服务管理器进入 20 tick Backoff，再创建独立 PID、TaskKey 新代际和 DHCP-only domain，随后第二个原 Shell 再次通过系统 DNS 完成 HTTPS。两站各首次启动及同盘重启，4 次启动中共 8 次公网 HTTPS 均 HTTP/1.1 200、curl 0、QEMU 33。生产根库保持固定 113 根 NSS ServerAuth，未加入私网测试根。专用配置仍不代表默认发行镜像策略。
+
+开发对照先使用已交付 752c1d2355584a7cc56816557e7fbdfac519b238 的原内核和原 helper：首次百度 200，netd 重启后原固定源端口 54000 返回 connect error2/system=-22；源码明确将 PortUsed 映射为 Invalid。修复在原 HTTPS 状态机增加 el_net_https_get_ports，复用 syscall49 op12、原 Service/Pool/缓冲和完整 tuple 授权。内核 grant 与 helper 构建共同引用唯一可信 CLI_TCP_PORTS=[54000,54015]，wire 独立确认前后请求分别使用 54000/54001。原显式单端口 SDK 入口不变；释放和服务重启均不清空端口历史，16 个候选累计耗尽返回 EL_NET_HTTPS_PORT_EXHAUSTED=17、system=-99，不回退、不刷新 deadline。这里没有交付长期 TIME_WAIT/端口安全回收。
+
+正式必要性镜像只把 helper 请求区间缩为 [54000,54000]，首次仍 200，第二次真实 typed Exhausted，且无新 SYN、无 ClientHello、无响应正文。443 权限摘除镜像两次均 Permission=12/system=-13，DNS 保留但无 TCP SYN/TLS；query 和 DHCP 权限拒绝仍无 NIC 报文或静态回退。init 无 DHCP control，两个 netd 实例各自的真实 query/UDP/TCP443 调用均被拒绝。只有最初一次 TCP pool 附着，原 provider、socket、引用、服务与 DMA 回收门全部通过。
+
+注意：netd 退出本来就保留共享 DHCP lease。本轮两个实例观察到相同 xid/obtained，地址、DNS 和 publication_generation 保持相同；这是真实服务故障恢复证据，不能改称 NAK、租约到期、链路中断或地址/DNS 变化恢复。2026-12-12 修订前块“需要恢复后重新附着”的猜测：已读到现有活动 TCP pool 的 IPv4 家族退休和原缓冲复用机制；后续按真实集成失败修复，不重复开发整体 suspend/resume，也不放宽已 suspended 旧 pool 的 ConfigurationLost 拒绝。
+
+第一正式批次 formal-r1 在 443 拒绝组合镜像终态触发旧 NO_WIRE_CONTROL：两次请求均 Permission、清退通过，但旧静态拒绝配置要求整个来宾零报文，与本块真实 DHCP/DNS 不兼容。原内核、串口 panic 与冻结原件保留，不计正式通过。修复将零报文断言限定到原静态拒绝配置；受管 DHCP/DNS 组合另在实际 NIC 发布前逐帧断言禁止 TCP，并由独立观察器检查拒绝窗口无 SYN/ClientHello。修订后新冻结完整重跑 formal-r2，没有拼接旧正例。dev-denied-r2 来宾已退出33，但期间新增 helper error17 编排测试使完整源码摘要改变，仅用作开发诊断，不算正式验收。
+
+正式命令为 python -X utf8 -B -u tools/network/https_recovery.py --out-dir target/network-https-recovery/formal-r2 --formal。冻结 1250 项输入，完成 27 次启动：公网恢复/同盘重启 4、单端口及 443 拒绝 2、query/DHCP 拒绝 2、真实 TLS 私网安全矩阵 9、原默认 max/SSE 与网络配置首次/重启 6、原 netd 监督 max/SSE 首次/重启 4。含单端口反例的首次成功在内共 9 次公网成功连接；TLS 私网 9 项单独记账，不算公网。共享原生 1386 项、4 个 no_std、SDK 57 项、helper 91 项、rustfmt 和严格 Clippy 均通过。HTTPS 峰值与原 131072 字节上限保持，结束 live_bytes=0。
+
+独立命令为 python -X utf8 -B -u tools/network/https_recovery_verify.py --out-dir target/network-https-recovery/formal-r2 --roundtrip target/network-https-recovery/roundtrip-r2 --receipt docs/network-https-service-recovery-acceptance-2026-12-12.json。独立核对实际源码、工具、依赖、执行镜像/启动卷、串口、源端口、DNS/SNI、服务身份/退避、租约及完整资源终态，7 类篡改全部拒绝。[正式回执](network-https-service-recovery-acceptance-2026-12-12.json) 为 milestone_passed。导出 5024 个成员、141305502 字节，SHA-256 e04bd50fe9deeaef7b6ee8506cda0e478af2adb83780a25fbaf2d972a355dec1；逐文件重新导入后再次完整独立审计通过。
+
+边界为 fixture_time=true、production_time=false、complete_p3=false、dhcp_loss_recovery=false、lease_persistence_verified=false、Windows 网络配置变更 0。RTC 仍为 fixture_operator_assertion。完整 P3 还缺续租 T1/T2、NAK/到期、链路恢复、地址/DNS 变化后的再次 HTTPS，以及生产可信时间；持久租约未验收，重启使用重新获取。网络整体尚未完成。Git main 身份、双远端 ls-remote 和提交后清理结果以 target/network-https-recovery 下交付/清理回执为准；共享缓存、旧 worktree 和 15 件其他会话文件保留。
+
 ## 2026-12-12：受管 netd 冷启动 DHCP、系统 DNS、公网 HTTPS 与同盘重启（本块正式通过）
 
 专用真实 Ring3 启动配置 network-https-lifecycle-probe 从无 IPv4 地址、无默认路由开始，由已有服务管理器启动独立 netd；netd 完成实际 DHCP DORA，原网络服务发布 DNS，init 再通过普通 spawn 启动原 Shell。百度和 Chinaz 的 /robots.txt 均完成首次启动及同盘重启，四次均 HTTP/1.1 200、curl 0、QEMU 33。启动卷只提供 dhcp 1 0、hosts: dns 和空 hosts，没有 resolv.conf 或预置来宾地址。使用普通启动卷固定的 113 根生产 NSS ServerAuth 根库。专用配置验收不表示默认发行镜像已经采用该策略。

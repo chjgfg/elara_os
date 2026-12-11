@@ -1,6 +1,7 @@
 #include "mod.h"
 #include "../../tls/platform.h"
 #include "../../tls/roots/verify.h"
+#include "../ports/ports.h"
 #if EL_NET_HTTPS_DIAGNOSTICS
 #include "../diagnostic/diagnostic.h"
 #endif
@@ -9,6 +10,9 @@
 
 #ifndef EL_NET_HTTPS_TCP_CONNECT
 #define EL_NET_HTTPS_TCP_CONNECT el_tcp_connect
+#endif
+#ifndef EL_NET_HTTPS_TCP_CONNECT_PORTS
+#define EL_NET_HTTPS_TCP_CONNECT_PORTS el_tcp_connect_ports
 #endif
 #ifndef EL_NET_HTTPS_TICKS
 #define EL_NET_HTTPS_TICKS el_ticks
@@ -29,6 +33,7 @@ typedef struct {
     el_tls_platform_report platform;
     el_i64 tcp_handle;
     el_u64 local_port;
+    el_u64 local_port_last;
     unsigned platform_started;
     unsigned crypto_started;
     unsigned ssl_initialized;
@@ -150,7 +155,8 @@ static el_net_https_result cleanup(https_session *session,
                 const unsigned char *row = snapshot.bytes + EL_NET_DIAGNOSTIC_HEADER +
                     i * EL_NET_DIAGNOSTIC_RECORD;
                 if (el_net_diagnostic_word(row, 0) == 2 &&
-                    el_net_diagnostic_port(row, 32) == session->local_port &&
+                    el_net_diagnostic_port(row, 32) >= session->local_port &&
+                    el_net_diagnostic_port(row, 32) <= session->local_port_last &&
                     el_net_diagnostic_port(row, 34) == 443) {
                     report->diagnostic_tcp_state = el_net_diagnostic_word(row, 8);
                     break;
@@ -397,10 +403,11 @@ static el_net_https_result read_response(https_session *session,
     return EL_NET_HTTPS_TIMEOUT;
 }
 
-el_net_https_result el_net_https_get(const char *host, const char *path,
+static el_net_https_result get(const char *host, const char *path,
                                      const el_net_https_config *config,
                                      unsigned char *response, el_u64 capacity,
-                                     el_u64 *used, el_net_https_report *report) {
+                                     el_u64 *used, el_net_https_report *report,
+                                     el_u64 last, unsigned bounded) {
     https_session session;
     if (used) *used = 0;
     if (!report) return EL_NET_HTTPS_INVALID;
@@ -409,6 +416,8 @@ el_net_https_result el_net_https_get(const char *host, const char *path,
     if (!host || !path || !config || !response || !used || !capacity ||
         !config->ipv4 || config->ipv4 > 0xffffffffUL || !config->local_port ||
         config->local_port > 65535 || !config->deadline ||
+        (bounded && (last < config->local_port || last > 65535 ||
+                     last - config->local_port >= 32)) ||
         capacity < 16 || capacity > 40960 ||
         !config->max_time_error_ns || config->virtualized_entropy > 1 ||
         el_net_http11_request(host, path, response, capacity, used) != EL_NET_OK)
@@ -423,6 +432,7 @@ el_net_https_result el_net_https_get(const char *host, const char *path,
         return report->result = EL_NET_HTTPS_TIMEOUT;
     el_memset(&session, 0, sizeof(session));
     session.local_port = config->local_port;
+    session.local_port_last = bounded ? last : config->local_port;
     session.cancel = config->cancel;
     session.transport.handle = -1;
     session.transport.deadline = config->deadline;
@@ -448,14 +458,24 @@ el_net_https_result el_net_https_get(const char *host, const char *path,
     if (status) goto tls;
     status = mbedtls_ssl_set_hostname(&session.ssl, host);
     if (status) goto tls;
-    session.tcp_handle = EL_NET_HTTPS_TCP_CONNECT(config->local_port, config->ipv4,
-                                                  443, EL_READ | EL_WRITE, 1);
+    el_net_https_result connect_result = EL_NET_HTTPS_CONNECT;
+    if (bounded) {
+        el_tcp_port_connection connection = EL_NET_HTTPS_TCP_CONNECT_PORTS(
+            config->local_port, last, config->ipv4, 443, EL_READ | EL_WRITE, 1);
+        session.tcp_handle = connection.state == EL_TCP_PORT_CONNECTED
+            ? connection.handle : connection.system_error;
+        if (connection.state == EL_TCP_PORT_EXHAUSTED)
+            connect_result = EL_NET_HTTPS_PORT_EXHAUSTED;
+    } else {
+        session.tcp_handle = EL_NET_HTTPS_TCP_CONNECT(config->local_port, config->ipv4,
+                                                      443, EL_READ | EL_WRITE, 1);
+    }
     report->connect_tick = EL_NET_HTTPS_TICKS();
     report->tcp_handle = session.tcp_handle;
     if (session.tcp_handle < 0) {
         report->system_error = session.tcp_handle;
         report->result = cleanup(&session, report, session.tcp_handle == -13
-            ? EL_NET_HTTPS_PERMISSION : EL_NET_HTTPS_CONNECT);
+            ? EL_NET_HTTPS_PERMISSION : connect_result);
         return report->result;
     }
     /* Own the returned handle even if init rejects an expired deadline. */
@@ -502,4 +522,16 @@ entropy:
 timeout:
     report->result = cleanup(&session, report, EL_NET_HTTPS_TIMEOUT);
     return report->result;
+}
+
+el_net_https_result el_net_https_get(const char *host, const char *path,
+    const el_net_https_config *config, unsigned char *response, el_u64 capacity,
+    el_u64 *used, el_net_https_report *report) {
+    return get(host, path, config, response, capacity, used, report, 0, 0);
+}
+
+el_net_https_result el_net_https_get_ports(const char *host, const char *path,
+    const el_net_https_config *config, el_u64 last, unsigned char *response,
+    el_u64 capacity, el_u64 *used, el_net_https_report *report) {
+    return get(host, path, config, response, capacity, used, report, last, 1);
 }

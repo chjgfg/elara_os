@@ -87,6 +87,8 @@
 
 ### P3：交付用户指定的完整联网闭环
 
+2026-12-12 后续增量：受管 netd 真实故障→20 tick 退避→新 PID/TaskKey/domain→再次公网 HTTPS 已正式通过；百度/Chinaz 各首次与同盘重启，4 启动内 8 次 200。新增原生有界源端口选择，单端口耗尽及 443 越权反例通过，27 启动和独立证据往返见[正式回执](network-https-service-recovery-acceptance-2026-12-12.json)与[唯一网络账本](network.md)顶部。这是共享租约保持期间的服务恢复，dhcp_loss_recovery=false；T1/T2、NAK/到期、链路、地址/DNS 变化后的再次 HTTPS、生产可信时间和持久租约仍未交付，complete_p3=false。以下前块记录保留历史边界。
+
 2026-12-12 增量：受管 netd 无配置冷启动 DHCP→系统 DNS→百度/Chinaz 公网 HTTPS→同盘重启重新联网，已完成本块正式验收；16 次通过启动及独立往返见[唯一网络账本](network.md)顶部与[正式回执](network-https-dhcp-boot-acceptance-2026-12-12.json)。1 次公网截断失败另留原件，不计通过。专用配置、fixture RTC 和首次 TCP 附着的边界保持；下列续租/断网恢复、地址/DNS 变化、服务重启后的再次 HTTPS 仍须贯通，P3 尚未整体完成。
 
 - 冷启动由来宾系统取得 DHCP 地址、路由及 DNS，用户态通过系统解析链获得地址，再验证 HTTPS 请求内容和连接身份。

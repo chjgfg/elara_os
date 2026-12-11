@@ -1,14 +1,16 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-12：DHCP→DNS→公网 HTTPS→同盘重启本块正式通过，继续 P3 恢复）
+## 当前接续（2026-12-12：netd 故障重启前后公网 HTTPS 本块正式通过，继续 P3）
 
-唯一状态入口是 [network.md](network.md) 顶部与[正式回执](network-https-dhcp-boot-acceptance-2026-12-12.json)。本块从无地址、无路由启动，受管 netd 完成 DORA、发布 DNS，再由原 Shell 请求百度和 Chinaz；两站各首次/同盘重启均 200/curl0/QEMU33。16 次通过启动、1386 原生、4 no_std、权限隔离摘门红、6 类篡改拒绝和证据导出再导入均通过。1 次 Chinaz 截断失败另保留，未计通过。正式原件为 target/network-https-lifecycle/formal-r5，独立往返为 roundtrip-r5；原命令和同冻结中断续跑依据见前者 continuation.json 与 resume-driver.py。
+唯一状态入口是 [network.md](network.md) 顶部及[正式回执](network-https-service-recovery-acceptance-2026-12-12.json)。受管 DHCP→系统 DNS→百度/Chinaz HTTPS→netd 被杀→20 tick 退避/独立新实例→再次 HTTPS，已通过两站各首次/同盘重启，合计 4 启动、8 次 200/curl0/QEMU33。完整矩阵 27 启动、9 次公网成功、9 项独立私网 TLS 安全矩阵、1386 共享原生、4 no_std、SDK57/helper91、7 类篡改拒绝和独立导出再导入通过。原件 target/network-https-recovery/formal-r2，往返 roundtrip-r2。
 
-分支 codex/network-https-lifecycle，基线 c1a420d6ba83af157b6d8432435e89948aeb2d70。本块按 16 文件清单单中文提交，快进 main 后逐项核对 1248 冻结输入，只容许明确列出的文本 CRLF/LF 差异；再独立审计、分别双推与 ls-remote。真实 Git/清理完成状态读取 target/network-https-lifecycle 下对应回执。15 件其他会话保护输入不变，旧 worktree 全部保留。
+分支 codex/network-https-recovery，基线 752c1d2355584a7cc56816557e7fbdfac519b238。单中文提交的精确 17 文件清单、main 对全部 1250 冻结输入的内容核对、双推/ls-remote 身份及清理实绩，读取 target/network-https-recovery 下对应回执；不要将文档里的交付步骤当作已执行证据。15 件其他会话输入和全部旧 worktree 保留。
 
-提交后立即执行已授权的 cleanup-apply-2026-12-12.ps1（211 目录）和 cleanup-formal-r4-apply-2026-12-12.ps1（1 目录）。先核实主线/双远端交付、归档及原件哈希再删除。旧开发目录从 cleanup-archive-2026-12-12.tar.gz、cleanup-formal-r4-2026-12-12.tar.gz 按各自 manifest 恢复；成员路径相对 target，拒绝绝对路径、越界、链接与摘要不符。不要仅因历史记录引用旧开发目录就再构建一份。
+修复源端口历史阻塞：HTTPS 接 syscall49 op12 和唯一 CLI_TCP_PORTS=[54000,54015]；同 boot 两次 SYN 实际为 54000/54001；原 Pool/缓冲、端口历史和截止时间不重置。单端口反例首次200、再次明确 error17/system=-99且无 SYN/TLS；443 拒绝 error12/system=-13。16 个候选耗尽仍会拒绝，长期端口回收尚未完成。
 
-下一块从 src/user_runtime/baremetal/external/mod.rs 的初次 Attachment::Suspended { epoch: 0 } 接线继续，复用 src/network_runtime/sockets/tcp_lifecycle/mod.rs 的 typed Busy、suspend/resume 和原 TCP 缓冲，处理配置丢失后的退休、旧流关闭与恢复再附着，再贯通同次运行中的再次 HTTPS。先读原 netd_renewal 与 tcp_dhcp_recovery 工具及 fixture 的门，私网与公网分别记账。生产可信时间、租约持久化与完整 P3 仍未完成；不改 Windows 网络配置、不重写服务管理器。
+本块 netd 退出保留共享 lease，两个实例 xid/obtained、地址/DNS/publication 相同，不能冒称 DHCP 丢失/链路恢复。修订上次“整体重新附着”的猜测：已有活动 TCP pool 的 IPv4 家族退休、原缓冲复用和同址/改址重新应用机制；后续复用 src/network/engine/dhcp/mod.rs、src/network_runtime/sockets/tcp_lifecycle/mod.rs 及原 tcp_dhcp_recovery 工具，不重复重写，不放宽已 suspended 旧 pool 的 ConfigurationLost。下一块先接可控真实 TLS 与 T1/T2、NAK/expiry、地址/DNS 变化，再处理链路；fixture 与公网分别记账。生产可信时间、租约持久化和完整 P3 未完成。
+
+提交后按具体已授权清单清理；本轮开发证据已压缩逐文件核验，前两轮 restored 是已有完整证据包的展开副本。保留正式原件、压缩包、清单、回执、共享缓存和旧 worktree。更早 212 目录清理已完成，净减 7.966 GiB；不要重复执行旧 cleanup apply 脚本或为已归档历史重建目录。不改 Windows 网络配置。
 
 ## 历史接续（2026-12-11：百度与 Chinaz 公网 HTTPS 已正式验收，下一块接 P3）
 

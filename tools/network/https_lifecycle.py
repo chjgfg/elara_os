@@ -42,9 +42,11 @@ def build(out, control=None):
     features = ['network-https-lifecycle-probe']
     if control == 'query-denied': features.append('network-https-lifecycle-query-denied-control')
     if control == 'dhcp-denied': features.append('network-netd-supervision-denied-control')
+    if control == 'tcp-denied': features.append('network-https-shell-denied-control')
     kernel = app.build_kernel(output=out, features=features)
     https.cli_images(out)
-    helper.build(out, diagnostics=True)
+    provider.save(out/'helper-build.json',helper.build(out, diagnostics=True,
+                  single_port_control=control == 'single-port'))
     sdk = ROOT/'src/user_runtime/sdk'
     for name, sources, defines in [
         ('init', [ROOT/'src/service_manager/init.c', sdk/'net/dns_config/mod.c'],

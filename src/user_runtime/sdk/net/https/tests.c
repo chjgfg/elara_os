@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "mod.h"
+#include "../ports/ports.h"
 #include "../../tls/platform.h"
 #include "../../tls/roots/verify.h"
 #include <psa/crypto.h>
@@ -21,6 +22,7 @@ static struct {
     int begin_error, crypto_error, defaults_error, root_error, prepare_error, setup_error, host_error;
     int handshake_error, write_error, read_error, notify_error, end_error;
     unsigned failure_stage, verify_flags, connects, closes, shutdowns, waits;
+    unsigned explicit_connects, bounded_connects;
     unsigned ssl_live, config_live, crypto_live, root_live, platform_live;
     unsigned ssl_frees, config_frees, crypto_frees, root_frees, platform_ends;
     unsigned handshake_calls, write_calls, read_calls, notify_calls, eof_calls;
@@ -33,6 +35,8 @@ static struct {
     el_tls_root_verify *verify;
     el_net_https_cancel_token cancel;
 } f;
+static unsigned use_bounded;
+static el_u64 last_port;
 
 void *el_memcpy(void *p, const void *q, el_u64 n) { return memcpy(p, q, (size_t)n); }
 void *el_memset(void *p, int c, el_u64 n) { return memset(p, c, (size_t)n); }
@@ -42,12 +46,23 @@ static el_i64 fake_sleep(el_u64 until) {
     if (f.cancel_wait) f.cancel.cancelled = 1;
     return 0;
 }
-static el_i64 fake_connect(el_u64 local, el_u64 ip, el_u64 port, el_u64 rights, int cloexec) {
+static el_i64 connect_common(el_u64 local, el_u64 ip, el_u64 port, el_u64 rights, int cloexec) {
     assert(local == 54000 && ip == 0x0a00020f && port == 443);
     assert(rights == (EL_READ | EL_WRITE) && cloexec == 1); f.connects++;
     if (f.connect_expire) f.tick = 100;
     if (f.connect_cancel) f.cancel.cancelled = 1;
     return f.connect_error ? f.connect_error : 7;
+}
+static el_i64 fake_connect(el_u64 local, el_u64 ip, el_u64 port, el_u64 rights, int cloexec) {
+    f.explicit_connects++; return connect_common(local,ip,port,rights,cloexec);
+}
+static el_tcp_port_connection fake_ports(el_u64 first, el_u64 last,
+    el_u64 ip, el_u64 port, el_u64 rights, int cloexec) {
+    assert(first == 54000 && last == last_port); f.bounded_connects++;
+    el_i64 fd=connect_common(first,ip,port,rights,cloexec);
+    return (el_tcp_port_connection){fd>0 ? EL_TCP_PORT_CONNECTED :
+        fd==-99 ? EL_TCP_PORT_EXHAUSTED : EL_TCP_PORT_FAILED,
+        fd>0 ? fd : -1, fd>0 ? 0 : fd};
 }
 static el_i64 fake_close(el_u64 handle) {
     assert(handle == 7); f.closes++; return f.close_error;
@@ -155,6 +170,7 @@ int mbedtls_ssl_close_notify(mbedtls_ssl_context *s) {
 #include "../../tls/transport.c"
 #define EL_NET_HTTPS_TICKS fake_ticks
 #define EL_NET_HTTPS_TCP_CONNECT fake_connect
+#define EL_NET_HTTPS_TCP_CONNECT_PORTS fake_ports
 #define EL_NET_HTTPS_TCP_SHUTDOWN_WRITE fake_shutdown
 #define EL_NET_HTTPS_TCP_QUIESCENCE fake_quiescence
 #include "mod.c"
@@ -167,6 +183,7 @@ static el_net_https_report report;
 static el_net_https_config config;
 static void reset(const char *name) {
     case_name = name; memset(&f, 0, sizeof(f));
+    use_bounded=0;last_port=54015;
     f.tick = 10; f.quiescence = EL_TCP_FIN_ACKNOWLEDGED;
     f.notify_error = MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
     f.wire = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
@@ -175,9 +192,13 @@ static void reset(const char *name) {
         .virtualized_entropy=1, .cancel=&f.cancel};
 }
 static void check(el_net_https_result expected) {
-    el_net_https_result r = el_net_https_get("www.baidu.com", "/robots.txt",
-        &config, response, sizeof(response), &used, &report);
+    el_net_https_result r = use_bounded ? el_net_https_get_ports("www.baidu.com", "/robots.txt",
+        &config, last_port, response, sizeof(response), &used, &report) :
+        el_net_https_get("www.baidu.com", "/robots.txt", &config,
+            response, sizeof(response), &used, &report);
     assert(r == expected && report.result == expected);
+    assert(use_bounded ? !f.explicit_connects && f.bounded_connects==f.connects :
+        !f.bounded_connects && f.explicit_connects==f.connects);
     assert(!f.ssl_live && !f.config_live && !f.crypto_live && !f.root_live);
     if (!f.leak && !f.end_error) assert(!f.platform_live && !report.live_bytes && !report.active_allocations);
     if (f.connects && !f.connect_error) {
@@ -249,6 +270,17 @@ int main(void) {
     reset("invalid-capacity");
     assert(el_net_https_get("www.baidu.com", "/", &config, response, 40961, &used, &report) == EL_NET_HTTPS_INVALID);
     assert(!f.connects && !used); cases++;
+    reset("bounded-content-length");use_bounded=1;check(EL_NET_HTTPS_OK);
+    reset("bounded-one-port");use_bounded=1;last_port=54000;check(EL_NET_HTTPS_OK);
+    reset("bounded-exhausted");use_bounded=1;f.connect_error=-99;check(EL_NET_HTTPS_PORT_EXHAUSTED);
+    assert(report.system_error==-99&&report.closed&&report.tcp_handle==-1&&!report.handshake_steps);
+    reset("bounded-denied");use_bounded=1;f.connect_error=-13;check(EL_NET_HTTPS_PERMISSION);
+    reset("bounded-deadline");use_bounded=1;f.connect_expire=1;check(EL_NET_HTTPS_TIMEOUT);
+    reset("bounded-cancel");use_bounded=1;f.connect_cancel=1;check(EL_NET_HTTPS_CANCELLED);
+    reset("bounded-inverted");use_bounded=1;last_port=53999;check(EL_NET_HTTPS_INVALID);assert(!f.connects&&!f.platform_ends);
+    reset("bounded-too-wide");use_bounded=1;last_port=54032;check(EL_NET_HTTPS_INVALID);assert(!f.connects&&!f.platform_ends);
+    reset("bounded-out-of-range");use_bounded=1;last_port=65536;check(EL_NET_HTTPS_INVALID);assert(!f.connects&&!f.platform_ends);
+    reset("bounded-no-entropy");use_bounded=1;config.entropy_handle=0;check(EL_NET_HTTPS_ENTROPY);assert(!f.connects);
     printf("HTTPS_NATIVE_OK cases=%u tls=scripted http=production transport=production\n", cases);
     return 0;
 }

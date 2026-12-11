@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 sys.dont_write_bytecode = True
 import tls_provider as provider
+import tcp_port_profile
 
 ROOT, SDK = provider.ROOT, provider.SDK
 APP = ROOT / 'src/user_runtime/apps/net_https'
@@ -43,7 +44,7 @@ def native(output):
     return dict(build=build, run=run, binary_sha256=provider.digest(binary))
 
 
-def build(output, roots=None, diagnostics=False):
+def build(output, roots=None, diagnostics=False, single_port_control=False):
     provider.require((provider.BASE / 'libelara-mbedtls.a').is_file(), 'existing provider library')
     source_copy = output / 'fixture-src/user_runtime'
     sdk_copy = source_copy / 'sdk'
@@ -74,7 +75,12 @@ def build(output, roots=None, diagnostics=False):
         filtered.append(flags[at])
         at += 1
     diagnostic_flags = ['-DEL_NET_HTTPS_DIAGNOSTICS=1', '-DEL_NET_HTTPS_TRACE=1'] if diagnostics else []
-    result = provider.run([*filtered, *diagnostic_flags, '-I', tls_copy / 'roots', '-static',
+    interval = tcp_port_profile.profile()
+    first, last = interval['first'], interval['last']
+    if single_port_control: last = first
+    port_flags = ['-DEL_NET_HTTPS_TCP_PORT_FIRST='+str(first),
+                  '-DEL_NET_HTTPS_TCP_PORT_LAST='+str(last)]
+    result = provider.run([*filtered, *diagnostic_flags, *port_flags, '-I', tls_copy / 'roots', '-static',
         '-Wl,-e,_start,--gc-sections,-s,--build-id=none,-z,max-page-size=4096,--no-undefined',
         '-Wl,-T,' + str(ROOT / 'src/user_runtime/apps/link.ld'),
         sdk_copy / 'start.S', sdk_copy / 'runtime.c', sdk_copy / 'threads.c', sdk_copy / 'thread.S',
@@ -86,6 +92,7 @@ def build(output, roots=None, diagnostics=False):
         provider.BASE / 'libelara-mbedtls.a', '-o', binary])
     provider.require(binary.stat().st_size <= 1024 * 1024, 'M1 single image bound')
     return dict(link=result, bytes=binary.stat().st_size, sha256=provider.digest(binary),
+                port_profile=interval, selected_ports=[first,last],
                 root_header_sha256=hashlib.sha256(fixture_header).hexdigest(),
                 fixture_root_count=1 if roots is not None else None)
 

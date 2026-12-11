@@ -545,7 +545,14 @@ impl Probe {
             PolicySet::triple(
                 udp,
                 tcp,
-                Policy::tcp_443(self.interface, [54000; 2], Ipv4([0; 4]), 0, [true; 2]).unwrap(),
+                Policy::tcp_443(
+                    self.interface,
+                    crate::network_runtime::sockets::CLI_TCP_PORTS,
+                    Ipv4([0; 4]),
+                    0,
+                    [true; 2],
+                )
+                .unwrap(),
             )
             .unwrap()
         };
@@ -668,18 +675,32 @@ impl Probe {
         for _ in 0..4 {
             let stack = &mut self.stack;
             let tx = &mut self.tx;
-            let send = |bytes: &[u8]| match stack.transmit(0, bytes) {
-                Ok(device_hardware::net::Transmit::Accepted) => {
-                    *tx += bytes.len() as u64;
-                    machine::print(format_args!("EXTERNAL_NIC_TX hex="));
-                    for byte in bytes {
-                        machine::print(format_args!("{:02x}", byte));
+            let send = |bytes: &[u8]| {
+                // DHCP/DNS remain live in this composition. A denied HTTPS
+                // request must still never publish any TCP frame to the NIC.
+                #[cfg(all(
+                    feature = "network-https-lifecycle-probe",
+                    feature = "network-https-shell-denied-control"
+                ))]
+                assert!(
+                    bytes.len() < 24 || bytes[12..14] != [0x08, 0x00] || bytes[23] != 6,
+                    "HTTPS_LIFECYCLE_DENIED_TCP_WIRE"
+                );
+                match stack.transmit(0, bytes) {
+                    Ok(device_hardware::net::Transmit::Accepted) => {
+                        *tx += bytes.len() as u64;
+                        machine::print(format_args!("EXTERNAL_NIC_TX hex="));
+                        for byte in bytes {
+                            machine::print(format_args!("{:02x}", byte));
+                        }
+                        machine::print(format_args!("\n"));
+                        TransmitStatus::Accepted
                     }
-                    machine::print(format_args!("\n"));
-                    TransmitStatus::Accepted
+                    Ok(device_hardware::net::Transmit::Backpressured) => {
+                        TransmitStatus::Backpressured
+                    }
+                    Err(error) => TransmitStatus::Rejected(error),
                 }
-                Ok(device_hardware::net::Transmit::Backpressured) => TransmitStatus::Backpressured,
-                Err(error) => TransmitStatus::Rejected(error),
             };
             let outcome = if cfg!(any(
                 feature = "network-ping-probe",
@@ -876,12 +897,13 @@ impl Probe {
             (0, 0, 0),
             "EXTERNAL_NETWORK_REFERENCES"
         );
-        let no_wire_expected = cfg!(any(
-            feature = "network-diagnostic-only-control",
-            feature = "network-https-shell-denied-control",
-            feature = "network-https-shell-time-denied-control",
-            feature = "network-https-shell-entropy-denied-control"
-        ));
+        let no_wire_expected = cfg!(feature = "network-diagnostic-only-control")
+            || (!cfg!(feature = "network-https-lifecycle-probe")
+                && cfg!(any(
+                    feature = "network-https-shell-denied-control",
+                    feature = "network-https-shell-time-denied-control",
+                    feature = "network-https-shell-entropy-denied-control"
+                )));
         if no_wire_expected {
             assert_eq!(
                 (self.tx, self.rx, self.dropped),
