@@ -22,9 +22,9 @@ CLIENT = "src/user_runtime/sdk/net/client/mod.c"
 HTTP_TESTS = "src/user_runtime/sdk/net/http/tests.c"
 WORKER_TESTS = "src/user_runtime/apps/net_http/tests.c"
 MARKERS = {
-    "sdk": "HTTP11_NATIVE_OK cases=245 checks=55503 slices=2005 hostile=8192 transport=modeled_only",
+    "sdk": "HTTP11_NATIVE_OK cases=245 checks=55809 slices=2005 hostile=8192 transport=modeled_only",
     "worker": "HTTP_WORKER_NATIVE_OK cases=62 transport=modeled_only",
-    "chain": "HTTP11_CLI_NSS_OK cases=119 checks=5094 transport=modeled_only",
+    "chain": "HTTP11_CLI_NSS_OK cases=119 checks=5381 transport=modeled_only",
     "legacy-sdk": "NET_NATIVE_TESTS_OK groups=5 hostile_cases=8192 transport=modeled_only",
 }
 

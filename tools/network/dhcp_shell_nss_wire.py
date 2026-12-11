@@ -478,7 +478,7 @@ def http_verify(out,phase,rows,all_packets,host='www.youtube.com'):
         if p['flags']&2:bases[direction]=(p['seq']+1)&0xffffffff
     require(set(bases)=={'TX','RX'} and any(d=='RX' and p['flags']&18==18 and p['ack']==bases['TX'] for d,p in packets),'real curl SYN/SYNACK and acknowledgement')
     streams={direction:http.join_stream([(p['seq'],p['data']) for d,p in packets if d==direction and p['data']],bases[direction]) for direction in ('TX','RX')}
-    request=b'GET /chunked HTTP/1.1\r\nHost: '+host.encode('ascii')+b'\r\nConnection: close\r\nAccept: */*\r\n\r\n'
+    request=b'GET /chunked HTTP/1.1\r\nHost: '+host.encode('ascii')+b'\r\nUser-Agent: ElaraOS\r\nConnection: close\r\nAccept: */*\r\n\r\n'
     require(streams['TX']==request and rows[0]['request_hex']==request.hex() and rows[0]['path']=='/chunked','production dispatcher and result helper preserve HTTP1.1 host/path/flags on real wire')
     require(streams['RX']==http.REPLIES['/chunked']==bytes.fromhex(rows[0]['response_hex']),'same complete delivered private chunked HTTP fixture response')
     close=http.graceful_close(packets,bases,streams)

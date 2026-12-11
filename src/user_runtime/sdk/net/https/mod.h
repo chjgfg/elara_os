@@ -73,6 +73,18 @@ typedef struct {
 #if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
     el_u64 verify_flags;
     unsigned ca_callback_count;
+    unsigned ca_candidate_total;
+    unsigned ca_candidate_peak;
+    unsigned issuer_fallback_scans;
+    unsigned issuer_fallback_roots;
+    unsigned issuer_fallback_hits;
+    unsigned ca_trace_count;
+    unsigned short ca_trace_key_lengths[4];
+    unsigned ca_trace_candidate_counts[4];
+    unsigned ca_trace_child_der_lengths[4];
+    unsigned char ca_trace_keys[4][512];
+    unsigned char ca_trace_candidate_sha256[4][32];
+    unsigned char ca_trace_child_der_sha256[4][32];
     el_u64 ca_callback_begin_tick;
     el_u64 ca_callback_end_tick;
     el_u64 root_entries_read;
@@ -87,6 +99,9 @@ typedef struct {
     el_u64 peak_bytes;
     el_u64 provider_allocations;
     el_u64 provider_peak_allocations;
+    el_u64 provider_slot_exhaustions;
+    el_u64 provider_byte_limit_exhaustions;
+    el_u64 provider_allocator_failures;
     el_u64 active_allocations;
     unsigned verified;
     unsigned closed;

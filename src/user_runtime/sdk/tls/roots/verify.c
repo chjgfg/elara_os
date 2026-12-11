@@ -35,6 +35,13 @@ static const uint16_t secure_signature_algorithms[] = {
     MBEDTLS_TLS1_3_SIG_NONE,
 };
 
+#if defined(MBEDTLS_SSL_ALPN)
+static const char *const https_alpn_protocols[] = {
+    "http/1.1",
+    NULL,
+};
+#endif
+
 typedef struct {
     mbedtls_x509_crt *head;
     mbedtls_x509_crt *tail;
@@ -42,6 +49,37 @@ typedef struct {
 } candidate_list;
 
 static void zero(void *p, size_t n) { el_tls_zeroize(p, n); }
+
+static void record_ca_trace(el_tls_root_verify *context, const mbedtls_x509_crt *child,
+                            const unsigned char *key, size_t key_length) {
+#if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
+    unsigned index = context->ca_trace_count;
+    if (index < EL_TLS_ROOT_CA_TRACE_MAX) {
+        if (key_length > EL_TLS_ROOT_ISSUER_KEY_MAX) key_length = 0;
+        context->ca_trace_key_lengths[index] = (unsigned short)key_length;
+        if (key_length) el_memcpy(context->ca_trace_keys[index], key, key_length);
+        context->ca_trace_child_der_lengths[index] =
+            child->raw.len <= 65535U ? (unsigned)child->raw.len : 0;
+        size_t digest_length = 0;
+        if (child->raw.len > 0 && child->raw.len <= 65535U &&
+            psa_hash_compute(PSA_ALG_SHA_256, child->raw.p, child->raw.len,
+                             context->ca_trace_child_der_sha256[index], 32,
+                             &digest_length) != PSA_SUCCESS) {
+            context->ca_trace_child_der_lengths[index] = 0;
+            zero(context->ca_trace_child_der_sha256[index],
+                 sizeof(context->ca_trace_child_der_sha256[index]));
+        }
+        context->ca_trace_candidate_counts[index] = context->candidate_count;
+        if (context->candidate_count)
+            el_memcpy(context->ca_trace_candidate_sha256[index],
+                      context->candidates[0].sha256,
+                      sizeof(context->ca_trace_candidate_sha256[index]));
+        ++context->ca_trace_count;
+    }
+#else
+    (void)context; (void)child; (void)key; (void)key_length;
+#endif
+}
 
 static int bytes_equal(const unsigned char *a, const unsigned char *b, size_t n) {
     unsigned char difference = 0;
@@ -94,6 +132,8 @@ static int add_candidate(candidate_list *list, const unsigned char *der, size_t 
     return 0;
 }
 
+static size_t issuer_key(const mbedtls_x509_name *name, unsigned char *output, size_t capacity);
+
 void el_tls_root_verify_init(el_tls_root_verify *context, el_u64 time_handle,
                              el_u64 deadline, el_u64 max_error_ns) {
     if (!context) return;
@@ -105,6 +145,14 @@ void el_tls_root_verify_init(el_tls_root_verify *context, el_u64 time_handle,
 
 void el_tls_root_verify_free(el_tls_root_verify *context) {
     if (!context) return;
+    if (context->prepared_roots) {
+        zero(context->prepared_roots,
+             sizeof(*context->prepared_roots) * EL_TLS_ROOT_STORE_MAX_ROOTS);
+        mbedtls_free(context->prepared_roots);
+    }
+    context->prepared_roots = NULL;
+    context->prepared_root_count = 0;
+    context->prepared_roots_ready = 0;
     if (context->issuer_miss_cache) {
         zero(context->issuer_miss_cache,
              sizeof(*context->issuer_miss_cache) * EL_TLS_ROOT_ISSUER_MISS_CACHE_MAX);
@@ -113,6 +161,87 @@ void el_tls_root_verify_free(el_tls_root_verify *context) {
     context->issuer_miss_cache = NULL;
     context->issuer_miss_count = 0;
     zero(context->issuer_key_lengths, sizeof(context->issuer_key_lengths));
+}
+
+int el_tls_root_verify_prepare(el_tls_root_verify *context) {
+    if (!context || !context->time_handle || !context->deadline ||
+        el_ticks() >= context->deadline) return MBEDTLS_ERR_X509_FATAL_ERROR;
+    if (context->prepared_roots_ready) return 0;
+    el_tls_root_store store = {.handle = -1};
+    el_tls_root_entry entry;
+    unsigned char der[EL_TLS_ROOT_DER_MAX], fingerprint[32];
+    el_i64 status = 0;
+    status = el_tls_root_store_open(&store, context->deadline);
+    if (status < 0) goto failed;
+    context->prepared_roots = mbedtls_calloc(EL_TLS_ROOT_STORE_MAX_ROOTS,
+                                              sizeof(*context->prepared_roots));
+    if (!context->prepared_roots) { status = -EL_NOMEM; goto failed; }
+    for (;;) {
+        status = el_tls_root_store_next(&store, &entry, der, sizeof(der));
+        if (status == 0) break;
+        if (status < 0 || context->prepared_root_count >= EL_TLS_ROOT_STORE_MAX_ROOTS)
+            goto failed;
+#if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
+        ++context->root_entries_read;
+        ++context->root_entries_hashed;
+        ++context->root_entries_parsed;
+#endif
+        if (!hash_der(der, (size_t)status, fingerprint) ||
+            !bytes_equal(fingerprint, entry.sha256, sizeof(fingerprint))) {
+            status = -EL_INVALID; goto failed;
+        }
+        mbedtls_x509_crt parsed;
+        mbedtls_x509_crt_init(&parsed);
+        int parse_status = mbedtls_x509_crt_parse_der_nocopy(&parsed, der,
+                                                             (size_t)status);
+        if (parse_status != 0) {
+            mbedtls_x509_crt_free(&parsed);
+            status = parse_status; goto failed;
+        }
+        if (parsed.next) {
+            mbedtls_x509_crt_free(&parsed); status = -EL_INVALID; goto failed;
+        }
+        unsigned root_index = context->prepared_root_count++;
+        el_memcpy(context->prepared_roots[root_index].sha256, entry.sha256,
+                  sizeof(entry.sha256));
+        context->prepared_roots[root_index].distrust_after = entry.distrust_after;
+        unsigned char subject_key[EL_TLS_ROOT_ISSUER_KEY_MAX];
+        size_t key_length = issuer_key(&parsed.subject, subject_key, sizeof(subject_key));
+        if (!key_length || !hash_der(subject_key, key_length,
+                context->prepared_roots[root_index].subject_key_sha256)) {
+            zero(subject_key, sizeof(subject_key));
+            mbedtls_x509_crt_free(&parsed); status = -EL_INVALID; goto failed;
+        }
+        zero(subject_key, sizeof(subject_key));
+        context->prepared_roots[root_index].subject_key_length = (unsigned short)key_length;
+        mbedtls_x509_crt_free(&parsed);
+        zero(der, (size_t)status);
+        if (el_ticks() >= context->deadline) { status = -EL_INTR; goto failed; }
+    }
+    if (el_tls_root_store_close(&store) < 0 ||
+        context->prepared_root_count != EL_TLS_ROOT_COUNT) {
+        status = -EL_INVALID; goto failed;
+    }
+    zero(der, sizeof(der));
+    zero(fingerprint, sizeof(fingerprint));
+    context->prepared_roots_ready = 1;
+    return 0;
+
+failed:
+    context->last_error = status < 0 ? status : -EL_INVALID;
+    context->failure_stage = 4;
+    context->prepared_root_count = 0;
+    context->prepared_roots_ready = 0;
+    (void)el_tls_root_store_close(&store);
+    if (context->prepared_roots) {
+        zero(context->prepared_roots,
+             sizeof(*context->prepared_roots) * EL_TLS_ROOT_STORE_MAX_ROOTS);
+        mbedtls_free(context->prepared_roots);
+        context->prepared_roots = NULL;
+    }
+    zero(der, sizeof(der));
+    zero(fingerprint, sizeof(fingerprint));
+    return MBEDTLS_ERR_X509_FATAL_ERROR;
 }
 
 static size_t issuer_key(const mbedtls_x509_name *name, unsigned char *output, size_t capacity) {
@@ -157,6 +286,7 @@ int el_tls_root_ca_callback(void *opaque, const mbedtls_x509_crt *child,
 #if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
                 context->ca_callback_end_tick = el_ticks();
 #endif
+                record_ca_trace(context, child, key, key_length);
                 zero(key, sizeof(key));
                 return 0;
             }
@@ -165,7 +295,108 @@ int el_tls_root_ca_callback(void *opaque, const mbedtls_x509_crt *child,
     el_tls_root_store store = {.handle = -1};
     el_tls_root_entry entry;
     unsigned char der[EL_TLS_ROOT_DER_MAX], fingerprint[32];
-    el_i64 status = el_tls_root_store_open(&store, context->deadline);
+    el_i64 status = 0;
+    if (context->prepared_roots_ready && key_length) {
+        /* This digest selects candidates only. The provider still verifies
+         * issuer names, signatures, constraints and the complete trust chain. */
+        unsigned char key_sha256[32];
+        if (!hash_der(key, key_length, key_sha256)) { status = -EL_INVALID; goto failed; }
+        status = el_tls_root_store_open(&store, context->deadline);
+        if (status < 0) goto failed;
+        unsigned root_index = 0;
+        for (;;) {
+            status = el_tls_root_store_next(&store, &entry, der, sizeof(der));
+            if (status == 0) break;
+            if (status < 0 || root_index >= context->prepared_root_count) goto failed;
+            if (key_length == context->prepared_roots[root_index].subject_key_length &&
+                bytes_equal(key_sha256, context->prepared_roots[root_index].subject_key_sha256,
+                            sizeof(key_sha256))) {
+                if (context->candidate_count == EL_TLS_ROOT_CANDIDATES_MAX ||
+                    add_candidate(&list, der, (size_t)status) != 0) {
+                    status = -EL_NOMEM; goto failed;
+                }
+                unsigned index = context->candidate_count++;
+                el_memcpy(context->candidates[index].sha256,
+                          context->prepared_roots[root_index].sha256, sizeof(fingerprint));
+                context->candidates[index].distrust_after =
+                    context->prepared_roots[root_index].distrust_after;
+            }
+            ++root_index;
+        }
+        if (root_index != context->prepared_root_count || el_tls_root_store_close(&store) < 0) {
+            status = -EL_INVALID; goto failed;
+        }
+        if (context->candidate_count == 0) {
+            status = el_tls_root_store_open(&store, context->deadline);
+            if (status < 0) goto failed;
+            ++context->issuer_fallback_scans;
+            root_index = 0;
+            for (;;) {
+                status = el_tls_root_store_next(&store, &entry, der, sizeof(der));
+                if (status == 0) break;
+                if (status < 0 || root_index >= context->prepared_root_count) goto failed;
+                if (!hash_der(der, (size_t)status, fingerprint) ||
+                    !bytes_equal(fingerprint, entry.sha256, sizeof(fingerprint)) ||
+                    !bytes_equal(entry.sha256, context->prepared_roots[root_index].sha256,
+                                 sizeof(entry.sha256))) {
+                    status = -EL_INVALID; goto failed;
+                }
+                size_t der_length = (size_t)status;
+                mbedtls_x509_crt parsed;
+                mbedtls_x509_crt_init(&parsed);
+                int parse_status = mbedtls_x509_crt_parse_der(&parsed, der, der_length);
+                if (parse_status != 0 || parsed.next) {
+                    mbedtls_x509_crt_free(&parsed); status = -EL_INVALID; goto failed;
+                }
+                if (name_may_match(&child->issuer, &parsed.subject)) {
+                    if (context->candidate_count == EL_TLS_ROOT_CANDIDATES_MAX ||
+                        add_candidate(&list, der, der_length) != 0) {
+                        mbedtls_x509_crt_free(&parsed); status = -EL_NOMEM; goto failed;
+                    }
+                    unsigned index = context->candidate_count++;
+#if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
+                    ++context->issuer_fallback_hits;
+#endif
+                    el_memcpy(context->candidates[index].sha256, context->prepared_roots[root_index].sha256,
+                              sizeof(fingerprint));
+                    context->candidates[index].distrust_after =
+                        context->prepared_roots[root_index].distrust_after;
+                }
+                mbedtls_x509_crt_free(&parsed);
+                zero(der, der_length);
+                ++root_index;
+                ++context->issuer_fallback_roots;
+                if (el_ticks() >= context->deadline) { status = -EL_INTR; goto failed; }
+            }
+            if (root_index != context->prepared_root_count ||
+                el_tls_root_store_close(&store) < 0) {
+                status = -EL_INVALID; goto failed;
+            }
+        }
+#if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
+        context->ca_candidate_total += context->candidate_count;
+        if (context->candidate_count > context->ca_candidate_peak)
+            context->ca_candidate_peak = context->candidate_count;
+        context->ca_callback_end_tick = el_ticks();
+#endif
+        if (context->candidate_count == 0 && key_length &&
+            context->issuer_miss_count < EL_TLS_ROOT_ISSUER_MISS_CACHE_MAX) {
+            if (!context->issuer_miss_cache)
+                context->issuer_miss_cache = mbedtls_calloc(EL_TLS_ROOT_ISSUER_MISS_CACHE_MAX,
+                                                            EL_TLS_ROOT_ISSUER_KEY_MAX);
+            if (context->issuer_miss_cache) {
+                unsigned index = context->issuer_miss_count++;
+                el_memcpy(context->issuer_miss_cache[index], key, key_length);
+                context->issuer_key_lengths[index] = (unsigned short)key_length;
+            }
+        }
+        record_ca_trace(context, child, key, key_length);
+        zero(der, sizeof(der)); zero(fingerprint, sizeof(fingerprint));
+        zero(key, sizeof(key));
+        *candidate_cas = list.head;
+        return 0;
+    }
+    status = el_tls_root_store_open(&store, context->deadline);
     if (status < 0) goto failed;
     for (;;) {
         status = el_tls_root_store_next(&store, &entry, der, sizeof(der));
@@ -216,11 +447,18 @@ int el_tls_root_ca_callback(void *opaque, const mbedtls_x509_crt *child,
             context->issuer_key_lengths[index] = (unsigned short)key_length;
         }
     }
+#if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
+    context->ca_candidate_total += context->candidate_count;
+    if (context->candidate_count > context->ca_candidate_peak)
+        context->ca_candidate_peak = context->candidate_count;
+#endif
+    record_ca_trace(context, child, key, key_length);
     zero(key, sizeof(key));
     *candidate_cas = list.head;
     return 0;
 
 failed:
+    record_ca_trace(context, child, key, key_length);
 #if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
     context->ca_callback_end_tick = el_ticks();
 #endif
@@ -325,5 +563,9 @@ int el_tls_root_ssl_config(mbedtls_ssl_config *config, el_tls_root_verify *conte
     mbedtls_ssl_conf_cert_profile(config, &mbedtls_x509_crt_profile_default);
     mbedtls_ssl_conf_ciphersuites(config, secure_ciphersuites);
     mbedtls_ssl_conf_sig_algs(config, secure_signature_algorithms);
+#if defined(MBEDTLS_SSL_ALPN)
+    if (mbedtls_ssl_conf_alpn_protocols(config, https_alpn_protocols) != 0)
+        return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+#endif
     return 0;
 }

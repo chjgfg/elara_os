@@ -858,18 +858,15 @@ impl Probe {
         let no_wire_expected = cfg!(any(
             feature = "network-diagnostic-only-control",
             feature = "network-https-shell-denied-control",
-            feature = "network-https-shell-time-denied-control"
+            feature = "network-https-shell-time-denied-control",
+            feature = "network-https-shell-entropy-denied-control"
         ));
-        let low_wire_expected =
-            cfg!(feature = "network-https-shell-entropy-denied-control");
         if no_wire_expected {
             assert_eq!(
                 (self.tx, self.rx, self.dropped),
                 (0, 0, 0),
                 "NO_WIRE_CONTROL"
             );
-        } else if low_wire_expected {
-            assert!(self.tx > 0 && self.rx > 0, "HTTPS_ENTROPY_DENIED_TCP_WIRE");
         } else {
             assert!(self.tx > 240 && self.rx > 240, "EXTERNAL_NETWORK_REAL_WIRE");
         }

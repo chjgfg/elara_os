@@ -1,6 +1,16 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-11：Shell HTTPS 真实 Ring3 fixture 已正式验收）
+## 当前接续（2026-12-11：百度与 Chinaz 公网 HTTPS 已正式验收，下一块接 P3）
+
+用户将后续公网目标改为 www.baidu.com 与 ping.chinaz.com，沿用 /robots.txt 有界正文。formal-baidu-chinaz-r23 两站均真实 Ring3 HTTPS 200、curl0、QEMU33，生产 NSS 根库与 SNI/域名验证通过；9 项最终 TLS fixture formal-r7 及 33 次根库/时间/provider/回归启动 formal-public-r1 均通过，三套独立往返通过。正式入口为 network.md 顶部，以及 network-https-public-acceptance-2026-12-11.json、network-https-ring3-acceptance-2026-12-11-r7.json 和 network-https-public-impact-acceptance-2026-12-11.json。
+
+运行冻结为 c56d9e21053f78ba4423707d365ecba497638b584612fc5fae21c21629bbb96a；根库全输入冻结为 911937bc36ac583a1e1d0e1054f5e06071bd00502d5765a1bd0aa2fe7cbd1e13。完成运行后仅订正两个独立审计工具及 TLS README 槽数/工作区说明，原生产源码不变。根库复核命令为 python -X utf8 -B -u tools/network/tls_root_store_verify.py --out-dir target/network-tls-root-store/formal-public-r1 --source-root target/network-tls-root-store/frozen-public-r1；需重新导出时另给新的 --roundtrip target/...。原证据与小型 observer-correction.tar.gz 均已再导入核验，不能覆盖原冻结或把新工具摘要说成来宾执行摘要。
+
+Git 开发分支 codex/network-public-https，基线 5401cc2aed705ad34456668b296fd390ef6571ef；本块提交、main 内容核验与双远端状态以 target/network-https-public/delivery-2026-12-11.json 为准。保护清单 target/network-https-public/protected-inputs-2026-12-11.json 的 15 件文件未变，不提交 .gitattributes、README、Shell 文档/测试/示例、network-interactive.md、interactive.py、pycache 或 r6 历史回执。旧 worktree、失败现场和共享 D 盘缓存保留。
+
+当前仍是显式 fixture_operator_assertion RTC、production_time=false，公网探针预置来宾地址/网关/DNS；QEMU dhcpstart 不证明来宾 DHCP。完整闭环仍未完成。下一块先在现有 service-manager/netd 接线上贯通真实 DHCP→DNS→HTTPS，恢复后再次 HTTPS，再同盘重启；不能拼接独立旧回执。已核实 external/mod.rs 顶部禁止 netd-supervision 与 network-shell-probe 同开，netd 的 Service::new 没有 TCP pool，HTTPS 的 static profile 又未启动服务管理器；复用现有 deferred TCP pool 与代际撤销机制接入，勿重写服务管理器。Windows 网络配置变更始终为 0。
+
+## 历史接续（2026-12-11：Shell HTTPS 真实 Ring3 fixture 已正式验收）
 
 当前正式回执：[network-https-ring3-acceptance-2026-12-11.json](network-https-ring3-acceptance-2026-12-11.json)。正式矩阵命令 `python -X utf8 -B -u tools/network/https_ring3_acceptance.py --out-dir target/network-https-helper/formal-r2` 已通过 9 个真实 QEMU/Ring3 场景；TLS 1.2/1.3 loopback fixture 成功，错误主机名、过期/不可信证书、TCP/443/时间/熵拒绝和损坏握手均按门失败。独立复核与往返命令为 `python -X utf8 -B -u tools/network/https_ring3_verify.py --out-dir target/network-https-helper/formal-r2 --roundtrip target/network-https-helper/roundtrip-r2 --receipt docs/network-https-ring3-acceptance-2026-12-11.json`，2,526 个成员导出、重新导入并逐项核验通过。
 

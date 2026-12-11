@@ -119,7 +119,7 @@ static el_i64 mock_call(el_u64 call,el_u64 a,el_u64 b,el_u64 c){
 #else
     const char *rootdot_version="1.0";
 #endif
-    int rootdot_size=snprintf(rootdot_expected,sizeof(rootdot_expected),"GET /robots.txt HTTP/%s\r\nHost: %s\r\nConnection: close\r\nAccept: */*\r\n\r\n",rootdot_version,rootdot_http_host);
+    int rootdot_size=snprintf(rootdot_expected,sizeof(rootdot_expected),"GET /robots.txt HTTP/%s\r\nHost: %s\r\nUser-Agent: ElaraOS\r\nConnection: close\r\nAccept: */*\r\n\r\n",rootdot_version,rootdot_http_host);
     MUST(rootdot_size>0&&(size_t)rootdot_size<sizeof(rootdot_expected));
     CHECK(request_size==(el_u64)rootdot_size&&!memcmp(request,rootdot_expected,(size_t)rootdot_size));
     if(size>11)size=11;if(size>sizeof(http_reply)-1-http_at)size=sizeof(http_reply)-1-http_at;
@@ -165,7 +165,7 @@ static void rootdot_sdk_cases(const char *raw254,const char *canonical,const cha
     const char *valid[]={"WWW.BAIDU.COM.",raw254};const char *bad[]={no_root254,raw255,double_root,"",".",".a","a..","a..b","a-","a-.","bad-.good.","-a.",label64};
     for(unsigned version=0;version<2;version++){
         for(unsigned i=0;i<sizeof(valid)/sizeof(*valid);i++){
-            memset(&guarded,0xa5,sizeof(guarded));el_u64 used=0xfeed;char expected[1536];int size=snprintf(expected,sizeof(expected),"GET /robots.txt HTTP/1.%u\r\nHost: %s\r\nConnection: close\r\nAccept: */*\r\n\r\n",version,valid[i]);MUST(size>0&&(size_t)size<sizeof(expected));
+            memset(&guarded,0xa5,sizeof(guarded));el_u64 used=0xfeed;char expected[1536];int size=snprintf(expected,sizeof(expected),"GET /robots.txt HTTP/1.%u\r\nHost: %s\r\nUser-Agent: ElaraOS\r\nConnection: close\r\nAccept: */*\r\n\r\n",version,valid[i]);MUST(size>0&&(size_t)size<sizeof(expected));
             reset(NORMAL);el_net_result result=version?el_net_http11_request(valid[i],"/robots.txt",guarded.bytes,sizeof(guarded.bytes),&used):el_net_http_request(valid[i],"/robots.txt",guarded.bytes,sizeof(guarded.bytes),&used);
             CASE(result==EL_NET_OK&&used==(el_u64)size&&!memcmp(guarded.bytes,expected,(size_t)size)&&guarded.before==0xa5&&guarded.after==0xa5&&guarded.bytes[used]==0xa5&&!opened&&!udp_opens&&!tcp_opens&&!execs);
         }

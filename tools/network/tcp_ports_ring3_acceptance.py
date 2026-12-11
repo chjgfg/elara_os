@@ -182,7 +182,7 @@ def wire(item):
         assert any(d == "RX" and p["flags"] & 18 == 18 and p["ack"] == bases["TX"] for d, p in packets)
         streams = {d: join_stream([(p["seq"], p["data"]) for direction, p in packets
                                    if direction == d and p["data"]], bases[d]) for d in ["TX", "RX"]}
-        request = b"GET " + path.encode() + b" " + version + b"\r\nHost: www.baidu.com\r\nConnection: close\r\nAccept: */*\r\n\r\n"
+        request = b"GET " + path.encode() + b" " + version + b"\r\nHost: www.baidu.com\r\nUser-Agent: ElaraOS\r\nConnection: close\r\nAccept: */*\r\n\r\n"
         response = http.REPLIES[path]; row = rows[len(exchanges)]
         assert streams == {"TX": request, "RX": response}
         assert row["sent"] and row["path"] == path

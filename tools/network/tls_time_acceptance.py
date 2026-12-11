@@ -33,7 +33,7 @@ def full(out):
                       ('time-native.json',clock.BASE/'native.json'),
                       ('time-probe.elf',clock.BASE/'tls_time_probe.elf')]:
         shutil.copyfile(path,out/name)
-    base.native(out/'native',expected_tests=1384,extra_rust=RUST)
+    base.native(out/'native',expected_tests=1385,extra_rust=RUST)
     for name,profile,cpu,repeats in TIME_PROFILES:clock.ring3(out/name,profile,cpu,repeats)
     for name,profile,cpu,repeats in PROVIDER_PROFILES:provider.ring3(out/name,profile,cpu,repeats)
     import netd_supervision_acceptance as netd

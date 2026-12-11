@@ -18,11 +18,13 @@ el_net_result el_net_http_request(const char *host,const char *path,unsigned cha
     if(hn>253||!label||label>63||host[hn-1]=='-')return EL_NET_INVALID;
     if(host[hn]=='.')hn++;
     for(;path[pn];pn++)if(pn>=1024||(unsigned char)path[pn]<=32||(unsigned char)path[pn]>=127)return EL_NET_INVALID;
-    const char *a="GET ",*b=" HTTP/1.0\r\nHost: ",*c="\r\nConnection: close\r\nAccept: */*\r\n\r\n";
-    el_u64 need=4+pn+el_strlen(b)+hn+el_strlen(c);
+    const char *a="GET ",*b=" HTTP/1.0\r\nHost: ",
+        *ua="\r\nUser-Agent: ElaraOS",
+        *c="\r\nConnection: close\r\nAccept: */*\r\n\r\n";
+    el_u64 need=4+pn+el_strlen(b)+hn+el_strlen(ua)+el_strlen(c);
     if(need>cap)return EL_NET_TOO_BIG;
-    el_u64 at=0;const char *parts[]={a,path,b,host,c};
-    for(unsigned i=0;i<5;i++)for(const char *s=parts[i];*s;s++)p[at++]=(unsigned char)*s;
+    el_u64 at=0;const char *parts[]={a,path,b,host,ua,c};
+    for(unsigned i=0;i<6;i++)for(const char *s=parts[i];*s;s++)p[at++]=(unsigned char)*s;
     *used=at;return EL_NET_OK;
 }
 el_net_result el_net_http_head(const unsigned char *p,el_u64 n,el_net_http_info *out){

@@ -42,7 +42,7 @@ def native(output):
                directory / 'net/https/tests.c', '-o', binary]
     built = provider.run(command)
     result = provider.run([binary])
-    require('HTTPS_NATIVE_OK cases=46 tls=scripted http=production transport=production'
+    require('HTTPS_NATIVE_OK cases=47 tls=scripted http=production transport=production'
             in result['output'], 'complete HTTPS orchestration roster')
     obj = output / 'https-client.o'
     freestanding = provider.run([*common, '-c', SDK / 'net/https/mod.c', '-o', obj])
@@ -56,7 +56,7 @@ def native(output):
     provider.save(output / 'development.json', value)
     require(json.loads((output/'development.json').read_text(encoding='utf-8')) == value,
             'receipt JSON roundtrip')
-    print('HTTPS_CLIENT_FORMAL_OK scope=sdk-orchestration cases=46 actual_tls_handshake=false', flush=True)
+    print('HTTPS_CLIENT_FORMAL_OK scope=sdk-orchestration cases=47 actual_tls_handshake=false', flush=True)
 
 
 if __name__ == '__main__':

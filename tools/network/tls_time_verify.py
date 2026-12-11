@@ -51,8 +51,8 @@ def time_log(run,profile,cpu,original,warm=False):
         base.provider_log(run,'approved',cpu,original,warm)
     return dict(error=error,generation=generation,source=source)
 
-def audit(out,root=ROOT,expected_native_checks=15):
-    result=base.audit(out,root,expected_tests=1384,expected_native_checks=expected_native_checks)
+def audit(out,root=ROOT,expected_native_checks=21,expected_tests=1385):
+    result=base.audit(out,root,expected_tests=expected_tests,expected_native_checks=expected_native_checks)
     full=load(out/'full.json');extension=full['time_extension'];entries=full['source']['entries']
     require(extension==dict(schema='elara.tls-time.v1',profiles=PROFILES,boots=10,
         assertion='fixture_operator_assertion',c_checks=76,rust_clock_checks=10,controls=16,

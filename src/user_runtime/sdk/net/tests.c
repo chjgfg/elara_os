@@ -102,7 +102,13 @@ static void http_vectors(void){
     CHECK(el_net_http_head((const unsigned char *)overflow,strlen(overflow),&info)==EL_NET_TOO_BIG);
     unsigned char request_bytes[1536];el_u64 size=0;
     CHECK(el_net_http_request("example.com","/",request_bytes,sizeof(request_bytes),&size)==EL_NET_OK);
-    CHECK(size==strlen("GET / HTTP/1.0\r\nHost: example.com\r\nConnection: close\r\nAccept: */*\r\n\r\n"));
+    const char expected[]="GET / HTTP/1.0\r\nHost: example.com\r\nUser-Agent: ElaraOS\r\nConnection: close\r\nAccept: */*\r\n\r\n";
+    CHECK(size==sizeof(expected)-1&&!memcmp(request_bytes,expected,size));
+    memset(request_bytes,0xa5,sizeof(request_bytes));
+    CHECK(el_net_http_request("example.com","/",request_bytes,sizeof(expected)-2,&size)==EL_NET_TOO_BIG);
+    for(unsigned i=0;i<sizeof(request_bytes);i++)CHECK(request_bytes[i]==0xa5);
+    CHECK(el_net_http_request("example.com","/",request_bytes,sizeof(expected)-1,&size)==EL_NET_OK);
+    CHECK(size==sizeof(expected)-1&&!memcmp(request_bytes,expected,size)&&request_bytes[size]==0xa5);
     CHECK(el_net_http_request("example.com\r\nX: bad","/",request_bytes,sizeof(request_bytes),&size)==EL_NET_INVALID);
     CHECK(el_net_http_request("example.com","/a b",request_bytes,sizeof(request_bytes),&size)==EL_NET_INVALID);
     puts("NET_TEST http_fragment_framing_overflow_and_request_injection OK");

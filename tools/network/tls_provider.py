@@ -409,7 +409,7 @@ def native():
                  directory / 'tls/tests.c', '-o', binary]
     built = run(command)
     result = run([binary])
-    require('TLS_PLATFORM_NATIVE_OK cases=16 transport=modeled_only' in result['output'],
+    require('TLS_PLATFORM_NATIVE_OK cases=21 transport=modeled_only' in result['output'],
             'native boundary roster incomplete')
     transport_binary = BASE / 'transport-tests.exe'
     transport_command = [ZIG, 'cc', '-target', 'x86_64-windows-gnu', '-std=c11', '-O2',
@@ -426,6 +426,7 @@ def native():
         ('identity', 'info.generation!=platform.report.source.generation', 'info.generation==0'),
         ('call_limit', 'platform.report.calls>=4', 'platform.report.calls>=5'),
         ('free_zeroize', 'el_tls_zeroize(p,bytes);', '(void)bytes;'),
+        ('arena_overlap', 'offset<begin+span&&begin<offset+rounded', 'offset<begin+span&&begin<offset'),
     ]
     controls = []
     try:

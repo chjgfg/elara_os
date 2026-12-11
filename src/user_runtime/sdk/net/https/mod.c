@@ -81,6 +81,12 @@ static el_net_https_result close_transport(https_session *session,
                                             el_net_https_report *report,
                                             el_net_https_result result) {
     if (!session || !report) return EL_NET_HTTPS_CLOSE;
+    if (session->transport.handle < 0) {
+        session->transport.closed = 1;
+        report->tcp_handle = -1;
+        report->closed = 1;
+        return result;
+    }
     if (!session->transport.closed) {
         report->close_error = el_tls_transport_close(&session->transport);
         if (report->close_error) {
@@ -108,6 +114,25 @@ static el_net_https_result cleanup(https_session *session,
     report->verify_last_error = session->verify.last_error;
 #if defined(EL_NET_HTTPS_DIAGNOSTICS) && EL_NET_HTTPS_DIAGNOSTICS
     report->ca_callback_count = session->verify.ca_callback_count;
+    report->ca_candidate_total = session->verify.ca_candidate_total;
+    report->ca_candidate_peak = session->verify.ca_candidate_peak;
+    report->issuer_fallback_scans = session->verify.issuer_fallback_scans;
+    report->issuer_fallback_roots = session->verify.issuer_fallback_roots;
+    report->issuer_fallback_hits = session->verify.issuer_fallback_hits;
+    report->ca_trace_count = session->verify.ca_trace_count;
+    el_memcpy(report->ca_trace_key_lengths, session->verify.ca_trace_key_lengths,
+              sizeof(report->ca_trace_key_lengths));
+    el_memcpy(report->ca_trace_candidate_counts, session->verify.ca_trace_candidate_counts,
+              sizeof(report->ca_trace_candidate_counts));
+    el_memcpy(report->ca_trace_child_der_lengths,
+              session->verify.ca_trace_child_der_lengths,
+              sizeof(report->ca_trace_child_der_lengths));
+    el_memcpy(report->ca_trace_keys, session->verify.ca_trace_keys,
+              sizeof(report->ca_trace_keys));
+    el_memcpy(report->ca_trace_candidate_sha256, session->verify.ca_trace_candidate_sha256,
+              sizeof(report->ca_trace_candidate_sha256));
+    el_memcpy(report->ca_trace_child_der_sha256, session->verify.ca_trace_child_der_sha256,
+              sizeof(report->ca_trace_child_der_sha256));
     report->ca_callback_begin_tick = session->verify.ca_callback_begin_tick;
     report->ca_callback_end_tick = session->verify.ca_callback_end_tick;
     report->root_entries_read = session->verify.root_entries_read;
@@ -154,6 +179,9 @@ static el_net_https_result cleanup(https_session *session,
         report->peak_bytes = session->platform.peak_bytes;
         report->provider_allocations = session->platform.allocations;
         report->provider_peak_allocations = session->platform.peak_allocations;
+        report->provider_slot_exhaustions = session->platform.slot_exhaustions;
+        report->provider_byte_limit_exhaustions = session->platform.byte_limit_exhaustions;
+        report->provider_allocator_failures = session->platform.allocator_failures;
         report->active_allocations = session->platform.active_allocations;
         session->platform_started = 0;
         if (report->entropy_error &&
@@ -394,23 +422,10 @@ el_net_https_result el_net_https_get(const char *host, const char *path,
     if (EL_NET_HTTPS_TICKS() >= config->deadline)
         return report->result = EL_NET_HTTPS_TIMEOUT;
     el_memset(&session, 0, sizeof(session));
-    session.tcp_handle = EL_NET_HTTPS_TCP_CONNECT(config->local_port, config->ipv4,
-                                                  443, EL_READ | EL_WRITE, 1);
     session.local_port = config->local_port;
-    report->connect_tick = EL_NET_HTTPS_TICKS();
-    report->tcp_handle = session.tcp_handle;
-    if (session.tcp_handle < 0) {
-        report->system_error = session.tcp_handle;
-        report->result = session.tcp_handle == -13
-            ? EL_NET_HTTPS_PERMISSION : EL_NET_HTTPS_CONNECT;
-        return report->result;
-    }
     session.cancel = config->cancel;
-    /* Own the returned handle even if init rejects an expired deadline. */
-    session.transport.handle = session.tcp_handle;
+    session.transport.handle = -1;
     session.transport.deadline = config->deadline;
-    if (el_tls_transport_init(&session.transport, session.tcp_handle, config->deadline))
-        goto timeout;
     if (el_tls_platform_begin(config->entropy_handle, config->deadline,
                               config->virtualized_entropy))
         goto entropy;
@@ -425,12 +440,28 @@ el_net_https_result el_net_https_get(const char *host, const char *path,
     if (status) goto tls;
     el_tls_root_verify_init(&session.verify, config->time_handle, config->deadline,
                             config->max_time_error_ns);
+    status = el_tls_root_verify_prepare(&session.verify);
+    if (status) goto tls;
     status = el_tls_root_ssl_config(&session.config, &session.verify);
     if (status) goto tls;
     status = mbedtls_ssl_setup(&session.ssl, &session.config);
     if (status) goto tls;
     status = mbedtls_ssl_set_hostname(&session.ssl, host);
     if (status) goto tls;
+    session.tcp_handle = EL_NET_HTTPS_TCP_CONNECT(config->local_port, config->ipv4,
+                                                  443, EL_READ | EL_WRITE, 1);
+    report->connect_tick = EL_NET_HTTPS_TICKS();
+    report->tcp_handle = session.tcp_handle;
+    if (session.tcp_handle < 0) {
+        report->system_error = session.tcp_handle;
+        report->result = cleanup(&session, report, session.tcp_handle == -13
+            ? EL_NET_HTTPS_PERMISSION : EL_NET_HTTPS_CONNECT);
+        return report->result;
+    }
+    /* Own the returned handle even if init rejects an expired deadline. */
+    session.transport.handle = session.tcp_handle;
+    if (el_tls_transport_init(&session.transport, session.tcp_handle, config->deadline))
+        goto timeout;
     el_tls_transport_bind(&session.ssl, &session.transport);
     report->handshake_tick = EL_NET_HTTPS_TICKS();
     {

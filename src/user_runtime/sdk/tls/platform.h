@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include "../elara.h"
 #include "../entropy/entropy.h"
-#define EL_TLS_ALLOCATION_SLOTS 128U
+#define EL_TLS_ALLOCATION_SLOTS 192U
 typedef struct {
     el_u64 calls,seed_bytes,allocations,live_bytes,peak_bytes;
     el_u64 active_allocations,peak_allocations,slot_exhaustions,byte_limit_exhaustions,allocator_failures;

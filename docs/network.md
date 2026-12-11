@@ -1,5 +1,21 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-11：百度与 Chinaz 公网 HTTPS（正式验收与影响面复核通过）
+
+用户将第二个公网目标改为 `ping.chinaz.com`。当前真实 Ring3 Shell 已分别执行 `run /bin/curl -i https://www.baidu.com/robots.txt` 和 `run /bin/curl -i https://ping.chinaz.com/robots.txt`，两站均返回 HTTP/1.1 200、curl 状态 0、QEMU 退出 33，并完成原 Shell 场景与 DMA 回收。DNS wire 查询和 TLS ClientHello SNI 均为实际目标名；使用普通启动归档中的固定 113 根 NSS ServerAuth 根库，证书验证标志为 0。两站 provider 峰值分别为 55,980/63,874 字节，结束 live_bytes=0，槽位/字节额度耗尽和分配失败均为 0；TLS live-byte 上限保持 131,072，分配槽位上限为 192。
+
+正式命令：`python -X utf8 -B -u tools/network/https_public_acceptance.py --out-dir target/network-https-public/formal-baidu-chinaz-r23`，输出 `HTTPS_PUBLIC_FORMAL_RESULTS_OK cases=2 public_connections=2 production_time=false`。独立命令：`python -X utf8 -B -u tools/network/https_public_verify.py --out-dir target/network-https-public/formal-baidu-chinaz-r23 --roundtrip target/network-https-public/roundtrip-baidu-chinaz-r23 --receipt docs/network-https-public-acceptance-2026-12-11.json`，输出 `HTTPS_PUBLIC_EVIDENCE_AUDIT_OK`；[正式回执](network-https-public-acceptance-2026-12-11.json) 为 milestone_passed。归档 65,245,897 字节、1,221 个成员，SHA-256 `f45e9b9c930e29b6e7de465ed4808f09730b48fe1907cd4f5ec9d30267157cbb`；源码、工具、生产根库、实际启动卷/helper 与原始串口记录重新导入后再次独立审计通过，6 类回执篡改全部拒绝。
+
+实现把根库完整摘要校验和有界 subject 摘要索引准备提前到 TCP 建连前；名称索引只筛选候选，Mbed TLS 继续执行主机名、签名及链约束验证。未命中索引时重新验证整库并兼容完整名称扫描；每条索引最多 80 字节。TLS 分配复用一次有界会话工作区，覆盖重复分配、碎片、重叠拒绝、清零及释放失败，不按每次临时分配消耗额外来宾 VMA。HTTP 请求使用固定 User-Agent，并保持精确请求和原有正文容量限制。
+
+当前证据严格为 `public_https=true`、生产根库已使用、`fixture_time=true`、`production_time=false`、Windows 网络配置变更 0。来宾此探针仍预置 `10.0.2.15/24`、网关及 DNS；QEMU 命令中的 dhcpstart 不等于来宾已执行 DHCP。尚未证明 netd 冷启动 DHCP→DNS→HTTPS、续租/断网恢复后的再次 HTTPS 或同盘重启联网；P1 生产可信时间和 P3 闭环继续待办。旧 YouTube 离线证书 fixture 及 r19—r22 失败现场保留。r22 已观测两站 200，但 Chinaz 无尾部换行使 UART 观察器停住，不能抵充正式结果；r23 使用 Shell 既有 run 状态输出后完整退出。
+
+最终源码的真实 TLS fixture 9/9 及独立往返通过，见 [r7 回执](network-https-ring3-acceptance-2026-12-11-r7.json)。共享影响面正式矩阵完成 33 次 QEMU 启动：根库 9、时间 10、provider 8、原回归 6；原生共享测试 1,385 项、4 项 no_std、严格 Clippy，以及 21 项平台边界和 6 项生产摘门均通过。HTTP/NSS/EDNS 的 16 套正例和 42 项摘门对照、HTTPS CLI 的 56 案例/758 检查、SDK 47 案例、helper 90 案例也通过；原生 modeled 结果不替代真实 TLS。完整记录见 [影响面回执](network-https-public-impact-acceptance-2026-12-11.json)。
+
+根库独立审计与重新导入通过，36 类篡改被拒绝，归档 141,511,671 字节、1,987 成员，摘要 74981f675d565c41ffd848a27168418ae92585732bf1063b657dfe1023fe5823。issuer-fallback 对照实际在百度验证后的扫描计数断言退出，尚未执行下一条 YouTube 离线链；旧观察器错误要求后者失败结果，已按探针顺序订正，仍严格要求 error16、exit35、零泄漏和无 ClientHello。原冻结及原回执未改写；独立审计用 --source-root 指向原快照，只允许两个审计脚本与 TLS README 资源说明不同，额外 3 项守卫确认生产源码变化或缺少原快照均拒绝。观察器修订另有 4 成员小归档并逐文件再导入核验，摘要及新旧源码身份均在影响面回执中，不能把修订后的工具源码冒充原运行冻结。
+
+本块 Git 交付身份、main 内容核对及双远端 ls-remote 结果以 target/network-https-public/delivery-2026-12-11.json 为准。下一块按 P3 接通已有服务管理器/netd 与 DHCP、DNS、HTTPS 的同次运行及同盘重启证据；P1 生产可信时间和其余网络类别继续待办。以下既有里程碑保持其历史证据边界。
+
 ## 2026-12-11：Shell HTTPS 的真实 Ring3 TLS fixture（正式验收与往返复核通过）
 
 Shell `curl https://…` 现在可以通过现有 NSS/hosts 解析与用户网络 ABI 启动有界 `net-https` ELF；helper 使用固定 TCP/443 授权、显式熵和 TLS 时间 capability，并在响应发布前要求证书验证、TLS 关闭、TCP FIN ACK、句柄关闭及 provider 内存清退全部成功。单映像仍受 1 MiB 启动归档上限约束。

@@ -28,8 +28,10 @@ def build(mutation: str | None = None) -> Path:
     mutations = {
         'bundle-digest': (store, 'el_memcmp(digest, el_tls_root_store_sha256, sizeof(digest))',
                           '(el_tls_root_store_sha256[0] == 0)'),
-        'candidate-reset': (verify, '    context->candidate_count = 0;\n    zero(context->candidates, sizeof(context->candidates));',
-                            '    zero(context->candidates, sizeof(context->candidates));'),
+        'candidate-reset': (verify, '    *candidate_cas = NULL;\n    context->candidate_count = 0;',
+                            '    *candidate_cas = NULL;'),
+        'issuer-fallback': (verify, 'if (context->candidate_count == 0) {',
+                            'if (0) {'),
     }
     changed = None
     if mutation:
@@ -150,6 +152,8 @@ def positive(output: Path, repeats: int, probe: Path, cpu: str) -> None:
                          in result['stdout'], 'December, leap day and invalid calendar rejection')
         provider.require('TLS_ROOT_STORE_RING3_OK roots=113 authenticated_bundle=1 parsed=113'
                          in result['stdout'], 'all pinned roots read, hash checked and parsed in Ring3')
+        provider.require('TLS_ROOT_PREPARED_OK roots=113 authenticated_bundle=1 parsed=113'
+                         in result['stdout'], 'production verifier preloads the authenticated root chain in Ring3')
         provider.require('TLS_ROOT_CHAIN_FIXTURES_OK valid=1 host=1 expired=1 future=1 eku=1 signature=1 untrusted=1 distrust=1'
                          in result['stdout'], 'Ring3 signed-chain acceptance and rejection matrix')
         provider.require('TLS_ROOT_PRODUCTION_CANDIDATE_REJECT_OK direct=1 wrong_signature=1'
@@ -158,6 +162,8 @@ def positive(output: Path, repeats: int, probe: Path, cpu: str) -> None:
                          in result['stdout'], 'captured baidu.com leaf and issuer validate against production NSS root')
         provider.require('TLS_ROOT_PUBLIC_YOUTUBE result=0 flags=0 candidates=1'
                          in result['stdout'], 'captured youtube.com leaf and issuer validate against production NSS root')
+        provider.require('TLS_ROOT_YOUTUBE_FALLBACK scans=1 roots=113'
+                         in result['stdout'], 'non-indexed issuer uses authenticated full-scan fallback')
     print('TLS_ROOT_STORE_RING3_ACCEPTED boots='+str(repeats)+
           ' roots=113 time=fixture_operator_assertion', flush=True)
 
@@ -190,12 +196,22 @@ def controls(output: Path, probe: Path, cpu: str, selected: str) -> None:
 
 
 def run(output: Path, repeats: int, case: str = 'all', cpu: str = 'max') -> None:
-    if case == 'necessity':
-        for mutation, expected in [('bundle-digest',10),('candidate-reset',17)]:
+    if case in ('necessity','issuer-fallback'):
+        controls = [
+                ('bundle-digest', 10, ['network-tls-root-store-probe',
+                                       'network-tls-root-store-corrupt-control']),
+                ('candidate-reset', 14, ['network-tls-root-store-probe']),
+                ('issuer-fallback', 16, ['network-tls-root-store-probe',
+                                         'network-tls-cert-chain-probe'])]
+        if case == 'issuer-fallback':
+            controls = [controls[-1]]
+        for mutation, expected, features in controls:
             probe = build(mutation)
+            folder = output / mutation
+            if mutation == 'issuer-fallback':
+                write_test_chain(folder)
             provider.ring3(output/mutation, 'approved', cpu, 1,
-                           extra_features=['network-tls-root-store-probe',
-                                           'network-tls-root-store-corrupt-control'],
+                           extra_features=features,
                            probe=probe, expected_probe_error=expected)
         print('TLS_ROOT_NECESSITY_OK compiled_business_failures=2', flush=True)
         return
@@ -212,7 +228,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--repeats', type=int, choices=[1, 2], default=1)
-    parser.add_argument('--case', choices=['all','positive','controls','missing','corrupt','necessity'], default='all')
+    parser.add_argument('--case', choices=['all','positive','controls','missing','corrupt','necessity','issuer-fallback'], default='all')
     parser.add_argument('--cpu', choices=['max','max,-avx,-avx2,-xsave'], default='max')
     args = parser.parse_args()
     output = (ROOT/args.output).resolve()

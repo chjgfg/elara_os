@@ -161,7 +161,7 @@ def verify(out, host):
     require(syn_ack.get('RX') == bases['TX'] and bases['RX'] in guest_acks, 'both sides acknowledge original TCP handshake')
     request = join_stream(streams['TX'], bases['TX'])
     response = join_stream(streams['RX'], bases['RX'])
-    require(request == b'GET /robots.txt HTTP/1.0\r\nHost: '+host.encode('ascii')+b'\r\nConnection: close\r\nAccept: */*\r\n\r\n', 'actual Ring3 HTTP request bytes')
+    require(request == b'GET /robots.txt HTTP/1.0\r\nHost: '+host.encode('ascii')+b'\r\nUser-Agent: ElaraOS\r\nConnection: close\r\nAccept: */*\r\n\r\n', 'actual Ring3 HTTP request bytes')
     head, body = response.split(b'\r\n\r\n', 1)
     status_line=head.split(b'\r\n',1)[0]
     require(status_line.startswith((b'HTTP/1.0 ',b'HTTP/1.1 ')), 'actual HTTP response protocol')

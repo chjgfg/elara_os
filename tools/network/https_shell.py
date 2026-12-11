@@ -212,11 +212,17 @@ def main():
     if args.control=='allow':
         p.require(BODY.decode().strip() in window and re.search(r'(?m)^0$',window),'real Ring3 HTTPS response and zero status')
         p.require(len(server.rows)==1 and not server.errors,'one complete TLS exchange')
+        request=bytes.fromhex(server.rows[0]['request_hex'])
+        p.require(b'User-Agent: ElaraOS\r\n' in request,'actual HTTPS request identifies ElaraOS')
     else:
         p.require(BODY.decode().strip() not in window and re.search(r'(?m)^1$',window),'failed HTTPS publishes no body')
         if args.control=='tcp-denied':
-            p.require('result=12 transfer=0 tls=0 system=-13' in window,'TCP 443 capability denial before TLS')
+            p.require('result=12 transfer=12 tls=0 system=-13' in window and
+                      'tcp_sent=0 tcp_received=0' in window,
+                      'TCP 443 permission failure is classified before TLS with no payload transfer')
             p.require(not re.search(r'EXTERNAL_NIC_(TX|RX) hex=',window),'TCP 443 denial emits no guest NIC frames')
+            p.require(not server.rows and not any(event.startswith('tls_handshake_ok')
+                      for event in server.events),'TCP 443 denial produces no TLS or HTTP exchange')
         if args.control=='time-denied':
             p.require(not re.search(r'EXTERNAL_NIC_(TX|RX) hex=',window),'unavailable time emits no guest NIC frames')
         if args.control=='entropy-denied':

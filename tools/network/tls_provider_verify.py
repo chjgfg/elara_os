@@ -90,7 +90,7 @@ def elf(path):
             executable |= bool(flags & 1)
     require(executable, 'real executable code')
 
-def audit(out, root=ROOT, expected_tests=1375, expected_native_checks=15):
+def audit(out, root=ROOT, expected_tests=1385, expected_native_checks=21):
     full = load(out/'full.json')
     require(full['schema'] == 'elara.tls-provider.v1' and full['status'] == 'formal_results_complete_pending_independent_verification', 'producer state')
     require(full['provider_boots'] == 8 and full['regression_boots'] == 6, 'complete matrix')
@@ -112,7 +112,7 @@ def audit(out, root=ROOT, expected_tests=1375, expected_native_checks=15):
     for name,digest in native['source_sha256'].items():
         require(entries['src/user_runtime/sdk/tls/'+name] == digest, 'native platform source freeze')
     require('TLS_PLATFORM_NATIVE_OK cases='+str(expected_native_checks)+' transport=modeled_only' in native['run']['output'], 'native boundary cases')
-    require([c['name'] for c in native['controls']] == ['owner','completion_deadline','identity','call_limit','free_zeroize'], 'exact necessity controls')
+    require([c['name'] for c in native['controls']] == ['owner','completion_deadline','identity','call_limit','free_zeroize','arena_overlap'], 'exact necessity controls')
     for control in native['controls']:
         succeeded(control['build'])
         require(control['run']['exit_code'] == 97 and 'TLS_BOUNDARY_RED' in control['run']['output'], 'designated compiled business failure')
@@ -168,7 +168,7 @@ def audit(out, root=ROOT, expected_tests=1375, expected_native_checks=15):
         original_config.observation_guard(observation,run,observation['identity'])
         require(observation['identity']['kernel_sha256'] == sha(out/'regressions/config/kernel32.elf'), 'network Shell observed exact kernel')
     return dict(source=full['source']['sha256'], provider_boots=8, regression_boots=6,
-                shared_tests=expected_tests, native_checks=expected_native_checks, production_controls=5, no_std=4)
+                shared_tests=expected_tests, native_checks=expected_native_checks, production_controls=6, no_std=4)
 
 def controls(out,root=ROOT):
     original = scenarios(root); record = load(out/'approved-avx/boot.json'); rejected=[]
@@ -195,12 +195,12 @@ def controls(out,root=ROOT):
     else: raise AssertionError('accepted non-loopback UART')
     return rejected
 
-def roundtrip(out,destination,auditor=audit):
+def roundtrip(out,destination,auditor=audit,source_root=ROOT):
     require(not destination.exists(), 'fresh roundtrip directory'); destination.mkdir(parents=True)
     full=load(out/'full.json')
-    files={'source/'+name:ROOT/name for name in full['source']['entries']}
-    dependency=load(out/'native/native.json')['dependency']['path']; files['source/'+dependency]=ROOT/dependency
-    for name in full['tools']: files['source/'+name]=ROOT/name
+    files={'source/'+name:source_root/name for name in full['source']['entries']}
+    dependency=load(out/'native/native.json')['dependency']['path']; files['source/'+dependency]=source_root/dependency
+    for name in full['tools']: files['source/'+name]=source_root/name
     files.update({'evidence/'+name:out/name for name in full['files']})
     files['evidence/full.json']=out/'full.json'
     manifest={name:dict(bytes=p.stat().st_size,sha256=sha(p)) for name,p in files.items()}

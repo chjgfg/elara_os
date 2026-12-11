@@ -94,7 +94,7 @@ def verify(out, host):
     require(set(bases) == {'TX', 'RX'} and syn_ack == bases['TX']
             and bases['RX'] in guest_acks and remote_fin, 'real TCP handshake and remote EOF')
     request = join_stream(streams['TX'], bases['TX'])
-    expected = b'GET /robots.txt HTTP/1.0\r\nHost: '+host.encode('ascii')+b'\r\nConnection: close\r\nAccept: */*\r\n\r\n'
+    expected = b'GET /robots.txt HTTP/1.0\r\nHost: '+host.encode('ascii')+b'\r\nUser-Agent: ElaraOS\r\nConnection: close\r\nAccept: */*\r\n\r\n'
     require(request == expected, 'curl argv determines actual HTTP request bytes')
     response = join_stream(streams['RX'], bases['RX'])
     head, body = response.split(b'\r\n\r\n', 1)

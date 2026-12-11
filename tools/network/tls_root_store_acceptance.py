@@ -38,15 +38,20 @@ def full(out: Path) -> None:
                        ('root-build.json',provider.BASE/'tls-root-store-build.json'),
                        ('root-probe.elf',probe)]:
         shutil.copyfile(path,out/name)
-    base.native(out/'native', expected_tests=1384, extra_rust=prior.RUST)
+    base.native(out/'native', expected_tests=1385, extra_rust=prior.RUST)
     for name,cpu,repeats in PROFILES:
         roots.positive(out/name,repeats,probe,cpu)
     roots.controls(out/'root-controls',probe,'max','controls')
-    for mutation,expected in [('bundle-digest',10),('candidate-reset',17)]:
+    for mutation,expected,features in [
+            ('bundle-digest',10,['network-tls-root-store-probe','network-tls-root-store-corrupt-control']),
+            ('candidate-reset',14,['network-tls-root-store-probe']),
+            ('issuer-fallback',16,['network-tls-root-store-probe','network-tls-cert-chain-probe'])]:
         changed = roots.build(mutation)
         folder = out/'root-necessity'/mutation
+        if mutation == 'issuer-fallback':
+            roots.write_test_chain(folder)
         provider.ring3(folder,'approved','max',1,
-                       extra_features=['network-tls-root-store-probe','network-tls-root-store-corrupt-control'],
+                       extra_features=features,
                        probe=changed,expected_probe_error=expected)
         shutil.copyfile(provider.BASE/('tls-root-store-build-'+mutation+'.json'),folder/'mutation-build.json')
         shutil.copyfile(provider.BASE/('root-control-'+mutation+'.c'),folder/'mutation.c')
@@ -66,14 +71,14 @@ def full(out: Path) -> None:
             assertion='fixture_operator_assertion',c_checks=76,rust_clock_checks=10,controls=16,
             snapshot_only=True,production_time_source=False,certificate_callback=False),
         root_extension=dict(schema='elara.tls-root-store-acceptance.v1',profiles=PROFILES,
-            positive_boots=4,failure_boots=2,necessity_boots=2,roots=113,native_checks=16,
+            positive_boots=4,failure_boots=2,necessity_boots=3,roots=113,native_checks=21,
             bundle_sha256=bundle['store_sha256'],default_image_integrated=False,
             certificate_callback=True,time_assertion='fixture_operator_assertion'),
         tools={p.relative_to(ROOT).as_posix():provider.digest(p) for p in
                [provider.ZIG,ROOT/'target/platform-tools/qemu-20260811/qemu-system-x86_64.exe']},
         authenticated_tls=False,https=False,trusted_time=False,root_certificates=False,
         host_network_configuration_changes=0,public_connections=0,network_transport='none'))
-    print('TLS_ROOT_STORE_FULL_RESULTS_OK roots=113 root_boots=8 time_boots=10 provider_boots=8 regression_boots=6',flush=True)
+    print('TLS_ROOT_STORE_FULL_RESULTS_OK roots=113 root_boots=9 time_boots=10 provider_boots=8 regression_boots=6 necessity_boots=3',flush=True)
 
 
 if __name__=='__main__':

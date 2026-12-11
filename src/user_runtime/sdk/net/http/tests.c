@@ -38,7 +38,7 @@ static el_i64 mock_call(el_u64 call,el_u64 a,el_u64 b,el_u64 c){
         if(mode==DRAIN_STALL)return -EL_AGAIN;if(mode==DRAIN_LATE)tick=1000;if(mode==DRAIN_DENY)return -13;
         if(mode==DRAIN_EXTRA){p[0]='x';return 1;}
     }
-    REQUIRE(strstr((char *)request_bytes,"GET /robots.txt HTTP/1.1\r\nHost: www.baidu.com\r\n")&&strstr((char *)request_bytes,"Connection: close\r\n"));
+    REQUIRE(strstr((char *)request_bytes,"GET /robots.txt HTTP/1.1\r\nHost: www.baidu.com\r\n")&&!strcmp((char *)request_bytes,"GET /robots.txt HTTP/1.1\r\nHost: www.baidu.com\r\nUser-Agent: ElaraOS\r\nConnection: close\r\nAccept: */*\r\n\r\n"));
     if(mode==READ_BIG)return (el_i64)size+1;if(mode==READ_DENY)return -13;
     if(mode==READ_LATE||mode==READ_LATE_BAD)tick=1000;if(mode==STALL||mode==SLEEP_FAIL)return -EL_AGAIN;
     if(size>grain)size=grain;if(size>wire_size-read_at)size=wire_size-read_at;

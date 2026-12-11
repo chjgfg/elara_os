@@ -26,7 +26,7 @@ COMPILER_CACHE = Path("D:/develop/workspace/rust_workspace/elara_os/target/netwo
 CACHE = COMPILER_CACHE
 SCHEMA = "elara.network-user-cli-nss.v1"
 BOUNDARY = "NET_CLI_NATIVE_OK cases=163 transport=modeled_only nss_config=1"
-CHAIN = ("NET_CLI_NSS_CHAIN_OK cases=137 checks=5785 "
+CHAIN = ("NET_CLI_NSS_CHAIN_OK cases=137 checks=6099 "
          "transport=modeled_only edns_default=0")
 BASE = "77e2ff8d37109f65b4a0b652bad9458c02bd6404"
 IMPORTED = "8ea66fb62bc92d4e6a00103fcf7fdd0cdb503605"
@@ -574,7 +574,7 @@ def main():
     boundary = execute(args.zig, "boundary", native_source(boundary=True))
     boundary.update(cases=163, fresh_boots=0)
     chain = execute(args.zig, "chain", native_source())
-    chain.update(cases=137, checks=5785, fresh_boots=0)
+    chain.update(cases=137, checks=6099, fresh_boots=0)
     restricted = execute(args.zig, "udp-only", native_source(restrictions=True))
     restricted.update(cases=16, fresh_boots=0)
     evidence = dict(boundary=boundary, chain=chain,
@@ -605,7 +605,7 @@ def main():
     n.require(json.loads(path.read_text(encoding="utf-8")) == value,
               "complete durable evidence JSON roundtrip")
     verify(path)
-    print("USER_NET_CLI_NSS_ACCEPTANCE_OK cases=300 checks=5785 "
+    print("USER_NET_CLI_NSS_ACCEPTANCE_OK cases=300 checks=6099 "
           "udp_only=16 controls=11 boots=0", flush=True)
 
 

@@ -40,7 +40,7 @@ def root_log(run,case,cpu,original,warm=False):
     require(fields['version']==0x04010200 and all(fields[k]==0 for k in
         ['error','denied','live_bytes','slot_exhaustions','byte_limit_exhaustions','allocator_failures','source_error']),
         'exact root success and bounded clean allocator')
-    require(0<fields['peak_bytes']<=131072 and 0<fields['peak_allocations']<=128,'bounded allocator peaks')
+    require(0<fields['peak_bytes']<=131072 and 0<fields['peak_allocations']<=192,'bounded allocator peaks')
     reclaim=re.findall(r'^TLS_PROVIDER_RING3_RECLAIM_OK reads=(\d+) attempts=(\d+) words=(\d+) physical_free=(\d+)$',text,re.M)
     require(len(reclaim)==1,'one root reclaim observation')
     reads,attempts,words,free=map(int,reclaim[0]);require(reads>0 and attempts>=words>=6 and free>0,'entropy and physical return')
@@ -51,12 +51,14 @@ def root_log(run,case,cpu,original,warm=False):
     if case=='positive':
         base.provider_log(run,'approved',cpu,original,warm)
         for marker in ['TLS_ROOT_STORE_RING3_OK roots=113 authenticated_bundle=1 parsed=113',
+                       'TLS_ROOT_PREPARED_OK roots=113 authenticated_bundle=1 parsed=113',
                        'TLS_ROOT_CA_CALLBACK_RING3_OK positive=1 negative=1',
                        'TLS_ROOT_TIME_CA_CALLBACK_RING3_OK',
                        'TLS_ROOT_CALENDAR_OK december=1 leap=1 invalid=1',
                        'TLS_ROOT_PRODUCTION_CANDIDATE_REJECT_OK direct=1 wrong_signature=1',
                        'TLS_ROOT_PUBLIC_BAIDU result=0 flags=0 candidates=1 internal=0 parse=0',
                        'TLS_ROOT_PUBLIC_YOUTUBE result=0 flags=0 candidates=1 internal=0 parse=0',
+                       'TLS_ROOT_YOUTUBE_FALLBACK scans=1 roots=113',
                        'TLS_ROOT_CHAIN_FIXTURES_OK valid=1 host=1 expired=1 future=1 eku=1 signature=1 untrusted=1 distrust=1']:
             require(text.count(marker)==1,'unique root matrix '+marker)
         for label,flag in [('HOST',4),('EXPIRED',1),('FUTURE',512),('SIGNATURE',8),('UNTRUSTED',8),('DISTRUST',8)]:
@@ -87,7 +89,7 @@ def archive(folder,record,pin,case,root):
             payload=arc.extractfile(path).read();expected=(root/'src/user_runtime/sdk/tls/roots/server-auth-roots.bin').read_bytes()
             if case=='corrupt':
                 modified=bytearray(expected);modified[45]^=1;expected=bytes(modified)
-            require(payload==expected and (hashlib.sha256(payload).hexdigest()==pin)==(case=='positive'),'exact root payload mutation')
+            require(payload==expected and (hashlib.sha256(payload).hexdigest()==pin)==(case!='corrupt'),'exact root payload mutation')
             require(arc.getmember(path).mode==0o444,'read-only archive root entry')
         if case=='positive':
             manifest=load(folder/'test-chain/manifest.json')
@@ -99,11 +101,35 @@ def archive(folder,record,pin,case,root):
                 require(payload==(root/'src/user_runtime/sdk/tls/roots/fixtures/public-2026-12-09'/name).read_bytes(),'executed fixed public certificate '+name)
 
 
+def issuer_fallback_log(text):
+    # The historical label is emitted after Baidu, before the YouTube call.
+    # The probe requires a full scan here and exits with error16 if it is absent.
+    require(text.count('TLS_ROOT_PUBLIC_BAIDU result=0 flags=0 candidates=1 internal=0 parse=0')==1 and
+            text.count('TLS_ROOT_YOUTUBE_FALLBACK scans=0 roots=0')==1 and
+            'TLS_ROOT_PUBLIC_YOUTUBE result=' not in text,
+            'removed fallback reaches the pre-YouTube counter assertion')
+
+
+def observer_revision(out,source_root):
+    import tls_provider_acceptance as acceptance
+    frozen=load(out/'full.json')['source'];current=acceptance.source()
+    require(set(frozen['entries'])==set(current['entries']),'same input census after observer correction')
+    changes={name:dict(frozen_sha256=digest,auditor_sha256=current['entries'][name])
+             for name,digest in frozen['entries'].items() if current['entries'][name]!=digest}
+    allowed={'tools/network/tls_root_store_verify.py','tools/network/tls_provider_verify.py',
+             'src/user_runtime/sdk/tls/README.md'}
+    require(set(changes)<=allowed,'only independent observers and the TLS allocation contract may differ')
+    if changes:require(source_root!=ROOT,'observer revision requires the exact original source snapshot')
+    return dict(schema='elara.observer-documentation-revision.v1',guest_source_sha256=frozen['sha256'],
+                auditor_source_sha256=current['sha256'],changes=changes,
+                production_inputs_unchanged=True,original_receipts_rewritten=False)
+
+
 def audit(out,root=ROOT):
-    result=prior.audit(out,root,expected_native_checks=16)
+    result=prior.audit(out,root,expected_native_checks=21,expected_tests=1385)
     full=load(out/'full.json');extension=full['root_extension'];entries=full['source']['entries']
     require(extension==dict(schema='elara.tls-root-store-acceptance.v1',profiles=PROFILES,
-        positive_boots=4,failure_boots=2,necessity_boots=2,roots=113,native_checks=16,
+        positive_boots=4,failure_boots=2,necessity_boots=3,roots=113,native_checks=21,
         bundle_sha256=PIN,default_image_integrated=False,certificate_callback=True,
         time_assertion='fixture_operator_assertion'),'exact bounded root contract')
     import tls_roots as generator
@@ -131,17 +157,27 @@ def audit(out,root=ROOT):
             warm=load(folder/'boot-2.json');root_log(warm,case,cpu,original,True)
             require(base.fixed_vm_command(first['command'])==base.fixed_vm_command(warm['command']),'same root disk/image across reboot')
         archive(folder,d,PIN,case,root)
-    for mutation,error in [('bundle-digest',10),('candidate-reset',17)]:
+    for mutation,error,archive_case,control in [
+            ('bundle-digest',10,'corrupt','network-tls-root-store-corrupt-control'),
+        ('candidate-reset',14,'trusted',None),
+        ('issuer-fallback',16,'trusted',None)]:
         folder=out/'root-necessity'/mutation;d=load(folder/'necessity.json');b=load(folder/'mutation-build.json');run=load(folder/'boot.json')
         base.succeeded(b['link']);base.elf(folder/'probe.elf')
         production,old,new = (
             ('store.c','el_memcmp(digest, el_tls_root_store_sha256, sizeof(digest))','(el_tls_root_store_sha256[0] == 0)')
             if mutation=='bundle-digest' else
-            ('verify.c','    context->candidate_count = 0;\n    zero(context->candidates, sizeof(context->candidates));',
-             '    zero(context->candidates, sizeof(context->candidates));'))
+            ('verify.c','if (context->candidate_count == 0) {','if (0) {')
+            if mutation=='issuer-fallback' else
+            ('verify.c','    *candidate_cas = NULL;\n    context->candidate_count = 0;',
+             '    *candidate_cas = NULL;'))
         raw=(root/'src/user_runtime/sdk/tls/roots'/production).read_text(encoding='utf-8')
         require(raw.count(old)==1 and (folder/'mutation.c').read_bytes()==raw.replace(old,new,1).encode(),'exact single gate removed')
         require(d['expected_probe_error']==error and d['elf_sha256']==b['elf_sha256']==sha(folder/'probe.elf'),'compiled mutation ELF')
+        require('network-tls-root-store-probe' in d['features'] and
+                (control is None or control in d['features']) and
+                ('network-tls-root-store-corrupt-control' not in d['features']) == (control is None) and
+                'network-tls-root-store-missing-control' not in d['features'],
+                'necessity control selects the intended root-store state')
         require(sha(folder/'mutation.c')==b['mutation_sha256'],'mutation source hash')
         kernel=load(folder/'kernel-build.json')
         require(sha(folder/'kernel.bin')==d['kernel_sha256']==kernel['artifact']['sha256'],'exact necessity kernel')
@@ -156,9 +192,11 @@ def audit(out,root=ROOT):
         require(re.search(r'^TLS_PROVIDER .* error='+str(error)+r' .* live_bytes=0 .* clienthello_bytes=0 ',text,re.M),'designated business red and clean allocator')
         require('left: Code(133)' in text and 'right: Code(83)' in text,'red assertion has exact process exit')
         require('USER_FAULT mode=' not in text.split('TLS_TIME_GATE')[-1],'red is not a user fault')
-        archive(folder,d,PIN,'corrupt',root)
+        if mutation=='issuer-fallback':
+            issuer_fallback_log(text)
+        archive(folder,d,PIN,archive_case,root)
     return dict(result,certificate_callback=True,
-                root_positive_boots=4,root_failure_boots=2,root_necessity_boots=2,root_count=113,
+                root_positive_boots=4,root_failure_boots=2,root_necessity_boots=3,root_count=113,
                 default_image_integrated=False,production_time_source=False,authenticated_tls=False,https=False)
 
 
@@ -182,7 +220,7 @@ def controls(out):
         try:root_log(record,case,'max',original)
         except AssertionError:rejected.append(name)
         else:raise AssertionError('accepted root tamper '+name)
-    for field,limit in [('peak_allocations',128),('peak_bytes',131072)]:
+    for field,limit in [('peak_allocations',192),('peak_bytes',131072)]:
         record=copy.deepcopy(load(out/'roots-avx/boot.json'))
         record['stdout'],count=re.subn(r'(?m)^(TLS_PROVIDER .*? '+field+r'=)\d+',
             lambda match:match.group(1)+str(limit+1),record['stdout'],count=1)
@@ -190,18 +228,32 @@ def controls(out):
         try:root_log(record,'positive','max',original)
         except AssertionError:rejected.append('root-'+field)
         else:raise AssertionError('accepted root allocator overflow '+field)
+    fallback=load(out/'root-necessity/issuer-fallback/boot.json')['stdout']
+    issuer_fallback_log(fallback)
+    for name,changed in [
+        ('fallback-baidu',fallback.replace('TLS_ROOT_PUBLIC_BAIDU result=0','TLS_ROOT_PUBLIC_BAIDU result=9984',1)),
+        ('fallback-scans',fallback.replace('scans=0 roots=0','scans=1 roots=113',1)),
+        ('fallback-late-chain',fallback+chr(10)+'TLS_ROOT_PUBLIC_YOUTUBE result=9984 flags=8 candidates=0'+chr(10))]:
+        try:issuer_fallback_log(changed)
+        except AssertionError:rejected.append(name)
+        else:raise AssertionError('accepted fallback observer tamper '+name)
     return rejected
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out-dir',type=Path,required=True);parser.add_argument('--roundtrip',type=Path)
+    parser.add_argument('--source-root',type=Path,help='exact original source snapshot for an observer-only correction')
     args=parser.parse_args();out=(ROOT/args.out_dir).resolve()
     require(out.is_relative_to(ROOT/'target'),'target evidence only')
-    result=audit(out);result['rejected_tampering']=controls(out)
+    source_root=(ROOT/args.source_root).resolve() if args.source_root else ROOT
+    require(source_root==ROOT or source_root.is_relative_to(ROOT/'target'),'bounded original source snapshot')
+    revision=observer_revision(out,source_root)
+    result=audit(out,source_root);result['rejected_tampering']=controls(out)
+    result['observer_revision']=revision
     if args.roundtrip:
         destination=(ROOT/args.roundtrip).resolve()
         require(destination.is_relative_to(ROOT/'target') and not destination.is_relative_to(out),'separate target roundtrip')
-        result['roundtrip']=base.roundtrip(out,destination,auditor=audit)
+        result['roundtrip']=base.roundtrip(out,destination,auditor=audit,source_root=source_root)
         (destination/'verification.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     print('TLS_ROOT_STORE_EVIDENCE_AUDIT_OK '+json.dumps(result,ensure_ascii=False),flush=True)

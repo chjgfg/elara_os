@@ -64,7 +64,9 @@ def check_case(folder, name, control, version, source):
         require(len(rows) == 1 and not entry['server_errors'], name+' completed server HTTP exchange')
         request = bytes.fromhex(rows[0]['request_hex']); response = bytes.fromhex(rows[0]['response_hex'])
         require(rows[0]['tls'] == 'TLSv'+version, name+' negotiated TLS version')
-        require(b'GET /robots.txt HTTP/1.1\r\n' in request and b'Host: fixture.elara\r\n' in request, name+' actual HTTP request')
+        require(b'GET /robots.txt HTTP/1.1\r\n' in request and
+                b'Host: fixture.elara\r\n' in request and
+                b'User-Agent: ElaraOS\r\n' in request, name+' actual HTTP request and user agent')
         require(b'HTTP/1.1 200 OK\r\n' in response and b'ELARA_REAL_RING3_TLS_FIXTURE_OK\n' in response and
                 'ELARA_REAL_RING3_TLS_FIXTURE_OK' in window and re.search(r'(?m)^0$',window), name+' actual response and CLI status')
         require('tls_handshake_ok version='+rows[0]['tls'] in events, name+' server handshake evidence')
@@ -76,7 +78,10 @@ def check_case(folder, name, control, version, source):
             require(detail is not None and detail.group(1) == '6' and detail.group(4) == expected_flag, name+' exact certificate rejection')
             require(not any(event.startswith('tls_handshake_ok') for event in events), name+' rejection before TLS completion')
         elif control == 'tcp-denied':
-            require(not re.search(r'EXTERNAL_NIC_(TX|RX) hex=',window) and 'result=12 transfer=0 tls=0 system=-13' in window, name+' denied before wire traffic')
+            require(not re.search(r'EXTERNAL_NIC_(TX|RX) hex=',window) and
+                    'result=12 transfer=12 tls=0 system=-13' in window and
+                    'tcp_sent=0 tcp_received=0' in window, name+' permission denied before TLS with no payload transfer')
+            require(not any(event.startswith('tls_handshake_ok') for event in events), name+' denied before TLS handshake')
         elif control == 'time-denied':
             require(not re.search(r'EXTERNAL_NIC_(TX|RX) hex=',window) and 'net: https error=13' in window, name+' denied before wire traffic')
         elif control == 'entropy-denied':

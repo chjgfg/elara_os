@@ -1,0 +1,122 @@
+{
+  "schema": "elara.https-public-impact.acceptance.v1",
+  "status": "milestone_passed",
+  "formal_acceptance": true,
+  "scope": "public-https-runtime-and-provider-impact",
+  "guest_execution_source_sha256": "c56d9e21053f78ba4423707d365ecba497638b584612fc5fae21c21629bbb96a",
+  "root_matrix": {
+    "source": "911937bc36ac583a1e1d0e1054f5e06071bd00502d5765a1bd0aa2fe7cbd1e13",
+    "provider_boots": 8,
+    "regression_boots": 6,
+    "shared_tests": 1385,
+    "native_checks": 21,
+    "production_controls": 6,
+    "no_std": 4,
+    "time_boots": 10,
+    "time_c_checks": 76,
+    "clock_tests": 10,
+    "time_controls": 16,
+    "production_time_source": false,
+    "certificate_callback": true,
+    "root_positive_boots": 4,
+    "root_failure_boots": 2,
+    "root_necessity_boots": 3,
+    "root_count": 113,
+    "default_image_integrated": false,
+    "authenticated_tls": false,
+    "https": false,
+    "rejected_tampering": [
+      "missing-hello",
+      "wrong-source",
+      "leaked-heap",
+      "missing-oom",
+      "wrong-context",
+      "missing-reclaim",
+      "warm-kernel",
+      "warm-drive",
+      "warm-cpu",
+      "warm-m",
+      "warm-smp",
+      "foreign-uart",
+      "time-error",
+      "time-generation",
+      "rtc-write",
+      "source-label",
+      "source-kind",
+      "failed-entropy",
+      "denied-backend",
+      "expiry-error",
+      "root-census",
+      "baidu-chain",
+      "youtube-chain",
+      "host-reject",
+      "eku-reject",
+      "time-quality",
+      "missing-errno",
+      "digest-reject",
+      "candidate-publication",
+      "control-no-hello",
+      "control-cleanup",
+      "root-peak_allocations",
+      "root-peak_bytes",
+      "fallback-baidu",
+      "fallback-scans",
+      "fallback-late-chain"
+    ],
+    "observer_revision": {
+      "schema": "elara.observer-documentation-revision.v1",
+      "guest_source_sha256": "911937bc36ac583a1e1d0e1054f5e06071bd00502d5765a1bd0aa2fe7cbd1e13",
+      "auditor_source_sha256": "cf6cee98a0417a7c98e8406ca683201aca7198629bc672027d89896af56691a5",
+      "changes": {
+        "tools/network/tls_provider_verify.py": {
+          "frozen_sha256": "020441497252405e5b8ab44549dc4b5801cc5c57ec6588a93dd728d2ac43e2b0",
+          "auditor_sha256": "b21bf1f17feeca631f5038bd58682125cc8d20935d6babea32b60daf1fd988ea"
+        },
+        "tools/network/tls_root_store_verify.py": {
+          "frozen_sha256": "c3c08c1b8e66f9cd78c4b3025caa0c3b60fb2c174855e021c3164cd06c3fed1f",
+          "auditor_sha256": "cd976d663d558452eae21e06e436165b63988984485be9438ee407e32f28f486"
+        },
+        "src/user_runtime/sdk/tls/README.md": {
+          "frozen_sha256": "96b9f6b685b34a276fb563011e24ef704b53a0ba1ef6c5466977bfcc9fa980db",
+          "auditor_sha256": "9f2bffbc8bd311945302fe7894427b7a82c5b0e258a49c1c7539852b8a70647c"
+        }
+      },
+      "production_inputs_unchanged": true,
+      "original_receipts_rewritten": false
+    },
+    "roundtrip": {
+      "archive_sha256": "74981f675d565c41ffd848a27168418ae92585732bf1063b657dfe1023fe5823",
+      "members": 1987,
+      "bytes": 141511671
+    }
+  },
+  "observer_correction": {
+    "path": "target/network-tls-root-store/roundtrip-public-r1/observer-correction.tar.gz",
+    "bytes": 13896,
+    "sha256": "7babaf76ee52dbe9a0b48fa30b2e123638ac4bf01f34f482c4d911d62133ecf1",
+    "members": 4,
+    "reimported": true
+  },
+  "revision_guard_rejections": [
+    "src/user_runtime/sdk/tls/platform.c",
+    "src/user_runtime/sdk/tls/roots/verify.c",
+    "missing-original-snapshot"
+  ],
+  "root_matrix_path": "target/network-tls-root-store/formal-public-r1",
+  "command": "python -X utf8 -B -u tools/network/tls_root_store_verify.py --out-dir target/network-tls-root-store/formal-public-r1 --source-root target/network-tls-root-store/frozen-public-r1 --roundtrip target/network-tls-root-store/roundtrip-public-r1",
+  "http_edns": {
+    "suites": 16,
+    "controls": 42,
+    "checks_artifacts": 116
+  },
+  "https_cli": {
+    "cases": 56,
+    "checks": 758
+  },
+  "https_sdk_cases": 47,
+  "https_helper_cases": 90,
+  "total_guest_boots": 33,
+  "production_time": false,
+  "complete_network_lifecycle": false,
+  "windows_network_configuration_changes": 0
+}

@@ -13,22 +13,25 @@ static el_i64 fake_call(el_u64,el_u64,el_u64,el_u64);
 #include "platform.h"
 static el_u64 pid=1,tid=2,tick;
 static unsigned mode,reads,freed;
-static unsigned char allocation[EL_TLS_ALLOCATION_SLOTS][64];
-static size_t allocation_bytes[EL_TLS_ALLOCATION_SLOTS];
+static _Alignas(16) unsigned char allocation[131072+16*EL_TLS_ALLOCATION_SLOTS];
+#define EL_TLS_FRAGMENT_TEST_SLOTS 128U
+static size_t allocation_bytes;
+static unsigned backing_calls;
+static unsigned backing_failure,release_failure;
 static el_u64 fake_pid(void){return pid;}
 static el_u64 fake_tid(void){return tid;}
 static el_u64 fake_ticks(void){return tick;}
 static void *fake_calloc(el_u64 count,el_u64 bytes){
-    assert(count*bytes<=sizeof(allocation[0]));
-    for(unsigned i=0;i<EL_TLS_ALLOCATION_SLOTS;i++)if(!allocation_bytes[i]){
-        allocation_bytes[i]=(size_t)(count*bytes);memset(allocation[i],0,allocation_bytes[i]);return allocation[i];
-    }
-    return NULL;
+    assert(count&&bytes<=sizeof(allocation)/count&&!allocation_bytes);
+    if(backing_failure)return NULL;
+    allocation_bytes=count*bytes;backing_calls++;
+    memset(allocation,0,allocation_bytes);return allocation;
 }
 static el_i64 fake_free(void *p){
-    for(unsigned slot=0;slot<EL_TLS_ALLOCATION_SLOTS;slot++)if(p==allocation[slot]){
-        for(size_t i=0;i<allocation_bytes[slot];i++)assert(!allocation[slot][i]);
-        allocation_bytes[slot]=0;freed++;return 0;
+    if(p==allocation&&allocation_bytes){
+        for(size_t i=0;i<allocation_bytes;i++)assert(!allocation[i]);
+        if(release_failure)return -EL_BUSY;
+        allocation_bytes=0;freed++;return 0;
     }
     assert(0);return -1;
 }
@@ -56,7 +59,9 @@ static el_i64 fake_call(el_u64 call,el_u64 handle,el_u64 out,el_u64 count){
 #define el_memcpy memcpy
 #include "platform.c"
 static void begin(void){
-    pid=1;tid=2;tick=0;mode=0;reads=0;freed=0;
+    pid=1;tid=2;tick=0;mode=0;reads=0;freed=0;backing_calls=0;
+    backing_failure=release_failure=0;
+    assert(!allocation_bytes);
     assert(!el_tls_platform_begin(7,100,1));
 }
 static el_tls_platform_report end(void){
@@ -95,7 +100,7 @@ int main(void){
     }
     begin();void *p=el_tls_calloc(2,32);assert(p&&platform.report.live_bytes==64);
     assert(!el_tls_calloc(1,131073));memset(p,0x5a,64);el_tls_free(p);
-    assert(freed==1);r=end();assert(!r.live_bytes&&r.peak_bytes==64&&r.allocations==1);cases++;
+    assert(!freed);r=end();assert(freed==1&&!r.live_bytes&&r.peak_bytes==64&&r.allocations==1);cases++;
     begin();void *slots[EL_TLS_ALLOCATION_SLOTS];
     for(unsigned i=0;i<EL_TLS_ALLOCATION_SLOTS;i++){slots[i]=el_tls_calloc(1,1);assert(slots[i]);}
     assert(!el_tls_calloc(1,1)&&platform.report.live_bytes==EL_TLS_ALLOCATION_SLOTS);
@@ -105,10 +110,52 @@ int main(void){
     for(unsigned i=0;i<EL_TLS_ALLOCATION_SLOTS;i++)el_tls_free(slots[i]);
     r=end();assert(!r.live_bytes&&!r.active_allocations&&r.peak_bytes==EL_TLS_ALLOCATION_SLOTS&&
                    r.peak_allocations==EL_TLS_ALLOCATION_SLOTS&&r.allocations==EL_TLS_ALLOCATION_SLOTS);
-    assert(freed==EL_TLS_ALLOCATION_SLOTS);cases++;
+    assert(freed==1&&backing_calls==1);cases++;
     begin();p=el_tls_calloc(1,64);memset(p,0x5a,64);tid=9;el_tls_free(p);
-    assert(!freed&&allocation[0][0]==0x5a);tid=2;el_tls_free(p);
-    assert(freed==1);r=platform.report;assert(r.cleanup_error==-EL_BUSY);
-    assert(el_tls_platform_end(&r)==-EL_BUSY);el_tls_zeroize(&platform,sizeof(platform));cases++;
+    assert(!freed&&allocation[0]==0x5a);tid=2;el_tls_free(p);
+    assert(!freed);r=platform.report;assert(r.cleanup_error==-EL_BUSY);
+    assert(el_tls_platform_end(&r)==-EL_BUSY);
+    el_tls_zeroize(allocation,sizeof(allocation));assert(!fake_free(allocation));
+    el_tls_zeroize(&platform,sizeof(platform));cases++;
+    begin();
+    for(unsigned i=0;i<4096;i++){
+        p=el_tls_calloc(1,37);assert(p&&((size_t)p%16)==0);zeros(p,37);
+        memset(p,0x5a,37);el_tls_free(p);zeros(p,37);
+    }
+    r=end();assert(backing_calls==1&&freed==1&&r.allocations==4096&&!r.live_bytes);cases++;
+    begin();
+    for(unsigned i=0;i<EL_TLS_FRAGMENT_TEST_SLOTS;i++){
+        slots[i]=el_tls_calloc(1,1024);assert(slots[i]);memset(slots[i],i+1,1024);
+    }
+    assert(!el_tls_calloc(1,1));
+    for(unsigned i=0;i<EL_TLS_FRAGMENT_TEST_SLOTS;i+=2)el_tls_free(slots[i]);
+    for(unsigned i=1;i<EL_TLS_FRAGMENT_TEST_SLOTS;i+=2){
+        unsigned char *b=slots[i];for(unsigned j=0;j<1024;j++)assert(b[j]==(unsigned char)(i+1));
+        el_tls_free(slots[i]);
+    }
+    p=el_tls_calloc(1,131072);assert(p);zeros(p,131072);el_tls_free(p);
+    r=end();assert(r.peak_bytes==131072&&!r.live_bytes&&backing_calls==1);cases++;
+    begin();backing_failure=1;assert(!el_tls_calloc(1,64));
+    assert(!platform.report.allocations&&!platform.report.live_bytes);
+    backing_failure=0;p=el_tls_calloc(1,64);assert(p);el_tls_free(p);
+    r=end();assert(r.allocator_failures==1&&backing_calls==1&&freed==1);cases++;
+    begin();p=el_tls_calloc(1,64);assert(p);el_tls_free(p);release_failure=1;
+    assert(el_tls_platform_end(&r)==-EL_BUSY&&r.cleanup_error==-EL_BUSY&&platform.active);
+    assert(el_tls_platform_begin(7,100,1)==-EL_INVALID);
+    release_failure=0;assert(!fake_free(allocation));el_tls_zeroize(&platform,sizeof(platform));cases++;
+    begin();
+    for(unsigned i=0;i<EL_TLS_FRAGMENT_TEST_SLOTS;i++){
+        slots[i]=el_tls_calloc(1,1000);assert(slots[i]);memset(slots[i],0x3c,1000);
+    }
+    for(unsigned i=0;i<EL_TLS_FRAGMENT_TEST_SLOTS;i+=2)el_tls_free(slots[i]);
+    assert(!el_tls_calloc(1,8192)&&platform.report.allocator_failures==1);
+    for(unsigned i=0;i<EL_TLS_FRAGMENT_TEST_SLOTS;i+=2){
+        slots[i]=el_tls_calloc(1,1000);assert(slots[i]);zeros(slots[i],1000);
+    }
+    for(unsigned i=1;i<EL_TLS_FRAGMENT_TEST_SLOTS;i+=2){
+        unsigned char *b=slots[i];for(unsigned j=0;j<1000;j++)assert(b[j]==0x3c);
+    }
+    for(unsigned i=0;i<EL_TLS_FRAGMENT_TEST_SLOTS;i++)el_tls_free(slots[i]);
+    r=end();assert(!r.live_bytes&&backing_calls==1&&freed==1);cases++;
     printf("TLS_PLATFORM_NATIVE_OK cases=%u transport=modeled_only\n",cases);return 0;
 }

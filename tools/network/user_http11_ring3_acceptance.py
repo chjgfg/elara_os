@@ -318,7 +318,7 @@ def wire(raw,rows,mode):
         n.require(set(bases)=={"TX","RX"},"real TCP handshake in command window")
         n.require(any(d=="RX" and p["flags"]&18==18 and p["ack"]==bases["TX"] for d,p in packets),"SYNACK acknowledges actual request flow")
         streams={direction:join_stream([(p["seq"],p["data"]) for d,p in packets if d==direction and p["data"]],bases[direction]) for direction in ["TX","RX"]}
-        expected=b"GET "+path.encode()+b" "+version+b"\r\nHost: www.baidu.com\r\nConnection: close\r\nAccept: */*\r\n\r\n"
+        expected=b"GET "+path.encode()+b" "+version+b"\r\nHost: www.baidu.com\r\nUser-Agent: ElaraOS\r\nConnection: close\r\nAccept: */*\r\n\r\n"
         n.require(streams["TX"]==expected,"actual request version and complete request bytes")
         row=rows[len(exchanges)];sent=bytes.fromhex(row["response_hex"])
         n.require(row["path"]==path and row["request_hex"]==expected.hex(),"independent server and NIC request agreement")

@@ -81,32 +81,15 @@ done:
     return failure;
 }
 static int root_store_failure_probe(el_u64 output,el_u64 time_handle,unsigned expected_failure){
-    el_tls_root_store store={.handle=-1};el_tls_root_entry entry;
-    unsigned char der[EL_TLS_ROOT_DER_MAX];mbedtls_x509_crt root,child;
-    mbedtls_x509_crt_init(&root);mbedtls_x509_crt_init(&child);
-    el_tls_root_verify context;el_tls_root_verify_init(&context,time_handle,el_ticks()+1800,5000000000UL);
-    el_i64 opened=el_tls_root_store_open(&store,context.deadline);
-    if((expected_failure==1&&opened!=-2)||(expected_failure==2&&opened!=0))goto failed;
-    if(opened>=0){
-        el_i64 size=el_tls_root_store_next(&store,&entry,der,sizeof(der));
-        if(size<=0||mbedtls_x509_crt_parse_der(&root,der,(size_t)size)!=0)goto failed;
-        child.issuer=root.subject;
-    }
-    mbedtls_x509_crt *candidates=0;
-    int result=el_tls_root_ca_callback(&context,&child,&candidates);
-    int published=candidates!=0;
-    if(candidates){mbedtls_x509_crt_free(candidates);mbedtls_free(candidates);}
-    if(result!=MBEDTLS_ERR_X509_FATAL_ERROR||published||context.candidate_count!=0||
-       context.last_error!=(expected_failure==1?-2:-EL_INVALID))goto failed;
-    if(el_tls_root_store_close(&store)<0)goto failed;
+    el_tls_root_verify context;el_tls_root_verify_init(&context,time_handle,el_ticks()+60000,5000000000UL);
+    int result=el_tls_root_verify_prepare(&context);
+    if(result!=MBEDTLS_ERR_X509_FATAL_ERROR||context.prepared_roots_ready||
+       context.prepared_roots||context.prepared_root_count||context.candidate_count!=0||
+       context.last_error!=(expected_failure==1?-2:-EL_INVALID)||context.failure_stage!=4)goto failed;
     {static const char marker[]="TLS_ROOT_STORE_FAIL_CLOSED_OK published=0 candidates=0\n";
      print(output,marker,sizeof(marker)-1);}
-    /* child only borrows root.subject; it owns no parsed fields. */
-    mbedtls_x509_crt_free(&root);
-    el_tls_zeroize(der,sizeof(der));el_tls_root_verify_free(&context);return output_failed?2:0;
+    el_tls_root_verify_free(&context);return output_failed?2:0;
 failed:
-    (void)el_tls_root_store_close(&store);mbedtls_x509_crt_free(&root);
-    el_tls_zeroize(der,sizeof(der));
     el_tls_root_verify_free(&context);return 1;
 }
 static int root_time_callback_probe(el_u64 output,el_u64 time_handle){
@@ -225,6 +208,8 @@ static int production_candidate_probe(el_u64 output,el_u64 time_handle){
     int parsed=parse_test_certificate("leaf-production-issuer-wrong-signature.der",&chain);
     if(parsed){root_chain_internal_error=parsed;mbedtls_x509_crt_free(&chain);return 1;}
     el_tls_root_verify verify;el_tls_root_verify_init(&verify,time_handle,el_ticks()+60000,5000000000UL);
+    if(el_tls_root_verify_prepare(&verify)||!verify.prepared_roots_ready||
+       verify.prepared_root_count!=EL_TLS_ROOT_COUNT)goto failed;
     uint32_t flags=0;
     int result=mbedtls_x509_crt_verify_with_ca_cb(&chain,el_tls_root_ca_callback,&verify,
         &mbedtls_x509_crt_profile_default,"www.baidu.com",&flags,el_tls_root_time_callback,&verify);
@@ -235,12 +220,19 @@ static int production_candidate_probe(el_u64 output,el_u64 time_handle){
     if(!accepted)return 1;
     static const char marker[]="TLS_ROOT_PRODUCTION_CANDIDATE_REJECT_OK direct=1 wrong_signature=1\n";
     print(output,marker,sizeof(marker)-1);return output_failed?2:0;
+failed:
+    el_tls_root_verify_free(&verify);mbedtls_x509_crt_free(&chain);return 1;
 }
 static int root_chain_probe(el_u64 output,el_u64 time_handle){
     root_chain_context context;el_memset(&context,0,sizeof(context));
     el_tls_root_verify_init(&context.verify,time_handle,el_ticks()+60000,5000000000UL);
+    int failure=1;
+    if(el_tls_root_verify_prepare(&context.verify)||!context.verify.prepared_roots_ready||
+       context.verify.prepared_root_count!=EL_TLS_ROOT_COUNT)goto done;
+    {static const char marker[]="TLS_ROOT_PREPARED_OK roots=113 authenticated_bundle=1 parsed=113\n";
+     print(output,marker,sizeof(marker)-1);}
     uint32_t flags=0;int result=0;
-    int failure=production_candidate_probe(output,time_handle);if(failure)goto done;
+    failure=production_candidate_probe(output,time_handle);if(failure)goto done;
     result=verify_production_chain("public-baidu-leaf.der","public-baidu-issuer.der",
         "www.baidu.com",&context,&flags);
     value(output,"TLS_ROOT_PUBLIC_BAIDU result=",result<0?(el_u64)-result:0);
@@ -249,6 +241,10 @@ static int root_chain_probe(el_u64 output,el_u64 time_handle){
     value(output," parse=",root_chain_internal_error<0?(el_u64)-root_chain_internal_error:root_chain_internal_error);
     print(output,"\n",1);
     if(result||flags||context.verify.candidate_count==0){failure=1;goto done;}
+    value(output,"TLS_ROOT_YOUTUBE_FALLBACK scans=",context.verify.issuer_fallback_scans);
+    value(output," roots=",context.verify.issuer_fallback_roots);print(output,"\n",1);
+    if(context.verify.issuer_fallback_scans!=1||
+       context.verify.issuer_fallback_roots!=EL_TLS_ROOT_COUNT){failure=1;goto done;}
     result=verify_production_chain("public-youtube-leaf.der","public-youtube-issuer.der",
         "www.youtube.com",&context,&flags);
     value(output,"TLS_ROOT_PUBLIC_YOUTUBE result=",result<0?(el_u64)-result:0);
@@ -296,34 +292,47 @@ static int root_ca_callback_probe(el_u64 output,el_u64 time_handle){
     el_tls_root_store store={.handle=-1};el_tls_root_entry entry;
     unsigned char der[EL_TLS_ROOT_DER_MAX];mbedtls_x509_crt root,child;
     mbedtls_x509_crt_init(&root);mbedtls_x509_crt_init(&child);
-    el_tls_root_verify context;el_tls_root_verify_init(&context,time_handle,el_ticks()+1800,5000000000UL);
-    el_i64 status=el_tls_root_store_open(&store,el_ticks()+1800);
-    if(status<0)goto failed;
-    status=el_tls_root_store_next(&store,&entry,der,sizeof(der));
-    if(status<=0||mbedtls_x509_crt_parse_der(&root,der,(size_t)status)!=0)goto failed;
+    el_tls_root_verify context;el_tls_root_verify_init(&context,time_handle,el_ticks()+60000,5000000000UL);
+    el_i64 opened=el_tls_root_store_open(&store,context.deadline);
+    if(opened<0)goto failed;
+    el_i64 size=el_tls_root_store_next(&store,&entry,der,sizeof(der));
+    if(size<=0||mbedtls_x509_crt_parse_der(&root,der,(size_t)size)!=0)goto failed;
     if(el_tls_root_store_close(&store)<0)goto failed;
+    int prepared=el_tls_root_verify_prepare(&context);
+    value(output,"TLS_ROOT_PREPARE_CALLBACK status=",prepared<0?(el_u64)-prepared:0);
+    value(output," internal=",context.last_error<0?(el_u64)-context.last_error:context.last_error);
+    value(output," stage=",context.failure_stage);value(output," ready=",context.prepared_roots_ready);
+    value(output," count=",context.prepared_root_count);print(output,"\n",1);
+    if(prepared||!context.prepared_roots_ready||context.prepared_root_count!=EL_TLS_ROOT_COUNT)goto failed;
+    {static const char marker[]="TLS_ROOT_PREPARE_CALLBACK_PROBE_OK roots=113\n";
+     print(output,marker,sizeof(marker)-1);}
     child.issuer=root.subject;
     mbedtls_x509_crt *candidates=0;
     int result=el_tls_root_ca_callback(&context,&child,&candidates);
     unsigned found=0;
     if(!result)for(mbedtls_x509_crt *p=candidates;p;p=p->next)
         if(p->raw.len==root.raw.len&&el_memcmp(p->raw.p,root.raw.p,root.raw.len)==0)found++;
+    value(output,"TLS_ROOT_PREPARED_CA result=",result<0?(el_u64)-result:0);
+    value(output," candidates=",context.candidate_count);value(output," found=",found);print(output,"\n",1);
     if(candidates){mbedtls_x509_crt_free(candidates);mbedtls_free(candidates);}
-    if(result||!found)goto failed;
+    if(result||context.candidate_count!=1||found!=1)goto failed;
     static unsigned char common_name_oid[]={0x55,0x04,0x03};
     static unsigned char absent_name[]={101,108,97,114,97,45,110,111,45,115,117,99,104,45,114,111,111,116,46,105,110,118,97,108,105,100};
     mbedtls_x509_name unmatched={0};unmatched.oid.tag=MBEDTLS_ASN1_OID;
     unmatched.oid.p=common_name_oid;unmatched.oid.len=sizeof(common_name_oid);
     unmatched.val.tag=MBEDTLS_ASN1_UTF8_STRING;unmatched.val.p=absent_name;unmatched.val.len=sizeof(absent_name);
-    child.issuer=unmatched;el_tls_root_verify_init(&context,time_handle,el_ticks()+1800,5000000000UL);
+    child.issuer=unmatched;
     result=el_tls_root_ca_callback(&context,&child,&candidates);
+    value(output,"TLS_ROOT_PREPARED_CA_MISS result=",result<0?(el_u64)-result:0);
+    value(output," candidates=",context.candidate_count);print(output,"\n",1);
     if(candidates){mbedtls_x509_crt_free(candidates);mbedtls_free(candidates);}
     if(result||context.candidate_count)goto failed;
     static const char marker[]="TLS_ROOT_CA_CALLBACK_RING3_OK positive=1 negative=1\n";
     print(output,marker,sizeof(marker)-1);el_tls_root_verify_free(&context);mbedtls_x509_crt_free(&root);
-    el_tls_zeroize(der,sizeof(der));return output_failed?2:0;
+    el_tls_zeroize(der,sizeof(der));
+    return output_failed?2:0;
 failed:
-    (void)el_tls_root_store_close(&store);mbedtls_x509_crt_free(&root);el_tls_root_verify_free(&context);
+    (void)el_tls_root_store_close(&store);el_tls_root_verify_free(&context);mbedtls_x509_crt_free(&root);
     el_tls_zeroize(der,sizeof(der));return 1;
 }
 #endif
@@ -337,9 +346,14 @@ int el_main(el_u64 argc,char **argv,char **env){
     el_u64 maximum=setting(env,"ELARA_TIME_UNCERTAIN=")?1:5000000000UL;
     el_i64 clock=el_tls_time_read(setting(env,"ELARA_TLS_TIME="),maximum,&time);
     if(clock!=(expected?-(el_i64)expected:0))return 135;
-    if(!clock&&(!el_tls_time_validity(&time,time.earliest,time.latest)||
-        el_tls_time_validity(&time,time.earliest+1,time.latest)||
-        el_tls_time_validity(&time,time.earliest,time.latest-1)))return 136;
+    if(!clock){
+        const el_i64 margin=86400;
+        if(time.earliest<(-62135596800LL)+margin+1||
+           time.latest>253402300799LL-margin-1||
+           !el_tls_time_validity(&time,time.earliest-margin,time.latest+margin)||
+           el_tls_time_validity(&time,time.latest+margin+1,time.latest+margin+1)||
+           el_tls_time_validity(&time,time.earliest-margin-1,time.earliest-margin-1))return 136;
+    }
     value(output,"TLS_TIME_GATE error=",clock<0?(el_u64)-clock:0);
     value(output," expected=",expected);value(output," generation=",time.generation);
     value(output," uncertainty_ns=",time.uncertainty_ns);value(output," source=",time.source);

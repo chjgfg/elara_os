@@ -119,7 +119,7 @@ def wire(raw, rows, control):
     bases={d:(p["seq"]+1)&0xffffffff for d,p in packets if p["flags"]&2}
     n.require(set(bases)=={"TX","RX"},"real two-sided TCP handshake")
     streams={d:join_stream([(p["seq"],p["data"]) for direction,p in packets if direction==d and p["data"]],bases[d]) for d in bases}
-    request=b"GET /slow HTTP/1.0\r\nHost: www.baidu.com\r\nConnection: close\r\nAccept: */*\r\n\r\n"
+    request=b"GET /slow HTTP/1.0\r\nHost: www.baidu.com\r\nUser-Agent: ElaraOS\r\nConnection: close\r\nAccept: */*\r\n\r\n"
     n.require(streams["TX"]==bytes.fromhex(rows[0]["request_hex"])==request,"actual default HTTP1.0 request unchanged")
     sent=bytes.fromhex(rows[0]["response_hex"]);received=streams["RX"]
     n.require(received.startswith(INITIAL) and len(received)>len(INITIAL)+2 and sent.startswith(received) and len(sent)-len(received)<=2,"actual slow partial response matches independent server")

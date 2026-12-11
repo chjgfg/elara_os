@@ -1,0 +1,29 @@
+{
+  "schema": "elara.https-public-ring3.acceptance.v1",
+  "status": "milestone_passed",
+  "formal_acceptance": true,
+  "hosts": [
+    "www.baidu.com",
+    "ping.chinaz.com"
+  ],
+  "public_connections": 2,
+  "source_sha256": "c56d9e21053f78ba4423707d365ecba497638b584612fc5fae21c21629bbb96a",
+  "production_roots_sha256": "76096577343d7bdc6ea6d7476e207a70e04a5a14bddcf54079a30014804e9f8d",
+  "fixture_time": true,
+  "production_time": false,
+  "windows_network_configuration_changes": 0,
+  "rejected_tampering": [
+    "public-time-overclaim",
+    "missing-endpoint",
+    "missing-raw-serial",
+    "changed-source-hash",
+    "wrong-root-pin",
+    "changed-exit-code"
+  ],
+  "roundtrip": {
+    "archive_bytes": 65245897,
+    "archive_sha256": "f45e9b9c930e29b6e7de465ed4808f09730b48fe1907cd4f5ec9d30267157cbb",
+    "restored_files": 1221,
+    "restored_bytes": 233350325
+  }
+}

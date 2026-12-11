@@ -54,7 +54,7 @@ def command(args, env=None, timeout=1800, show_output=True):
     return dict(command=args, exit_code=result.returncode, output=output)
 
 
-def native(out, expected_tests=1375, extra_rust=()):
+def native(out, expected_tests=1385, extra_rust=()):
     out.mkdir(parents=True)
     dependency_dir = CACHE / 'native/trusted-entropy/dependencies/debug/deps'
     libraries = list(dependency_dir.glob('libsmoltcp-*.rlib'))

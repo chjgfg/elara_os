@@ -18,7 +18,7 @@ static const char *case_name = "startup";
 static struct {
     el_u64 tick;
     el_i64 connect_error, close_error, shutdown_error, quiescence;
-    int begin_error, crypto_error, defaults_error, root_error, setup_error, host_error;
+    int begin_error, crypto_error, defaults_error, root_error, prepare_error, setup_error, host_error;
     int handshake_error, write_error, read_error, notify_error, end_error;
     unsigned failure_stage, verify_flags, connects, closes, shutdowns, waits;
     unsigned ssl_live, config_live, crypto_live, root_live, platform_live;
@@ -97,6 +97,11 @@ void el_tls_root_verify_init(el_tls_root_verify *v, el_u64 time, el_u64 deadline
 }
 void el_tls_root_verify_free(el_tls_root_verify *v) {
     (void)v; assert(!f.ssl_live && !f.config_live); f.root_live = 0; f.root_frees++;
+}
+int el_tls_root_verify_prepare(el_tls_root_verify *v) {
+    assert(v == f.verify && f.root_live && !f.connects);
+    if (f.prepare_error) { v->failure_stage = 4; v->last_error = -EL_INVALID; }
+    return f.prepare_error;
 }
 int el_tls_root_ssl_config(mbedtls_ssl_config *s, el_tls_root_verify *v) {
     (void)s; assert(v == f.verify); return f.root_error;
@@ -185,6 +190,7 @@ static void check(el_net_https_result expected) {
         assert(report.response.content_bytes == 5 && used == report.response_bytes);
         assert(!memcmp(response + report.response.header_bytes, "hello", 5));
         assert(strstr(f.request, "GET /robots.txt HTTP/1.1\r\nHost: www.baidu.com\r\n"));
+        assert(!strcmp(f.request, "GET /robots.txt HTTP/1.1\r\nHost: www.baidu.com\r\nUser-Agent: ElaraOS\r\nConnection: close\r\nAccept: */*\r\n\r\n"));
         assert(f.waits >= 4 && f.shutdowns && report.sent_bytes == f.sent);
     }
     cases++; printf("HTTPS_CASE_OK %s\n", case_name);
@@ -202,17 +208,21 @@ int main(void) {
     reset("oversize"); f.wire = "HTTP/1.1 200 OK\r\nContent-Length: 32769\r\n\r\n"; check(EL_NET_HTTPS_TOO_BIG);
     reset("extra-after-response"); f.wire = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhellox"; check(EL_NET_HTTPS_HTTP);
     reset("connect-denied"); f.connect_error = -13; check(EL_NET_HTTPS_PERMISSION);
+    assert(report.transfer_result == EL_NET_HTTPS_PERMISSION && report.system_error == -13 &&
+           report.tcp_handle == -1 && report.closed);
     reset("connect-failed"); f.connect_error = -EL_BUSY; check(EL_NET_HTTPS_CONNECT);
     reset("missing-entropy"); config.entropy_handle = 0; check(EL_NET_HTTPS_ENTROPY); assert(!f.connects);
     reset("missing-time"); config.time_handle = 0; check(EL_NET_HTTPS_TIME); assert(!f.connects);
     reset("cancel-before-connect"); f.cancel.cancelled = 1; check(EL_NET_HTTPS_CANCELLED); assert(!f.connects);
     reset("deadline-before-connect"); f.tick = 100; check(EL_NET_HTTPS_TIMEOUT); assert(!f.connects);
-    reset("deadline-during-connect"); f.connect_expire = 1; check(EL_NET_HTTPS_TIMEOUT); assert(!f.platform_ends);
+    reset("deadline-during-connect"); f.connect_expire = 1; check(EL_NET_HTTPS_TIMEOUT); assert(f.platform_ends == 1);
     reset("cancel-during-connect"); f.connect_cancel = 1; check(EL_NET_HTTPS_CANCELLED); assert(!report.writes);
     reset("provider-begin"); f.begin_error = -EL_BUSY; check(EL_NET_HTTPS_ENTROPY);
     reset("partial-psa-init"); f.crypto_error = PSA_ERROR_INSUFFICIENT_MEMORY; check(EL_NET_HTTPS_CRYPTO); assert(f.crypto_frees == 1);
     reset("config-defaults"); f.defaults_error = -1; check(EL_NET_HTTPS_TLS); assert(report.tls_error == -1);
     reset("root-config"); f.root_error = -2; check(EL_NET_HTTPS_TLS); assert(report.tls_error == -2);
+    reset("root-prepare"); f.prepare_error = MBEDTLS_ERR_X509_FATAL_ERROR; f.failure_stage = 4;
+    check(EL_NET_HTTPS_ROOTS); assert(!f.connects && report.verify_failure_stage == 4);
     reset("ssl-setup"); f.setup_error = -3; check(EL_NET_HTTPS_TLS); assert(report.tls_error == -3);
     reset("hostname-setup"); f.host_error = -4; check(EL_NET_HTTPS_TLS); assert(report.tls_error == -4);
     reset("time-callback-error"); f.failure_stage = 1; f.handshake_error = MBEDTLS_ERR_X509_FATAL_ERROR; check(EL_NET_HTTPS_TIME);

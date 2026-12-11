@@ -1821,8 +1821,12 @@ fn finish(k: &mut Kernel) -> usize {
         pass("multithread_exec_offcpu_commit_tid_budget_cloexec");
         #[cfg(feature = "network-https-shell-probe")]
         {
-            machine::print(format_args!("HTTPS_OOM_SKIPPED free={} working={} kernel_pages={} reason=large_exec_reserve\n",
-                k.runtime.stats().physical.free, PRESSURE_WORKING_PAGES, KERNEL_HEAP_PAGES));
+            machine::print(format_args!(
+                "HTTPS_OOM_SKIPPED free={} working={} kernel_pages={} reason=large_exec_reserve\n",
+                k.runtime.stats().physical.free,
+                PRESSURE_WORKING_PAGES,
+                KERNEL_HEAP_PAGES
+            ));
             k.exec_probe = false;
             k.oom_probe = 0;
             k.shell_probe = true;

@@ -75,6 +75,14 @@ static int emit_signed(el_u64 fd, el_i64 value) {
     }
     return emit_number(fd, (el_u64)value);
 }
+static int emit_hex(el_u64 fd, const unsigned char *bytes, el_u64 length) {
+    static const char digits[] = "0123456789abcdef";
+    for (el_u64 i = 0; i < length; ++i) {
+        char pair[2] = {digits[bytes[i] >> 4], digits[bytes[i] & 15]};
+        if (!emit(fd, pair, sizeof(pair))) return 0;
+    }
+    return 1;
+}
 static int diagnostic(el_u64 fd, const el_net_https_report *report) {
 #if defined(EL_NET_HTTPS_TRACE) && EL_NET_HTTPS_TRACE
     for (el_u64 i = 0; i < report->trace_count && i < 32; ++i) {
@@ -85,7 +93,7 @@ static int diagnostic(el_u64 fd, const el_net_https_report *report) {
             emit_signed(fd, report->trace[i].result) && emit(fd, "\n", 1))) return 0;
     }
 #endif
-    return emit(fd, "net: https detail result=", 25) &&
+    if (!(emit(fd, "net: https detail result=", 25) &&
         emit_number(fd, report->result) && emit(fd, " transfer=", 10) &&
         emit_number(fd, report->transfer_result) && emit(fd, " tls=", 5) &&
         emit_signed(fd, report->tls_error) && emit(fd, " system=", 8) &&
@@ -102,6 +110,16 @@ static int diagnostic(el_u64 fd, const el_net_https_report *report) {
         emit_number(fd, report->verify_flags) &&
         emit(fd, " ca_calls=", sizeof(" ca_calls=") - 1) &&
         emit_number(fd, report->ca_callback_count) &&
+        emit(fd, " ca_candidate_total=", sizeof(" ca_candidate_total=") - 1) &&
+        emit_number(fd, report->ca_candidate_total) &&
+        emit(fd, " ca_candidate_peak=", sizeof(" ca_candidate_peak=") - 1) &&
+        emit_number(fd, report->ca_candidate_peak) &&
+        emit(fd, " issuer_fallback_scans=", sizeof(" issuer_fallback_scans=") - 1) &&
+        emit_number(fd, report->issuer_fallback_scans) &&
+        emit(fd, " issuer_fallback_roots=", sizeof(" issuer_fallback_roots=") - 1) &&
+        emit_number(fd, report->issuer_fallback_roots) &&
+        emit(fd, " issuer_fallback_hits=", sizeof(" issuer_fallback_hits=") - 1) &&
+        emit_number(fd, report->issuer_fallback_hits) &&
         emit(fd, " ca_begin=", sizeof(" ca_begin=") - 1) &&
         emit_number(fd, report->ca_callback_begin_tick) &&
         emit(fd, " ca_end=", sizeof(" ca_end=") - 1) &&
@@ -131,7 +149,32 @@ static int diagnostic(el_u64 fd, const el_net_https_report *report) {
         emit(fd, " allocations=", sizeof(" allocations=") - 1) &&
         emit_number(fd, report->provider_allocations) &&
         emit(fd, " peak_allocations=", sizeof(" peak_allocations=") - 1) &&
-        emit_number(fd, report->provider_peak_allocations) && emit(fd, "\n", 1);
+        emit_number(fd, report->provider_peak_allocations) &&
+        emit(fd, " peak_bytes=", sizeof(" peak_bytes=") - 1) &&
+        emit_number(fd, report->peak_bytes) &&
+        emit(fd, " live_bytes=", sizeof(" live_bytes=") - 1) &&
+        emit_number(fd, report->live_bytes) &&
+        emit(fd, " slot_exhaustions=", sizeof(" slot_exhaustions=") - 1) &&
+        emit_number(fd, report->provider_slot_exhaustions) &&
+        emit(fd, " byte_limit_exhaustions=", sizeof(" byte_limit_exhaustions=") - 1) &&
+        emit_number(fd, report->provider_byte_limit_exhaustions) &&
+        emit(fd, " allocator_failures=", sizeof(" allocator_failures=") - 1) &&
+        emit_number(fd, report->provider_allocator_failures) && emit(fd, "\n", 1))) return 0;
+    for (el_u64 i = 0; i < report->ca_trace_count && i < 4; ++i) {
+        if (!emit(fd, "net: tls ca index=", sizeof("net: tls ca index=") - 1) ||
+            !emit_number(fd, i) || !emit(fd, " issuer=", sizeof(" issuer=") - 1) ||
+            !emit_hex(fd, report->ca_trace_keys[i], report->ca_trace_key_lengths[i]) ||
+            !emit(fd, " candidates=", sizeof(" candidates=") - 1) ||
+            !emit_number(fd, report->ca_trace_candidate_counts[i]) ||
+            !emit(fd, " sha256=", sizeof(" sha256=") - 1) ||
+            !emit_hex(fd, report->ca_trace_candidate_sha256[i], 32) ||
+            !emit(fd, " child_bytes=", sizeof(" child_bytes=") - 1) ||
+            !emit_number(fd, report->ca_trace_child_der_lengths[i]) ||
+            !emit(fd, " child_sha256=", sizeof(" child_sha256=") - 1) ||
+            !emit_hex(fd, report->ca_trace_child_der_sha256[i], 32) ||
+            !emit(fd, "\n", 1)) return 0;
+    }
+    return 1;
 }
 #endif
 static int failure(el_u64 err, el_net_https_result r) {
@@ -180,6 +223,9 @@ int el_main(el_u64 argc, char **argv, char **env) {
 #endif
         return failure(values[1], result);
     }
+#if EL_NET_HTTPS_DIAGNOSTICS
+    (void)diagnostic(values[1], &report);
+#endif
     /* Treat success metadata as a boundary too: never publish a partial or
      * unverified response, a live handle or leaked provider memory. */
     if (report.result != EL_NET_HTTPS_OK || report.transfer_result != EL_NET_HTTPS_OK ||
