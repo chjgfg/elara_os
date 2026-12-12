@@ -87,10 +87,17 @@ static int run_for(el_u64 ticks){
 }
 int main(void){
     netd_state state;el_u64 wake=0;
+    reset();active(8);word(fixture.bytes,72,5);word(fixture.bytes,88,8);
+    check(el_dhcp_valid(&fixture),"SDK accepts physical link-down status encoding");
+    word(fixture.bytes,88,9);check(!el_dhcp_valid(&fixture),"SDK rejects unknown DHCP progress encoding");
+    word(fixture.bytes,88,8);word(fixture.bytes,72,6);check(!el_dhcp_valid(&fixture),"SDK rejects unknown DHCP loss encoding");
     for(unsigned failure=1;failure<=3;failure++){
         reset();active(10);word(fixture.bytes,80,failure);netd_init(&state);
         check(netd_observe(&state,0,&fixture)==NETD_ABORT&&state.exit_code==75,"exhaustion is terminal without reset");
     }
+    reset();active(8);word(fixture.bytes,88,8);netd_init(&state);
+    check(netd_observe(&state,0,&fixture)==NETD_CONTINUE&&state.mode==NETD_LINK_DOWN&&state.action==EL_DHCP_POLL,"physical link loss keeps supervised DHCP driver alive for bounded retry");
+    check(netd_wake(&state,0,0,&wake)==NETD_CONTINUE&&wake==1,"physical link loss schedules a bounded one-tick retry");
     reset();scenario=LIFE;bound();check(run_until(10)==0,"controlled stop exits successfully");
     check(starts==0&&polls==9&&renew_polls==3&&rebind_polls==2&&calls==10&&sleeps==10,"continuous Poll drives modeled T1 and T2 after Bound");
     check(strstr(captured,"state=bound")&&strstr(captured,"state=renewing")&&strstr(captured,"state=rebinding")&&strstr(captured,"xid=43")&&strstr(captured,"state=stopped"),"modeled renewal transitions are explicit");

@@ -111,6 +111,7 @@ pub struct Probe {
     previous_routes: Routing,
     service: Box<Service<'static>>,
     interface: InterfaceId,
+    link_state: Option<bool>,
     owner: Option<IoOwner>,
     #[cfg(feature = "network-netd-supervision")]
     supervision: netd::Supervision,
@@ -266,6 +267,7 @@ impl Probe {
             previous_routes,
             service,
             interface,
+            link_state: None,
             owner: None,
             #[cfg(feature = "network-netd-supervision")]
             supervision: netd::Supervision::default(),
@@ -581,7 +583,35 @@ impl Probe {
         self.owner = Some(runtime.io_owner(pid).unwrap());
         self.started = runtime.now();
     }
-    pub fn poll(&mut self, _: &Processes) {}
+    pub fn poll(&mut self, _: &Processes) {
+        let up = self.stack.link(0).expect("external NIC link state");
+        let previous = self.link_state;
+        if previous == Some(up) {
+            return;
+        }
+        if previous.is_some() || !up {
+            self.service
+                .set_link(self.interface, up)
+                .expect("external NIC link transition");
+            #[cfg(feature = "network-dhcp-dns-probe")]
+            {
+                self.dhcp_bound = false;
+                self.dhcp_stopped = false;
+                self.dhcp_apply_blocked = false;
+            }
+            machine::print(format_args!(
+                "EXTERNAL_LINK_TRANSITION from={} to={}\n",
+                previous.unwrap_or(up),
+                up
+            ));
+        }
+        machine::print(format_args!(
+            "EXTERNAL_LINK_STATE up={} initial={}\n",
+            up,
+            previous.is_none()
+        ));
+        self.link_state = Some(up);
+    }
     pub fn service(&mut self, runtime: &mut Processes) {
         #[cfg(feature = "network-echo-rx-probe")]
         self.echo_rx.reap(runtime);
@@ -648,6 +678,12 @@ impl Probe {
         self.service
             .advance(runtime.now().checked_mul(10).unwrap())
             .unwrap();
+        // Keep lease/publication clocks moving, but do not poll the TCP pool
+        // or drive hardware I/O while the physical link is down. The core has
+        // already retired the old IPv4 state in set_link().
+        if self.link_state == Some(false) {
+            return;
+        }
         #[cfg(feature = "network-echo6-rx-probe")]
         echo6_rx::poll_dad(
             &mut self.service,

@@ -133,6 +133,7 @@ pub(super) fn unavailable(reason: DnsUnavailable) -> u64 {
                     Loss::NegativeAcknowledgement => 2,
                     Loss::AddressConflict => 3,
                     Loss::Stopped => 4,
+                    Loss::LinkDown => 5,
                 }
         }
         DnsUnavailable::Failed(failure) => {

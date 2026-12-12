@@ -81,6 +81,7 @@ pub enum Loss {
     NegativeAcknowledgement,
     AddressConflict,
     Stopped,
+    LinkDown,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {

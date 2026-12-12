@@ -28,6 +28,9 @@ int main(void){
     CHECK(el_dns_config_query(1,&ticket,&out)==0,"full expected identity sent");
     for(unsigned at=0;at<4;at++){el_u64 saved=el_dns_config_word(response.bytes,24+at*8);put(24+at*8,saved+1);CHECK(el_dns_config_query(1,&ticket,&out)==-EL_INVALID,"Ready must match every expected identity component");put(24+at*8,saved);}
     for(unsigned i=0;i<4;i++)expected_words[i]=0;
+    clear();put(0,1);put(8,128);put(16,1);put(56,2);put(64,0x205);
+    CHECK(el_dns_config_query(1,0,&out)==0&&el_dns_config_word(out.bytes,64)==0x205&&!el_dns_config_identity(&out,&ticket),"link-down loss detail remains a valid unavailable snapshot");
+    ready();
     for(unsigned at=0;at<128;at++){
         unsigned char saved=response.bytes[at];response.bytes[at]^=0xff;
         if(at==0||at==8||at==16||at==56||at==64||at==92||at==93||at==94||at==95)CHECK(el_dns_config_query(1,0,&out)==-EL_INVALID,"malformed kernel bytes rejected");

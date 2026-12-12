@@ -153,14 +153,16 @@ impl Service<'_> {
                 self.dhcp_controls[at] = Some(control);
             }
             DhcpAction::Poll => {
-                progress = match self.poll_dhcp(interface, self.now_ms).map_err(errno)? {
-                    Progress::Queued { .. } => 1,
-                    Progress::AwaitingBackend { .. } => 2,
-                    Progress::Waiting { .. } => 3,
-                    Progress::Resolving { .. } => 4,
-                    Progress::Bound(_) => 5,
-                    Progress::ApplyBlocked(_) => 6,
-                    Progress::Failed(_) => 7,
+                progress = match self.poll_dhcp(interface, self.now_ms) {
+                    Ok(Progress::Queued { .. }) => 1,
+                    Ok(Progress::AwaitingBackend { .. }) => 2,
+                    Ok(Progress::Waiting { .. }) => 3,
+                    Ok(Progress::Resolving { .. }) => 4,
+                    Ok(Progress::Bound(_)) => 5,
+                    Ok(Progress::ApplyBlocked(_)) => 6,
+                    Ok(Progress::Failed(_)) => 7,
+                    Err(crate::network::Error::LinkDown) => 8,
+                    Err(error) => return Err(errno(error)),
                 };
                 control.observe(
                     self.network
@@ -209,6 +211,7 @@ impl Service<'_> {
                     Some(Loss::NegativeAcknowledgement) => 2,
                     Some(Loss::AddressConflict) => 3,
                     Some(Loss::Stopped) => 4,
+                    Some(Loss::LinkDown) => 5,
                 },
             );
             put(

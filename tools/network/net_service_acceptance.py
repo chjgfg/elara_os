@@ -110,7 +110,10 @@ def main():
     evidence["checks"] = int(matched.group(1))
     post = "/* Check fresh time before consuming even a successful control reply. */\n        decision=netd_clock(&state,el_ticks(),limited,deadline);"
     controls = [
-        ("continuous-poll", "state->action=EL_DHCP_POLL;", "state->action=EL_DHCP_STATUS;", "continuous Poll drives modeled T1 and T2 after Bound"),
+        ("continuous-poll", "state->mode=(netd_mode)el_dhcp_word(snapshot->bytes,40);\n    /* Bound is an ongoing lease: only Poll can drive its future T1/T2. */\n    state->action=EL_DHCP_POLL;", "state->mode=(netd_mode)el_dhcp_word(snapshot->bytes,40);\n    /* Bound is an ongoing lease: only Poll can drive its future T1/T2. */\n    state->action=EL_DHCP_STATUS;", "continuous Poll drives modeled T1 and T2 after Bound"),
+        ("link-down-retry", "if(el_dhcp_word(snapshot->bytes,88)==8){", "if(0&&el_dhcp_word(snapshot->bytes,88)==8){", "physical link loss keeps supervised DHCP driver alive for bounded retry"),
+        ("sdk-link-down-loss", "el_dhcp_word(b,72)>5", "el_dhcp_word(b,72)>4", "SDK accepts physical link-down status encoding"),
+        ("sdk-link-down-progress", "el_dhcp_word(b,88)>8", "el_dhcp_word(b,88)>7", "SDK accepts physical link-down status encoding"),
         ("restart-status", ".action=EL_DHCP_STATUS,.mode=NETD_DISABLED", ".action=EL_DHCP_START,.mode=NETD_DISABLED", "bound restart never starts existing shared lease"),
         ("absolute-stop", "limited&&now>=deadline", "limited&&now>deadline", "control never runs at or beyond stop deadline"),
         ("relative-anchor", "deadline+=start;", "deadline+=0;", "relative duration anchors one absolute deadline at invocation"),

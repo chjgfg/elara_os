@@ -87,9 +87,11 @@
 
 ### P3：交付用户指定的完整联网闭环
 
-2026-12-12 增量：受管 netd 真实故障→20 tick 退避→新 PID/TaskKey/domain→再次公网 HTTPS 已正式通过；百度/Chinaz 各首次与同盘重启，4 启动内 8 次 200。新增原生有界源端口选择，单端口耗尽及 443 越权反例通过，27 启动和独立证据往返见[正式回执](network-https-service-recovery-acceptance-2026-12-12.json)与[唯一网络账本](network.md)顶部。这一块只证明共享租约保持期间的服务恢复，`dhcp_loss_recovery=false`。同日后续正式增量已验证 T1/T2、NAK/到期、地址/DNS 变化后的再次 HTTPS；真实链路恢复、生产可信时间及持久租约仍未交付，`complete_p3=false`。以下前块记录保留其各自验收时的边界。
+2026-12-12 后续增量：真实 VirtIO link down/up 后撤销旧租约/IPv4/路由/DNS/连接，保持受管 netd 身份并重新完整 DORA，再次完成 Ring3 HTTPS，已正式通过；1 次链路启动/2 次私网 TLS fixture HTTPS，另 6 次默认/配置冷暖回归，原生 1388、4 no_std 及必要性对照、证据往返通过。见[正式回执](network-https-link-recovery-acceptance-2026-12-12.json)、[影响面回执](network-https-link-recovery-impact-acceptance-2026-12-12.json)及[唯一网络账本](network.md)顶部。link_recovery_verified=true；未新增公网结果。生产可信时间、持久租约、默认发行启动策略仍未交付，complete_p3=false。以下旧增量保留各自当时边界。
 
-2026-12-12 增量：受管 netd 无配置冷启动 DHCP→系统 DNS→百度/Chinaz 公网 HTTPS→同盘重启重新联网，已完成本块正式验收；16 次通过启动及独立往返见[唯一网络账本](network.md)顶部与[正式回执](network-https-dhcp-boot-acceptance-2026-12-12.json)。1 次公网截断失败另留原件，不计通过。该块当时只证明专用配置、fixture RTC 和首次 TCP 附着；之后的正式增量补上续租/失租恢复、地址/DNS 变化后的再次 HTTPS及服务重启后的再次 HTTPS。真实链路恢复、生产可信时间及租约持久化仍待办，P3 尚未整体完成。
+2026-12-12 增量：受管 netd 真实故障→20 tick 退避→新 PID/TaskKey/domain→再次公网 HTTPS 已正式通过；百度/Chinaz 各首次与同盘重启，4 启动内 8 次 200。新增原生有界源端口选择，单端口耗尽及 443 越权反例通过，27 启动和独立证据往返见[正式回执](network-https-service-recovery-acceptance-2026-12-12.json)与[唯一网络账本](network.md)顶部。这一块只证明共享租约保持期间的服务恢复，`dhcp_loss_recovery=false`。同日后续正式增量已验证 T1/T2、NAK/到期、地址/DNS 变化后的再次 HTTPS；后续本节链路增量已补上真实 down/up；生产可信时间及持久租约仍未交付，`complete_p3=false`。以下前块记录保留其各自验收时的边界。
+
+2026-12-12 增量：受管 netd 无配置冷启动 DHCP→系统 DNS→百度/Chinaz 公网 HTTPS→同盘重启重新联网，已完成本块正式验收；16 次通过启动及独立往返见[唯一网络账本](network.md)顶部与[正式回执](network-https-dhcp-boot-acceptance-2026-12-12.json)。1 次公网截断失败另留原件，不计通过。该块当时只证明专用配置、fixture RTC 和首次 TCP 附着；之后的正式增量补上续租/失租恢复、地址/DNS 变化后的再次 HTTPS及服务重启后的再次 HTTPS。后续本节链路增量已补上真实 down/up；生产可信时间及租约持久化仍待办，P3 尚未整体完成。
 
 2026-12-12 增量：T1、T2、NAK 同址/改址、租约到期同址/改址六种 DHCP 场景，分别用同盘冷/暖启动正式验证，12 次启动、24 次真实 Ring3 私网 fixture HTTPS；另通过 DNS 授权必要性反事实（首次 HTTPS 成功，切换 DNS 后被拒绝且无第二 DNS/TCP/TLS wire）、两目标百度/`ping.chinaz.com` 的 8 次公网 HTTPS，以及权限拒绝和原默认回归。25 次启动、原生 1386 项、4 no_std、SDK57/helper91、7 类篡改拒绝和 4,755 成员往返复核见[正式回执](network-https-dhcp-recovery-acceptance-2026-12-12.json)及[唯一网络账本](network.md)顶部。本块使用 fixture RTC 和测试根；未验收真实链路 down/up、生产可信时间或租约持久化，故 `complete_p3=false`。
 

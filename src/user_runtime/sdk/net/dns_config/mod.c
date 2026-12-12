@@ -14,7 +14,7 @@ int el_dns_config_valid(const el_dns_config *s){
         return obtained<renew&&renew<rebind&&rebind<expires&&obtained<=now&&now<expires;
     }
     if(!zero(b+24,32)||!zero(b+80,48))return 0;
-    if(state==EL_DNS_UNAVAILABLE)return detail==1||detail==2||(detail>=0x101&&detail<=0x10a)||(detail>=0x201&&detail<=0x204)||(detail>=0x301&&detail<=0x303);
+    if(state==EL_DNS_UNAVAILABLE)return detail==1||detail==2||(detail>=0x101&&detail<=0x10a)||(detail>=0x201&&detail<=0x205)||(detail>=0x301&&detail<=0x303);
     if(state==EL_DNS_BLOCKED)return detail>=1&&detail<=7;
     return (state==EL_DNS_STALE||state==EL_DNS_FOREIGN_SERVICE)&&detail==0;
 }

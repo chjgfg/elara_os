@@ -29,6 +29,9 @@ netd_decision netd_observe(netd_state *state,el_i64 result,const el_dhcp_status 
         netd_mode mode=failure==1?NETD_ATTEMPTS_EXHAUSTED:failure==2?NETD_IDENTITY_EXHAUSTED:NETD_SERVICE_CLOCK_EXHAUSTED;
         return abort_with(state,mode,75);
     }
+    if(el_dhcp_word(snapshot->bytes,88)==8){
+        state->mode=NETD_LINK_DOWN;state->action=EL_DHCP_POLL;return NETD_CONTINUE;
+    }
     state->mode=(netd_mode)el_dhcp_word(snapshot->bytes,40);
     /* Bound is an ongoing lease: only Poll can drive its future T1/T2. */
     state->action=EL_DHCP_POLL;
@@ -53,7 +56,7 @@ const char *netd_mode_name(netd_mode mode){
     static const char *names[]={
         "disabled","selecting","requesting","probing","bound","renewing","rebinding","declining","backoff","apply-blocked",
         "attempts-exhausted","identity-exhausted","service-clock-exhausted","budget-wait","start-race","control-error","interrupted",
-        "tick-reversed","service-reversed","tick-exhausted","sleep-stalled","sleep-error","stopped"
+        "tick-reversed","service-reversed","tick-exhausted","sleep-stalled","sleep-error","stopped","link-down"
     };
     return names[(unsigned)mode];
 }

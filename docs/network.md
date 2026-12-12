@@ -1,5 +1,22 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-12：真实 VirtIO 链路 down/up 后重新 DHCP 与 HTTPS（本块正式通过）
+
+本块复用原设备 Stack::link(0)、网络 Service、DHCP 状态机及受管 netd；只通过 loopback QMP 控制 QEMU 的 guestnic。真实 Ring3 从无配置启动，首次 DORA→系统 DNS→HTTPS 200 后，VirtIO link down 触发旧租约、地址、路由、DNS publication 与旧 IPv4 连接撤销；link up 后执行新 xid 的完整 DORA，原 Shell 再次完成 HTTPS 200、正文验证和 provider 清退。前后 netd 保持同一 PID、TaskKey、服务代际与重启计数，DNS publication 换代；没有重建 Runtime 或 TCP 缓冲。两次 HTTPS 均为隔离私网 TLS fixture，未新增公网结果。
+
+DHCP 控制 ABI 用 loss=5 表示物理链路丢失，progress=8 表示可恢复 Poll；SDK 严格拒绝未知编码。netd 保持实例，以原 Runtime 单 tick 有界等待继续 Poll。物理 down 期间仍推进原服务时钟，停止 TCP poll 与硬件 I/O；诊断只忽略精确 down 接口已退休的 UDP，live 接口意外 stale 仍失败。核心必要性对照分别只摘租约撤销和可恢复 Poll，严格编译后在原指定测试真实变红，不以编译失败充抵。
+
+正式命令：python -X utf8 -B -u tools/network/https_link_recovery_acceptance.py --out-dir target/network-https-link-recovery/formal-r5，实际输出 HTTPS_LINK_RECOVERY_FORMAL_RESULTS_OK private_https=2 fresh_dora=2 public_https=false windows_network_configuration_changes=0。同冻结内含 DNS 查询 18 项、共享 Rust 1381 项、DNS SDK 357 项、13 个 Rust 和 4 个 SDK 必要性对照；netd SDK/策略 2042 项、20 个策略及 5 个监督对照；13 件 Rust 格式、no_std、freestanding ELF 与严格 Clippy 均通过。DNS 回放控制台仍打印历史聚合标签 controls=16，实际正式回执为 13+4=17，本节以逐项清单为准。
+
+独立命令：python -X utf8 -B -u tools/network/https_link_recovery_verify.py --out-dir target/network-https-link-recovery/formal-r5 --roundtrip target/network-https-link-recovery/roundtrip-r5 --receipt docs/network-https-link-recovery-acceptance-2026-12-12.json，实际输出 HTTPS_LINK_RECOVERY_EVIDENCE_OK private_https=2 roundtrip=true complete_p3=false。[正式回执](network-https-link-recovery-acceptance-2026-12-12.json) 为 milestone_passed；原始串口、QMP 命令、两轮 DORA、TLS 请求/响应、身份代际及资源终态独立核对通过。缺 link-down 命令、缺来宾 link-up、缺恢复 ACK、缺第二 HTTPS、provider 泄漏五类篡改全部拒绝。正式证据共 1512 件，导出 1766 个成员后逐件重新导入并再次独立审计；归档 SHA-256 8783af69603df0b7d2f63361cdfc1402f8e7247d1f64766eb816999996489b9a。
+
+影响面另用同一 1256 项冻结通过共享 large-exec 1388 项、4 项 no_std、默认 max/SSE 冷暖四次与 network-config 冷暖两次，共 6 次回归启动；连同本块 1 次真实链路启动，总计 7 次。python -X utf8 -B -u target/network-https-link-recovery/verify_supplement_r1.py 独立核对实际内核、启动盘配置与执行 ELF、完整场景清单、6 次回归和两项核心摘门，再以流式逐文件 SHA-256 与 JSON 重新读入核验完成往返，避免额外展开副本。[影响面回执](network-https-link-recovery-impact-acceptance-2026-12-12.json) 为 milestone_passed，归档 80 件、45037291 字节，SHA-256 e152de5842285a1cda6ef20cece31813b8aa2992c0f5aa15deb31b5741fc29d5。正式原件、归档及可复验脚本保留于 target/network-https-link-recovery。
+
+修订记录：旧 formal-r1～r3 的工具门定位失败、formal-r4 的格式门补齐前停止均不计本块正式通过。DNS 摘门现只作用于查询 execute 的实际 writable/provider 门，保留绑定入口门；原始失败批次已按清单完整归档且逐件重新读入。额外 core-controls-r1 是观察器误抄了测试 fixture 地址，原断言实际已变红；core-controls-r2 读取真实 fixture 后以两个新严格编译副本完成独立必要性验证，没有改原断言或引擎阈值。
+
+当前边界：fixture_time=true、production_time=false、lease_persistence_verified=false、link_recovery_verified=true、complete_p3=false。Windows 网络配置变更为 0。生产可信时间、真实持久租约与默认发行启动策略仍待交付，P3 和网络全计划继续；此前各节的 false 只描述各自交付时范围。主线身份与双远端结果以 target/network-https-link-recovery/delivery-2026-12-12.json 为准；用户已批准的 16 项清理严格在本块提交、合入 main、双远端 ls-remote 一致及归档原件重新核验后执行，结果见同目录 cleanup-execution-2026-12-12-r1.json。
+
+
 ## 2026-12-12：DHCP 续租、失租恢复后的 Ring3 HTTPS（本块正式通过，P3 未闭环）
 
 本块将受控 DHCP 生命周期与原 Ring3 TLS/HTTPS 客户端接在同次运行中。六种私网场景分别为 T1、T2、NAK 同址、NAK 改址、到期同址、到期改址；每种用同一启动盘完成冷/暖两次启动，共 12 次启动、24 次真实 Ring3 HTTPS。T1/T2 续租后再次 HTTPS；NAK/到期场景实际撤销旧配置与旧连接，再执行完整 DORA 并再次 HTTPS。T2 wire 中 DHCP DNS 从 `10.0.2.3` 切到 `10.0.2.5`；改址恢复从 `10.0.2.15` 切到 `10.0.2.16`。每个 TLS 请求的正文、TLS 及证书验证状态、旧 DNS/TCP 句柄撤销或同址续接、provider 清退和资源终态均由独立 `boot_check` 核验。

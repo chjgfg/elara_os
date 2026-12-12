@@ -73,7 +73,7 @@ def native_source():
     return "\n".join(pieces)
 
 
-def inline(path, target=None, changed=None):
+def inline(path, target=None, changed=None, explicit_module_path=False):
     source = changed if path == target else path.read_text(encoding="utf-8")
     # An absolute #[path] on foo.rs changes Rust's child-module directory.
     # Inline the entire affected root, preserving explicit test paths while
@@ -81,12 +81,14 @@ def inline(path, target=None, changed=None):
     def replace(match):
         explicit, public, name = match.groups()
         public = public or ""
-        base = path.parent if path.name == "mod.rs" else path.parent / path.stem
+        base = (path.parent if path.name == "mod.rs" or explicit_module_path
+                else path.parent / path.stem)
         child = path.parent / explicit if explicit else base / (name + ".rs")
         if not explicit and not child.is_file():
             child = base / name / "mod.rs"
         require(child.is_file(), "original child module " + str(child))
-        return public + "mod " + name + " {\n" + inline(child, target, changed) + "\n}"
+        return public + "mod " + name + " {\n" + inline(
+            child, target, changed, explicit_module_path=bool(explicit)) + "\n}"
     pattern = r'^' + r'(?:#\[path\s*=\s*"([^"]+)"\]\r?\n)?' + r'(pub(?:\([^)]*\))? )?mod (\w+);$'
     return re.sub(pattern, replace, source, flags=re.M)
 
@@ -94,7 +96,9 @@ def inline(path, target=None, changed=None):
 def harness(target=None, changed=None):
     result = '#![cfg_attr(not(test),no_std)]\n#![forbid(unsafe_code)]\n'
     files = {"memory": "src/memory/mod.rs", "runtime_policy": "src/task_runtime/policy/mod.rs",
-             "device": "src/device/mod.rs", "timekeeping": "src/timekeeping/mod.rs",
+             "device": "src/device/mod.rs", "diagnostics": "src/diagnostics/mod.rs",
+             "service_manager": "src/service_manager/mod.rs",
+             "timekeeping": "src/timekeeping/mod.rs",
              "network": "src/network/mod.rs", "user_runtime": "src/user_runtime/mod.rs",
              "network_runtime": "src/network_runtime/mod.rs"}
     for name, relative in files.items():

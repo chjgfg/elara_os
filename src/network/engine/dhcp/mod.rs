@@ -245,7 +245,7 @@ impl Network {
             }
         }
     }
-    fn lose_dhcp(&mut self, at: usize, id: InterfaceId, reason: Loss, now: u64) {
+    pub(super) fn lose_dhcp(&mut self, at: usize, id: InterfaceId, reason: Loss, now: u64) {
         let mut client = self.interface(at).dhcp.expect("DHCP loss has a client");
         self.clear_ipv4(at, id, true);
         if let Some(slot) = client.route {

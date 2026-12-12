@@ -241,6 +241,36 @@ fn dhcp_exchange_applies_address_route_and_real_udp() {
 }
 
 #[test]
+fn link_down_revokes_the_applied_lease_and_restarts_dhcp_after_link_up() {
+    let (mut n, id, _) = bound();
+    let old_transaction = state(&n, id).transaction_id;
+    n.set_link(id, false).unwrap();
+    assert!(!n.interface_snapshot(id).unwrap().up);
+    assert_eq!(n.config(id).unwrap().address(), ZERO);
+    let lost = state(&n, id);
+    assert_eq!(lost.last_loss, Some(Loss::LinkDown));
+    assert!(lost.lease.is_none());
+    assert_eq!(lost.transaction_id, old_transaction);
+
+    n.set_link(id, true).unwrap();
+    let retry = state(&n, id).next_at;
+    assert!(matches!(
+        n.poll_dhcp(id, retry).unwrap(),
+        Progress::Queued {
+            phase: Phase::Selecting
+        }
+    ));
+    assert!(state(&n, id).transaction_id > old_transaction);
+    let discover = take(&mut n, id);
+    let discover =
+        netwire::udp(&netwire::ip(netwire::ethernet(discover.as_bytes()).unwrap().data).unwrap())
+            .unwrap()
+            .data
+            .to_vec();
+    assert_eq!(discover[240..243], [53, 1, 1]);
+}
+
+#[test]
 fn dhcp_bootstrap_does_not_enable_general_broadcast_or_zero_source() {
     let (mut n, id) = new();
     let socket = n.bind_udp(id, 7777).unwrap();

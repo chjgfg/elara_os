@@ -1,6 +1,17 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-12：DHCP 续租/失租恢复 HTTPS 本块正式通过，继续 P3）
+## 当前接续（2026-12-12：真实链路 down/up 后 HTTPS 正式通过，继续 P3）
+
+开发分支 codex/network-link-recovery，基线 a18955e4d8305d93ea7f3025923bebef586f13fb。本块单提交合入 main、两远端 push/ls-remote 与实际提交号见 target/network-https-link-recovery/delivery-2026-12-12.json；main 输入逐件核对见 main-verification-2026-12-12.json。唯一能力口径以 network.md 顶部和两份 link-recovery 正式回执为准，不重做旧 M1 或旧 HTTPS 增量。
+
+可运行的正式入口 tools/network/https_link_recovery_acceptance.py 已在 formal-r5 输出 private_https=2 fresh_dora=2；独立 https_link_recovery_verify.py 已完成五类篡改拒绝与证据重新导入。原生 1388、4 no_std、6 次默认/配置冷暖回归、两项核心摘门及实际启动盘/ELF/完整场景，另由 target/network-https-link-recovery/verify_supplement_r1.py 审计并流式往返通过。累计本块 7 次通过启动；本轮 HTTPS 是私网 fixture，未新增公网验收。
+
+link_recovery_verified=true；production_time=false、lease_persistence_verified=false、complete_p3=false。真实 down/up 现在已交付；生产可信时间、真实持久化租约与默认发行启动策略仍需按计划逐块完成。已有 trust 模块只表示有界 operator assertion，不能把 RTC 或非零 provenance 直接升级为生产可信时间。下一块先接真实 /data 租约/策略持久化与重启重确认，复用原 VFS、DHCP 候选冲突检查和服务管理；生产可信时间独立补齐。
+
+Windows 配置绝不修改。15 件其他会话文件按 target/network-https-public/protected-inputs-2026-12-11.json 保持；旧 worktree 和 network-guest-build-cache 保留。用户已批准 cleanup-candidates-2026-12-12-r1.json 的 16 项共 3300112682 字节；完整 1350 件归档 800302239 字节已往返，交付双远端后再次核验并执行，见 cleanup-execution-2026-12-12-r1.json。formal-r5、impact-r1、core-controls-r2、正式归档/回执与复验脚本不在删除授权内。
+
+
+## 历史接续（2026-12-12：DHCP 续租/失租恢复 HTTPS 本块正式通过，继续 P3）
 
 基线为已交付 `beecbbd0e59ea7c21bfbd875172febdc816b34d6`；本块已形成单一中文提交，main 合入、双远端推送及 `git ls-remote` 的现场结果见 `target/network-https-dhcp-recovery/delivery-2026-12-12.json`。开发分支为 `codex/network-https-dhcp-recovery`。此前本地 main、Gitee/GitHub main 均核对在该基线。P3 和网络全计划继续进行；Windows 网络配置变更为 0。
 

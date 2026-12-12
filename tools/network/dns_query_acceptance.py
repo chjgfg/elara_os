@@ -9,10 +9,12 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 
 sys.dont_write_bytecode = True
+os.environ["RUST_MIN_STACK"] = "16777216"
 import user_dns_pipeline_ring3_acceptance as elf_checks
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("dhcp_acceptance", ROOT / "tools/network/dhcp_control_acceptance.py")
@@ -40,6 +42,7 @@ def histories():
 
 def verify(value, receipt):
     require(value["host_network_operations"] == 0, "no host network operations")
+    require(value["rust_min_stack"] == 16777216, "large shared-network test stack")
     require(value["sources"] == hashes(), "same native and Rust sources")
     require(value["execution_source"] == elf_checks.u.snapshot(), "same full execution input")
     require(value["historical_receipts"] == histories(), "historical receipts unchanged")
@@ -52,9 +55,9 @@ def verify(value, receipt):
     library, artifact, package = base.select_smoltcp(messages, Path(dependency["path"]))
     require(artifact == dependency["artifact"] and package == dependency["package"]
             and hashlib.sha256(library.read_bytes()).hexdigest() == dependency["sha256"], "actual selected dependency")
-    require("DNS_CONFIG_NATIVE_OK checks=356 calls=21" in value["native"]["output"], "native assertions")
+    require("DNS_CONFIG_NATIVE_OK checks=357 calls=22" in value["native"]["output"], "native assertions")
     require("18 passed; 0 failed" in value["dns_query"]["output"], "18 DNS query tests")
-    require("879 passed; 0 failed" in value["all"]["output"], "879 shared tests")
+    require("1381 passed; 0 failed" in value["all"]["output"], "1381 shared tests")
     names = {"independent-grant", "interface-scope", "grant-generation", "publisher-identity",
              "network-identity", "interface-identity", "interface-slot", "publication-identity",
              "applied-only", "original-budget", "writable-output", "second-pin-cleanup", "exact-provider"}
@@ -66,8 +69,8 @@ def verify(value, receipt):
         require("--exact" in control["failed"]["command"] and
                 any("dns_query_" in s for s in control["failed"]["command"]), "designated test")
     native_controls = value["native_controls"]
-    require(len(native_controls) == 3 and {c["name"] for c in native_controls} ==
-            {"sdk-op", "sdk-validation", "sdk-expectation"}, "exact SDK controls")
+    require(len(native_controls) == 4 and {c["name"] for c in native_controls} ==
+            {"sdk-op", "sdk-validation", "sdk-expectation", "sdk-link-down-loss"}, "exact SDK controls")
     for control in native_controls:
         require(control["build"]["exit"] == 0 and control["failed"]["exit"] == 1
                 and "DNS_CONFIG_NATIVE_FAIL " in control["failed"]["output"], "SDK business failure")
@@ -138,7 +141,7 @@ def main():
         value = json.loads(receipt.read_text(encoding="utf-8"))
         verify(value, receipt)
         replay_controls(value, receipt)
-        print("DNS_QUERY_RECEIPT_OK shared=879 tests=18 controls=16 ring3=0 sha256="
+        print("DNS_QUERY_RECEIPT_OK shared=1381 tests=18 controls=16 ring3=0 sha256="
               + hashlib.sha256(receipt.read_bytes()).hexdigest(), flush=True)
         return
     require(args.out_dir is not None, "explicit output directory")
@@ -150,7 +153,8 @@ def main():
     require(not receipt.exists(), "never overwrite receipt")
     require(args.zig.is_file(), "existing explicit compiler")
     before, execution_source, history = hashes(), elf_checks.u.snapshot(), histories()
-    evidence = {"scope": "shared production Runtime/Service plus native modeled SDK; no Ring3/NIC/NSS wiring", "host_network_operations": 0}
+    evidence = {"scope": "shared production Runtime/Service plus native modeled SDK; no Ring3/NIC/NSS wiring", "host_network_operations": 0,
+                "rust_min_stack": int(os.environ["RUST_MIN_STACK"])}
     formatted = [ROOT / directory / name for directory in ["src/user_runtime/sockets/dns_query", "src/network_runtime/sockets/dns_query"] for name in ["mod.rs", "tests.rs"]]
     evidence["formatting"] = run(["rustfmt", "--check", "--edition=2021", "--config", "skip_children=true", *formatted])
     cflags = [args.zig, "cc", "-x", "c", "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]
@@ -202,8 +206,22 @@ def main():
     for name, relative, old, new, test in controls:
         path = ROOT / relative
         source = path.read_text(encoding="utf-8")
-        require(source.count(old) == (2 if name in {"writable-output", "independent-grant"} else 1), "exact gate count " + name)
-        mutated = source.replace(old, new) if name == "writable-output" else source.replace(old, new, 1)
+        if name == "writable-output":
+            marker = "pub(super) fn execute<"
+            prefix, separator, body = source.partition(marker)
+            require(bool(separator) and prefix.count(old) == 2 and body.count(old) == 2,
+                    "exact scoped write gates " + name)
+            mutated = prefix + marker + body.replace(old, new)
+        elif name == "exact-provider":
+            marker = "pub(super) fn execute<"
+            prefix, separator, body = source.partition(marker)
+            require(bool(separator) and prefix.count(old) == 2 and body.count(old) == 1,
+                    "exact scoped provider gate " + name)
+            mutated = prefix + marker + body.replace(old, new, 1)
+        else:
+            require(source.count(old) == (2 if name == "independent-grant" else 1),
+                    "exact gate count " + name)
+            mutated = source.replace(old, new, 1)
         executable = out / (name + ".exe")
         build = run(["rustc", *flags, "--test", "-", "-o", executable], source=base.harness(path, mutated))
         failed = run([executable, test, "--exact", "--nocapture"], expected=101)
@@ -214,6 +232,7 @@ def main():
         ("sdk-op", "el_call(49,9,(el_u64)request,sizeof(request))", "el_call(49,7,(el_u64)request,sizeof(request))", "only actual DNS query syscall is permitted"),
         ("sdk-validation", "!el_dns_config_valid(out)||", "", "malformed kernel bytes rejected"),
         ("sdk-expectation", "!=request[2+i]", "!=request[2+i]&&0", "Ready must match every expected identity component"),
+        ("sdk-link-down-loss", "detail<=0x205", "detail<=0x204", "link-down loss detail remains a valid unavailable snapshot"),
     ]:
         source = native_source()
         require(source.count(old) == 1, "exact SDK gate " + name)
@@ -222,14 +241,18 @@ def main():
         failed = run([executable], expected=1)
         require("DNS_CONFIG_NATIVE_FAIL " + assertion in failed["output"], "designated SDK assertion " + name)
         evidence["native_controls"].append({"name": name, "build": build, "failed": failed})
-    require(hashes() == before, "no source drift")
+    after_controls = hashes()
+    drift = sorted(set(before) ^ set(after_controls) |
+                   {name for name in before.keys() & after_controls.keys()
+                    if before[name] != after_controls[name]})
+    require(not drift, "no source drift: " + ",".join(drift))
     evidence["sources"] = before
     evidence["execution_source"], evidence["historical_receipts"] = execution_source, history
     verify(evidence, receipt)
     evidence["replay_controls"] = replay_controls(evidence, receipt)
     receipt.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     require(json.loads(receipt.read_text(encoding="utf-8")) == evidence, "receipt JSON round trip")
-    print("DNS_QUERY_ACCEPTANCE_OK controls=13 native_controls=3 receipt=" + str(receipt), flush=True)
+    print("DNS_QUERY_ACCEPTANCE_OK controls=13 native_controls=4 receipt=" + str(receipt), flush=True)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ int el_dhcp_valid(const el_dhcp_status *s){
     if(el_dhcp_word(b,0)!=1||el_dhcp_word(b,8)!=256||!el_dhcp_word(b,16)||el_dhcp_word(b,16)>4)return 0;
     el_u64 active=el_dhcp_word(b,32),phase=el_dhcp_word(b,40),failure=el_dhcp_word(b,80);
     if(!active)return zero(b+32,224);
-    if(active!=1||phase<1||phase>10||!el_dhcp_word(b,48)||el_dhcp_word(b,48)>0xffffffffUL||el_dhcp_word(b,56)>8||el_dhcp_word(b,72)>4||failure>3||el_dhcp_word(b,88)>7)return 0;
+    if(active!=1||phase<1||phase>10||!el_dhcp_word(b,48)||el_dhcp_word(b,48)>0xffffffffUL||el_dhcp_word(b,56)>8||el_dhcp_word(b,72)>5||failure>3||el_dhcp_word(b,88)>8)return 0;
     if((phase==10)!=(failure!=0)||!record(b+96)||!record(b+176))return 0;
     if(phase==4&&(el_dhcp_word(b,96)!=1||el_dhcp_word(b,176)))return 0;
     return 1;

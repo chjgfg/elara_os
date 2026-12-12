@@ -98,10 +98,25 @@ impl Service<'_> {
             {
                 continue;
             }
-            let (interface, local) = self
-                .network
-                .udp_snapshot4(description.socket)
-                .map_err(errno)?;
+            let (interface, local) = match self.network.udp_snapshot4(description.socket) {
+                Ok(snapshot) => snapshot,
+                // A physical link transition can retire the backend before the
+                // owning description observes revocation. Omit that closed
+                // socket only while its exact interface is down; an unexpected
+                // stale handle on a live interface remains an atomic error.
+                Err(crate::network::Error::StaleSocket) => {
+                    if !self
+                        .network
+                        .interface_snapshot(description.interface)
+                        .map_err(errno)?
+                        .up
+                    {
+                        continue;
+                    }
+                    return Err(errno(crate::network::Error::StaleSocket));
+                }
+                Err(error) => return Err(errno(error)),
+            };
             if interface != description.interface {
                 return Err(Errno::Io);
             }

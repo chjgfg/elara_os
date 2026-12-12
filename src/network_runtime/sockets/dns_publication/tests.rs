@@ -607,31 +607,23 @@ fn dns_publication_no_servers_and_link_loss_do_not_create_fallback_dns() {
     on_stack(|| {
         let (mut service, mut runtime, boot, id) = setup();
         let old = bound(&mut service, &mut runtime, boot, id);
-        service.network.set_link(id, false).unwrap();
+        service.set_link(id, false).unwrap();
         assert_eq!(
             service.dns_snapshot(id),
             DnsSnapshot::Blocked(DnsBlocked::LinkDown)
         );
-        service.network.set_link(id, true).unwrap();
-        let restored = ready(&mut service, id);
-        assert_eq!(restored.lease(), old.lease());
-        assert!(restored.generation() > old.generation());
-        assert_eq!(service.validate_dns(old), DnsValidation::Stale);
-        let now = old.lease().rebind_at;
-        service.poll_dhcp(id, now).unwrap();
-        transmit(&mut service, &mut runtime, boot, id);
-        let xid = match service.dhcp_status(id).unwrap() {
-            Status::Active(s) => s.transaction_id,
-            _ => panic!("DHCP disabled"),
-        };
-        ingest(&mut service, &mut runtime, boot, id, now + 1, (5, xid, 0));
+        assert_eq!(
+            service.validate_dns(old),
+            DnsValidation::Blocked(DnsBlocked::LinkDown)
+        );
+        service.set_link(id, true).unwrap();
         assert_eq!(
             service.dns_snapshot(id),
-            DnsSnapshot::Unavailable(DnsUnavailable::NoServers)
+            DnsSnapshot::Unavailable(DnsUnavailable::Lost(Loss::LinkDown))
         );
         assert_eq!(
-            service.validate_dns(restored),
-            DnsValidation::Unavailable(DnsUnavailable::NoServers)
+            service.validate_dns(old),
+            DnsValidation::Unavailable(DnsUnavailable::Lost(Loss::LinkDown))
         );
     });
 }

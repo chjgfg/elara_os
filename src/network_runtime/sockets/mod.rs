@@ -538,6 +538,15 @@ impl<'a> Service<'a> {
         self.refresh_dns_publications();
         Ok(())
     }
+    /// Apply the physical interface state observed by the device worker.
+    /// The core owns the transition so link-down retires the existing
+    /// configuration, sockets and deferred work before DNS publication is
+    /// refreshed.
+    pub fn set_link(&mut self, interface: InterfaceId, up: bool) -> Result<(), Errno> {
+        self.network.set_link(interface, up).map_err(errno)?;
+        self.refresh_dns_publications();
+        Ok(())
+    }
     pub fn stats(&self) -> Stats {
         Stats {
             actors: self.domains.iter().flatten().count(),

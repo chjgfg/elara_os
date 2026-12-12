@@ -4,6 +4,7 @@
 
 - 启动先 Status：已有共享状态直接 Poll；只有 Disabled 才 Start。竞争 Start 返回 Busy 时重新 Status，不 stop/start 重置 XID。
 - Bound 后仍持续 Poll，驱动内核已有 T1/T2；ApplyBlocked 明确报告为退化并继续有界 Poll，不冒充获得新地址。Attempts/Identity/ServiceClock 耗尽分别报告，返回75并交由调用者或已配置的服务监督器处理，不自行清空内核状态。
+- 物理链路丢失时，DHCP Poll 以 `progress=8` 返回可恢复状态，丢失原因 `loss=5`；netd 保留服务实例并按原 Runtime 单 tick 有界重试。链路恢复后继续 Poll，内核重新执行 DHCP；链路 down 已撤销旧 IPv4、路由、DNS publication 与旧 IPv4 TCP 句柄。此行为仍须由本轮真实 QEMU down/up 与再次 HTTPS 验收确认。
 - 每轮至多等一个原 Runtime tick，绝不把服务毫秒当作 tick。服务时间仍只由原内核 advance 提供；本程序不向内核传时钟或修改可信 DHCP 参数。
 - 原 ticks 在控制前、控制返回后、输出后及 sleep 返回后检查不回退；服务毫秒单独检查。sleep 成功却未到原绝对 wake 时显式失败，不自旋。tick 溢出拒绝。
 - 默认持续运行；netd --until-tick N 使用调用者指定的绝对停止边界供受控运行。netd --for-ticks N 在本次调用首次原时钟读数上检查加法溢出并锚定一个绝对边界，之后不重置；首次控制前的时钟倒退也拒绝。控制返回已达边界时不再发布 Bound 或追加等待；预算拒绝、调度延迟不会延长边界。0 是立即结束，非法参数在控制前拒绝。

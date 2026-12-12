@@ -1,0 +1,25 @@
+{
+  "schema": "elara.https-link-recovery-acceptance.v1",
+  "status": "milestone_passed",
+  "private_ring3_https": 2,
+  "fresh_dhcp_dora": 2,
+  "qmp_link_transitions": 2,
+  "independent_controls": [
+    "missing-qmp-link-down",
+    "missing-guest-link-up",
+    "missing-recovery-dhcp-ack",
+    "missing-second-https",
+    "provider-leak"
+  ],
+  "roundtrip": true,
+  "archive": "target/network-https-link-recovery/roundtrip-r5/evidence.tar.gz",
+  "archive_sha256": "8783af69603df0b7d2f63361cdfc1402f8e7247d1f64766eb816999996489b9a",
+  "archive_members": 1766,
+  "evidence_files": 1512,
+  "evidence_bytes": 640557063,
+  "public_https": false,
+  "production_time": false,
+  "lease_persistence_verified": false,
+  "complete_p3": false,
+  "windows_network_configuration_changes": 0
+}

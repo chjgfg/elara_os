@@ -280,16 +280,25 @@ impl Network {
     }
     pub fn set_link(&mut self, id: InterfaceId, up: bool) -> Result<(), Error> {
         let at = self.interface_index(id)?;
-        if !up {
+        let was_up = self.interface(at).up;
+        if !up && was_up {
             self.retire_echo6(at);
             self.sent_history.revoke(id, |_| true, false);
             self.revoke_deferred(id, icmp::ErrorRevocation::LinkDown);
             self.revoke_errors(at);
             self.reassembly.clear(id, None);
+            if self
+                .interface(at)
+                .dhcp
+                .is_some_and(|client| client.state.lease.is_some())
+            {
+                self.lose_dhcp(at, id, crate::network::dhcp::Loss::LinkDown, self.now);
+            } else {
+                dhcp::link_down(self.interface_mut(at));
+            }
         }
         let interface = self.interface_mut(at);
         if !up {
-            dhcp::link_down(interface);
             while let Some(packet) = interface.transmit.pop() {
                 let (frames, _) = packet.cost(interface.config.link, interface.config.mtu);
                 interface.stats.tx_discarded =

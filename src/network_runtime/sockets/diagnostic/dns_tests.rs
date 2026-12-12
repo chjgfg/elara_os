@@ -5,7 +5,7 @@ use crate::user_runtime::sockets::DIAGNOSTIC_BYTES;
 use core::{assert, assert_eq, matches};
 
 #[test]
-fn diagnostic_does_not_revalidate_dns_or_retire_udp_and_omits_already_latched_revocation() {
+fn diagnostic_omits_link_retired_udp_without_reconciling_its_description() {
     on_stack(|| {
         let (mut service, mut runtime, boot, id) = setup();
         let publication = bound(&mut service, &mut runtime, boot, id);
@@ -34,12 +34,15 @@ fn diagnostic_does_not_revalidate_dns_or_retire_udp_and_omits_already_latched_re
         for _ in 0..16 {
             let mut output = [0xa5; DIAGNOSTIC_BYTES];
             service.diagnostic_sockets(boot.pid, &mut output).unwrap();
-            assert_eq!(word_at(&output, 16), 1);
+            assert_eq!(word_at(&output, 16), 0);
             assert!(matches!(
                 service.descriptions[at].unwrap().dns_binding,
                 Binding::Applied(_)
             ));
-            assert_eq!(service.network.udp_snapshot4(socket).unwrap().0, id);
+            assert_eq!(
+                service.network.udp_snapshot4(socket),
+                Err(crate::network::Error::StaleSocket)
+            );
         }
         assert_eq!(service.stats(), before);
         assert_eq!(runtime.io_totals(), io_before);

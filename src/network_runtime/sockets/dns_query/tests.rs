@@ -558,6 +558,13 @@ fn dns_query_withdrawal_link_loss_and_expiry_zero_the_configuration() {
             let output = query(&mut service, boot.pid, id, DnsExpectation::Exact(ticket));
             assert_eq!(word_at(&output, 56), if action == 1 { 3 } else { 2 });
             no_config(&output);
+            if action == 1 {
+                service.set_link(id, true).unwrap();
+                let restored = query(&mut service, boot.pid, id, DnsExpectation::Any);
+                assert_eq!(word_at(&restored, 56), 2);
+                assert_eq!(word_at(&restored, 64), 0x205);
+                no_config(&restored);
+            }
         }
     });
 }

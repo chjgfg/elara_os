@@ -140,6 +140,36 @@ fn dhcp_control_ungranted_actor_cannot_borrow_another_control_record() {
     });
 }
 #[test]
+fn dhcp_control_link_down_is_recoverable_and_poll_resumes_after_link_up() {
+    on_stack(|| {
+        let mut runtime = runtime(100_000);
+        let boot = spawn(&mut runtime, 100_000);
+        let mut network = Network::new().unwrap();
+        let id = unconfigured(&mut network);
+        let mut service = Service::new(network).unwrap();
+        service
+            .authorize_dhcp(&mut runtime, boot.pid, id, Config::bounded(42))
+            .unwrap();
+        service
+            .control_dhcp(boot.pid, DhcpAction::Start, &mut [0; 256])
+            .unwrap();
+        service.network.set_link(id, false).unwrap();
+
+        let mut snapshot = [0; 256];
+        service
+            .control_dhcp(boot.pid, DhcpAction::Poll, &mut snapshot)
+            .unwrap();
+        assert_eq!(u64::from_le_bytes(snapshot[40..48].try_into().unwrap()), 1);
+        assert_eq!(u64::from_le_bytes(snapshot[88..96].try_into().unwrap()), 8);
+
+        service.network.set_link(id, true).unwrap();
+        service
+            .control_dhcp(boot.pid, DhcpAction::Poll, &mut snapshot)
+            .unwrap();
+        assert_eq!(u64::from_le_bytes(snapshot[88..96].try_into().unwrap()), 1);
+    });
+}
+#[test]
 fn dhcp_control_each_operation_rechecks_full_interface_generation() {
     on_stack(|| {
         let mut r = runtime(100_000);
