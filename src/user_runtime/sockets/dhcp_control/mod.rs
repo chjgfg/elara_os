@@ -14,9 +14,11 @@ pub(super) fn execute<
     io: &mut impl DeviceIo,
 ) -> SysResult {
     if word(header, 0) != 1
-        || word(header, 1) > 3
+        || word(header, 1) > 4
         || word(header, 3) != DHCP_CONTROL_BYTES as u64
-        || header[32..].iter().any(|b| *b != 0)
+        || header[40..].iter().any(|b| *b != 0)
+        || (word(header, 1) != 4 && word(header, 4) != 0)
+        || (word(header, 1) == 4 && word(header, 4) > u32::MAX as u64)
     {
         return SysResult::Error(Errno::Invalid);
     }
@@ -25,6 +27,7 @@ pub(super) fn execute<
         1 => DhcpAction::Start,
         2 => DhcpAction::Stop,
         3 => DhcpAction::Poll,
+        4 => DhcpAction::StartPreferred((word(header, 4) as u32).to_be_bytes()),
         _ => unreachable!("DHCP action validated"),
     };
     let p = match r.process(pid) {

@@ -10,6 +10,19 @@ static unsigned tick_query_jump;static el_u64 tick_query_target;
 static int limited;static el_i64 control_result,sleep_result;
 static el_i64 service_generation,notify_result;static unsigned generation_calls,notifications,last_control_valid;
 static el_dhcp_status fixture;static char captured[16384];static unsigned captured_size;
+static unsigned char saved_disk[160];static unsigned saved_size,saved_opens,saved_commits,saved_syncs,saved_closes;
+static el_u64 saved_position;
+static el_i64 saved_open_error,saved_read_error,saved_write_error,saved_sync_error,saved_length_error,saved_close_error,saved_truncate_error;
+static unsigned saved_partial_read,saved_partial_write;
+static unsigned preferred_starts;
+static void check(int yes,const char *why);
+el_i64 el_open(const char *path,el_u64 n,el_u64 flags){
+    check(el_equal(path,"/data/netd.lease")&&n==16,"only fixed lease persistence path");
+    saved_opens++;saved_position=0;
+    if(saved_open_error)return saved_open_error;
+    if(!saved_size&&!(flags&EL_CREATE))return -2;
+    return 27;
+}
 static void check(int yes,const char *why){
     checks++;if(!yes){fprintf(stderr,"NET_SERVICE_NATIVE_FAIL %s\n",why);exit(1);}
 }
@@ -22,11 +35,24 @@ static void lease(unsigned at,int renewed){
 }
 static void bound(void){active(4);lease(96,0);}
 static void reset(void){
+    memset(saved_disk,0,sizeof(saved_disk));saved_size=saved_opens=saved_commits=saved_syncs=saved_closes=0;saved_position=0;
+    saved_open_error=saved_read_error=saved_write_error=saved_sync_error=saved_length_error=saved_close_error=saved_truncate_error=0;
+    saved_partial_read=saved_partial_write=0;preferred_starts=0;
     calls=sleeps=writes=polls=starts=renew_polls=rebind_polls=scenario=0;again_left=control_jump=sleep_jump=output_jump=write_failure=malformed=0;
     tick=control_target=sleep_target=output_target=limit=0;tick_query_jump=0;tick_query_target=0;limited=0;control_result=256;sleep_result=0;captured_size=0;captured[0]=0;disabled();
     service_generation=0x100000001LL;notify_result=3;generation_calls=notifications=last_control_valid=0;
 }
 static el_i64 mock_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){
+    if(a==27&&(n==0||n==1||n==8||n==13||n==14||n==15)){
+        if(n==8){saved_closes++;return saved_close_error;}
+        if(n==13)return saved_length_error?saved_length_error:saved_size;
+        if(n==14){check(!b,"lease repair truncates only malformed length");if(saved_truncate_error)return saved_truncate_error;saved_size=0;return 0;}
+        if(n==15){saved_syncs++;return saved_sync_error;}
+        if(n==0){if(saved_read_error)return saved_read_error;check(saved_position+c<=saved_size,"bounded persisted read");memcpy((void *)b,saved_disk+saved_position,(size_t)c);saved_position+=c;return(el_i64)(saved_partial_read?c-1:c);}
+        check(c==160&&saved_position==0,"one complete lease record per journal write");
+        if(saved_write_error)return saved_write_error;if(saved_partial_write)return 159;
+        memcpy(saved_disk,(const void *)b,160);saved_size=160;saved_position=160;saved_commits++;return 160;
+    }
     if(n==63){
         check(!c,"service ABI reserved length is zero");
         if(a==8){check(!b,"service generation has no user identity argument");generation_calls++;return service_generation;}
@@ -51,19 +77,21 @@ static el_i64 mock_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){
     }
     check(n==49&&a==8&&c==64,"only actual DHCP op8 is permitted");
     last_control_valid=0;
-    const el_u64 *r=(const el_u64 *)b;check(r[0]==1&&r[1]<=3&&r[3]==256,"actual fixed version and DHCP output size");
-    for(unsigned i=4;i<8;i++)check(!r[i],"reserved request words stay zero");
+    const el_u64 *r=(const el_u64 *)b;check(r[0]==1&&r[1]<=4&&r[3]==256,"actual fixed version and DHCP output size");
+    if(r[1]==4){check(r[4]==0x0a00002aUL,"saved address goes only to preferred start");preferred_starts++;}
+    else check(!r[4],"ordinary control has no saved address");
+    for(unsigned i=5;i<8;i++)check(!r[i],"reserved request words stay zero");
     check(r[1]!=EL_DHCP_STOP,"driver never stops the shared lease");
     check(!limited||tick<limit,"control never runs at or beyond stop deadline");
     check(calls<256,"driver never spins without clock progress");actions[calls++]=(unsigned)r[1];
     if(scenario==LIFE)check(r[1]!=EL_DHCP_START,"bound restart never starts existing shared lease");
-    if(r[1]==EL_DHCP_START)starts++;if(r[1]==EL_DHCP_POLL)polls++;
+    if(r[1]==EL_DHCP_START||r[1]==4)starts++;if(r[1]==EL_DHCP_POLL)polls++;
     if(control_jump){tick=control_target;control_jump=0;}
     if(generation_calls&&tick>=4)return-EL_INTR;
     if(again_left){again_left--;return-EL_AGAIN;}
     if(control_result!=256)return control_result;
     if(scenario==ACQUIRE){
-        if(r[1]==EL_DHCP_START)active(1);
+        if(r[1]==EL_DHCP_START||r[1]==4)active(1);
         if(r[1]==EL_DHCP_POLL){unsigned phase=polls<2?1:polls==2?2:polls==3?3:4;active(phase);if(phase==3)lease(176,0);if(phase==4)lease(96,0);}
     }else if(scenario==LIFE&&r[1]==EL_DHCP_POLL){
         unsigned phase=tick<3?4:tick<6?5:tick<8?6:4;active(phase);lease(96,tick>=8);
@@ -157,5 +185,70 @@ int main(void){
     reset();malformed=1;check(el_main(2,supervised,missing)==1&&!notifications,"malformed DHCP reply never notifies ready");
     reset();notify_result=-13;check(el_main(2,supervised,missing)==77&&calls==1&&notifications==1&&!starts,"rejected ready exits before starting DHCP");
     reset();check(el_main(2,supervised,env)==2&&!generation_calls&&!calls,"supervised mode rejects inherited output environment");
+    reset();netd_saved saved={0},recovered={0};
+    check(netd_saved_load(&saved,1)==NETD_SAVED_ABSENT&&!saved.preferred,"missing record requests fresh DHCP without preference");
+    bound();check(!netd_saved_store(&saved,&fixture)&&saved.sequence==1&&saved_commits==1&&saved_size==160,"new bound lease is committed as one fixed record");
+    check(!netd_saved_store(&saved,&fixture)&&saved_commits==1,"unchanged lease never adds disk wear");
+    check(netd_saved_load(&recovered,1)==NETD_SAVED_RECONFIRM&&recovered.sequence==1&&recovered.preferred==0x0a00002aUL,"restart recovers only address preference and sequence");
+    for(unsigned i=0;i<160;i++){
+        unsigned char old=saved_disk[i];saved_disk[i]^=1;
+        check(netd_saved_load(&recovered,1)==NETD_SAVED_CORRUPT&&!recovered.preferred&&!recovered.sequence,"every corrupt byte rejects persisted hint");saved_disk[i]=old;
+    }
+    check(netd_saved_load(&recovered,2)==NETD_SAVED_CORRUPT&&!recovered.preferred,"different interface cannot borrow saved lease");
+    unsigned char original[160];memcpy(original,saved_disk,160);
+    word(saved_disk,32,2);word(saved_disk,152,netd_saved_hash(saved_disk));
+    check(netd_saved_load(&recovered,1)==NETD_SAVED_CORRUPT,"unknown saved policy fails despite valid checksum");
+    memcpy(saved_disk,original,160);saved_disk[56]=127;word(saved_disk,152,netd_saved_hash(saved_disk));
+    check(netd_saved_load(&recovered,1)==NETD_SAVED_CORRUPT&&!recovered.preferred,"loopback hint is rejected despite valid checksum");
+    memcpy(saved_disk,original,160);word(saved_disk,104,999);word(saved_disk,152,netd_saved_hash(saved_disk));
+    check(netd_saved_load(&recovered,1)==NETD_SAVED_CORRUPT,"unordered old deadlines reject saved record");
+    memcpy(saved_disk,original,160);saved_read_error=-EL_AGAIN;
+    check(!netd_saved_load(&recovered,1)&&!recovered.loaded,"read budget wait retries persistence before DHCP start");saved_read_error=0;
+    saved_open_error=-EL_AGAIN;check(!netd_saved_load(&recovered,1)&&!recovered.loaded,"open budget wait is not corrupt or missing");saved_open_error=0;
+    saved_read_error=-5;check(netd_saved_load(&recovered,1)==NETD_SAVED_IO&&!recovered.preferred,"read I/O failure is explicit");saved_read_error=0;
+    active(8);word(fixture.bytes,72,5);
+    check(!netd_saved_store(&saved,&fixture)&&saved.sequence==2&&saved_commits==2,"lease loss durably replaces prior hint with tombstone");
+    check(netd_saved_load(&recovered,1)==NETD_SAVED_EMPTY&&!recovered.preferred&&recovered.sequence==2,"restart after loss never resurrects old lease");
+    bound();saved_write_error=-5;unsigned attempts=saved_opens;
+    check(netd_saved_store(&saved,&fixture)==-5&&saved.phase==NETD_SAVE_FAILED&&saved.sequence==2,"failed write never acknowledges new record");
+    check(netd_saved_store(&saved,&fixture)==-5&&saved_opens==attempts+1,"failed persistence is quarantined without repeated writes");
+    check(netd_saved_load(&recovered,1)==NETD_SAVED_EMPTY,"write failure preserves prior committed record");
+    reset();bound();saved=(netd_saved){0};saved_sync_error=-5;
+    check(netd_saved_store(&saved,&fixture)==-5&&saved.phase==NETD_SAVE_FAILED&&!saved.sequence,"failed flush never reports durable success");
+    reset();bound();saved=(netd_saved){0};saved.sequence=~(el_u64)0;
+    check(netd_saved_store(&saved,&fixture)==-5&&saved.phase==NETD_SAVE_FAILED&&!saved_opens,"record sequence cannot wrap");
+    reset();bound();saved=(netd_saved){0};check(!netd_saved_store(&saved,&fixture),"test record seed committed");
+    disabled();scenario=ACQUIRE;
+    check(el_main(2,supervised,missing)==130&&preferred_starts==1&&starts==1,"supervised restart uses persisted preference in actual SDK call");
+    reset();saved_open_error=-5;
+    check(el_main(2,supervised,missing)==78&&!notifications&&!starts,"persistence read failure is explicit service failure before ready");
+    reset();bound();saved=(netd_saved){0};saved_sync_error=-EL_AGAIN;
+    check(netd_saved_store(&saved,&fixture)==-EL_AGAIN&&saved.phase==NETD_SAVE_SYNC&&!saved.sequence&&saved_commits==1&&!saved_closes,"sync backpressure retains typed pending write and handle");
+    for(unsigned i=0;i<100;i++)check(netd_saved_store(&saved,&fixture)==-EL_AGAIN&&saved_commits==1&&saved_opens==1&&!saved_closes,"pending flush never repeats journal writes");
+    saved_sync_error=0;active(8);word(fixture.bytes,72,5);
+    check(!netd_saved_store(&saved,&fixture)&&saved.sequence==2&&saved_commits==2&&saved_closes==2&&saved.phase==NETD_SAVE_IDLE,"pending lease completes before current loss tombstone");
+    check(netd_saved_load(&recovered,1)==NETD_SAVED_EMPTY&&!recovered.preferred,"pending write cannot resurrect lease lost during flush wait");
+    reset();bound();saved=(netd_saved){0};saved_write_error=-EL_AGAIN;
+    check(netd_saved_store(&saved,&fixture)==-EL_AGAIN&&saved.phase==NETD_SAVE_IDLE&&!saved.sequence&&!saved_commits&&saved_closes==1,"write budget denial closes unused handle without claiming commit");
+    saved_write_error=0;check(!netd_saved_store(&saved,&fixture)&&saved.sequence==1&&saved_commits==1,"write budget retry commits exactly once");
+    for(unsigned size=1;size<160;size++){
+        reset();saved_size=size;bound();saved=(netd_saved){0};
+        check(netd_saved_load(&saved,1)==NETD_SAVED_CORRUPT&&!saved.preferred,"malformed length cannot supply saved hint");
+        check(!netd_saved_store(&saved,&fixture)&&saved_size==160&&saved_commits==1,"malformed length is repaired through bounded journal write");
+    }
+    for(unsigned failure=1;failure<=6;failure++){
+        reset();bound();saved=(netd_saved){0};
+        if(failure==1)saved_open_error=-13;
+        if(failure==2)saved_open_error=-28;
+        if(failure==3)saved_partial_write=1;
+        if(failure==4)saved_close_error=-5;
+        if(failure==5)saved_length_error=-5;
+        if(failure==6){saved_size=17;saved_truncate_error=-5;}
+        check(netd_saved_store(&saved,&fixture)<0&&saved.phase==NETD_SAVE_FAILED&&!saved.sequence,"write failures never acknowledge uncertain persistence");
+    }
+    reset();bound();saved=(netd_saved){0};check(!netd_saved_store(&saved,&fixture),"seed partial read case");saved_partial_read=1;
+    check(netd_saved_load(&recovered,1)==NETD_SAVED_IO&&!recovered.preferred,"partial read never lends hint");
+    reset();saved_open_error=-EL_AGAIN;
+    check(el_main(2,supervised,missing)==130&&!starts&&!notifications&&saved_opens==4,"persistent read budget denial cannot bypass load before DHCP start");
     printf("NET_SERVICE_NATIVE_OK checks=%u host_network_operations=0 boundary=modeled_only\n",checks);return 0;
 }

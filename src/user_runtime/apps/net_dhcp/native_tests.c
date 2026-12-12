@@ -80,7 +80,9 @@ int main(void){
     reset();char *wrong[]={"netcfg","ipv6","start"};check(run(3,wrong)==2&&!calls,"unsupported protocol rejected");char *extra[]={"netcfg","dhcp","start","42"};check(run(4,extra)==2&&!calls,"user cannot override trusted configuration");
     reset();ticks=~(el_u64)0-50;check(run(4,acquire)==1&&!calls&&strstr(captured,"overflow"),"deadline overflow before configuration");
     reset();el_dhcp_status out;check(el_dhcp_control(4,&out)==-EL_INVALID&&!calls,"SDK rejects unknown action");check(el_dhcp_control(0,0)==-EL_INVALID&&!calls,"SDK rejects null output");
-    const unsigned at[]={0,8,16,32,40,48,52,56,72,80,88,96,176,255};const unsigned value[]={2,255,5,2,11,0,1,9,5,4,8,1,1,1};
+    reset();active(1);set_word(fixture.bytes,72,5);set_word(fixture.bytes,88,8);
+    check(run(3,status)==0&&calls==1&&strstr(captured,"loss=5")&&strstr(captured,"progress=8"),"physical link-down status is valid and rendered without a lease");
+    const unsigned at[]={0,8,16,32,40,48,52,56,72,80,88,96,176,255};const unsigned value[]={2,255,5,2,11,0,1,9,6,4,9,1,1,1};
     for(unsigned i=0;i<sizeof(at)/sizeof(at[0]);i++){reset();active(1);fixture.bytes[at[i]]=(unsigned char)value[i];check(!el_dhcp_valid(&fixture),"malformed state or padding rejected");}
     reset();active(4);check(!el_dhcp_valid(&fixture),"bound requires installed lease");
     const unsigned lease_offsets[]={96,104,108,109,110,128,136,144,152,160,175};const unsigned lease_values[]={2,0,33,8,1,255,0,0,0,1,1};

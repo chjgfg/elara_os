@@ -170,6 +170,9 @@ pub(crate) struct Client {
     pub state: State,
     pub tx: Tx,
     pub offered: Option<(Ipv4, Ipv4)>,
+    /// Untrusted reboot hint, sent only as option 50 in a fresh DISCOVER.
+    /// It never becomes a configured address or an acknowledged candidate.
+    pub preferred: Option<Ipv4>,
     pub route: Option<usize>,
     pub candidate_check: CandidateCheck,
 }
@@ -180,6 +183,7 @@ impl Client {
             config,
             tx: Tx::Idle,
             offered: None,
+            preferred: None,
             route: None,
             candidate_check: CandidateCheck::None,
             state: State {

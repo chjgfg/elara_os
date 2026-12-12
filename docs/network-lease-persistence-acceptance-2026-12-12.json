@@ -1,0 +1,105 @@
+{
+  "schema": "elara.lease-persistence-acceptance.v1",
+  "status": "milestone_passed",
+  "formal_acceptance": true,
+  "result": {
+    "boots": [
+      {
+        "epoch": 1,
+        "address": "0a00020f",
+        "hint": null,
+        "private_https": 1
+      },
+      {
+        "epoch": 2,
+        "address": "0a00020f",
+        "hint": "0a00020f",
+        "private_https": 1
+      },
+      {
+        "epoch": 3,
+        "address": "0a00020f",
+        "hint": null,
+        "private_https": 1
+      },
+      {
+        "epoch": 4,
+        "address": "0a00020f",
+        "hint": null,
+        "private_https": 1
+      },
+      {
+        "epoch": 5,
+        "address": "0a00020f",
+        "hint": null,
+        "private_https": 1
+      }
+    ],
+    "files": 1630,
+    "bytes": 443610154,
+    "rust_tests": 1392,
+    "artifacts": {
+      "boots": 11,
+      "private_https": 5,
+      "executed_images_verified": true,
+      "complete_scenarios": true,
+      "frozen_inputs": 1261,
+      "complete_p3": false,
+      "windows_network_configuration_changes": 0
+    }
+  },
+  "controls": [
+    {
+      "name": "missing-persisted-hint",
+      "rejected": "DISCOVER uses exact persisted hint only"
+    },
+    {
+      "name": "wrong-epoch",
+      "rejected": "unique guest completion SERVICE_BOOT_EPOCH 3\n"
+    },
+    {
+      "name": "tls-error",
+      "rejected": "TLS validation/cleanup"
+    },
+    {
+      "name": "missing-arp",
+      "rejected": "new ACK requires original ARP conflict probing"
+    },
+    {
+      "name": "saved-byte-0",
+      "rejected": "saved record version and length"
+    },
+    {
+      "name": "saved-byte-32",
+      "rejected": "saved record identity and reconfirm policy"
+    },
+    {
+      "name": "saved-byte-56",
+      "rejected": "saved record checksum"
+    },
+    {
+      "name": "saved-byte-152",
+      "rejected": "saved record checksum"
+    },
+    {
+      "name": "saved-recomputed-byte-68",
+      "rejected": "all persisted lease fields match this boot ACK and monotonic clock"
+    },
+    {
+      "name": "saved-recomputed-byte-80",
+      "rejected": "all persisted lease fields match this boot ACK and monotonic clock"
+    }
+  ],
+  "archive": "target/network-lease-persistence/roundtrip-r3/evidence.tar.gz",
+  "archive_sha256": "600cad0e6d3cb9d786b0529c90e9e97c2b7ede983b2df3185d1736d35b0a3286",
+  "archive_files": 1631,
+  "roundtrip": true,
+  "private_https": 5,
+  "total_boots": 11,
+  "lease_persistence_verified": true,
+  "public_https": false,
+  "production_time": false,
+  "configurable_policy_persistence": false,
+  "complete_p3": false,
+  "windows_network_configuration_changes": 0
+}

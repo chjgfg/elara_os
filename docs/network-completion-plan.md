@@ -87,6 +87,8 @@
 
 ### P3：交付用户指定的完整联网闭环
 
+2026-12-12 最新增量：真实 /data 固定160字节租约记录、同盘重启重新DORA/ARP/DNS/HTTPS及三类坏记录回退正式通过；11次启动、1392共享Rust、4 no_std、netd3841/netcfg1010检查、必要性对照和独立往返见[正式回执](network-lease-persistence-acceptance-2026-12-12.json)与[唯一网络账本](network.md)顶部。lease_persistence_verified=true；5次HTTPS均为私网fixture，未新增公网。记录只提供非可信地址偏好，固定重确认策略不等于通用可配置策略持久化。生产可信时间、默认发行启动策略仍待交付，complete_p3=false。下述旧增量保留各自验收时的历史边界。
+
 2026-12-12 后续增量：真实 VirtIO link down/up 后撤销旧租约/IPv4/路由/DNS/连接，保持受管 netd 身份并重新完整 DORA，再次完成 Ring3 HTTPS，已正式通过；1 次链路启动/2 次私网 TLS fixture HTTPS，另 6 次默认/配置冷暖回归，原生 1388、4 no_std 及必要性对照、证据往返通过。见[正式回执](network-https-link-recovery-acceptance-2026-12-12.json)、[影响面回执](network-https-link-recovery-impact-acceptance-2026-12-12.json)及[唯一网络账本](network.md)顶部。link_recovery_verified=true；未新增公网结果。生产可信时间、持久租约、默认发行启动策略仍未交付，complete_p3=false。以下旧增量保留各自当时边界。
 
 2026-12-12 增量：受管 netd 真实故障→20 tick 退避→新 PID/TaskKey/domain→再次公网 HTTPS 已正式通过；百度/Chinaz 各首次与同盘重启，4 启动内 8 次 200。新增原生有界源端口选择，单端口耗尽及 443 越权反例通过，27 启动和独立证据往返见[正式回执](network-https-service-recovery-acceptance-2026-12-12.json)与[唯一网络账本](network.md)顶部。这一块只证明共享租约保持期间的服务恢复，`dhcp_loss_recovery=false`。同日后续正式增量已验证 T1/T2、NAK/到期、地址/DNS 变化后的再次 HTTPS；后续本节链路增量已补上真实 down/up；生产可信时间及持久租约仍未交付，`complete_p3=false`。以下前块记录保留其各自验收时的边界。
@@ -133,7 +135,7 @@
 
 - 3.1：复用已有服务管理器接入常驻 netd、启动依赖、独立监督、限速重启与退避；覆盖崩溃和重复启动，不再造一套通用服务框架。
 - 3.2：接口出现/消失、链路 up/down、T1/T2、NAK、到期和 Stop 由事件驱动；配置变化事务化提交或回滚，失败不能留半套地址/路由/DNS。
-- 3.3：完成租约、策略和必要配置的持久化、版本校验、原子更新、损坏恢复及重启重确认；通过真实裸机 VFS 路径验收。
+- 3.3：完成租约、策略和必要配置的持久化、版本校验、原子更新、损坏恢复及重启重确认；通过真实裸机 VFS 路径验收。 2026-12-12已正式交付固定租约记录、版本/校验/原双快照事务与重启重新确认；通用可配置策略和其余必要配置持久化继续待办，范围见网络账本顶部。
 - 3.4：支持手工地址、路由、DNS 与 DHCP 的明确优先级；按授权原子发布 NSS 配置，撤销时使旧 DNS、TCP/UDP/监听对象及应用观察保持一致。
 - 验收：长运行、服务崩溃重启、接口事件、配置失败回滚、磁盘写失败和重启联网；时间可控故障场景先定位，持续运行另交真实时长。不得把短脚本循环宣称为长期常驻验收。
 

@@ -190,6 +190,7 @@ fn dhcp_control_each_operation_rechecks_full_interface_generation() {
             DhcpAction::Start,
             DhcpAction::Stop,
             DhcpAction::Poll,
+            DhcpAction::StartPreferred([10, 0, 0, 42]),
         ] {
             let mut b = [0xa5; 256];
             assert_eq!(s.control_dhcp(p.pid, action, &mut b), Err(Errno::Io));

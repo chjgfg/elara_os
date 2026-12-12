@@ -89,9 +89,10 @@ def main():
         ("bound-completion", "el_dhcp_word(snapshot.bytes,40)==4&&el_dhcp_word(snapshot.bytes,96)==1", "el_dhcp_word(snapshot.bytes,32)", "acquire waits for bound after queued backend and probe states"),
     ]:
         source = native_source()
-        require(source.count(old) == 1, "unique native gate " + name)
+        count = 2 if name in ('dhcp-op','snapshot-validation') else 1
+        require(source.count(old) == count, "exact native gate count " + name)
         binary = out / (name + ".exe")
-        build = run([*flags, "-", "-o", binary], source=source.replace(old, new, 1))
+        build = run([*flags, "-", "-o", binary], source=source.replace(old, new, count))
         failed = run([binary], expected=1)
         require("NET_DHCP_NATIVE_FAIL " + assertion in failed["output"], "designated native necessity " + name)
         evidence["native_controls"].append({"name": name, "build": build, "failed": failed})
@@ -104,7 +105,10 @@ def main():
         binary = out / "control.exe"
         evidence["rust_build"] = run(["rustc", *rust_flags, "--test", "-", "-o", binary], source=base.harness())
         evidence["rust_control"] = run([binary, "dhcp_control_", "--test-threads=1", "--nocapture"])
-        require("14 passed; 0 failed" in evidence["rust_control"]["output"], "all fourteen new production gate tests")
+        require("17 passed; 0 failed" in evidence["rust_control"]["output"] and
+                "preferred_start_uses_original_output_grant_budget_and_busy_gates" in evidence["rust_control"]["output"] and
+                "preferred_start_cannot_bypass_existing_runtime_budget" in evidence["rust_control"]["output"],
+                "all seventeen DHCP control tests including saved-address admission")
         evidence["rust_all"] = run([binary, "--test-threads=1", "--quiet"])
         evidence["no_std"] = run(["rustc", *rust_flags, "--crate-type", "lib", "-", "-o", out / "control.rlib"], source=base.harness())
         controls = [

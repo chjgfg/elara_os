@@ -1,9 +1,10 @@
 #ifndef ELARA_NET_DHCP_H
 #define ELARA_NET_DHCP_H
 #include "../../elara.h"
-/* syscall49 op8, fixed request [1,action,out_ptr,256,0,0,0,0].
+/* syscall49 op8, fixed request [1,action,out_ptr,256,preferred,0,0,0].
  * action status0/start1/stop2/poll3 requires its own trusted grant; user values
  * cannot name an interface or weaken DHCP/ARP timing. status never polls.
+ * preferred must be zero except action4, described below.
  * All integers are LE u64. Header: version/bytes/display_index/service_now_ms.
  * State at32: active,phase,xid,transmissions,next_at_ms,loss,failure,progress.
  * phase: 1 selecting,2 requesting,3 probing,4 bound,5 renewing,6 rebinding,
@@ -24,4 +25,8 @@ el_u64 el_dhcp_word(const unsigned char *,unsigned);
 int el_dhcp_valid(const el_dhcp_status *);
 /* Zero on success; negative Elara errno. Never read output after failure. */
 el_i64 el_dhcp_control(unsigned action,el_dhcp_status *);
+/* Saved address preference only: fresh DORA and conflict probing are mandatory.
+ * op8 action4 uses request word4 as network-order IPv4 integer; no saved clock,
+ * DNS or route can be installed through this call. Same independent grant. */
+el_i64 el_dhcp_start_preferred(el_u64 ipv4,el_dhcp_status *);
 #endif

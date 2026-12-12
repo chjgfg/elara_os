@@ -51,6 +51,7 @@ def source():
         (SDK / "net/dhcp/mod.c", '#include "dhcp.h"'),
         (MODULE / "service.h", '#include "../../sdk/net/dhcp/dhcp.h"'),
         (MODULE / "policy.c", '#include "service.h"'),
+        (MODULE / "persist.h", '#include "service.h"'),
         (MODULE / "mod.c", '#include "service.h"'),
     ]:
         text = path.read_text(encoding="utf-8")
@@ -58,6 +59,7 @@ def source():
         text = text.replace(include, "", 1)
         if path == MODULE / "mod.c":
             text = text.replace('#include "../../../service_manager/abi.h"', '', 1)
+            text = text.replace('#include "persist.h"', '', 1)
         if path == ROOT / "src/service_manager/abi.h":
             text = text.replace('static inline ', 'static inline __attribute__((unused)) ')
         parts.append(text)
@@ -131,10 +133,24 @@ def main():
         ("absolute-wake", "*wake=state->tick+1;", "*wake=1;", "sleep deadline stays future and absolute"),
         ("blocked-is-not-bound", "state->mode=(netd_mode)el_dhcp_word(snapshot->bytes,40);", "state->mode=el_dhcp_word(snapshot->bytes,40)==9?NETD_BOUND:(netd_mode)el_dhcp_word(snapshot->bytes,40);", "ApplyBlocked remains degraded and continues bounded Poll"),
     ]
+    controls.extend([
+        ('saved-checksum', 'el_dhcp_word(b,152)!=netd_saved_hash(b)', '0', 'every corrupt byte rejects persisted hint'),
+        ('saved-interface', 'el_dhcp_word(b,24)!=interface', '0', 'different interface cannot borrow saved lease'),
+        ('saved-policy', 'el_dhcp_word(b,32)!=1', '0', 'unknown saved policy fails despite valid checksum'),
+        ('saved-deadlines', '!el_dhcp_valid(&snapshot)', '(el_dhcp_valid(&snapshot)&&0)', 'unordered old deadlines reject saved record'),
+        ('saved-write-once', 'if(same)return 0;', 'if(same&&0)return 0;', 'unchanged lease never adds disk wear'),
+        ('saved-tombstone', 'if(present)for(unsigned i=0;i<80;i++)bytes[48+i]=snapshot->bytes[96+i];', 'for(unsigned i=0;i<80;i++)bytes[48+i]=present?snapshot->bytes[96+i]:state->bytes[48+i];', 'restart after loss never resurrects old lease'),
+        ('saved-flush', 'el_i64 result=el_sync(state->fd);', 'el_i64 result=0;', 'failed flush never reports durable success'),
+        ('saved-quarantine', 'if(state->phase==NETD_SAVE_FAILED)return -5;', 'if(state->phase==NETD_SAVE_FAILED&&0)return -5;', 'failed persistence is quarantined without repeated writes'),
+        ('saved-sync-resume', 'if(state->phase==NETD_SAVE_SYNC){', 'if(state->phase==NETD_SAVE_SYNC&&0){', 'pending flush never repeats journal writes'),
+        ('saved-sdk-hint', 'el_dhcp_start_preferred(saved.preferred,&snapshot)', 'el_dhcp_control(EL_DHCP_START,&snapshot)', 'supervised restart uses persisted preference in actual SDK call'),
+        ('saved-load-first', 'if(persistent&&!saved.loaded)state.action=EL_DHCP_STATUS;', 'if(persistent&&!saved.loaded&&0)state.action=EL_DHCP_STATUS;', 'persistent read budget denial cannot bypass load before DHCP start'),
+    ])
     evidence["controls"] = []
     for name, old, new, assertion in controls:
-        require(actual.count(old) == 1, "unique actual gate " + name)
-        mutation = actual.replace(old, new, 1)
+        count = 2 if name in ('actual-op8','sdk-validation') else 1
+        require(actual.count(old) == count, "exact actual gates " + name)
+        mutation = actual.replace(old, new, count)
         mutated = out / (name + ".exe")
         build = run([*flags, "-", "-o", mutated], out, text=mutation)
         failed = run([mutated], out, expected=1)

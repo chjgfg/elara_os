@@ -132,13 +132,13 @@ def lifecycle_volume(app, out, disk, control=None, fixture_bundle=None):
                 static_dns=False, hosts_override=False, dhcp=True)
 
 
-def check(boot, host, epoch):
+def check(boot, host, epoch, *, dhcp_check=None):
     raw = boot['stdout']
     require(boot['exit_code'] == 33 and not re.search(r'^FAIL|SERVICE_INIT_FAIL', raw, re.M), 'original kernel and init success')
     require('EXTERNAL_GUEST_CONFIG ipv4=unconfigured gateway=none' in raw, 'no preconfigured guest IPv4/route')
     require('HTTPS_LIFECYCLE_CLIENT_GRANT' in raw and 'dhcp_control=false' in raw, 'query/socket client is not DHCP controller')
     require('NETD_GRANT ' in raw and 'dhcp_only=true' in raw, 'separate supervised DHCP service authority')
-    dhcp = dhcp_wire._exchange(raw.split('HTTPS_LIFECYCLE_READY', 1)[0])
+    dhcp = (dhcp_check or dhcp_wire._exchange)(raw.split('HTTPS_LIFECYCLE_READY', 1)[0])
     for marker in ['HTTPS_LIFECYCLE_READY', 'HTTPS_LIFECYCLE_SHELL_COMPLETE status=47',
                    'HTTPS_LIFECYCLE_FINAL actors=0 sockets=0 references=0',
                    'NETD_LIFECYCLE_ISOLATION pid=',

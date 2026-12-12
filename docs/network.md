@@ -1,5 +1,17 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-12：真实 /data 租约持久化与同盘重启重新确认（本块正式通过）
+
+受管 netd 在原真实裸机 /data 写入固定160字节 /data/netd.lease，复用原双快照日志、Runtime预算与文件授权。记录带格式版本、序号、显示接口索引、固定重新确认策略版本、历史租约和损坏校验；校验不是认证，显示索引不是跨启动设备身份或授权。旧地址仅作为新 DISCOVER option50 偏好，绝不直接恢复旧地址、路由、DNS或旧单调时钟有效期。必须获得全新 OFFER/REQUEST/ACK、实际提交并完成原ARP冲突探测；服务器可另选地址。失租写空记录，不变快照不重复写；sync等待保留原句柄及显式待同步阶段，避免每tick重写日志，先完成待同步记录再提交最新空记录。I/O、权限、容量、短读写、sync或序号失败退出78，由原服务管理器有界监督。失败注入和失租空记录在原生模型验收，未冒称真实硬件断电故障验收。
+
+正式命令：python -X utf8 -B -u tools/network/lease_persistence_acceptance.py --out-dir target/network-lease-persistence/formal-r3。输出 LEASE_PERSISTENCE_FORMAL_RESULTS_OK boots=11 private_https=5 rust_tests=1392 complete_p3=false。同一真实磁盘依次完成首次、保留记录重启、损坏校验、未知策略但有效校验、长度17共5次Ring3启动，每次均重新完整DORA、ARP、系统DNS和HTTPS200；后3次拒绝旧记录后重新获取并修复落盘。另通过默认max/SSE冷暖4次及network-config冷暖2次，共11次启动。共享Rust1392项、4项no_std、严格Clippy、netd3841检查/36摘门、netcfg1010检查/3摘门和6个Rust权限/预算/输出/保留字段/报文必要性对照均通过。
+
+独立命令：python -X utf8 -B -u tools/network/lease_persistence_verify.py --out-dir target/network-lease-persistence/formal-r3 --roundtrip target/network-lease-persistence/roundtrip-r3 --receipt docs/network-lease-persistence-acceptance-2026-12-12.json。输出 LEASE_PERSISTENCE_EVIDENCE_OK boots=11 private_https=5 roundtrip=true complete_p3=false。[正式回执](network-lease-persistence-acceptance-2026-12-12.json)为milestone_passed。独立核对两bank实际字节、每个保存租约字段与本次ACK/来宾时钟、实际执行内核/启动卷/三个ELF及全部原回归场景；10类篡改均被拒绝。冻结1261项输入，正式原件1631件、统计输入443610154字节，流式归档重新导入后再次完整语义审计通过；归档SHA-256 600cad0e6d3cb9d786b0529c90e9e97c2b7ede983b2df3185d1736d35b0a3286。不展开第二份大磁盘副本。
+
+formal-r1在旧netcfg测试误将已交付link-down loss5/progress8列为非法值处停止；修正判据为未知6/9并新增合法值渲染正例，没有放宽生产ABI。formal-r2的预算摘门只改准入未改结算，命中旧计费不变量而非业务断言，拒绝计通过；新对照一致摘掉准入/结算费用，命中原Permission断言。另补可读不可写输出页的状态无副作用断言。旧批保留溯源并完整归档，不拼接到新冻结formal-r3。
+
+本块5次HTTPS全部为隔离loopback私网TLS fixture，未新增百度/Chinaz公网结果；RTC仍为fixture_operator_assertion，production_time=false、lease_persistence_verified=true、configurable_policy_persistence=false、complete_p3=false。没有扩大8条目/每文件4096字节VFS或增加执行权限。生产可信时间、默认发行启动策略、通用可配置策略及长期服务等仍按计划待办，整个网络未完成。提交、main内容核验、双远端结果和已批准15项清理实绩见target/network-lease-persistence下对应回执；未获得执行回执不认领清理已完成。此前链路恢复16项仍为工具策略阻止、实际删除0，不重试。Windows配置变更0。
+
 ## 2026-12-12：真实 VirtIO 链路 down/up 后重新 DHCP 与 HTTPS（本块正式通过）
 
 本块复用原设备 Stack::link(0)、网络 Service、DHCP 状态机及受管 netd；只通过 loopback QMP 控制 QEMU 的 guestnic。真实 Ring3 从无配置启动，首次 DORA→系统 DNS→HTTPS 200 后，VirtIO link down 触发旧租约、地址、路由、DNS publication 与旧 IPv4 连接撤销；link up 后执行新 xid 的完整 DORA，原 Shell 再次完成 HTTPS 200、正文验证和 provider 清退。前后 netd 保持同一 PID、TaskKey、服务代际与重启计数，DNS publication 换代；没有重建 Runtime 或 TCP 缓冲。两次 HTTPS 均为隔离私网 TLS fixture，未新增公网结果。
@@ -14,7 +26,7 @@ DHCP 控制 ABI 用 loss=5 表示物理链路丢失，progress=8 表示可恢复
 
 修订记录：旧 formal-r1～r3 的工具门定位失败、formal-r4 的格式门补齐前停止均不计本块正式通过。DNS 摘门现只作用于查询 execute 的实际 writable/provider 门，保留绑定入口门；原始失败批次已按清单完整归档且逐件重新读入。额外 core-controls-r1 是观察器误抄了测试 fixture 地址，原断言实际已变红；core-controls-r2 读取真实 fixture 后以两个新严格编译副本完成独立必要性验证，没有改原断言或引擎阈值。
 
-当前边界：fixture_time=true、production_time=false、lease_persistence_verified=false、link_recovery_verified=true、complete_p3=false。Windows 网络配置变更为 0。生产可信时间、真实持久租约与默认发行启动策略仍待交付，P3 和网络全计划继续；此前各节的 false 只描述各自交付时范围。主线身份与双远端结果以 target/network-https-link-recovery/delivery-2026-12-12.json 为准；用户已批准的 16 项清理严格在本块提交、合入 main、双远端 ls-remote 一致及归档原件重新核验后执行，结果见同目录 cleanup-execution-2026-12-12-r1.json。
+当前边界：fixture_time=true、production_time=false、lease_persistence_verified=false、link_recovery_verified=true、complete_p3=false。Windows 网络配置变更为 0。生产可信时间、真实持久租约与默认发行启动策略仍待交付，P3 和网络全计划继续；此前各节的 false 只描述各自交付时范围。主线身份与双远端结果以 target/network-https-link-recovery/delivery-2026-12-12.json 为准。2026-12-12 清理记录订正：16 项共 3300112682 字节虽已获批且 1350 件完整归档往返通过，Remove-Item 被工具策略拦截，实际删除 0 件、释放 0 字节；见同目录 cleanup-blocked-2026-12-12-r1.json、cleanup-ready-2026-12-12-r1.json。此前引用的 cleanup-execution-2026-12-12-r1.json 不存在，撤回已执行含义，不改手段绕过拦截。
 
 
 ## 2026-12-12：DHCP 续租、失租恢复后的 Ring3 HTTPS（本块正式通过，P3 未闭环）

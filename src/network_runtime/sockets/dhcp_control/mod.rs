@@ -129,7 +129,7 @@ impl Service<'_> {
         let mut progress = 0;
         match action {
             DhcpAction::Status => {}
-            DhcpAction::Start => {
+            DhcpAction::Start | DhcpAction::StartPreferred(_) => {
                 if before != Status::Disabled {
                     return Err(Errno::Busy);
                 }
@@ -138,8 +138,17 @@ impl Service<'_> {
                 };
                 let mut config = control.config;
                 config.transaction_id = transaction_id;
-                self.start_dhcp(interface, config, self.now_ms)
-                    .map_err(errno)?;
+                match action {
+                    DhcpAction::StartPreferred(address) => self.network.start_dhcp_preferred(
+                        interface,
+                        config,
+                        Ipv4(address),
+                        self.now_ms,
+                    ),
+                    _ => self.network.start_dhcp(interface, config, self.now_ms),
+                }
+                .map_err(errno)?;
+                self.refresh_dns_publications();
                 control.observe(
                     self.network
                         .dhcp_status(interface)

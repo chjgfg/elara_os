@@ -241,6 +241,61 @@ fn dhcp_exchange_applies_address_route_and_real_udp() {
 }
 
 #[test]
+fn saved_address_is_only_a_discover_hint_until_new_ack_and_probe() {
+    let mut n = Network::new().unwrap();
+    let id = n
+        .add_interface(InterfaceConfig::ethernet_unconfigured(MAC, MTU).unwrap())
+        .unwrap();
+    let preferred = Ipv4([10, 0, 0, 99]);
+    n.start_dhcp_preferred(id, config(), preferred, 0).unwrap();
+    assert_eq!(n.config(id).unwrap().address(), ZERO);
+    assert!(state(&n, id).lease.is_none());
+    n.poll_dhcp(id, 0).unwrap();
+    let discover = take(&mut n, id);
+    let eth = netwire::ethernet(discover.as_bytes()).unwrap();
+    let ip = netwire::ip(eth.data).unwrap();
+    assert_eq!((ip.source, ip.destination), (ZERO, BROADCAST));
+    let udp = netwire::udp(&ip).unwrap();
+    assert_eq!(&udp.data[240..249], &[53, 1, 1, 50, 4, 10, 0, 0, 99]);
+    assert_eq!(n.config(id).unwrap().address(), ZERO);
+    assert_eq!(
+        receive(&mut n, id, &reply(5, XID), 1),
+        Err(Error::Packet(PacketError::Dhcp))
+    );
+    // A different server-selected address supersedes the untrusted hint.
+    receive(&mut n, id, &reply(2, XID), 2).unwrap();
+    n.poll_dhcp(id, 2).unwrap();
+    take(&mut n, id);
+    receive(&mut n, id, &reply(5, XID), 3).unwrap();
+    assert_eq!(n.config(id).unwrap().address(), ZERO);
+    assert_eq!(state(&n, id).phase, Phase::Probing);
+    n.poll_dhcp(id, 3).unwrap();
+    let probe = take(&mut n, id);
+    let arp = netwire::arp(netwire::ethernet(probe.as_bytes()).unwrap().data).unwrap();
+    assert_eq!(arp.target_ip, ADDRESS);
+    n.poll_dhcp(id, 4).unwrap();
+    assert_eq!(n.config(id).unwrap().address(), ZERO);
+    assert!(matches!(n.poll_dhcp(id, 1004).unwrap(), Progress::Bound(_)));
+    assert_eq!(n.config(id).unwrap().address(), ADDRESS);
+}
+
+#[test]
+fn invalid_saved_address_cannot_start_or_mutate_dhcp() {
+    let mut n = Network::new().unwrap();
+    let id = n
+        .add_interface(InterfaceConfig::ethernet_unconfigured(MAC, MTU).unwrap())
+        .unwrap();
+    for address in [ZERO, Ipv4([127, 0, 0, 1]), BROADCAST, Ipv4([224, 0, 0, 1])] {
+        assert_eq!(
+            n.start_dhcp_preferred(id, config(), address, 0),
+            Err(Error::InvalidConfig)
+        );
+        assert_eq!(n.dhcp_status(id), Ok(Status::Disabled));
+        assert_eq!(n.config(id).unwrap().address(), ZERO);
+    }
+}
+
+#[test]
 fn link_down_revokes_the_applied_lease_and_restarts_dhcp_after_link_up() {
     let (mut n, id, _) = bound();
     let old_transaction = state(&n, id).transaction_id;

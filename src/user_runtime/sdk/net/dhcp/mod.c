@@ -25,3 +25,11 @@ el_i64 el_dhcp_control(unsigned action,el_dhcp_status *out){
     if(result<0)return result;
     return result==EL_DHCP_BYTES&&el_dhcp_valid(out)?0:-EL_INVALID;
 }
+el_i64 el_dhcp_start_preferred(el_u64 ipv4,el_dhcp_status *out){
+    unsigned first=(unsigned)(ipv4>>24);
+    if(!out||ipv4>0xffffffffUL||!first||first==127||first>=224)return -EL_INVALID;
+    el_u64 request[8]={1,4,(el_u64)out,EL_DHCP_BYTES,ipv4,0,0,0};
+    el_i64 result=el_call(49,8,(el_u64)request,sizeof(request));
+    if(result<0)return result;
+    return result==EL_DHCP_BYTES&&el_dhcp_valid(out)?0:-EL_INVALID;
+}

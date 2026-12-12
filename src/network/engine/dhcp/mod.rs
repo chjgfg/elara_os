@@ -39,6 +39,27 @@ impl Network {
             .dhcp
             .map_or(Status::Disabled, |client| Status::Active(client.state)))
     }
+    /// Reconfirm an untrusted saved address through ordinary DORA and ARP.
+    /// Old lease times, routes and DNS are never installed from disk.
+    pub fn start_dhcp_preferred(
+        &mut self,
+        id: InterfaceId,
+        config: dhcp::Config,
+        preferred: Ipv4,
+        now: u64,
+    ) -> Result<(), Error> {
+        if !preferred.unicast() || preferred.0[0] == 127 {
+            return Err(Error::InvalidConfig);
+        }
+        self.start_dhcp(id, config, now)?;
+        let at = self.interface_index(id)?;
+        self.interface_mut(at)
+            .dhcp
+            .as_mut()
+            .expect("started DHCP client")
+            .preferred = Some(preferred);
+        Ok(())
+    }
     /// Revokes DHCP-owned IPv4 traffic/handles and its route, retaining IPv6.
     /// Already accepted backend copies remain subject to backend completion.
     pub fn stop_dhcp(&mut self, id: InterfaceId, now: u64) -> Result<(), Error> {

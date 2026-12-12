@@ -84,6 +84,7 @@ fn dhcp_control_grant_is_independent_of_query_and_socket_rights() {
             DhcpAction::Start,
             DhcpAction::Stop,
             DhcpAction::Poll,
+            DhcpAction::StartPreferred([10, 0, 0, 42]),
         ] {
             assert_eq!(
                 io.0.control_dhcp(p.pid, action, &mut b),
@@ -223,7 +224,7 @@ fn dhcp_control_validates_and_pins_output_before_any_configuration_effect() {
         for (index, value) in [
             (0, 0),
             (0, 2),
-            (1, 4),
+            (1, 5),
             (3, 255),
             (4, 1),
             (5, 1),
@@ -564,5 +565,128 @@ fn dhcp_control_start_never_overwrites_a_static_address() {
         );
         assert_eq!(io.0.dhcp_status(id), Ok(Status::Disabled));
         assert_eq!(r.io_totals(), (256, 0));
+    });
+}
+
+#[test]
+fn preferred_start_uses_original_output_grant_budget_and_busy_gates() {
+    on_stack(|| {
+        let (mut r, p, _) = setup();
+        let (n, id) = network();
+        let mut io = DhcpIo(Service::new(n).unwrap());
+        io.0.authorize_query(&mut r, p.pid, [id]).unwrap();
+        let out = STACK_BASE + PAGE_SIZE - 128;
+        let valid = [1, 4, out, 256, 0x0a00_002b, 0, 0, 0];
+        r.memory.write(p.space, out, &[0xa5; 256]).unwrap();
+        assert_eq!(
+            request(&mut r, p, &mut io, 8, valid),
+            SysResult::Error(Errno::Permission)
+        );
+        assert_eq!(read(&mut r, p, out), [0xa5; 256]);
+        assert_eq!(io.0.dhcp_status(id), Ok(Status::Disabled));
+        io.0.authorize_dhcp(&mut r, p.pid, id, config()).unwrap();
+        let charged = r.io_totals();
+        for (index, value) in [(4, 1u64 << 32), (5, 1), (6, 1), (7, 1)] {
+            let mut invalid = valid;
+            invalid[index] = value;
+            assert_eq!(
+                request(&mut r, p, &mut io, 8, invalid),
+                SysResult::Error(Errno::Invalid)
+            );
+        }
+        for address in [
+            0,
+            USER_BASE,
+            USER_BASE + PAGE_SIZE,
+            STACK_BASE - 128,
+            u64::MAX - 1,
+        ] {
+            let mut invalid = valid;
+            invalid[2] = address;
+            assert_eq!(
+                request(&mut r, p, &mut io, 8, invalid),
+                SysResult::Error(Errno::Fault)
+            );
+            assert_eq!(r.stats().physical.pinned, 0);
+            assert_eq!(io.0.dhcp_status(id), Ok(Status::Disabled));
+        }
+        assert_eq!(r.io_totals(), charged);
+        for address in [0, 0x7f00_0001, 0xe000_0001, 0xffff_ffff] {
+            let mut invalid = valid;
+            invalid[4] = address;
+            assert_eq!(
+                request(&mut r, p, &mut io, 8, invalid),
+                SysResult::Error(Errno::Invalid)
+            );
+            assert_eq!(io.0.dhcp_status(id), Ok(Status::Disabled));
+            assert_eq!(read(&mut r, p, out), [0xa5; 256]);
+        }
+        assert_eq!(
+            request(&mut r, p, &mut io, 8, valid),
+            SysResult::Return(256)
+        );
+        assert_eq!(r.stats().physical.pinned, 0);
+        assert_eq!(word_at(&read(&mut r, p, out), 40), 1);
+        assert_eq!(word_at(&read(&mut r, p, out), 96), 0);
+        let before = io.0.dhcp_status(id);
+        assert_eq!(
+            request(&mut r, p, &mut io, 8, valid),
+            SysResult::Error(Errno::Busy)
+        );
+        assert_eq!(io.0.dhcp_status(id), before);
+        assert_eq!(call(&mut r, p, &mut io, 3, out), SysResult::Return(256));
+        let frame = transmit(&mut io, &mut r, p, id, true);
+        assert_eq!(&frame[26..30], &[0; 4]);
+        assert!(frame[282..].windows(6).any(|b| b == [50, 4, 10, 0, 0, 43]));
+    });
+}
+
+#[test]
+fn preferred_start_cannot_bypass_existing_runtime_budget() {
+    on_stack(|| {
+        for burst in [128, 256] {
+            let mut r = runtime();
+            let p = r
+                .spawn(
+                    &elf(),
+                    Spawn {
+                        bandwidth: Bandwidth {
+                            bytes: burst,
+                            period: 100,
+                            burst,
+                        },
+                        ..Spawn::default()
+                    },
+                )
+                .unwrap();
+            r.dispatch().unwrap();
+            let (n, id) = network();
+            let mut io = DhcpIo(Service::new(n).unwrap());
+            io.0.authorize_dhcp(&mut r, p.pid, id, config()).unwrap();
+            let out = STACK_BASE + 512;
+            if burst == 256 {
+                assert_eq!(call(&mut r, p, &mut io, 0, out), SysResult::Return(256));
+            }
+            let before = r.io_totals();
+            r.memory.write(p.space, out, &[0xa5; 256]).unwrap();
+            assert_eq!(
+                request(
+                    &mut r,
+                    p,
+                    &mut io,
+                    8,
+                    [1, 4, out, 256, 0x0a00_002a, 0, 0, 0]
+                ),
+                SysResult::Error(if burst == 128 {
+                    Errno::Permission
+                } else {
+                    Errno::Again
+                })
+            );
+            assert_eq!(read(&mut r, p, out), [0xa5; 256]);
+            assert_eq!(io.0.dhcp_status(id), Ok(Status::Disabled));
+            assert_eq!(r.io_totals(), before);
+            assert_eq!(r.stats().physical.pinned, 0);
+        }
     });
 }

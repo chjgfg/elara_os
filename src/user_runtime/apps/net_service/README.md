@@ -4,12 +4,16 @@
 
 - 启动先 Status：已有共享状态直接 Poll；只有 Disabled 才 Start。竞争 Start 返回 Busy 时重新 Status，不 stop/start 重置 XID。
 - Bound 后仍持续 Poll，驱动内核已有 T1/T2；ApplyBlocked 明确报告为退化并继续有界 Poll，不冒充获得新地址。Attempts/Identity/ServiceClock 耗尽分别报告，返回75并交由调用者或已配置的服务监督器处理，不自行清空内核状态。
-- 物理链路丢失时，DHCP Poll 以 `progress=8` 返回可恢复状态，丢失原因 `loss=5`；netd 保留服务实例并按原 Runtime 单 tick 有界重试。链路恢复后继续 Poll，内核重新执行 DHCP；链路 down 已撤销旧 IPv4、路由、DNS publication 与旧 IPv4 TCP 句柄。此行为仍须由本轮真实 QEMU down/up 与再次 HTTPS 验收确认。
+- 物理链路丢失时，DHCP Poll 以 `progress=8` 返回可恢复状态，丢失原因 `loss=5`；netd 保留服务实例并按原 Runtime 单 tick 有界重试。链路恢复后继续 Poll，内核重新执行 DHCP；链路 down 已撤销旧 IPv4、路由、DNS publication 与旧 IPv4 TCP 句柄。真实 QEMU down/up 与再次 HTTPS 已由 `docs/network-https-link-recovery-acceptance-2026-12-12.json` 正式验收，私网 fixture 与公网分开记账。
 - 每轮至多等一个原 Runtime tick，绝不把服务毫秒当作 tick。服务时间仍只由原内核 advance 提供；本程序不向内核传时钟或修改可信 DHCP 参数。
 - 原 ticks 在控制前、控制返回后、输出后及 sleep 返回后检查不回退；服务毫秒单独检查。sleep 成功却未到原绝对 wake 时显式失败，不自旋。tick 溢出拒绝。
 - 默认持续运行；netd --until-tick N 使用调用者指定的绝对停止边界供受控运行。netd --for-ticks N 在本次调用首次原时钟读数上检查加法溢出并锚定一个绝对边界，之后不重置；首次控制前的时钟倒退也拒绝。控制返回已达边界时不再发布 Bound 或追加等待；预算拒绝、调度延迟不会延长边界。0 是立即结束，非法参数在控制前拒绝。
 - 中断返回130；其他控制/时钟/等待错误返回1；输出短写、零写、Again、中断或失败返回23；每条记录一次原 raw write，不重试残尾。所有退出都不发送 Stop，不撤销共享租约。
 - 状态变化才输出有界整行，包含原 tick、服务毫秒和 XID。DNS 始终标 nss=unchanged；未发布系统 resolver。
+
+受管模式新增固定 /data/netd.lease，记录160字节，包含格式版本、序号、接口显示索引、重新确认策略版本、历史租约字段及损坏校验。记录是非可信地址偏好，不能恢复旧单调时钟有效期、路由或DNS；新 op8 action4 仅在 DISCOVER option50 提供地址，仍需完整新 DORA、后端实际提交和原ARP冲突探测。服务器可以给出不同地址。显示索引不充当跨启动设备身份或授权凭据。
+
+每份新租约复用原 /data 双快照事务一次写160字节；不变快照不写，失租写空记录，格式/长度/策略/校验错误回退普通DORA并以新记录修复。sync预算等待保留显式待同步阶段和原句柄，每tick只重试sync，不重复日志写；已提交待同步记录先完成，再提交最新失租空记录。I/O、短读/短写、权限、容量、sync失败或序号溢出退出78并隔离后续写，不报告持久化成功。文件仍受原Runtime预算、VFS授权与每文件4096字节限制。该固定安全策略不代表通用可配置策略持久化或生产可信时间完成；正式状态以唯一网络账本为准。
 
 native_tests.c 编译实际 SDK、策略及事件循环，仅把原始 syscall 换成模型。模型租约状态用于检查持续 Poll、T1/T2 调度、绝对停止、退出重启等用户态逻辑，不代表真实 DHCP 报文、Ring3、NIC、守护进程启动监督或系统 NSS 已验收。原核心状态机与权限、预算、DMA 契约仍由既有 Rust/整机验收负责。
 
@@ -17,7 +21,7 @@ native_tests.c 编译实际 SDK、策略及事件循环，仅把原始 syscall �
 
     python -X utf8 -B -u tools/network/net_service_acceptance.py --out-dir target/network-net-service-final
 
-runner 执行实际 SDK 原生测试、原17个摘门及5个服务就绪摘门对照，构建不超过16KiB的真实 netd.elf（只构建，不执行），核对x86-64 ET_DYN、可执行段内的真实入口、无宿主解释器或DT_NEEDED库，并写入可往返导入的 JSON 回执。源码冻结范围为本模块、全部SDK源码、原服务ABI头和本runner，不冒充全内核冻结。构建和回执仅在指定 target 子目录；已有回执拒绝覆盖。
+runner 执行实际 SDK 原生测试、20个驱动摘门、11个持久化摘门及5个服务就绪摘门对照，构建不超过16KiB的真实 netd.elf（只构建，不执行），核对x86-64 ET_DYN、可执行段内的真实入口、无宿主解释器或DT_NEEDED库，并写入可往返导入的 JSON 回执。源码冻结范围为本模块、全部SDK源码、原服务ABI头和本runner，不冒充全内核冻结。构建和回执仅在指定 target 子目录；已有回执拒绝覆盖。真实同盘重启、损坏记录回退及再次HTTPS的开发入口为 tools/network/lease_persistence.py；固定fixture时间和根只用于该私网测试。
 
 `--supervised` 不继承 stdio，拒绝 `ELARA_STDOUT/ELARA_STDERR` 环境；先由 syscall63 op8 取得当前真实服务代际，首次原 SDK 验证成功的 DHCP Status 后，用 op7 通知相同代际就绪。就绪只表示授权驱动循环已运行，不代表已取得 Bound 租约。身份或就绪通知失败返回77，DHCP拒绝仍走原控制错误退出，退出不 Stop。服务集成由 `network-netd-supervision` 启动 profile 显式开启；在原统一内核基础检查后自动进入已有 `/bin/init`，不需要手工从 Shell 启动 netd。
 
@@ -27,4 +31,4 @@ runner 执行实际 SDK 原生测试、原17个摘门及5个服务就绪摘门�
 
 新增真实租约生命周期验收由 `tools/network/netd_renewal_acceptance.py` 驱动独立 Ring3 `net_renewal` 启动真正的 netd；覆盖受控10/40秒wire租约下的T1单播续租、T2广播重绑定、NAK/到期撤销与重新获取，并核对旧applied-DNS身份、UDP绑定和旧发送失效。第五次真实摘门只在target私有netd ELF省略Bound Poll，要求应用返回215而原完整内核仍正常完成。同源正式回执为 `docs/network-netd-renewal-mainline-acceptance-2026-12-04.json`；此门不缩放生产时钟，不是长时间常驻验收。
 
-有限服务启动、授权和退出监督的实现及验收边界以上述独立启动 profile 和唯一网络账本为准。IPv4 TCP丢失后的家族级退休和恢复、租约落盘、文件NSS自动发布及长时间常驻运行仍须分别验收。applied DHCP DNS查询/原子UDP绑定已由各自里程碑接入，不能继续笼统写成“DHCP DNS均未实现”。当前受控netd不代表完整常驻网络服务，不能把本程序主体完成报告为用户态网络服务整体完成。
+有限服务启动、授权和退出监督的实现及验收边界以上述独立启动 profile 和唯一网络账本为准。IPv4 TCP丢失后的家族级退休和恢复已有独立正式回执；租约落盘的当前开发入口与边界见上文，正式状态由唯一网络账本记载。文件NSS自动发布及长时间常驻运行仍须分别验收。applied DHCP DNS查询/原子UDP绑定已由各自里程碑接入，不能继续笼统写成“DHCP DNS均未实现”。当前受控netd不代表完整常驻网络服务，不能把本程序主体完成报告为用户态网络服务整体完成。

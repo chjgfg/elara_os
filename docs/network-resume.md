@@ -1,6 +1,18 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-12：真实链路 down/up 后 HTTPS 正式通过，继续 P3）
+## 当前接续（2026-12-12：真实租约持久化与重启重新确认正式通过，P3继续）
+
+开发分支codex/network-lease-persistence，基线477c90622ac8cdfe7020fbef6269531a2b729f17。本块单中文提交、main内容核验及双远端push/ls-remote身份读取target/network-lease-persistence/delivery-2026-12-12.json和main-verification-2026-12-12.json；交付回执未存在前不得推定已推送。唯一能力入口为network.md顶部及network-lease-persistence-acceptance-2026-12-12.json。
+
+formal-r3同一1261输入冻结：同盘首次/保留记录/校验损坏/未知策略/错误长度5次启动，全部新DORA/ARP/DNS/私网HTTPS；默认及network-config原回归6次，共11次。共享Rust1392、4 no_std、strict Clippy、netd3841/36对照、netcfg1010/3对照、Rust6对照通过。lease_persistence_verify.py已完成10篡改拒绝、实际磁盘/内核/启动卷/ELF/完整场景独立核验、流式归档重新导入再审计；正式命令与原始输出见唯一账本。原件formal-r3、正式包roundtrip-r3不清理。formal-r1/r2停止原因记于preflight-failures-r1.json，均不拼接正式正例。
+
+当前lease_persistence_verified=true，production_time=false、configurable_policy_persistence=false、complete_p3=false；本轮5次HTTPS均私网fixture，未新增公网。公网目标仍www.baidu.com、ping.chinaz.com。固定160字节记录只作DISCOVER偏好，不能复用旧有效期或静态安装地址/DNS/路由；I/O失败与失租空记录仅原生模型注入。
+
+用户最新要求：本块合main、双远端核验及获批清理后结束本会话，给出新会话摘要，不再开下一块。下会话按计划优先补生产可信时间与默认发行启动策略，随后继续全部11类未交付项。已只读发现src/user_runtime/baremetal/platform_time.rs读取RTC并自动approve_tls_time，quality=unverified、policy=fixture_operator_assertion、provenance=[0x51;32]；src/timekeeping/trust/mod.rs仅有界operator assertion，非零provenance不是认证，不可换标签充作生产来源。默认Cargo配置仍是probe，尚无已验收默认发行联网策略；复用原service-manager和diagnostics，不重造服务管理器。
+
+Windows配置绝不修改。保护target/network-https-public/protected-inputs-2026-12-11.json中15件其他会话文件、全部旧worktree与D盘network-guest-build-cache。本轮获批15目录926064149字节，886文件已归档为222687892字节并逐文件重新读入；按cleanup-candidates/cleanup-approval-2026-12-12-r1.json，在正式验收/main/两远端身份一致后再核执行，实际结果只读cleanup-execution或cleanup-blocked回执。此前network-https-link-recovery的16项工具拦截、实际删除0，不换手段重试。
+
+## 历史接续（2026-12-12：真实链路 down/up 后 HTTPS 正式通过，继续 P3）
 
 开发分支 codex/network-link-recovery，基线 a18955e4d8305d93ea7f3025923bebef586f13fb。本块单提交合入 main、两远端 push/ls-remote 与实际提交号见 target/network-https-link-recovery/delivery-2026-12-12.json；main 输入逐件核对见 main-verification-2026-12-12.json。唯一能力口径以 network.md 顶部和两份 link-recovery 正式回执为准，不重做旧 M1 或旧 HTTPS 增量。
 
@@ -8,7 +20,7 @@
 
 link_recovery_verified=true；production_time=false、lease_persistence_verified=false、complete_p3=false。真实 down/up 现在已交付；生产可信时间、真实持久化租约与默认发行启动策略仍需按计划逐块完成。已有 trust 模块只表示有界 operator assertion，不能把 RTC 或非零 provenance 直接升级为生产可信时间。下一块先接真实 /data 租约/策略持久化与重启重确认，复用原 VFS、DHCP 候选冲突检查和服务管理；生产可信时间独立补齐。
 
-Windows 配置绝不修改。15 件其他会话文件按 target/network-https-public/protected-inputs-2026-12-11.json 保持；旧 worktree 和 network-guest-build-cache 保留。用户已批准 cleanup-candidates-2026-12-12-r1.json 的 16 项共 3300112682 字节；完整 1350 件归档 800302239 字节已往返，交付双远端后再次核验并执行，见 cleanup-execution-2026-12-12-r1.json。formal-r5、impact-r1、core-controls-r2、正式归档/回执与复验脚本不在删除授权内。
+Windows 配置绝不修改。15 件其他会话文件按 target/network-https-public/protected-inputs-2026-12-11.json 保持；旧 worktree 和 network-guest-build-cache 保留。用户已批准 cleanup-candidates-2026-12-12-r1.json 的 16 项共 3300112682 字节；完整 1350 件归档 800302239 字节已往返。2026-12-12 交付后执行 Remove-Item 被工具策略拦截，实际删除 0 件、释放 0 字节，见 cleanup-blocked-2026-12-12-r1.json 和 cleanup-ready-2026-12-12-r1.json；旧文中的 cleanup-execution-2026-12-12-r1.json 不存在，撤回“已执行”的表述，不改手段绕过拦截。formal-r5、impact-r1、core-controls-r2、正式归档/回执与复验脚本不在删除授权内。
 
 
 ## 历史接续（2026-12-12：DHCP 续租/失租恢复 HTTPS 本块正式通过，继续 P3）

@@ -191,6 +191,13 @@ pub(crate) fn request(client: Client, mac: Mac, kind: Kind) -> Frame {
     };
     bytes[240..243].copy_from_slice(&[53, 1, message]);
     let mut at = 243;
+    if kind == Kind::Discover {
+        if let Some(preferred) = client.preferred {
+            bytes[at..at + 2].copy_from_slice(&[50, 4]);
+            bytes[at + 2..at + 6].copy_from_slice(&preferred.0);
+            at += 6;
+        }
+    }
     if kind == Kind::Request || kind == Kind::Decline {
         let (requested, server) = if kind == Kind::Decline {
             let lease = client.state.candidate.expect("DECLINE candidate");

@@ -34,6 +34,8 @@ pub enum DhcpAction {
     Start,
     Stop,
     Poll,
+    /// A saved address is only a fresh DISCOVER hint, never an active lease.
+    StartPreferred([u8; 4]),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SocketAddress {
