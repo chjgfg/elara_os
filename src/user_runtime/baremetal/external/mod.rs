@@ -463,17 +463,26 @@ impl Probe {
         }
         let udp = Policy::udp(
             self.interface,
-            if cfg!(feature = "network-dhcp-dns-probe") {
+            if cfg!(any(
+                feature = "network-dhcp-dns-probe",
+                feature = "network-https-lifecycle-probe"
+            )) {
                 [53000, 53001]
             } else {
                 [53000; 2]
             },
-            if cfg!(feature = "network-dhcp-dns-probe") {
+            if cfg!(any(
+                feature = "network-dhcp-dns-probe",
+                feature = "network-https-lifecycle-probe"
+            )) {
                 Ipv4([10, 0, 2, 0])
             } else {
                 Ipv4([10, 0, 2, 3])
             },
-            if cfg!(feature = "network-dhcp-dns-probe") {
+            if cfg!(any(
+                feature = "network-dhcp-dns-probe",
+                feature = "network-https-lifecycle-probe"
+            )) {
                 24
             } else {
                 32

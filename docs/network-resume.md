@@ -1,6 +1,16 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-12：netd 故障重启前后公网 HTTPS 本块正式通过，继续 P3）
+## 当前接续（2026-12-12：DHCP 续租/失租恢复 HTTPS 本块正式通过，继续 P3）
+
+基线为已交付 `beecbbd0e59ea7c21bfbd875172febdc816b34d6`；本块已形成单一中文提交，main 合入、双远端推送及 `git ls-remote` 的现场结果见 `target/network-https-dhcp-recovery/delivery-2026-12-12.json`。开发分支为 `codex/network-https-dhcp-recovery`。此前本地 main、Gitee/GitHub main 均核对在该基线。P3 和网络全计划继续进行；Windows 网络配置变更为 0。
+
+正式命令 `python -X utf8 -B -u tools/network/https_dhcp_recovery.py --out-dir target/network-https-dhcp-recovery/formal-r2 --formal` 完成 25 次启动：T1/T2/NAK 同址/改址/到期同址/改址六类私网 fixture 冷暖两次（12 启动、24 次 Ring3 HTTPS），DNS 权限反事实 1、query/DHCP 拒绝 2、百度和 `ping.chinaz.com` 公网 4 启动/8 次 HTTPS、默认/配置回归 6。原生 1386、4 no_std、SDK57、helper91通过。独立命令 `python -X utf8 -B -u tools/network/https_dhcp_recovery_verify.py --out-dir target/network-https-dhcp-recovery/formal-r2 --roundtrip target/network-https-dhcp-recovery/roundtrip-r2 --receipt docs/network-https-dhcp-recovery-acceptance-2026-12-12.json` 输出 `HTTPS_DHCP_RECOVERY_EVIDENCE_OK boots=25 roundtrip=true complete_p3=false`；4,755 成员、117,236,989 字节证据重导入并完整复核通过，7 类篡改拒绝。公网、私网 TLS fixture 与 DNS 必要性反事实分开计数。
+
+formal-r1 在 5 次启动后因观察器把 NIC IRQ 记录插入的业务分段输出误判而停止，保留原始停止证据，不拼接到正式结果；formal-r2 使用完整新冻结重跑。私网端点与根、RTC 均为 fixture。生产可信时间、真实链路断开/恢复、租约持久化和完整 P3 仍未完成；沿用现有 `Stack::link(index)`，下一块把来宾 link up/down 事件送入网络服务并用 QEMU 链路控制验证 down→up→再次 HTTPS。
+
+本轮新增验收目录尚未清理；完成单提交和双远端核对后，生成新的逐项清理清单，开发证据先归档并逐文件验证。此前获批的 7 项清理已结束，不重复扩大其授权。保留 D 盘共享构建缓存、全部旧 worktree，以及 `target/network-https-public/protected-inputs-2026-12-11.json` 标记的 15 件其他会话文件。
+
+## 历史接续（2026-12-12：netd 故障重启前后公网 HTTPS 本块正式通过，继续 P3）
 
 唯一状态入口是 [network.md](network.md) 顶部及[正式回执](network-https-service-recovery-acceptance-2026-12-12.json)。受管 DHCP→系统 DNS→百度/Chinaz HTTPS→netd 被杀→20 tick 退避/独立新实例→再次 HTTPS，已通过两站各首次/同盘重启，合计 4 启动、8 次 200/curl0/QEMU33。完整矩阵 27 启动、9 次公网成功、9 项独立私网 TLS 安全矩阵、1386 共享原生、4 no_std、SDK57/helper91、7 类篡改拒绝和独立导出再导入通过。原件 target/network-https-recovery/formal-r2，往返 roundtrip-r2。
 

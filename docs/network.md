@@ -1,5 +1,17 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-12：DHCP 续租、失租恢复后的 Ring3 HTTPS（本块正式通过，P3 未闭环）
+
+本块将受控 DHCP 生命周期与原 Ring3 TLS/HTTPS 客户端接在同次运行中。六种私网场景分别为 T1、T2、NAK 同址、NAK 改址、到期同址、到期改址；每种用同一启动盘完成冷/暖两次启动，共 12 次启动、24 次真实 Ring3 HTTPS。T1/T2 续租后再次 HTTPS；NAK/到期场景实际撤销旧配置与旧连接，再执行完整 DORA 并再次 HTTPS。T2 wire 中 DHCP DNS 从 `10.0.2.3` 切到 `10.0.2.5`；改址恢复从 `10.0.2.15` 切到 `10.0.2.16`。每个 TLS 请求的正文、TLS 及证书验证状态、旧 DNS/TCP 句柄撤销或同址续接、provider 清退和资源终态均由独立 `boot_check` 核验。
+
+这 24 次是隔离 raw-Ethernet loopback 的真实私网 TLS fixture：客户端在 Ring3，TLS 服务端在本机 `127.0.0.1`，DNS 真实发包，不用 hosts 覆盖。fixture CA 和 RTC 均为测试输入，不是生产可信时间或公网证据。另有 1 次 DNS 授权反事实：首次 HTTPS 成功，候选内核只收窄 DNS peer/prefix 后，在 DHCP 切换 DNS 时第二次查询被拒绝，wire 无第二个 DNS、TCP SYN 或 TLS。query/DHCP 权限拒绝各 1 次；百度与 `ping.chinaz.com` 公网矩阵计 4 次启动、8 次 HTTPS；原默认/配置回归 6 次启动。总计 25 次正式启动。
+
+正式命令：`python -X utf8 -B -u tools/network/https_dhcp_recovery.py --out-dir target/network-https-dhcp-recovery/formal-r2 --formal`，输出 `HTTPS_DHCP_RECOVERY_FORMAL_RESULTS_OK boots=25 private_https=24 public_https=8 dns_control_https=1 complete_p3=false`。共享原生 1386 项、4 项 no_std、SDK 57 项、helper 91 项及其严格构建/Clippy检查通过。首轮 formal-r1 在 5 次启动后因观察器把 IRQ 日志行插入的分段输出误认作业务快照而停止；该批保留且不拼接正例。修正只统一分离业务流和 NIC 记录后，以全新冻结完整运行 formal-r2。
+
+独立命令：`python -X utf8 -B -u tools/network/https_dhcp_recovery_verify.py --out-dir target/network-https-dhcp-recovery/formal-r2 --roundtrip target/network-https-dhcp-recovery/roundtrip-r2 --receipt docs/network-https-dhcp-recovery-acceptance-2026-12-12.json`，输出 `HTTPS_DHCP_RECOVERY_EVIDENCE_OK boots=25 roundtrip=true complete_p3=false`。[正式回执](network-https-dhcp-recovery-acceptance-2026-12-12.json) 为 `milestone_passed`；完整正式原件在 `target/network-https-dhcp-recovery/formal-r2`。4,755 个成员、117,236,989 字节的归档重新导入后再次完整审计通过，SHA-256 `95baea8d81f028eeb7d4365e182fb8f028261b9ca300d73b5a457f0ceb6d9a4e`；7 类篡改（epoch、旧 DNS、旧 TCP、withdrawal、TLS、资源、backend wire）均被拒绝。
+
+边界：`fixture_time=true`、`production_time=false`、`lease_persistence_verified=false`、`link_recovery_verified=false`、`complete_p3=false`，Windows 网络配置变更为 0。该块未验证真实链路 down/up，也未验证生产可信时钟或租约持久化；私网 fixture TLS、8 次公网 HTTPS 与系统真实断网恢复分别记账。它补上 T1/T2、NAK/到期、地址/DNS 变化后的再次 HTTPS，不代表完整用户所需 P3 或全部网络计划完成。
+
 ## 2026-12-12：受管 netd 故障退避重启前后公网 HTTPS 与同盘重启（本块正式通过）
 
 真实 Ring3 专用 network-https-lifecycle-probe 从无 IPv4 地址和默认路由启动，受管 netd 完成 DORA，原系统发布 DNS，原 Shell 请求百度或 Chinaz 的 /robots.txt。第一次 HTTPS 成功后，init 对真实 netd PID 发送 SIGKILL；原服务管理器进入 20 tick Backoff，再创建独立 PID、TaskKey 新代际和 DHCP-only domain，随后第二个原 Shell 再次通过系统 DNS 完成 HTTPS。两站各首次启动及同盘重启，4 次启动中共 8 次公网 HTTPS 均 HTTP/1.1 200、curl 0、QEMU 33。生产根库保持固定 113 根 NSS ServerAuth，未加入私网测试根。专用配置仍不代表默认发行镜像策略。

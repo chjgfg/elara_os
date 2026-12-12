@@ -27,7 +27,18 @@ static void resource(el_u64 out[16]){if(sm_call(9,(el_u64)out,128)<0)fail("resou
 static void wait_phase(el_u64 index,el_u64 phase){el_u64 deadline=el_ticks()+1500;for(;;){sm_status s;if(sm_query(index,&s)<0)fail("query");if(s.phase==phase)return;if(el_ticks()>=deadline)fail("wait phase timeout");el_sleep_until(el_ticks()+1);}}
 #ifdef EL_NET_HTTPS_LIFECYCLE
 #include "../user_runtime/sdk/net/dns_config/dns_config.h"
+#include "../user_runtime/sdk/net/dns_config/dns_binding.h"
 static el_u64 entropy,time_source;
+static el_dns_identity network_original;
+static el_u64 network_binding,network_tcp;
+/* These retained controller objects have lazy anonymous backing. Establish
+ * their own physical ownership before comparing child/service resources. */
+static void network_prepare_state(void){
+    volatile unsigned char *bytes=(volatile unsigned char *)&network_original;
+    for(unsigned i=0;i<sizeof(network_original);i++)bytes[i]=0;
+    *(volatile el_u64 *)&network_binding=0;
+    *(volatile el_u64 *)&network_tcp=0;
+}
 static void network_unavailable(int denied){
     el_dns_config snapshot;el_i64 result=el_dns_config_query(1,0,&snapshot);
     if(denied){if(result!=-13)fail("query must be denied");print("HTTPS_LIFECYCLE_QUERY_DENIED errno=13\n");}
@@ -53,6 +64,54 @@ static void setting(char out[64],const char *name,el_u64 value){
     el_u64 at=0;while(*name)out[at++]=*name++;char digits[21];unsigned n=0;
     do{digits[n++]=(char)('0'+value%10);value/=10;}while(value);
     while(n)out[at++]=digits[--n];out[at]=0;
+}
+static void network_transfer(const char *text){
+    el_u64 deadline=el_ticks()+1000,used=0,size=el_strlen(text);unsigned char received[32];
+    while(used<size){el_i64 n=el_tcp_send(network_tcp,text+used,size-used,0);if(n>0&&(el_u64)n<=size-used)used+=(el_u64)n;else if(n!=-EL_AGAIN||el_ticks()>=deadline||el_sleep_until(el_ticks()+1))fail("old TCP send");}
+    used=0;while(used<size){el_i64 n=el_tcp_receive(network_tcp,received,sizeof(received),0);if(n>0&&(el_u64)n<=size-used){if(el_memcmp(received,text+used,(el_u64)n))fail("old TCP bytes");used+=(el_u64)n;}else if(n!=-EL_AGAIN||el_ticks()>=deadline||el_sleep_until(el_ticks()+1))fail("old TCP receive");}
+}
+static void network_watch(void){
+    el_dns_config snapshot;
+    if(network_binding||el_dns_config_query(1,0,&snapshot)||!el_dns_config_identity(&snapshot,&network_original))fail("network watch snapshot");
+    el_dns_binding_request request={network_original,0,53001,EL_READ|EL_WRITE,1};
+    el_i64 handle=el_dns_binding_open(&request);if(handle<=0)fail("network watch binding");network_binding=(el_u64)handle;
+    handle=el_tcp_connect(54015,0x0a000250,80,EL_READ|EL_WRITE,1);if(handle<=0)fail("network watch TCP");network_tcp=(el_u64)handle;
+    network_transfer("tcp-before-lease-change");
+    print("HTTPS_DHCP_WATCH generation=");number(network_original.words[3]);
+    print(" obtained=");number(el_dns_config_word(snapshot.bytes,96));print(" renew=");number(el_dns_config_word(snapshot.bytes,104));
+    print(" rebind=");number(el_dns_config_word(snapshot.bytes,112));print(" expires=");number(el_dns_config_word(snapshot.bytes,120));print("\n");
+}
+static void network_change(void){
+    if(!network_binding)fail("network watch required");
+    el_u64 deadline=el_ticks()+9000;unsigned lost=0;
+    for(;;){
+        el_dns_config snapshot;el_dns_identity current;
+        if(el_dns_config_query(1,0,&snapshot))fail("network change query");
+        el_u64 state=el_dns_config_word(snapshot.bytes,56);
+        if(state!=EL_DNS_READY&&!lost){
+            print("HTTPS_DHCP_WITHDRAWN state=");number(state);print(" detail=");number(el_dns_config_word(snapshot.bytes,64));print("\n");lost=1;
+        }
+        if(state==EL_DNS_READY&&el_dns_config_identity(&snapshot,&current)&&current.words[3]!=network_original.words[3]){
+            el_dns_config stale;el_dns_binding_snapshot binding;
+            if(el_dns_config_query(1,&network_original,&stale)||el_dns_config_word(stale.bytes,56)!=EL_DNS_STALE)fail("old DNS identity");
+            if(el_dns_binding_status_query(network_binding,&binding)||el_dns_binding_word(binding.bytes,56)==EL_DNS_BINDING_READY||el_dns_binding_word(binding.bytes,72)!=EL_DNS_BINDING_CLOSED)fail("old DNS binding retirement");
+            if(el_udp_send(network_binding,"stale-must-not-send",19,0)!=-EL_STALE||el_close(network_binding))fail("old DNS send");network_binding=0;
+            if(lost){
+                unsigned char byte;
+                if(el_tcp_send(network_tcp,"stale-must-not-send",19,0)!=-9||el_tcp_receive(network_tcp,&byte,1,0)!=-9||el_tcp_shutdown_write(network_tcp)!=-9||el_tcp_quiescence(network_tcp)!=-9)fail("old TCP retirement");
+                print("HTTPS_DHCP_OLD_TCP send=bad-handle receive=bad-handle shutdown=bad-handle quiescence=bad-handle\n");
+            }else{
+                network_transfer("tcp-after-lease-renewal");
+                if(el_tcp_shutdown_write(network_tcp))fail("old TCP shutdown");
+                for(;;){unsigned char byte;el_i64 n=el_tcp_receive(network_tcp,&byte,1,0);if(n==0)break;if(n!=-EL_AGAIN||el_ticks()>=deadline||el_sleep_until(el_ticks()+1))fail("old TCP EOF");}
+                for(;;){el_i64 n=el_tcp_quiescence(network_tcp);if(n==EL_TCP_FIN_ACKNOWLEDGED)break;if(n!=EL_TCP_PENDING||el_ticks()>=deadline||el_sleep_until(el_ticks()+1))fail("old TCP FIN");}
+                print("HTTPS_DHCP_OLD_TCP stable=preserved fin=acknowledged\n");
+            }
+            if(el_close(network_tcp))fail("old TCP close");network_tcp=0;
+            print("HTTPS_DHCP_CHANGED generation=");number(current.words[3]);print(" old_send=stale old_retirement=closed lost=");number(lost);print("\n");network_ready();return;
+        }
+        if(el_ticks()>=deadline)fail("network change timeout");el_sleep_until(el_ticks()+1);
+    }
 }
 static void network_shell(void){
     if(!entropy||!time_source)fail("TLS handles");
@@ -88,6 +147,9 @@ int el_main(el_u64 argc,char **argv,char **env){
     epoch();
     el_i64 n=load("/etc/services",config,sizeof(config));if(n<=0||sm_call(0,(el_u64)config,(el_u64)n)<0)fail("configure");
     n=load(argc>1?argv[1]:"/etc/init.commands",commands,sizeof(commands));if(n<=0)fail("command file");
+#ifdef EL_NET_HTTPS_LIFECYCLE
+    network_prepare_state();
+#endif
     el_u64 baseline[16];resource(baseline);
     print("SERVICE_INIT_RING3_RUNNING\n");
     char *cursor=commands;
@@ -131,6 +193,8 @@ int el_main(el_u64 argc,char **argv,char **env){
 
 #ifdef EL_NET_HTTPS_LIFECYCLE
         }else if(el_equal(verb,"network-ready")){if(count!=1)fail(verb);network_ready();
+        }else if(el_equal(verb,"network-watch")){if(count!=1)fail(verb);network_watch();
+        }else if(el_equal(verb,"network-change")){if(count!=1)fail(verb);network_change();
         }else if(el_equal(verb,"network-shell")){if(count!=1)fail(verb);network_shell();
         }else if(el_equal(verb,"network-query-denied")){if(count!=1)fail(verb);network_unavailable(1);
         }else if(el_equal(verb,"network-unavailable")){if(count!=1)fail(verb);network_unavailable(0);

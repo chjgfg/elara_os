@@ -35,7 +35,13 @@ def source():
     return shared.source()['entries']
 
 
-def build(out, control=None):
+def init_flags(out):
+    exports = out/'users/init.exports'
+    exports.write_text('{ global: _start; local: *; };', encoding='ascii')
+    return ['-DEL_NET_HTTPS_LIFECYCLE=1', '-flto', '-Wl,--version-script='+str(exports)]
+
+
+def build(out, control=None, fixture_roots=None):
     app = shell.users(https.QEMU, provider.ZIG)
     app.snapshot = source
     build_cache.wrap_guest_capture(app, provider.CACHE)
@@ -45,12 +51,13 @@ def build(out, control=None):
     if control == 'tcp-denied': features.append('network-https-shell-denied-control')
     kernel = app.build_kernel(output=out, features=features)
     https.cli_images(out)
-    provider.save(out/'helper-build.json',helper.build(out, diagnostics=True,
+    provider.save(out/'helper-build.json',helper.build(out, fixture_roots, diagnostics=True,
                   single_port_control=control == 'single-port'))
     sdk = ROOT/'src/user_runtime/sdk'
     for name, sources, defines in [
-        ('init', [ROOT/'src/service_manager/init.c', sdk/'net/dns_config/mod.c'],
-         ['-DEL_NET_HTTPS_LIFECYCLE=1']),
+        ('init', [ROOT/'src/service_manager/init.c', sdk/'net/dns_config/mod.c',
+                  sdk/'net/dns_config/binding.c'],
+         init_flags(out)),
         ('netd', [sdk/'net/dhcp/mod.c', ROOT/'src/user_runtime/apps/net_service/policy.c',
                   ROOT/'src/user_runtime/apps/net_service/mod.c'], []),
     ]:
@@ -58,11 +65,38 @@ def build(out, control=None):
             sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
             *sources, '-o', out/'users'/name])
         provider.save(out/(name+'-build.json'), result)
-    disk, archive = public.add_https_volume(app, out, public.PRODUCTION_ROOTS.read_bytes())
+    if fixture_roots is None:
+        disk, archive = public.add_https_volume(app, out, public.PRODUCTION_ROOTS.read_bytes())
+    else:
+        disk = https.disk(app, out, (out/'fixture-roots.bin').read_bytes())
+        archive = dict(fixture_roots=True, production_roots=False)
     return kernel, disk, archive
 
 
-def lifecycle_volume(app, out, disk, control=None):
+def audit_volume(app, volume, fixture_bundle=None):
+    if fixture_bundle is None:
+        return app.boot_trust.audit(volume)
+    # Verify the exact isolated bundle, then let the unchanged production
+    # auditor validate the rest of this archive with its ordinary fixed root.
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(volume)) as old, tarfile.open(
+            fileobj=stream, mode='w', format=tarfile.USTAR_FORMAT) as new:
+        entries = old.getmembers()
+        require(len(entries) == len({member.name for member in entries}), 'unique fixture archive names')
+        require(sum(member.name == app.boot_trust.NAME for member in entries) == 1, 'one fixture root member')
+        for member in entries:
+            if member.name == app.boot_trust.NAME:
+                require(member.isfile() and member.mode == 0o444 and
+                        old.extractfile(member).read() == fixture_bundle, 'exact read-only isolated fixture root')
+                data = app.boot_trust.payload(ROOT); member.size = len(data)
+                new.addfile(member, io.BytesIO(data))
+            else:
+                new.addfile(member, old.extractfile(member) if member.isfile() else None)
+    app.boot_trust.audit(stream.getvalue())
+    return dict(fixture_roots=True,production_roots=False,sha256=hashlib.sha256(fixture_bundle).hexdigest())
+
+
+def lifecycle_volume(app, out, disk, control=None, fixture_bundle=None):
     definition = ('netd|/bin/netd|daemon|notify|failure|200|15|20|80|3|10000|64|10|81920|/home|-|-|netd,--supervised|-\n')
     commands = ('start netd\nwait netd 3\nnetwork-ready\nnetwork-shell\n'
                 'stop netd\nwait netd 7\nresources\nquit\n')
@@ -91,7 +125,7 @@ def lifecycle_volume(app, out, disk, control=None):
                 new.addfile(member, io.BytesIO(payload))
     volume = stream.getvalue()
     require(len(volume) <= 1048576, 'original bounded boot archive')
-    app.boot_trust.audit(volume)
+    audit_volume(app, volume, fixture_bundle)
     with disk.open('r+b') as handle:
         handle.seek(1048576); handle.write(volume+bytes(1048576-len(volume)))
     return dict(bytes=len(volume), sha256=hashlib.sha256(volume).hexdigest(),
