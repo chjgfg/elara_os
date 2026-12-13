@@ -90,6 +90,7 @@ struct Lease {
     expires: u64,
     policy: TlsTimePolicy,
 }
+#[derive(Clone)]
 pub(super) struct State {
     generation: u64,
     lease: Option<Lease>,

@@ -85,6 +85,10 @@ def build_kernel(candidate=None, *, output=None, features=()):
     capture(["cargo","clippy",*common,"--","-D","warnings"],env=env)
     env["ELARA_USER_ELF"]=str(elf)
     env["RUSTFLAGS"]="-C relocation-model=static -C code-model=small -C no-redzone=yes -C link-arg=--build-id=none -C link-arg=-T"+(root/"src/memory/baremetal/link.ld").as_posix()
+    if any(feature in ("authenticated-time", "network-authenticated-time") for feature in features):
+        # The dependency documents this backend override. Kernel verification
+        # uses scalar arithmetic and does not select AVX code at runtime.
+        env["RUSTFLAGS"] += ' --cfg curve25519_dalek_backend="serial"'
     common=["--offline","--locked","--manifest-path",root/"src/user_runtime/baremetal/Cargo.toml","--release","--target","x86_64-unknown-none","--target-dir",output/"kernel"]
     if features:common += ["--features",",".join(features)]
     build=capture(["cargo","build",*common],env=env)

@@ -550,6 +550,7 @@ impl Probe {
             PolicySet::pair(udp, tcp).unwrap()
         };
         #[cfg(feature = "network-https-shell-probe")]
+        #[cfg(not(feature = "network-authenticated-time"))]
         let policies = if cfg!(feature = "network-https-shell-denied-control") {
             PolicySet::pair(udp, tcp).unwrap()
         } else {
@@ -567,6 +568,21 @@ impl Probe {
             )
             .unwrap()
         };
+        #[cfg(feature = "network-authenticated-time")]
+        let policies = PolicySet::quadruple(
+            udp,
+            tcp,
+            Policy::tcp_443(
+                self.interface,
+                crate::network_runtime::sockets::CLI_TCP_PORTS,
+                Ipv4([0; 4]),
+                0,
+                [true; 2],
+            )
+            .unwrap(),
+            Policy::udp_time(self.interface, [55000, 55002], Ipv4([0; 4]), 0, [true; 2]).unwrap(),
+        )
+        .unwrap();
         self.service
             .authorize_policies(runtime, pid, policies)
             .unwrap();

@@ -130,6 +130,7 @@ enum State {
 }
 /// Exclusive updates and copyable readings give whole-anchor snapshots. Integration
 /// serializes the whole object (one mutex or exclusive owner), never each field.
+#[derive(Clone)]
 pub struct WallClock {
     state: State,
     last: MonotonicSample,
@@ -145,7 +146,7 @@ impl WallClock {
             sequence: 0,
         }
     }
-    fn validate(&self, s: MonotonicSample) -> Result<(), ClockError> {
+    pub(super) fn validate(&self, s: MonotonicSample) -> Result<(), ClockError> {
         if s.instance != self.last.instance || s.rate != self.last.rate {
             return Err(ClockError::WrongClock);
         }

@@ -29,6 +29,141 @@ static void wait_phase(el_u64 index,el_u64 phase){el_u64 deadline=el_ticks()+150
 #include "../user_runtime/sdk/net/dns_config/dns_config.h"
 #include "../user_runtime/sdk/net/dns_config/dns_binding.h"
 static el_u64 entropy,time_source;
+#ifdef EL_NET_AUTHENTICATED_TIME
+#include "../user_runtime/sdk/net/nss/selected/selected.h"
+static el_u64 time_control;
+static unsigned char time_packet[1472],time_scratch[1024];
+static el_net_nss_selected_config time_sources;
+static el_net_nss_selected_report time_report;
+static void time_resource_probe(const char *stage){
+    el_u64 state[16];resource(state);
+    print("AUTHENTICATED_TIME_RESOURCE stage=");print(stage);print(" free=");number(state[2]);print("\n");
+}
+static void time_prepare_state(void){
+    volatile unsigned char *regions[]={time_packet,time_scratch,
+        (volatile unsigned char *)&time_sources,(volatile unsigned char *)&time_report};
+    const el_u64 lengths[]={sizeof(time_packet),sizeof(time_scratch),sizeof(time_sources),sizeof(time_report)};
+    for(unsigned i=0;i<4;i++)for(el_u64 j=0;j<lengths[i];j++)regions[i][j]=0;
+}
+#ifdef EL_NET_AUTHENTICATED_TIME_CONTROLS
+static void time_read_uninitialized(void){
+    if(el_call(52,time_source,(el_u64)time_scratch,160)!=-EL_AGAIN)fail("uninitialized TLS time");
+}
+static void time_boundary_controls(void){
+    time_read_uninitialized();
+    if(el_call(53,time_source,(el_u64)time_packet,1024)!=-13)fail("read-only time control");
+    if(el_call(53,time_control,0,1024)!=-14)fail("time output page");
+    if(el_call(53,time_control,(el_u64)time_packet,1023)!=-EL_INVALID)fail("time request length");
+    if(el_call(54,time_control,(el_u64)time_packet,392)!=-13)fail("time missing request");
+    time_read_uninitialized();
+    print("AUTHENTICATED_TIME_CONTROLS boundary=passed uninitialized=denied readonly=denied output=denied length=denied no_request=denied\n");
+}
+static void time_response_controls(el_u64 length){
+    /* SIG is the first value of this bounded seven-tag wire response. The
+     * kernel still parses every byte and must reject the damaged signature. */
+    if(length<132||time_packet[12]!=7)fail("time control response shape");
+    time_packet[68]^=1;
+    if(el_call(54,time_control,(el_u64)time_packet,length)!=-13)fail("time bad signature");
+    time_packet[68]^=1;time_read_uninitialized();
+    if(el_call(54,time_control,(el_u64)time_packet,length)!=-13)fail("time consumed request replay");
+    if(el_call(53,time_control,(el_u64)time_scratch,1024)!=1024)fail("time replacement request");
+    if(el_call(54,time_control,(el_u64)time_packet,length)!=-13)fail("time nonce mismatch");
+    time_read_uninitialized();
+    print("AUTHENTICATED_TIME_CONTROLS response=passed signature=denied replay=denied nonce=denied tls_uninitialized=true\n");
+}
+#endif
+static void network_time(void){
+    time_resource_probe("before-dns");
+    if(!time_control)fail("time control capability");
+#ifdef EL_NET_AUTHENTICATED_TIME_CONTROLS
+    time_boundary_controls();unsigned response_controls=0;
+#endif
+    const el_net_nss_selected_transport config={{0,53000,0,el_ticks()+1500,0,EL_NET_DNS_UDP_ONLY},3,10};
+    el_u64 address=0;
+    el_net_result resolved=el_net_nss_selected_load_dhcp(&config,&time_sources,time_scratch,sizeof(time_scratch),&time_report);
+    if(resolved==EL_NET_OK)resolved=el_net_nss_selected_resolve_dhcp_seeded("time.txryan.com",&time_sources,time_scratch,sizeof(time_scratch),&address,&time_report,entropy);
+    if(resolved!=EL_NET_OK){print("AUTHENTICATED_TIME_DNS_FAILED result=");number(resolved);print("\n");fail("time DNS");}
+    time_resource_probe("after-dns");
+    for(unsigned attempt=0;attempt<3;attempt++){
+        el_u64 port=55000+attempt,deadline=el_ticks()+350;
+        el_i64 fd=el_udp_open(port,address,2002,EL_READ|EL_WRITE,1);if(fd<0)fail("time UDP grant");
+        el_i64 result=el_call(53,time_control,(el_u64)time_packet,1024);if(result!=1024)fail("time begin");
+        time_resource_probe("after-begin");
+#ifdef EL_NET_AUTHENTICATED_TIME_TIMEOUT
+        result=1024; /* Fixture suppresses TX; run the real bounded receive timeout. */
+#else
+        do{result=el_udp_send((el_u64)fd,time_packet,1024,0);if(result==-EL_AGAIN)el_sleep_until(el_ticks()+1);}while(result==-EL_AGAIN&&el_ticks()<deadline);
+#endif
+        if(result!=1024){el_close((el_u64)fd);fail("time UDP send");}
+        do{result=el_udp_receive((el_u64)fd,time_packet,sizeof(time_packet),0);if(result==-EL_AGAIN)el_sleep_until(el_ticks()+1);}while(result==-EL_AGAIN&&el_ticks()<deadline);
+        if(result==-EL_AGAIN){
+            if(el_close((el_u64)fd))fail("time UDP close");
+            print("AUTHENTICATED_TIME_TIMEOUT attempt=");number(attempt+1);print(" local_port=");number(port);print("\n");continue;
+        }
+        if(result<=0){el_close((el_u64)fd);fail("time UDP receive");}
+#ifdef EL_NET_AUTHENTICATED_TIME_CONTROLS
+        if(!response_controls){
+            time_response_controls((el_u64)result);response_controls=1;
+            if(el_close((el_u64)fd))fail("time control UDP close");
+            attempt=0;continue;
+        }
+#endif
+        el_i64 installed=el_call(54,time_control,(el_u64)time_packet,(el_u64)result);
+        if(el_close((el_u64)fd)||installed)fail("time authenticate");
+#ifdef EL_NET_AUTHENTICATED_TIME_CONTROLS
+        if(el_call(54,time_control,(el_u64)time_packet,(el_u64)result)!=-13)fail("installed replay");
+        if(el_call(52,time_source,(el_u64)time_scratch,160)!=160)fail("installed replay altered trust");
+        print("AUTHENTICATED_TIME_CONTROLS installed_replay=denied trust=retained\n");
+#endif
+        time_resource_probe("after-install");
+        print("AUTHENTICATED_TIME_RING3_OK response_bytes=");number((el_u64)result);print(" rtc_approval=false\n");return;
+    }
+#ifdef EL_NET_AUTHENTICATED_TIME_TIMEOUT
+    if(el_call(52,time_source,(el_u64)time_scratch,160)!=-EL_AGAIN)fail("timeout installed TLS time");
+    print("AUTHENTICATED_TIME_TIMEOUT_CONTROL attempts=3 sockets=closed tls=uninitialized\n");return;
+#else
+    fail("time UDP timeout");
+#endif
+}
+static void network_time_unavailable(void){
+    for(unsigned i=0;i<1024;i++)time_packet[i]=0xa5;
+    if(el_call(53,time_control,(el_u64)time_packet,1024)!=-13)fail("unapproved entropy time request");
+    for(unsigned i=0;i<1024;i++)if(time_packet[i]!=0xa5)fail("partial time request");
+    if(el_call(52,time_source,(el_u64)time_scratch,160)!=-EL_AGAIN)fail("entropy failure installed TLS time");
+    print("AUTHENTICATED_TIME_ENTROPY_DENIED request=unchanged tls=uninitialized\n");
+}
+static void network_time_expired(void){
+    el_sleep_until(el_ticks()+5);
+    if(el_call(52,time_source,(el_u64)time_scratch,160)!=-EL_STALE)fail("expired authenticated TLS time");
+    print("AUTHENTICATED_TIME_EXPIRED tls=denied errno=116\n");
+}
+static void network_time_tls_denied(void){
+    if(!entropy||!time_source)fail("TLS denial handles");
+    char settings[4][64];
+    const char *keys[]={"ELARA_STDOUT=","ELARA_STDERR=","ELARA_ENTROPY=","ELARA_TLS_TIME="};
+    el_u64 values[]={output,output,entropy,time_source};
+    for(unsigned i=0;i<4;i++){
+        el_u64 at=0;while(keys[i][at]){settings[i][at]=keys[i][at];at++;}
+        char digits[21];unsigned n=0;el_u64 value=values[i];
+        do{digits[n++]=(char)('0'+value%10);value/=10;}while(value);
+        while(n)settings[i][at++]=digits[--n];settings[i][at]=0;
+    }
+    el_string environment[4];for(unsigned i=0;i<4;i++)environment[i]=(el_string){settings[i],el_strlen(settings[i])};
+    el_string args[]={{"/lib/net-https",14},{"www.baidu.com",13},{"/robots.txt",11},
+        {"167772674",9},{0,0},{"0",1}};
+    /* A current bounded deadline reaches the real time authorization gate. */
+    char deadline[21];el_u64 value=el_ticks()+3000;unsigned length=0;
+    do{deadline[length++]=(char)('0'+value%10);value/=10;}while(value);
+    for(unsigned i=0;i<length/2;i++){char c=deadline[i];deadline[i]=deadline[length-1-i];deadline[length-1-i]=c;}
+    args[4]=(el_string){deadline,length};
+    el_u64 handles[]={output,entropy,time_source};
+    el_launch launch={{"/lib/net-https",14},args,6,environment,4,handles,3};
+    el_i64 pid=el_spawn(&launch);if(pid<0)fail("time denial helper spawn");
+    el_i64 status;do{status=el_wait((el_u64)pid);if(status==-EL_AGAIN)el_sleep_until(el_ticks()+1);}while(status==-EL_AGAIN);
+    if(status!=1)fail("time denial helper result");
+    print("AUTHENTICATED_TIME_TLS_DENIED helper_status=1 before_tcp=true\n");
+}
+#endif
 static el_dns_identity network_original;
 static el_u64 network_binding,network_tcp;
 /* These retained controller objects have lazy anonymous backing. Establish
@@ -38,6 +173,9 @@ static void network_prepare_state(void){
     for(unsigned i=0;i<sizeof(network_original);i++)bytes[i]=0;
     *(volatile el_u64 *)&network_binding=0;
     *(volatile el_u64 *)&network_tcp=0;
+#ifdef EL_NET_AUTHENTICATED_TIME
+    time_prepare_state();
+#endif
 }
 static void network_unavailable(int denied){
     el_dns_config snapshot;el_i64 result=el_dns_config_query(1,0,&snapshot);
@@ -138,6 +276,9 @@ int el_main(el_u64 argc,char **argv,char **env){
 #ifdef EL_NET_HTTPS_LIFECYCLE
         if(el_memcmp(*env,"ELARA_ENTROPY=",14)==0)entropy=decimal(*env+14);
         if(el_memcmp(*env,"ELARA_TLS_TIME=",15)==0)time_source=decimal(*env+15);
+#ifdef EL_NET_AUTHENTICATED_TIME
+        if(el_memcmp(*env,"ELARA_TIME_CONTROL=",19)==0)time_control=decimal(*env+19);
+#endif
 #endif
     }
     if(!output)return 122;
@@ -196,6 +337,12 @@ int el_main(el_u64 argc,char **argv,char **env){
         }else if(el_equal(verb,"network-watch")){if(count!=1)fail(verb);network_watch();
         }else if(el_equal(verb,"network-change")){if(count!=1)fail(verb);network_change();
         }else if(el_equal(verb,"network-shell")){if(count!=1)fail(verb);network_shell();
+#ifdef EL_NET_AUTHENTICATED_TIME
+        }else if(el_equal(verb,"network-time")){if(count!=1)fail(verb);network_time();
+        }else if(el_equal(verb,"network-time-unavailable")){if(count!=1)fail(verb);network_time_unavailable();
+        }else if(el_equal(verb,"network-time-expired")){if(count!=1)fail(verb);network_time_expired();
+        }else if(el_equal(verb,"network-time-tls-denied")){if(count!=1)fail(verb);network_time_tls_denied();
+#endif
         }else if(el_equal(verb,"network-query-denied")){if(count!=1)fail(verb);network_unavailable(1);
         }else if(el_equal(verb,"network-unavailable")){if(count!=1)fail(verb);network_unavailable(0);
 #endif

@@ -75,6 +75,7 @@ static OBJECTS: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Protocol {
     Udp,
+    UdpTime,
     Tcp,
     Tcp443,
     Udp6,
@@ -145,6 +146,19 @@ impl Policy {
         policy.protocol = Protocol::Tcp;
         Ok(policy)
     }
+    /// Independently bounded authenticated-time transport. Does not widen DNS
+    /// UDP authority into a 53..2002 interval or confer clock-control authority.
+    pub fn udp_time(
+        interface: InterfaceId,
+        local: [u16; 2],
+        network: Ipv4,
+        prefix: u8,
+        rights: [bool; 2],
+    ) -> Result<Self, Errno> {
+        let mut policy = Self::udp(interface, local, network, prefix, [2002; 2], rights)?;
+        policy.protocol = Protocol::UdpTime;
+        Ok(policy)
+    }
     /// A separate, exact remote-port grant for TLS-capable clients.
     /// It cannot widen the ordinary TCP policy to an interval containing 443.
     pub fn tcp_443(
@@ -182,7 +196,7 @@ impl Policy {
         })
     }
     fn allows(self, request: UdpOpen) -> bool {
-        self.protocol == Protocol::Udp
+        matches!(self.protocol, Protocol::Udp | Protocol::UdpTime)
             && (self.local[0]..=self.local[1]).contains(&request.local_port)
             && (self.remote[0]..=self.remote[1]).contains(&request.peer.port)
             && matches!(self.network, PolicyAddress::V4(network) if network.contains(Ipv4(request.peer.ipv4), self.prefix))
@@ -1047,7 +1061,17 @@ impl SocketServices for Service<'_> {
         self.dhcp_control(caller, action, output)
     }
     fn open_udp(&mut self, caller: Pid, request: UdpOpen) -> Result<u64, Errno> {
-        let policy = self.policy(caller, Protocol::Udp)?;
+        // An explicit time grant owns this class when present. Without one,
+        // preserve an existing general UDP grant's original exact bounds.
+        // Never combine the two grants' ports, prefixes or directions.
+        let policy = if request.peer.port == 2002 {
+            match self.policy(caller, Protocol::UdpTime) {
+                Ok(time) => time,
+                Err(_) => self.policy(caller, Protocol::Udp)?,
+            }
+        } else {
+            self.policy(caller, Protocol::Udp)?
+        };
         if !policy.allows(request) {
             return Err(Errno::Permission);
         }

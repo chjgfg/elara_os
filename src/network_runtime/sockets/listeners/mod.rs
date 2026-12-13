@@ -40,6 +40,7 @@ impl Service<'_> {
             }),
             Protocol::Tcp443
             | Protocol::Udp
+            | Protocol::UdpTime
             | Protocol::Udp6
             | Protocol::Echo
             | Protocol::Echo6 => false,
@@ -69,6 +70,7 @@ impl Service<'_> {
             }
             Protocol::Tcp443
             | Protocol::Udp
+            | Protocol::UdpTime
             | Protocol::Udp6
             | Protocol::Echo
             | Protocol::Echo6 => {
@@ -167,6 +169,7 @@ impl Service<'_> {
             }
             Protocol::Tcp443
             | Protocol::Udp
+            | Protocol::UdpTime
             | Protocol::Udp6
             | Protocol::Echo
             | Protocol::Echo6 => {

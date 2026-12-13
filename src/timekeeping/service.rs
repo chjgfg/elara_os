@@ -25,9 +25,11 @@ impl From<ClockError> for ServiceError {
 }
 pub struct TimeService {
     instance: u64,
-    clock: WallClock,
+    pub(super) clock: WallClock,
     offset: i16,
-    trust: super::trust::State,
+    pub(super) trust: super::trust::State,
+    #[cfg(feature = "authenticated-time")]
+    pub(super) authenticated: super::authenticated::State,
 }
 impl TimeService {
     pub const fn tls_time_object(&self) -> u64 {
@@ -52,12 +54,14 @@ impl TimeService {
                 clock: WallClock::new(domain),
                 offset: 0,
                 trust: super::trust::State::new(),
+                #[cfg(feature = "authenticated-time")]
+                authenticated: super::authenticated::State::new(),
             },
             ClockControl { instance: id },
             RtcWritePermit { instance: id },
         ))
     }
-    fn authorize(&self, control: &ClockControl) -> Result<(), ServiceError> {
+    pub(super) fn authorize(&self, control: &ClockControl) -> Result<(), ServiceError> {
         if control.instance != self.instance {
             return Err(ServiceError::Unauthorized);
         }

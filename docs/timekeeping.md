@@ -2,6 +2,14 @@
 
 本文件是本模块唯一能力和验收账本。正式状态以 [2026-12-01 回执](timekeeping-acceptance-2026-12-01.json) 的 receipt.status、scope 及各检查原始退出码为准；模块验收与全库既存失败分账，不能据模块 passed 宣称全库全绿。
 
+## 2026-12-13：固定公钥认证时间增量（网络正式验收）
+
+在原 TimeService 内新增 authenticated 模块和独立 no_std Roughtime crate；严格双层 Ed25519、nonce/Merkle、委托区间、半径及单调往返上限通过后，暂存并原子发布UTC与有期TLS授权。ClockControl仅在可信组合方；ABI53/54复用原句柄、用户页校验/pin和预算，失败同样计费。普通ClockQuality继续ExternalUnverified，TLS信任独立；认证profile不读写RTC、不使用operator fixture批准。纠正UTC仍按原契约撤销旧TLS授权。
+
+正式能力与原始命令以[网络唯一账本](network.md)2026-12-13节和[权威回执r2](network-authenticated-time-acceptance-2026-12-13-r2.json)为准：1273冻结输入，7次认证profile启动（4次百度/Chinaz公网HTTPS及3次拒绝）、6次原回归、1398共享Rust、6协议、16 timekeeping、4共享no_std和authenticated-time no_std/strict Clippy；12必要性摘门、10篡改拒绝、238 ClientHello截断以及1629成员导出再导入复验通过。原导出命令最后JSON tuple/数组比较退出1的原件保留；补充finalize_r6.py重新完整审计并规范化JSON语义后退出0，r2记载修订，不将原回执当作权威通过。
+
+边界是单固定公钥、有界Draft08/11子集及批准熵/1000ppm漂移假设，不是多源共识或完整Roughtime合规。当前最大半径5秒、含量化/慢钟漂移RTT上限10秒、60000 PIT tick授权；真实半径3秒，但尚未强制draft-11的最小3秒。nonce只防相邻重复，历史新鲜性依赖批准熵。未实现常驻自动刷新、NTP/SNTP、闰秒或发行默认联网策略。资料溯源见[固定官方来源](network-authenticated-time-sources-2026-12-13.json)；原V1模块范围与历史结果仍如下保留。
+
 ## 时间V1交付快照（2026-12-01，9293583）
 
 V1 在本账本列明的独立模块范围内完成，正式回执为 passed、phase=all、scope=timekeeping_v1_affected；628 文件源码清单在 all 及同源 Clippy 补验前后保持一致。

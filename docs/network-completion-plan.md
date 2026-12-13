@@ -87,6 +87,8 @@
 
 ### P3：交付用户指定的完整联网闭环
 
+2026-12-13 最新增量：固定Roughtime公钥的认证时间、真实Ring3百度/Chinaz HTTPS和拒绝profile已正式通过；13次启动（含6原回归）、1398共享Rust、6协议/16时间测试、12必要性对照及独立往返见[权威回执r2](network-authenticated-time-acceptance-2026-12-13-r2.json)与[唯一网络账本](network.md)顶部。单pin、漂移/熵假设、有界Draft08/11子集及原JSON导出比较修订均明确记账；production_time=true，默认发行联网启动策略仍待交付，complete_p3=false。P3通过后仍继续第5节全部11类，不缩减范围。下述旧增量保留各自历史边界。
+
 2026-12-12 最新增量：真实 /data 固定160字节租约记录、同盘重启重新DORA/ARP/DNS/HTTPS及三类坏记录回退正式通过；11次启动、1392共享Rust、4 no_std、netd3841/netcfg1010检查、必要性对照和独立往返见[正式回执](network-lease-persistence-acceptance-2026-12-12.json)与[唯一网络账本](network.md)顶部。lease_persistence_verified=true；5次HTTPS均为私网fixture，未新增公网。记录只提供非可信地址偏好，固定重确认策略不等于通用可配置策略持久化。生产可信时间、默认发行启动策略仍待交付，complete_p3=false。下述旧增量保留各自验收时的历史边界。
 
 2026-12-12 后续增量：真实 VirtIO link down/up 后撤销旧租约/IPv4/路由/DNS/连接，保持受管 netd 身份并重新完整 DORA，再次完成 Ring3 HTTPS，已正式通过；1 次链路启动/2 次私网 TLS fixture HTTPS，另 6 次默认/配置冷暖回归，原生 1388、4 no_std 及必要性对照、证据往返通过。见[正式回执](network-https-link-recovery-acceptance-2026-12-12.json)、[影响面回执](network-https-link-recovery-impact-acceptance-2026-12-12.json)及[唯一网络账本](network.md)顶部。link_recovery_verified=true；未新增公网结果。生产可信时间、持久租约、默认发行启动策略仍未交付，complete_p3=false。以下旧增量保留各自当时边界。

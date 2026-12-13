@@ -1,4 +1,6 @@
 //! UTC wall time and calendar. No host clock is read by this module.
+#[cfg(feature = "authenticated-time")]
+mod authenticated;
 mod calendar;
 mod clock;
 mod command;
@@ -6,6 +8,8 @@ mod format;
 mod rtc;
 mod service;
 mod trust;
+#[cfg(feature = "authenticated-time")]
+pub use authenticated::{AuthenticatedPolicy, AuthenticatedTimeError, RequestDisposition};
 
 pub use calendar::{
     CalendarError, Seconds, UtcDateTime, UtcTimestamp, MAX_UNIX_SECONDS, MIN_UNIX_SECONDS,

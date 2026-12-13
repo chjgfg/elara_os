@@ -1,0 +1,41 @@
+{
+  "schema": "elara.authenticated-time-source-provenance.v1",
+  "retrieved_utc": "2026-12-13T01:25:10.659938+00:00",
+  "sources": [
+    {
+      "url": "https://raw.githubusercontent.com/cloudflare/roughtime/master/ecosystem.json",
+      "local": "target/network-authenticated-time/specs-2026-12-13/cloudflare-ecosystem.json",
+      "bytes": 1285,
+      "sha256": "e25262731aff6305ea2058250b089f1347a9ddacb3a64a271d92ed5e267753b5"
+    },
+    {
+      "url": "https://www.ietf.org/archive/id/draft-ietf-ntp-roughtime-11.txt",
+      "local": "target/network-authenticated-time/specs-2026-12-13/draft-ietf-ntp-roughtime-11.txt",
+      "bytes": 40875,
+      "sha256": "fd101d52e2cc2fdc014d8883a894bd13be8e8f11995e6ef268a6613ab0335835"
+    }
+  ],
+  "server": {
+    "name": "time.txryan.com",
+    "version": "IETF-Roughtime",
+    "publicKeyType": "ed25519",
+    "publicKey": "iBVjxg/1j7y1+kQUTBYdTabxCppesU/07D4PMDJk2WA=",
+    "addresses": [
+      {
+        "protocol": "udp",
+        "address": "time.txryan.com:2002"
+      }
+    ]
+  },
+  "pinned_key_hex": "881563c60ff58fbcb5fa44144c161d4da6f10a9a5eb14ff4ec3e0f303264d960",
+  "scope": "bounded draft-08/draft-11 verifier; single pinned server; no full protocol-conformance claim",
+  "draft11_minimum_radius_seconds": 3,
+  "implementation_minimum_radius_enforced": false,
+  "implementation_maximum_radius_seconds": 5,
+  "real_formal_response_radius_seconds": 3,
+  "notes": [
+    "The public registry is source provenance, not an independent trust anchor or server honesty proof.",
+    "The immutable draft is pinned by SHA-256; the ecosystem registry URL is mutable.",
+    "Archive/source snapshots are separate from the formal-r6 frozen executable evidence."
+  ]
+}

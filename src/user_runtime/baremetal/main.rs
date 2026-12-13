@@ -28,12 +28,14 @@ mod platform_time;
     feature = "network-tls-time-probe",
     feature = "network-https-shell-probe"
 ))]
+#[cfg(not(feature = "network-authenticated-time"))]
 use device::rtc as rtc_device;
 #[cfg(any(
     feature = "network-tls-time-probe",
     feature = "network-https-shell-probe"
 ))]
 #[allow(dead_code)]
+#[cfg(not(feature = "network-authenticated-time"))]
 #[path = "../../device/baremetal/rtc.rs"]
 mod rtc_hardware;
 #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
@@ -258,6 +260,35 @@ impl Io {
     }
 }
 impl DeviceIo for Io {
+    #[cfg(feature = "network-authenticated-time")]
+    fn begin_authenticated_time(
+        &mut self,
+        object: u64,
+        ticks: u64,
+        output: &mut [u8],
+    ) -> Result<(), Errno> {
+        if object != self.time.control_object() {
+            return Err(Errno::Permission);
+        }
+        let mut seed = [0; crate::entropy::HEADER_BYTES + 32];
+        match self.entropy.read(self.entropy.identity().object, &mut seed) {
+            IoResult::Complete(n) if n == seed.len() => {}
+            IoResult::Failed { error, .. } => return Err(error),
+            _ => return Err(Errno::Io),
+        }
+        let mut nonce = [0; 32];
+        nonce.copy_from_slice(&seed[crate::entropy::HEADER_BYTES..]);
+        self.time.begin(object, ticks, nonce, output)
+    }
+    #[cfg(feature = "network-authenticated-time")]
+    fn complete_authenticated_time(
+        &mut self,
+        object: u64,
+        ticks: u64,
+        response: &[u8],
+    ) -> Result<(), Errno> {
+        self.time.complete(object, ticks, response)
+    }
     #[cfg(any(
         feature = "network-tls-time-probe",
         feature = "network-https-shell-probe"

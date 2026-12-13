@@ -1,5 +1,17 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-13：固定 Roughtime 公钥认证时间与公网 HTTPS（本块正式通过，P3 继续）
+
+受管 init 经原 DHCP/NSS 解析 time.txryan.com:2002，内核持有固定 Ed25519 公钥、批准熵 nonce、原 PIT 单调采样及策略；DNS 响应不能选择信任公钥。独立无分配 no_std Roughtime crate 严格验证委托与响应两层 Ed25519、nonce/Merkle、整个签名区间的委托有效期、最大半径及往返上限。ABI53/54 复用原 Runtime、读写句柄、用户页权限/pin 和 I/O 预算，验签失败同样计费；独立 Protocol::UdpTime/UDP2002 授权不扩大 DNS UDP53 权限。成功时原子安装 UTC、误差及有期 TLS 授权；失败不发布半份锚点或续期旧授权。普通时钟质量仍为 ExternalUnverified，TLS 信任单独表达。认证 profile 不读写 RTC，不批准 fixture 时间。
+
+信任边界：单一固定服务，不代表多源共识或服务诚实性证明。公钥为 881563c60ff58fbcb5fa44144c161d4da6f10a9a5eb14ff4ec3e0f303264d960；[官方资料与固定摘要](network-authenticated-time-sources-2026-12-13.json)保存注册表和 draft-11 来源。实现是有界 Draft08/11 子集：最大响应4096字节，当前 ABI 单包1472字节；策略最大半径5秒，包含两个量化边沿和慢钟漂移的往返上限10秒，漂移假设1000ppm，授权60000个原PIT tick（约600秒）。draft-11规定半径至少3秒，当前实现未强制此下限，真实正式响应均为3秒，因此不宣称完整规范合规。nonce只检测相邻重复，任意历史新鲜性依赖批准熵；本地振荡器漂移和固定服务是显式假设。尚未实现自动刷新或默认发行常驻启动。
+
+正式命令：python -X utf8 -B -u tools/network/authenticated_time_acceptance.py --out-dir target/network-authenticated-time/formal-r6 --formal，退出0，输出 AUTHENTICATED_TIME_FORMAL_RESULTS_OK boots=7 public_https=4 controls=12 native=1398 complete_p3=false。同一磁盘百度/Chinaz/百度/Chinaz共4次真实Ring3启动，每次重新DORA/ARP/NSS、两份真实签名时间响应、HTTPS200/curl0/verify_flags0及全部服务/DMA回收；无公网超时。另有无批准熵、3次有界接收超时、实际成功授权后过期3个拒绝profile，均在TCP443前拒绝。超时fixture抑制TX，只证明真实receive/close超时，不能称公网丢包实验。另6次默认max/SSE及network-config冷暖回归通过，总计13次启动。共享Rust1398、4项no_std、6项协议、16项timekeeping、authenticated-time no_std/strict Clippy、12项指定业务断言摘门均通过；预期exit101仅用于摘门必要性。
+
+独立导出命令 tools/network/authenticated_time_verify.py 对formal-r6完成报文双签名、nonce、误差、DNS/SNI、真实内核/卷/ELF、同盘日志、原回归和重新导入审计，但最终JSON读回比较因Python timeout tuple转JSON数组退出1。原[退出1回执](network-authenticated-time-acceptance-2026-12-13.json)保留溯源，虽含milestone_passed字段也不具权威性。正式补充命令 python -X utf8 -B -u target/network-authenticated-time/finalize_r6.py 退出0，输出 AUTHENTICATED_TIME_EVIDENCE_OK boots=7 public_https=4 roundtrip=true serialization_reconciled=true complete_p3=false；使用原固定复验器重审原件与重新导入副本，逐件重算归档摘要，核对完整结果JSON语义，未改生产或冻结判据。权威[正式回执r2](network-authenticated-time-acceptance-2026-12-13-r2.json)明确记录上述错误与修正。冻结1273件输入；正式原件1628件、487636819字节（不含formal.json），归档1629成员，SHA-256 88c8b45c16dc7ace451f1eaaa398ea769b5e7c6c7c8b1cff6bc86628ce8503a0；10类篡改和238种ClientHello逐长度截断拒绝。formal-r1～r5保留各自失败/开发边界，不拼接。
+
+production_time=true仅指上述固定公钥及漂移假设下的生产来源路径；lease_persistence_verified=true、configurable_policy_persistence=false、complete_p3=false。默认发行联网启动策略仍缺，随后继续完整计划第5节11类。单提交、main冻结内容核验、双远端交付结果以本块target/network-authenticated-time下实际回执为准；未见delivered不能推定已双推。本块尚无删除授权，不删除旧批、共享缓存或worktree。Windows配置及宿主时钟修改0。
+
 ## 2026-12-12：真实 /data 租约持久化与同盘重启重新确认（本块正式通过）
 
 受管 netd 在原真实裸机 /data 写入固定160字节 /data/netd.lease，复用原双快照日志、Runtime预算与文件授权。记录带格式版本、序号、显示接口索引、固定重新确认策略版本、历史租约和损坏校验；校验不是认证，显示索引不是跨启动设备身份或授权。旧地址仅作为新 DISCOVER option50 偏好，绝不直接恢复旧地址、路由、DNS或旧单调时钟有效期。必须获得全新 OFFER/REQUEST/ACK、实际提交并完成原ARP冲突探测；服务器可另选地址。失租写空记录，不变快照不重复写；sync等待保留原句柄及显式待同步阶段，避免每tick重写日志，先完成待同步记录再提交最新空记录。I/O、权限、容量、短读写、sync或序号失败退出78，由原服务管理器有界监督。失败注入和失租空记录在原生模型验收，未冒称真实硬件断电故障验收。

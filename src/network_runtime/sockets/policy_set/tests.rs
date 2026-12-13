@@ -369,3 +369,82 @@ fn combined_grants_reject_foreign_runtime_and_exited_process_before_mutation() {
         s.close(b);
     });
 }
+
+#[test]
+fn authenticated_time_grant_keeps_dns_bounds_and_existing_udp_authority() {
+    fixture(|s, r, i, p, q| {
+        // Existing explicit UDP authority includes 2002. Introducing a new grant
+        // class must not silently revoke an already authorized transport.
+        s.authorize(
+            r,
+            p,
+            Policy::udp(i, [55000; 2], Ipv4::LOOPBACK, 32, [2002; 2], [true; 2]).unwrap(),
+        )
+        .unwrap();
+        let old = s.open_udp(p, req(55000, 2002));
+        assert!(old.is_ok(), "existing explicit UDP/2002 authority survives");
+        s.close(old.unwrap());
+        let dns = Policy::udp(i, [53000; 2], Ipv4::LOOPBACK, 32, [53; 2], [true; 2]).unwrap();
+        let time = Policy::udp_time(i, [55000; 2], Ipv4::LOOPBACK, 32, [true, false]).unwrap();
+        s.authorize_policies(r, q, PolicySet::pair(dns, time).unwrap())
+            .unwrap();
+        let mut allowed = req(55000, 2002);
+        allowed.write = false;
+        let opened = s.open_udp(q, allowed);
+        assert!(
+            opened.is_ok(),
+            "dedicated authenticated-time UDP grant must remain usable"
+        );
+        let id = opened.unwrap();
+        assert_eq!(s.send(id, b"not writable"), Err(Errno::Permission));
+        s.close(id);
+        for request in [
+            req(53000, 2002),
+            req(55000, 53),
+            req(55000, 2001),
+            req(55000, 2003),
+            req(55000, 2002),
+        ] {
+            assert_eq!(s.open_udp(q, request), Err(Errno::Permission));
+        }
+        let mut foreign = allowed;
+        foreign.peer.ipv4 = [127, 0, 0, 2];
+        assert_eq!(s.open_udp(q, foreign), Err(Errno::Permission));
+        let id = s.open_udp(q, req(53000, 53)).unwrap();
+        s.close(id);
+        s.forget(p);
+        s.forget(q);
+        assert_eq!(
+            (s.stats().actors, s.stats().sockets, s.stats().references),
+            (0, 0, 0)
+        );
+    });
+}
+
+#[test]
+fn authenticated_time_udp_policy_rejects_dns_and_adjacent_ports() {
+    fixture(|s, r, interface, process, _| {
+        let time =
+            Policy::udp_time(interface, [55000; 2], Ipv4::LOOPBACK, 32, [true, false]).unwrap();
+        s.authorize(r, process, time).unwrap();
+        let mut allowed = req(55000, 2002);
+        allowed.write = false;
+        let opened = s.open_udp(process, allowed);
+        assert!(opened.is_ok(), "pinned time port remains allowed");
+        s.close(opened.unwrap());
+        for peer_port in [53, 2001, 2003] {
+            let mut request = req(55000, peer_port);
+            request.write = false;
+            assert_eq!(
+                s.open_udp(process, request),
+                Err(Errno::Permission),
+                "authenticated-time grant must exclude DNS and adjacent UDP ports"
+            );
+        }
+        s.forget(process);
+        assert_eq!(
+            (s.stats().actors, s.stats().sockets, s.stats().references),
+            (0, 0, 0)
+        );
+    });
+}

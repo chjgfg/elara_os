@@ -3,11 +3,11 @@ use super::{Errno, Policy, Protocol};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PolicySet {
-    policies: [Option<Policy>; 7],
+    policies: [Option<Policy>; 8],
 }
 impl PolicySet {
     pub fn single(policy: Policy) -> Self {
-        let mut policies = [None; 7];
+        let mut policies = [None; 8];
         policies[Self::index(policy.protocol)] = Some(policy);
         Self { policies }
     }
@@ -55,6 +55,7 @@ impl PolicySet {
             Protocol::Echo => 4,
             Protocol::Echo6 => 5,
             Protocol::Tcp443 => 6,
+            Protocol::UdpTime => 7,
         }
     }
     pub(super) fn get(self, protocol: Protocol) -> Result<Policy, Errno> {

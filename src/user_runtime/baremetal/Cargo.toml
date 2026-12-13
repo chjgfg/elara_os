@@ -6,6 +6,9 @@ publish = false
 [workspace]
 [features]
 service-manager = []
+authenticated-time = ["dep:elara-roughtime"]
+network-authenticated-time = ["authenticated-time", "network-https-lifecycle-probe"]
+network-authenticated-time-short-lease-control = ["network-authenticated-time"]
 network-netd-supervision = ["service-manager", "network-external-probe"]
 # Necessity image: same service/boot/wire, without the DHCP grant.
 network-netd-supervision-denied-control = ["network-netd-supervision"]
@@ -112,6 +115,7 @@ network-dhcp-dns-probe = ["network-external-probe"]
 network-socket-msix-probe = ["network-msix-probe", "network-socket-probe"]
 network-msix-probe = ["device-msix", "network-irq-probe"]
 [dependencies]
+elara-roughtime = { path = "../../timekeeping/roughtime", optional = true }
 smoltcp = { version = "=0.14.0", optional = true, default-features = false, features = ["medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-reno", "iface-max-addr-count-3"] }
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("memory-host"))'] }

@@ -106,6 +106,8 @@ mod diagnostics_tests;
 mod entropy_tests;
 #[path = "time/tests.rs"]
 mod time_tests;
+#[path = "time/authenticated_tests.rs"]
+mod authenticated_time_tests;
 #[path = "environment_tests.rs"]
 mod environment_tests;
 #[path = "interpreter_tests.rs"]

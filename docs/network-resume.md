@@ -1,6 +1,36 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-12：真实租约持久化与重启重新确认正式通过，P3继续）
+## 当前接续（2026-12-13：认证时间正式通过，正在交付主线）
+
+主线目标仍按[完整网络计划](network-completion-plan.md)：先完成P3，再连续推进第5节11类。唯一能力账本为[network.md](network.md)顶部。认证时间formal-r6已退出0：7次认证profile启动、4公网HTTPS、12必要性对照、1398共享测试、6协议/16时间测试、6次原回归均通过。production_time=true仅在固定公钥/批准熵/1000ppm漂移的明确边界内；complete_p3=false，默认发行联网策略仍缺。
+
+独立复验原命令在完成归档/重新导入审计后，最后JSON读回比较因Python tuple转数组退出1，原[回执](network-authenticated-time-acceptance-2026-12-13.json)保留但不具权威性。实际成功命令 python -X utf8 -B -u target/network-authenticated-time/finalize_r6.py 重新审计原件和重新导入副本、逐件核归档并规范化JSON结果，退出0；[正式回执r2](network-authenticated-time-acceptance-2026-12-13-r2.json)为权威。归档1629成员，SHA-256 88c8b45c16dc7ace451f1eaaa398ea769b5e7c6c7c8b1cff6bc86628ce8503a0，10类篡改和238种ClientHello截断拒绝。冻结1273件输入，原复验器摘要a400611f68f3cdb49f768defbcbe1bc503b9810d5a311fb3c58e444a60966973不变。
+
+当前开发分支codex/network-authenticated-time，基线84659fd6b9b26f44219da7644ce25490650a60e2。正在同步4份账本、精确文件单提交；main核验和双远端状态须读取target/network-authenticated-time/main-verification-2026-12-13.json及delivery-2026-12-13.json的真实内容，文件不存在不能推定已完成。交付后直接继续默认发行联网启动策略，复用原service-manager与diagnostics；原工具JSON tuple根因在后续新冻结中修正，不能改写r6封存。
+
+其他会话15件输入按原保护清单核对；不提交或还原.gitattributes、README.md、Shell及interactive文件。共享缓存与旧worktree保留。无本块删除授权，旧批全部保留；Windows配置及宿主时钟修改0。以下为历史阶段，不再用其中“当前运行中/生产时间未交付”覆盖本节。
+
+## 历史接续（2026-12-13：认证时间 formal-r6 运行阶段）
+
+当前实际命令：python -X utf8 -B -u tools/network/authenticated_time_acceptance.py --out-dir target/network-authenticated-time/formal-r6 --formal。持久进程会话为42284；先查真实进程、formal.json及串口进度，不能重复启动或覆盖该批。冻结1273件输入，独立复验器SHA-256为a400611f68f3cdb49f768defbcbe1bc503b9810d5a311fb3c58e444a60966973。运行期间不修改冻结源码或工具。
+
+formal-r5已跑完7次认证时间启动和6次原回归，但独立观察器发现合法UDP超时重试、原生摘门消息及SNI截断边界等判据错误；旧批只保留开发证据。修正后以全新formal-r6冻结完整重跑，不能将r5结果拼入本批。独立开发复核已通过6次原回归、10类篡改拒绝和238种ClientHello截断，均不抵充r6正式结果。
+
+本批通过后运行tools/network/authenticated_time_verify.py的独立审核与导出再导入，目标为target/network-authenticated-time/roundtrip-r6及docs/network-authenticated-time-acceptance-2026-12-13.json；这两个路径在启动本批时均不存在，调用前须重新核对。随后更新network.md与timekeeping.md，单提交、main冻结内容核验、双远端push及ls-remote。本块未交付前production_time仍不得认领；默认发行联网策略及计划第5节11类保持待推进。
+
+以下2026-12-12开发记录保留其当时边界。
+
+按 docs/network-completion-plan.md 第3节逐块交付、第4节先补联网闭环，随后继续第5节全部11类。当前开发分支 codex/network-authenticated-time，基线 main 为84659fd6b9b26f44219da7644ce25490650a60e2；当前块未提交、未合main、未双推。唯一能力账本仍是 network.md，不能将下列开发结果认领为正式完成。
+
+实际命令 python -X utf8 -B -u tools/network/authenticated_time_acceptance.py --out-dir target/network-authenticated-time/dev-matrix-r1 --guest-only 已退出0，输出 AUTHENTICATED_TIME_GUEST_RESULTS_OK boots=7 public_https=4 formal_acceptance=false。同一源码完成百度/Chinaz各两次真实公网HTTPS200与同盘重启，以及无批准熵、三次有界收包超时、授权过期三个真实Ring3拒绝profile；全部服务资源和DMA回收通过。超时fixture抑制发送，只证明有界receive/close拒绝，不能称公网丢包实验。原件和失败批次均保留。
+
+可信时间使用固定Roughtime公钥、内核批准熵nonce和单调计时，严格双层Ed25519及Merkle证明，原子安装有期TLS授权；普通时钟仍ExternalUnverified。认证profile不读写RTC、不批准fixture时间；单一固定服务信任及本地振荡器漂移为显式假设，不声称多源共识。nonce仅检测相邻重复，任意历史重复依赖批准熵的新鲜随机性质，不能声称全历史检测。最新审计补齐请求期间慢钟漂移边界，源码已经改变；dev-matrix-r1只保留开发证据，不抵充新冻结的正式验收。
+
+init首次DNS曾多占一页，r8缺页现场定位为常驻用户栈第二页首次按需建立；现通过原Runtime预先建立原有4页栈、在基线前计入归属，未扩栈或改变资源相等判据。r9及上述7boot全部零泄漏。下一步：协议/授权/预算等必要性摘门、共享影响面、冻结正式契约与独立wire签名/构建身份/证据往返复验，再按计划完成main与双远端交付。P3默认发行联网策略及后续11类仍待推进。
+
+保护其他会话.gitattributes、README.md、docs/shell-scripting.md、tests/script_cli.rs及原保护清单；保留共享缓存、旧worktree和全部失败原件；本块尚无删除授权。Windows配置修改0，宿主时钟修改0。
+
+## 历史接续（2026-12-12：真实租约持久化与重启重新确认正式通过，P3继续）
 
 开发分支codex/network-lease-persistence，基线477c90622ac8cdfe7020fbef6269531a2b729f17。本块单中文提交、main内容核验及双远端push/ls-remote身份读取target/network-lease-persistence/delivery-2026-12-12.json和main-verification-2026-12-12.json；交付回执未存在前不得推定已推送。唯一能力入口为network.md顶部及network-lease-persistence-acceptance-2026-12-12.json。
 

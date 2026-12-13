@@ -84,6 +84,24 @@ pub trait DeviceIo {
             error: Errno::NotImplemented,
         }
     }
+    /// Separate write+read capability; user transport cannot choose key, nonce,
+    /// send timestamp, elapsed time or policy. Runtime pins and charges first.
+    fn begin_authenticated_time(
+        &mut self,
+        _object: u64,
+        _ticks: u64,
+        _out: &mut [u8],
+    ) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
+    fn complete_authenticated_time(
+        &mut self,
+        _object: u64,
+        _ticks: u64,
+        _response: &[u8],
+    ) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
     fn read(&mut self, object: u64, out: &mut [u8]) -> IoResult;
     fn write(&mut self, object: u64, data: &[u8]) -> IoResult;
     /// Platform crash store; Runtime authorizes raw access before calling.
@@ -257,6 +275,7 @@ pub(super) fn execute<
     match call.number {
         super::diagnostics::SYSCALL => super::diagnostics::execute(r, pid, call, io),
         49 => super::sockets::execute(r, pid, call, io),
+        53 | 54 => super::time::authenticated(r, pid, call, io),
         48 => super::environment::execute(r, pid, call, io),
         40..=47 => super::signals::execute(r, pid, call),
         38 | 39 => super::ipc::execute(r, pid, call, io),

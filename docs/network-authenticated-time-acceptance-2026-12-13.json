@@ -1,0 +1,237 @@
+{
+  "schema": "elara.authenticated-time-acceptance.v1",
+  "status": "milestone_passed",
+  "result": {
+    "public_boots": [
+      {
+        "exit_code": 33,
+        "host": "www.baidu.com",
+        "control": null,
+        "requests": 3,
+        "verified_replies": [
+          {
+            "local_port": 55000,
+            "nonce": "cec915876829158cc132776acb772c616e86e82bfc2c4ff9f5505270cf5f8a6c",
+            "request_sha256": "529ff8f245410ec173d59fdbaa67f2595d29aba9e22ac1f125238a0d355acb89",
+            "midpoint": 1797124247,
+            "radius": 3,
+            "delegation_min": 1797095161,
+            "delegation_max": 1797181561,
+            "version": 2147483659,
+            "packet_sha256": "f5b23772460ca9de9688c53798f168decd5ba033181fb887bcb6f7991fe13867"
+          },
+          {
+            "local_port": 55001,
+            "nonce": "bef20806e031e738ac7ee666dcfc11ef5475b58ecff72d545f862771e26dd8e3",
+            "request_sha256": "88c7a467c69e1d8ed7babce70a2a5a1037de621dd783f49b7d506dd28e38ff80",
+            "midpoint": 1797124247,
+            "radius": 3,
+            "delegation_min": 1797095161,
+            "delegation_max": 1797181561,
+            "version": 2147483659,
+            "packet_sha256": "91edaa63ef6929daf8de206e3fc8c442246391d2fc92d03a9ffb31a7edc62e1d"
+          }
+        ],
+        "timeouts": [],
+        "kernel_sha256": "4a1a3a2df2068eeaab74d8b1671ff0cbc18930f0d7227aa72cb8942ae5d57c64",
+        "disk_sha256": "c8296f59f44803c78f39268c14d5a3aa100b5fb7d0915cb7d7e19140914a5c0a",
+        "journal_before": "06da35fdfe464d39d3994ecdfa367195c2b3453ccb33acef1390c2d9d0d09c27",
+        "journal_after": "2466295ff48d615ae5c8b0fb8d8b4fa4a997f13e0bb47bb6fec1b98856b50264"
+      },
+      {
+        "exit_code": 33,
+        "host": "ping.chinaz.com",
+        "control": null,
+        "requests": 3,
+        "verified_replies": [
+          {
+            "local_port": 55000,
+            "nonce": "7215040523df3025ac5e2c29ac57872d2d26f077529b67c75ad2e434dec68aeb",
+            "request_sha256": "caf62bcdac341598ea632f4bb155ba33d04de5ffb44cb721b99e746a9d3c7a1e",
+            "midpoint": 1797124278,
+            "radius": 3,
+            "delegation_min": 1797095161,
+            "delegation_max": 1797181561,
+            "version": 2147483659,
+            "packet_sha256": "dd7f09bdd36b7706644cec90a8e3fddc95af6584f9fd39239cba70722b6f8f2f"
+          },
+          {
+            "local_port": 55001,
+            "nonce": "8edb518685f94a0d127c2ca4d0fcfac62de62cec6d9f478692572aa3c9fb50d7",
+            "request_sha256": "2b7cd20ca4f88854d1a259b8c9faceedaa2ba9a54f7d7b3832836278239f93c7",
+            "midpoint": 1797124279,
+            "radius": 3,
+            "delegation_min": 1797095161,
+            "delegation_max": 1797181561,
+            "version": 2147483659,
+            "packet_sha256": "4b4ff86edd14256adeab5eed39fef7f52322c0ab2be8bde9d331a59286bad2ff"
+          }
+        ],
+        "timeouts": [],
+        "kernel_sha256": "4a1a3a2df2068eeaab74d8b1671ff0cbc18930f0d7227aa72cb8942ae5d57c64",
+        "disk_sha256": "c8296f59f44803c78f39268c14d5a3aa100b5fb7d0915cb7d7e19140914a5c0a",
+        "journal_before": "2466295ff48d615ae5c8b0fb8d8b4fa4a997f13e0bb47bb6fec1b98856b50264",
+        "journal_after": "233d8856612bf0af2fc5d7c09f8c3997c27e07b833adda980a2186b6dca8b90b"
+      },
+      {
+        "exit_code": 33,
+        "host": "www.baidu.com",
+        "control": null,
+        "requests": 3,
+        "verified_replies": [
+          {
+            "local_port": 55000,
+            "nonce": "6963e3c404cb2c206de2d8270417b4393e2ef5582252ebba7b16bc4f264eeb22",
+            "request_sha256": "4b0cfadd479c14b74a6076287c6cbbd61f283bfda35d8c9950f16ea4c223d810",
+            "midpoint": 1797124314,
+            "radius": 3,
+            "delegation_min": 1797095161,
+            "delegation_max": 1797181561,
+            "version": 2147483659,
+            "packet_sha256": "3991593a37f0e8604fd858112658933fc88da69fcf22264f6f0f73c05594095c"
+          },
+          {
+            "local_port": 55001,
+            "nonce": "efe427a3e64524c71dc2442c5f24c1cb27c3182f63a4c79b613a3ed77e38aca2",
+            "request_sha256": "f7ed106fa671ae00efb24d43a1faf955b85b3fe88f79225cc415bd81a51af7e1",
+            "midpoint": 1797124314,
+            "radius": 3,
+            "delegation_min": 1797095161,
+            "delegation_max": 1797181561,
+            "version": 2147483659,
+            "packet_sha256": "920aa8214051f3f4264bf083d34ae7566d86ccaf4a87ddb1b8f4ffdde4df8270"
+          }
+        ],
+        "timeouts": [],
+        "kernel_sha256": "4a1a3a2df2068eeaab74d8b1671ff0cbc18930f0d7227aa72cb8942ae5d57c64",
+        "disk_sha256": "c8296f59f44803c78f39268c14d5a3aa100b5fb7d0915cb7d7e19140914a5c0a",
+        "journal_before": "233d8856612bf0af2fc5d7c09f8c3997c27e07b833adda980a2186b6dca8b90b",
+        "journal_after": "62b846a4f7d04b9219084f178a757c0978e45e53bfeaef43bd6a25062145f146"
+      },
+      {
+        "exit_code": 33,
+        "host": "ping.chinaz.com",
+        "control": null,
+        "requests": 3,
+        "verified_replies": [
+          {
+            "local_port": 55000,
+            "nonce": "398f233145de812a5c00d806f4b4e64660bc0326696d75cad70b89e6e38a612a",
+            "request_sha256": "e1d199e374e8febda70930161fe10827d3d0b6f32c483d817ebdcb345d1aacfa",
+            "midpoint": 1797124383,
+            "radius": 3,
+            "delegation_min": 1797095161,
+            "delegation_max": 1797181561,
+            "version": 2147483659,
+            "packet_sha256": "82e82045d56208b624056892f6448a4e5684033921b66ebd585e68cfbdeb6571"
+          },
+          {
+            "local_port": 55001,
+            "nonce": "059f55db261156f3d06b67daab57fb8777ef01f79020542a19e96831846355e5",
+            "request_sha256": "58a29e226adac6ac4edcdb39a67afdd8e00c34c675afcab792a4cf6aa1e124e9",
+            "midpoint": 1797124384,
+            "radius": 3,
+            "delegation_min": 1797095161,
+            "delegation_max": 1797181561,
+            "version": 2147483659,
+            "packet_sha256": "63577cd201f61537ff4fafad4bf8dea0165d34a57e6c85c1efd6e6dcc1a7c516"
+          }
+        ],
+        "timeouts": [],
+        "kernel_sha256": "4a1a3a2df2068eeaab74d8b1671ff0cbc18930f0d7227aa72cb8942ae5d57c64",
+        "disk_sha256": "c8296f59f44803c78f39268c14d5a3aa100b5fb7d0915cb7d7e19140914a5c0a",
+        "journal_before": "62b846a4f7d04b9219084f178a757c0978e45e53bfeaef43bd6a25062145f146",
+        "journal_after": "90cc889e60faabe59c4cfe82d4543f4d49519cd9a51ebf85ea8bd11317938e82"
+      }
+    ],
+    "negative_profiles": [
+      {
+        "exit_code": 33,
+        "host": null,
+        "control": "entropy",
+        "requests": 0,
+        "verified_replies": [],
+        "timeouts": [],
+        "kernel_sha256": "0ed66cd26cd92e106153eaff3b7ba706700e292953cdeb2ab153f10e9755f15b",
+        "disk_sha256": "ff18e5d74576e617878de871241b948e50b00c6ac155aea228e072f040865dd8",
+        "journal_before": "06da35fdfe464d39d3994ecdfa367195c2b3453ccb33acef1390c2d9d0d09c27",
+        "journal_after": "3873a97ffa8f73df40fff37eb1d26e88db744e4f920fae4db2b5e0f2222b6dfa"
+      },
+      {
+        "exit_code": 33,
+        "host": null,
+        "control": "timeout",
+        "requests": 3,
+        "verified_replies": [],
+        "timeouts": [
+          [
+            "1",
+            "55000"
+          ],
+          [
+            "2",
+            "55001"
+          ],
+          [
+            "3",
+            "55002"
+          ]
+        ],
+        "kernel_sha256": "4a1a3a2df2068eeaab74d8b1671ff0cbc18930f0d7227aa72cb8942ae5d57c64",
+        "disk_sha256": "85caec68263b4af109184d84a101aec483fc765f241ebe8c064bfc2e8bf7f04e",
+        "journal_before": "06da35fdfe464d39d3994ecdfa367195c2b3453ccb33acef1390c2d9d0d09c27",
+        "journal_after": "28f16494fd54dfce2a34492a777bbd9c645ea35d083d99faffcc99a7ad859187"
+      },
+      {
+        "exit_code": 33,
+        "host": null,
+        "control": "expired",
+        "requests": 1,
+        "verified_replies": [
+          {
+            "local_port": 55000,
+            "nonce": "00754d0e7dfc17ecdeb23287d32365b96d7ba4784448cba6d54c09c765ea224e",
+            "request_sha256": "22cb738a1ef7640dd381ad93a03e2acc013497645108b18f207b46a0cddf1106",
+            "midpoint": 1797124868,
+            "radius": 3,
+            "delegation_min": 1797095161,
+            "delegation_max": 1797181561,
+            "version": 2147483659,
+            "packet_sha256": "3848fe4bbb5996e0cade61e99b703ce9fb47081003880b435fb256da999f6fc8"
+          }
+        ],
+        "timeouts": [],
+        "kernel_sha256": "afaa72635cc8177083b923738d0ceb94d53d88facabecd7ace8859df994d7310",
+        "disk_sha256": "8261310bb2d94a196dd853cb7028b17fdb7c358f28815f5cfa709116dd95ff3b",
+        "journal_before": "06da35fdfe464d39d3994ecdfa367195c2b3453ccb33acef1390c2d9d0d09c27",
+        "journal_after": "0535b8bb4ce60c69dab64b5ac07a12b3c3d9f8daee42c29ec844b428423947ee"
+      }
+    ],
+    "native_tests": 1398,
+    "source_files": 1273,
+    "files": 1628,
+    "bytes": 487636819,
+    "production_time": true,
+    "complete_p3": false
+  },
+  "archive": "target/network-authenticated-time/roundtrip-r6/evidence.tar.gz",
+  "archive_sha256": "88c8b45c16dc7ace451f1eaaa398ea769b5e7c6c7c8b1cff6bc86628ce8503a0",
+  "archive_members": 1629,
+  "controls": [
+    "bad-signature",
+    "bad-nonce",
+    "foreign-request-nonce",
+    "missing-reply",
+    "duplicate-reply",
+    "missing-nonce-record",
+    "fabricated-timeout",
+    "wrong-public-host",
+    "invalid-certificate-result",
+    "unrelated-necessity-panic"
+  ],
+  "sni_truncations_rejected": 238,
+  "roundtrip": true,
+  "production_time": true,
+  "complete_p3": false,
+  "windows_configuration_changes": 0
+}

@@ -73,14 +73,31 @@ pub fn launch(k: &mut Kernel) -> usize {
             .runtime
             .grant(parent.pid, k.io.time.object(), true, false)
             .unwrap();
-        (
+        #[cfg(feature = "network-authenticated-time")]
+        let time_control = k
+            .runtime
+            .grant(parent.pid, k.io.time.control_object(), true, true)
+            .unwrap();
+        #[cfg(feature = "network-authenticated-time")]
+        let result = (
+            [
+                env.clone(),
+                format!("ELARA_ENTROPY={entropy}"),
+                format!("ELARA_TLS_TIME={time}"),
+                format!("ELARA_TIME_CONTROL={time_control}"),
+            ],
+            [output, entropy, time, time_control],
+        );
+        #[cfg(not(feature = "network-authenticated-time"))]
+        let result = (
             [
                 env.clone(),
                 format!("ELARA_ENTROPY={entropy}"),
                 format!("ELARA_TLS_TIME={time}"),
             ],
             [output, entropy, time],
-        )
+        );
+        result
     };
     #[cfg(feature = "network-https-lifecycle-probe")]
     let (environment, inherited) = (settings.each_ref().map(|s| s.as_bytes()), &handles[..]);
@@ -97,6 +114,21 @@ pub fn launch(k: &mut Kernel) -> usize {
             &mut k.io,
         )
         .expect("real Ring3 init load");
+    #[cfg(feature = "network-authenticated-time")]
+    {
+        // NSS can reach a previously untouched page of the retained controller
+        // stack. Establish its bounded ownership before init compares child
+        // resources; final controller exit still must reclaim every page.
+        for page in 0..crate::user_runtime::STACK_PAGES {
+            k.runtime
+                .fault(
+                    child.pid,
+                    crate::user_runtime::STACK_BASE + page as u64 * crate::memory::PAGE_SIZE,
+                    crate::memory::Access::Write,
+                )
+                .expect("resident authenticated-time controller stack");
+        }
+    }
     #[cfg(feature = "network-https-lifecycle-probe")]
     {
         k.io.network.lifecycle_start(&mut k.runtime, child.pid);
