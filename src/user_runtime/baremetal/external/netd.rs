@@ -4,7 +4,7 @@ use crate::{
     network::dhcp::Config,
     service_manager::{Control, Instance, Kind, Phase, Ready},
     user_runtime::{
-        sockets::{DhcpAction, SocketServices},
+        sockets::{DhcpAction, DhcpPolicyAction, SocketServices},
         Errno,
     },
 };
@@ -22,6 +22,7 @@ pub(super) struct Supervision {
     binding: Binding,
     observed: Option<(Phase, u64)>,
     lease: Option<u64>,
+    policy: Option<u64>,
 }
 impl Probe {
     /// Called under the original kernel Guard after supervisor polling and
@@ -74,12 +75,9 @@ impl Probe {
             let result = if cfg!(feature = "network-netd-supervision-denied-control") {
                 Err(Errno::Permission)
             } else {
-                self.service.authorize_dhcp(
-                    runtime,
-                    pid,
-                    self.interface,
-                    Config::bounded(0x454c_0001),
-                )
+                self.service
+                    .authorize_dhcp(runtime, pid, self.interface, Config::bounded(0x454c_0001))
+                    .and_then(|()| self.service.authorize_dhcp_policy(runtime, pid))
             };
             if let Err(error) = result {
                 machine::print(format_args!(
@@ -152,6 +150,15 @@ impl Probe {
             Err(Errno::Permission),
             "init must not inherit DHCP authority"
         );
+        if row.phase == Phase::Ready && self.supervision.policy != Some(row.generation) {
+            self.service
+                .control_dhcp_policy(pid, DhcpPolicyAction::Read, &mut bytes)
+                .expect("ready netd policy grant");
+            let field = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+            machine::print(format_args!("NETD_POLICY generation={} delay={} retry={} attempts={} probe={} decline={} metric={}\n",
+                row.generation, field(32), field(40), field(48), field(56), field(64), field(72)));
+            self.supervision.policy = Some(row.generation);
+        }
         if row.phase == Phase::Ready
             && self.supervision.lease != Some(row.generation)
             && self
@@ -163,7 +170,34 @@ impl Probe {
             if word(96) == 1 {
                 machine::print(format_args!("NETD_LEASE generation={} pid={} xid={} obtained={} address={}.{}.{}.{} tick={}\n",
                     row.generation, instance.pid, word(48), word(128), bytes[104], bytes[105], bytes[106], bytes[107], runtime.now()));
+                #[cfg(feature = "network-default-boot")]
+                self.report_default_route(runtime.lookup(control.pid).unwrap(), row.generation);
                 self.supervision.lease = Some(row.generation);
+            }
+        }
+    }
+    // Observe the installed table via init's existing read-only grant. A DHCP
+    // ACK need not contain a router. Never infer a route from the policy.
+    #[cfg(feature = "network-default-boot")]
+    #[inline(never)]
+    fn report_default_route(&mut self, init: crate::user_runtime::Pid, generation: u64) {
+        let mut snapshot = [0; crate::user_runtime::sockets::QUERY_BYTES];
+        if let Err(error) = self.service.query_network(init, &mut snapshot) {
+            machine::print(format_args!(
+                "NETD_ROUTE generation={} unavailable={:?}\n",
+                generation, error
+            ));
+            return;
+        }
+        let count = u64::from_le_bytes(snapshot[16..24].try_into().unwrap());
+        for route in snapshot[416..].chunks_exact(48).take(count as usize) {
+            if route[12] == 0 && route[13] == 1 {
+                let index = u64::from_le_bytes(route[..8].try_into().unwrap());
+                let metric = u16::from_le_bytes([route[14], route[15]]);
+                machine::print(format_args!(
+                    "NETD_ROUTE generation={} interface={} gateway={}.{}.{}.{} metric={}\n",
+                    generation, index, route[16], route[17], route[18], route[19], metric
+                ));
             }
         }
     }

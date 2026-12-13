@@ -1,5 +1,11 @@
 //! Configuration effects follow complete output validation, pinning and charge.
 use super::*;
+mod policy;
+pub use policy::{DhcpPolicy, DhcpPolicyAction};
+enum Request {
+    Lease(DhcpAction),
+    Policy(DhcpPolicyAction),
+}
 
 pub(super) fn execute<
     B: Backend,
@@ -30,6 +36,48 @@ pub(super) fn execute<
         4 => DhcpAction::StartPreferred((word(header, 4) as u32).to_be_bytes()),
         _ => unreachable!("DHCP action validated"),
     };
+    execute_request(r, pid, header, io, Request::Lease(action))
+}
+pub(super) fn execute_policy<
+    B: Backend,
+    const F: usize,
+    const V: usize,
+    const M: usize,
+    const C: usize,
+>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    header: &[u8; 64],
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    if word(header, 0) != 1 || word(header, 1) > 1 || word(header, 3) != DHCP_CONTROL_BYTES as u64 {
+        return SysResult::Error(Errno::Invalid);
+    }
+    let action = if word(header, 1) == 0 {
+        if header[32..].iter().any(|b| *b != 0) {
+            return SysResult::Error(Errno::Invalid);
+        }
+        DhcpPolicyAction::Read
+    } else {
+        match DhcpPolicy::decode([
+            word(header, 4),
+            word(header, 5),
+            word(header, 6),
+            word(header, 7),
+        ]) {
+            Ok(value) => DhcpPolicyAction::Apply(value),
+            Err(error) => return SysResult::Error(error),
+        }
+    };
+    execute_request(r, pid, header, io, Request::Policy(action))
+}
+fn execute_request<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    header: &[u8; 64],
+    io: &mut impl DeviceIo,
+    request: Request,
+) -> SysResult {
     let p = match r.process(pid) {
         Ok(p) => p,
         Err(e) => return SysResult::Error(super::super::program::as_errno(e)),
@@ -73,7 +121,10 @@ pub(super) fn execute<
             _ => return Err(Errno::Permission),
         };
         let mut bytes = [0; DHCP_CONTROL_BYTES];
-        let controlled = sockets.control_dhcp(pid, action, &mut bytes);
+        let controlled = match request {
+            Request::Lease(action) => sockets.control_dhcp(pid, action, &mut bytes),
+            Request::Policy(action) => sockets.control_dhcp_policy(pid, action, &mut bytes),
+        };
         r.io.complete(
             permit,
             if controlled.is_ok() {

@@ -7,7 +7,17 @@ use core::{assert, assert_eq, format_args, matches};
 pub fn syscall(k: &mut Kernel, call: Call) -> SysResult {
     if call.number == service_manager::ABI {
         if let Some(control) = k.services.as_mut() {
-            return service_manager::dispatch(control, &mut k.runtime, &mut k.io, call);
+            let result = service_manager::dispatch(control, &mut k.runtime, &mut k.io, call);
+            #[cfg(feature = "network-default-boot")]
+            if let (15, SysResult::Return(raw)) = (call.args[0], result) {
+                // op15 already checked the exact controller, and spawn inherited
+                // the boot volume binding. Grant before the first user dispatch.
+                let console = k.runtime.lookup(raw as u64).expect("new console");
+                k.io.volume
+                    .grant_policy_writer(console)
+                    .expect("bound console");
+            }
+            return result;
         }
         return SysResult::Error(crate::Errno::Permission);
     }

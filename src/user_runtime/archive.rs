@@ -3,6 +3,7 @@
 use super::{DeviceIo, Errno, FileServices, IoResult, OpenOptions, Pid, ServiceKey, EXEC_BYTES};
 use crate::memory::SectorDevice;
 use core::array;
+const POLICY_PATH: &str = "/data/netd.policy";
 #[derive(Clone, Copy)]
 struct Entry {
     name: [u8; 256],
@@ -28,6 +29,7 @@ pub struct BootArchive<D: SectorDevice> {
     entries: [Option<Entry>; 32],
     descriptions: [Option<Description>; 128],
     actors: [Option<Pid>; 16],
+    policy_writers: [bool; 16],
     next: u64,
     image: [u8; EXEC_BYTES],
     interpreter: [u8; EXEC_BYTES],
@@ -80,6 +82,7 @@ impl<D: SectorDevice> BootArchive<D> {
             entries: array::from_fn(|_| None),
             descriptions: [None; 128],
             actors: [None; 16],
+            policy_writers: [false; 16],
             next: 1024,
             image: [0; EXEC_BYTES],
             interpreter: [0; EXEC_BYTES],
@@ -235,6 +238,23 @@ impl<D: SectorDevice> BootArchive<D> {
         self.actors[at] = Some(pid);
         Ok(())
     }
+    /// Only a trusted launch binding grants persistent network policy editing.
+    /// Service children of init receive ordinary /data rights only.
+    pub fn grant_policy_writer(&mut self, pid: Pid) -> Result<(), Errno> {
+        let at = self
+            .actors
+            .iter()
+            .position(|p| *p == Some(pid))
+            .ok_or(Errno::Permission)?;
+        self.policy_writers[at] = true;
+        Ok(())
+    }
+    fn policy_writer(&self, pid: Pid) -> bool {
+        self.actors
+            .iter()
+            .enumerate()
+            .any(|(i, p)| *p == Some(pid) && self.policy_writers[i])
+    }
     pub fn open_descriptions(&self) -> usize {
         self.descriptions.iter().flatten().count()
     }
@@ -380,6 +400,9 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
         Ok(None)
     }
     fn mkdir(&mut self, pid: Pid, path: &str) -> Result<(), Errno> {
+        if path == POLICY_PATH {
+            return Err(Errno::Permission);
+        }
         if !self.actors.contains(&Some(pid)) {
             return Err(Errno::Permission);
         }
@@ -390,6 +413,9 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
             .map(|_| ())
     }
     fn remove(&mut self, pid: Pid, path: &str, directory: bool) -> Result<(), Errno> {
+        if path == POLICY_PATH {
+            return Err(Errno::Permission);
+        }
         if !self.actors.contains(&Some(pid)) {
             return Err(Errno::Permission);
         }
@@ -406,6 +432,9 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
         data.remove(&mut self.disk, path, directory)
     }
     fn rename(&mut self, pid: Pid, from: &str, to: &str) -> Result<(), Errno> {
+        if from == POLICY_PATH || to == POLICY_PATH {
+            return Err(Errno::Permission);
+        }
         if !self.actors.contains(&Some(pid)) {
             return Err(Errno::Permission);
         }
@@ -426,6 +455,9 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
     fn open(&mut self, pid: Pid, path: &str, o: OpenOptions) -> Result<u64, Errno> {
         let o = OpenOptions::new(o.0)?;
         super::services::validate_path(path.as_bytes())?;
+        if path == POLICY_PATH && o.write() && !self.policy_writer(pid) {
+            return Err(Errno::Permission);
+        }
         if !self.actors.contains(&Some(pid)) {
             return Err(Errno::Permission);
         }
@@ -612,7 +644,12 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
         if !self.actors.contains(&Some(parent)) {
             return Err(Errno::Permission);
         }
-        self.bind(child)
+        let writer = self.policy_writer(parent);
+        self.bind(child)?;
+        if writer {
+            self.grant_policy_writer(child)?;
+        }
+        Ok(())
     }
     fn executable_set(
         &mut self,
@@ -722,8 +759,9 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
         })
     }
     fn forget(&mut self, pid: Pid) {
-        for p in &mut self.actors {
+        for (i, p) in self.actors.iter_mut().enumerate() {
             if *p == Some(pid) {
+                self.policy_writers[i] = false;
                 *p = None;
             }
         }

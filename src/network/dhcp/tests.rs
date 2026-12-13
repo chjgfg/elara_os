@@ -20,11 +20,14 @@ fn config() -> Config {
     }
 }
 fn new() -> (Network, InterfaceId) {
+    with_config(config())
+}
+fn with_config(config: Config) -> (Network, InterfaceId) {
     let mut n = Network::new().unwrap();
     let id = n
         .add_interface(InterfaceConfig::ethernet_unconfigured(MAC, MTU).unwrap())
         .unwrap();
-    n.start_dhcp(id, config(), 0).unwrap();
+    n.start_dhcp(id, config, 0).unwrap();
     (n, id)
 }
 fn state(n: &Network, id: InterfaceId) -> State {
@@ -154,7 +157,10 @@ fn probing(n: &mut Network, id: InterfaceId) {
     assert_eq!(n.config(id).unwrap().address(), ZERO);
 }
 fn bound() -> (Network, InterfaceId, Lease) {
-    let (mut n, id) = new();
+    bound_with(config())
+}
+fn bound_with(config: Config) -> (Network, InterfaceId, Lease) {
+    let (mut n, id) = with_config(config);
     probing(&mut n, id);
     let probe = take(&mut n, id);
     let eth = netwire::ethernet(probe.as_bytes()).unwrap();
@@ -177,6 +183,25 @@ fn bound() -> (Network, InterfaceId, Lease) {
 fn learn_server(n: &mut Network, id: InterfaceId, now: u64) {
     let packet = netwire::arp_packet(2, SERVER_MAC, SERVER, MAC, ADDRESS);
     assert_eq!(receive(n, id, &packet, now), Ok(Receive::NeighborLearned));
+}
+
+#[test]
+fn dhcp_ack_installs_configured_metric_in_the_default_route() {
+    let (n, id, _) = bound_with(Config {
+        route_metric: 321,
+        ..config()
+    });
+    assert_eq!(
+        n.interface_route(id, 0),
+        Ok(Some(Route {
+            interface: id,
+            network: ZERO,
+            prefix: 0,
+            gateway: Some(SERVER),
+            metric: 321,
+        }))
+    );
+    assert_eq!(n.interface_route(id, 1), Ok(None));
 }
 
 #[test]

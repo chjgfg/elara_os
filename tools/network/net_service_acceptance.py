@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
+import compiler_memory
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "src/user_runtime/apps/net_service"
 SDK = ROOT / "src/user_runtime/sdk"
@@ -26,7 +27,7 @@ def require(ok, why):
 
 
 def hashes():
-    paths = [Path(__file__), ROOT / "src/service_manager/abi.h"]
+    paths = [Path(__file__), Path(compiler_memory.__file__), ROOT / "src/service_manager/abi.h"]
     for directory in (MODULE, SDK):
         paths.extend(p for p in directory.rglob("*") if p.is_file() and p.suffix in {".c", ".h", ".S", ".md"})
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
@@ -52,6 +53,7 @@ def source():
         (MODULE / "service.h", '#include "../../sdk/net/dhcp/dhcp.h"'),
         (MODULE / "policy.c", '#include "service.h"'),
         (MODULE / "persist.h", '#include "service.h"'),
+        (MODULE / "config.h", '#include "persist.h"'),
         (MODULE / "mod.c", '#include "service.h"'),
     ]:
         text = path.read_text(encoding="utf-8")
@@ -59,7 +61,7 @@ def source():
         text = text.replace(include, "", 1)
         if path == MODULE / "mod.c":
             text = text.replace('#include "../../../service_manager/abi.h"', '', 1)
-            text = text.replace('#include "persist.h"', '', 1)
+            text = text.replace('#include "config.h"', '', 1)
         if path == ROOT / "src/service_manager/abi.h":
             text = text.replace('static inline ', 'static inline __attribute__((unused)) ')
         parts.append(text)
@@ -146,6 +148,14 @@ def main():
         ('saved-sdk-hint', 'el_dhcp_start_preferred(saved.preferred,&snapshot)', 'el_dhcp_control(EL_DHCP_START,&snapshot)', 'supervised restart uses persisted preference in actual SDK call'),
         ('saved-load-first', 'if(persistent&&!saved.loaded)state.action=EL_DHCP_STATUS;', 'if(persistent&&!saved.loaded&&0)state.action=EL_DHCP_STATUS;', 'persistent read budget denial cannot bypass load before DHCP start'),
     ])
+    controls.extend([
+        ('policy-checksum','netd_saved_hash(b)!=el_dhcp_word(b,152)','0','every corrupt policy byte falls back to defaults'),
+        ('policy-semantic','if(!el_dhcp_policy_valid(&p))return POLICY_CORRUPT;', 'if(0)return POLICY_CORRUPT;', 'semantic policy validation survives recomputed checksum'),
+        ('policy-sync','el_write(fd,bytes,160)==160&&!el_sync(fd)','el_write(fd,bytes,160)==160','uncertain policy writes never acknowledge success'),
+        ('policy-reply','!zero(out.bytes+80,176)','0','policy failure blocks ready and acquisition'),
+        ('policy-mismatch','actual.route_metric!=policy->route_metric','0','policy failure blocks ready and acquisition'),
+        ('policy-wait','if(source==POLICY_WAIT)goto wait_next;', 'if(0)goto wait_next;', 'policy budget wait cannot bypass load'),
+    ])
     evidence["controls"] = []
     for name, old, new, assertion in controls:
         count = 2 if name in ('actual-op8','sdk-validation') else 1
@@ -171,11 +181,8 @@ def main():
         require('NET_SERVICE_NATIVE_FAIL '+assertion in failed['output'], 'designated supervision assertion '+name)
         evidence['supervision_controls'].append(dict(name=name, build=build, failed=failed))
     elf = out / "netd.elf"
-    freestanding = [args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-ffreestanding",
-                    "-fno-stack-protector", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-mno-red-zone",
-                    "-Oz", "-g0", "-Werror", "-Wall", "-Wextra", "-fPIC", "-ffunction-sections",
-                    "-fdata-sections", "-fvisibility=hidden", "-shared",
-                    "-Wl,-e,_start,--gc-sections,-s,--hash-style=sysv,-z,now,-z,relro,--build-id=none,-z,max-page-size=4096"]
+    # Use exactly the production netd flags, including the kernel's no-vectorization policy.
+    freestanding = compiler_memory.flags(args.zig)
     evidence["freestanding_build"] = run([*freestanding, SDK / "start.S", SDK / "runtime.c", SDK / "threads.c",
                                             SDK / "thread.S", SDK / "net/dhcp/mod.c", MODULE / "policy.c", MODULE / "mod.c", "-o", elf], out)
     data = elf.read_bytes()

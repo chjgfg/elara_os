@@ -7,6 +7,77 @@ use crate::user_runtime::sockets::DhcpAction;
 use crate::user_runtime::{Boot, Spawn, USER_BASE};
 use std::{collections::BTreeMap, vec, vec::Vec};
 
+#[test]
+fn policy_owner_is_exact_not_inherited_and_restart_keeps_active_configuration() {
+    use crate::user_runtime::sockets::{DhcpPolicy, DhcpPolicyAction};
+    on_stack(|| {
+        let mut r = runtime(100000);
+        let p = spawn(&mut r, 100000);
+        let q = spawn(&mut r, 100000);
+        let mut n = Network::new().unwrap();
+        let id = unconfigured(&mut n);
+        let mut s = Service::new(n).unwrap();
+        let grant = Config::bounded(42);
+        let policy = DhcpPolicy {
+            retry_ms: 9000,
+            ..DhcpPolicy::default()
+        };
+        s.authorize_dhcp(&mut r, p.pid, id, grant).unwrap();
+        s.authorize_dhcp_policy(&mut r, p.pid).unwrap();
+        s.control_dhcp_policy(p.pid, DhcpPolicyAction::Apply(policy), &mut [0; 256])
+            .unwrap();
+        let child = spawn(&mut r, 100000);
+        s.inherit(p.pid, child.pid).unwrap();
+        let mut inherited = [0xa5; 256];
+        s.control_dhcp(child.pid, DhcpAction::Status, &mut inherited)
+            .unwrap();
+        assert_eq!(
+            s.control_dhcp_policy(child.pid, DhcpPolicyAction::Read, &mut inherited),
+            Err(Errno::Permission)
+        );
+        s.forget(child.pid);
+        s.authorize_dhcp(&mut r, q.pid, id, grant).unwrap();
+        let mut out = [0xa5; 256];
+        assert_eq!(
+            s.control_dhcp_policy(q.pid, DhcpPolicyAction::Read, &mut out),
+            Err(Errno::Permission)
+        );
+        assert_eq!(out, [0xa5; 256]);
+        assert_eq!(s.authorize_dhcp_policy(&mut r, q.pid), Err(Errno::Busy));
+        s.control_dhcp(p.pid, DhcpAction::Start, &mut [0; 256])
+            .unwrap();
+        let before = s.network.dhcp_status(id).unwrap();
+        s.forget(p.pid);
+        assert_eq!(
+            s.control_dhcp_policy(p.pid, DhcpPolicyAction::Read, &mut out),
+            Err(Errno::Permission)
+        );
+        r.exit(p.pid, crate::user_runtime::Exit::Code(0)).unwrap();
+        s.authorize_dhcp_policy(&mut r, q.pid).unwrap();
+        s.control_dhcp_policy(q.pid, DhcpPolicyAction::Apply(policy), &mut out)
+            .unwrap();
+        assert_eq!(u64::from_le_bytes(out[40..48].try_into().unwrap()), 9000);
+        assert_eq!(
+            s.control_dhcp_policy(
+                q.pid,
+                DhcpPolicyAction::Apply(DhcpPolicy::default()),
+                &mut out
+            ),
+            Err(Errno::Busy)
+        );
+        assert_eq!(s.network.dhcp_status(id).unwrap(), before);
+        s.network.remove_interface(id).unwrap();
+        let next = unconfigured(&mut s.network);
+        assert_ne!(id, next);
+        out = [0xa5; 256];
+        assert_eq!(
+            s.control_dhcp_policy(q.pid, DhcpPolicyAction::Read, &mut out),
+            Err(Errno::Io)
+        );
+        assert_eq!(out, [0xa5; 256]);
+    });
+}
+
 struct Ram {
     pages: Vec<[u8; 4096]>,
     active: Option<SpaceId>,

@@ -400,3 +400,56 @@ fn writable_volume_capabilities_and_physical_amplification_use_existing_runtime_
     assert_eq!(files.open_descriptions(), 0);
     assert_eq!(files.bound_processes(), 0);
 }
+
+#[test]
+fn network_policy_writer_is_scoped_to_console_descendants_and_reserved_namespace() {
+    use crate::user_runtime::archive::BootArchive;
+    let d = disk();
+    {
+        let mut m = d.0.borrow_mut();
+        m.durable = vec![[0; 512]; DATA_SECTORS as usize + 9];
+        m.pending = m.durable.clone();
+    }
+    let mut files = BootArchive::mount_writable(d, 1, 2, 4).unwrap();
+    let mut r = runtime();
+    let init = r.spawn(&elf(), Spawn::default()).unwrap().pid;
+    let shell = r.spawn(&elf(), Spawn::default()).unwrap().pid;
+    let cli = r.spawn(&elf(), Spawn::default()).unwrap().pid;
+    let path = "/data/netd.policy";
+    assert_eq!(files.grant_policy_writer(shell), Err(Errno::Permission));
+    files.bind(init).unwrap();
+    files.inherit(init, shell).unwrap();
+    files.grant_policy_writer(shell).unwrap();
+    files.inherit(shell, cli).unwrap();
+    let before = files.disk_cost();
+    assert_eq!(
+        files.open(init, path, OpenOptions(6)),
+        Err(Errno::Permission)
+    );
+    assert_eq!(files.mkdir(init, path), Err(Errno::Permission));
+    assert_eq!(
+        files.rename(init, "/data/other", path),
+        Err(Errno::Permission)
+    );
+    assert_eq!(files.disk_cost(), before);
+    let fd = files.open(cli, path, OpenOptions(7)).unwrap();
+    assert_eq!(files.write(fd, &[0xa5; 160]), IoResult::Complete(160));
+    files.close(fd);
+    files.forget(cli);
+    files.inherit(init, cli).unwrap();
+    let before = files.disk_cost();
+    assert_eq!(
+        files.open(cli, path, OpenOptions(18)),
+        Err(Errno::Permission)
+    );
+    assert_eq!(files.remove(cli, path, false), Err(Errno::Permission));
+    assert_eq!(
+        files.rename(cli, path, "/data/other"),
+        Err(Errno::Permission)
+    );
+    let fd = files.open(cli, path, OpenOptions(1)).unwrap();
+    assert_eq!(files.length(fd), Ok(160));
+    assert_eq!(files.truncate(fd, 0), Err(Errno::Permission));
+    files.close(fd);
+    assert_eq!(files.disk_cost(), before);
+}

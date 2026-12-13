@@ -1060,6 +1060,14 @@ impl SocketServices for Service<'_> {
     ) -> Result<(), Errno> {
         self.dhcp_control(caller, action, output)
     }
+    fn control_dhcp_policy(
+        &mut self,
+        caller: Pid,
+        action: crate::user_runtime::sockets::DhcpPolicyAction,
+        output: &mut [u8; crate::user_runtime::sockets::DHCP_CONTROL_BYTES],
+    ) -> Result<(), Errno> {
+        self.dhcp_policy(caller, action, output)
+    }
     fn open_udp(&mut self, caller: Pid, request: UdpOpen) -> Result<u64, Errno> {
         // An explicit time grant owns this class when present. Without one,
         // preserve an existing general UDP grant's original exact bounds.
@@ -1438,6 +1446,9 @@ impl SocketServices for Service<'_> {
         Ok(())
     }
     fn forget(&mut self, pid: Pid) {
+        for controller in self.dhcp_controls.iter_mut().flatten() {
+            controller.forget_policy_owner(pid);
+        }
         for slot in &mut self.domains {
             if slot.is_some_and(|d| d.pid == pid) {
                 *slot = None;

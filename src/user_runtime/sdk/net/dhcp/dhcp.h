@@ -29,4 +29,13 @@ el_i64 el_dhcp_control(unsigned action,el_dhcp_status *);
  * op8 action4 uses request word4 as network-order IPv4 integer; no saved clock,
  * DNS or route can be installed through this call. Same independent grant. */
 el_i64 el_dhcp_start_preferred(el_u64 ipv4,el_dhcp_status *);
+/* syscall49 op14: independent exact-process policy grant, never inherited.
+ * Header [1,read0/apply1,out,256,delay,retry,probe,decline|metric<<32|attempts<<48].
+ * Reply: version/size/display-index/service-ms, then delay/retry/attempts/probe/
+ * decline/metric at32..80, zero rest. Different active policy returns Busy. */
+typedef struct {
+    el_u64 initial_delay_ms,retry_ms,max_attempts,probe_wait_ms,decline_wait_ms,route_metric;
+} el_dhcp_policy;
+int el_dhcp_policy_valid(const el_dhcp_policy *);
+el_i64 el_dhcp_policy_control(unsigned apply,el_dhcp_policy *);
 #endif

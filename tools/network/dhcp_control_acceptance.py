@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -97,6 +98,8 @@ def main():
         require("NET_DHCP_NATIVE_FAIL " + assertion in failed["output"], "designated native necessity " + name)
         evidence["native_controls"].append({"name": name, "build": build, "failed": failed})
     if not args.native_only:
+        # Match the shared suite for large Network/Runtime fixtures on libtest threads.
+        os.environ["RUST_MIN_STACK"] = "16777216"
         require(args.smoltcp_rlib is not None, "--smoltcp-rlib must name the exact locked Cargo artifact")
         rlib = args.smoltcp_rlib.resolve()
         require(rlib.is_file() and rlib.name.startswith("libsmoltcp-") and rlib.suffix == ".rlib", "explicit actual smoltcp artifact")
@@ -104,11 +107,13 @@ def main():
         rust_flags = ["--edition=2021", "-D", "warnings", "--extern", "smoltcp=" + str(rlib), "-L", "dependency=" + str(rlib.parent)]
         binary = out / "control.exe"
         evidence["rust_build"] = run(["rustc", *rust_flags, "--test", "-", "-o", binary], source=base.harness())
-        evidence["rust_control"] = run([binary, "dhcp_control_", "--test-threads=1", "--nocapture"])
-        require("17 passed; 0 failed" in evidence["rust_control"]["output"] and
+        evidence["rust_control"] = run([binary, "dhcp_control", "--test-threads=1", "--nocapture"])
+        require("19 passed; 0 failed" in evidence["rust_control"]["output"] and
                 "preferred_start_uses_original_output_grant_budget_and_busy_gates" in evidence["rust_control"]["output"] and
+                "policy_owner_is_exact_not_inherited_and_restart_keeps_active_configuration" in evidence["rust_control"]["output"] and
+                "configurable_policy_is_separate_pinned_charged_and_drives_original_dhcp" in evidence["rust_control"]["output"] and
                 "preferred_start_cannot_bypass_existing_runtime_budget" in evidence["rust_control"]["output"],
-                "all seventeen DHCP control tests including saved-address admission")
+                "all nineteen DHCP control tests including policy and saved-address admission")
         evidence["rust_all"] = run([binary, "--test-threads=1", "--quiet"])
         evidence["no_std"] = run(["rustc", *rust_flags, "--crate-type", "lib", "-", "-o", out / "control.rlib"], source=base.harness())
         controls = [

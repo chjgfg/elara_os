@@ -1,0 +1,130 @@
+{
+  "schema": "elara.dhcp-policy.acceptance.v1",
+  "status": "milestone_passed",
+  "result": {
+    "native_tests": 1404,
+    "no_std": 4,
+    "rust_controls": 4,
+    "netd_checks": 4793,
+    "netd_controls": 37,
+    "supervision_controls": 5,
+    "sdk_checks": 1010,
+    "sdk_controls": 3,
+    "netd_elf": {
+      "bytes": 14864,
+      "sha256": "5106cdead862e36f54baf132d10f3252b4e6778daec4679fad5ce767261fa65d"
+    },
+    "smoltcp": "0048e2d4caae0266d6328a30113d29525c7ebd45309f939046ea3d32636f3ac9",
+    "cases": [
+      {
+        "case": "stage",
+        "epoch": 1,
+        "source": "missing-default",
+        "metric": 100,
+        "sequence": 6,
+        "wire_bytes": {
+          "TX": 1254,
+          "RX": 744
+        },
+        "lease_sha256": "a9cadb0dcf445efa5a9ad81e458872f59649e9875016c5e402acf3a47b52770b",
+        "policy_sha256": "b511a231dec4dcf130072b675d463c3a2a704f0231ecc6e5d92611b2f0fa255c"
+      },
+      {
+        "case": "retained",
+        "epoch": 2,
+        "source": "saved",
+        "metric": 321,
+        "sequence": 8,
+        "wire_bytes": {
+          "TX": 1029,
+          "RX": 744
+        },
+        "lease_sha256": "1415959f516b586e71ad7c951bd04c827604132fd4af75708f039d2986b584af",
+        "policy_sha256": "b511a231dec4dcf130072b675d463c3a2a704f0231ecc6e5d92611b2f0fa255c"
+      },
+      {
+        "case": "checksum",
+        "epoch": 3,
+        "source": "corrupt-default",
+        "metric": 100,
+        "sequence": 11,
+        "wire_bytes": {
+          "TX": 1254,
+          "RX": 744
+        },
+        "lease_sha256": "877222eb11a1ff1a918686abdf4601be74a74637658f42b8884312ec5e4b696b",
+        "policy_sha256": "b511a231dec4dcf130072b675d463c3a2a704f0231ecc6e5d92611b2f0fa255c"
+      },
+      {
+        "case": "version",
+        "epoch": 4,
+        "source": "corrupt-default",
+        "metric": 100,
+        "sequence": 14,
+        "wire_bytes": {
+          "TX": 1254,
+          "RX": 744
+        },
+        "lease_sha256": "01d627f1e57e15c63563f9c357dd0dc19994afde2788f00ee646bfc6af3f88e9",
+        "policy_sha256": "b511a231dec4dcf130072b675d463c3a2a704f0231ecc6e5d92611b2f0fa255c"
+      },
+      {
+        "case": "bounds",
+        "epoch": 5,
+        "source": "corrupt-default",
+        "metric": 100,
+        "sequence": 17,
+        "wire_bytes": {
+          "TX": 1254,
+          "RX": 744
+        },
+        "lease_sha256": "fd830db4ec02b858f908cc621de75c71b68390c3026c5cafe76b06185cd6dc13",
+        "policy_sha256": "24e19b4ac54f8914472cff577abf43ec773141df2e46e13a550f5d621bbf0a62"
+      },
+      {
+        "case": "reset",
+        "epoch": 6,
+        "source": "saved",
+        "metric": 100,
+        "sequence": 19,
+        "wire_bytes": {
+          "TX": 1254,
+          "RX": 744
+        },
+        "lease_sha256": "5f1052b812bcdbcb7e4d0a9300c9556d8f4cb63edb5cc4f7f3260ef104bbd61b",
+        "policy_sha256": "24e19b4ac54f8914472cff577abf43ec773141df2e46e13a550f5d621bbf0a62"
+      }
+    ],
+    "guest_boots": 6,
+    "regression_boots": 6,
+    "public_https": 0,
+    "kernel_sha256": "5d60a52fcc9c030b04597f689bf6b7b0e45fe079aae3be0959f732d3f7f4844f",
+    "frozen_inputs": 1289,
+    "additional_sdk_documents": 20,
+    "configurable_dhcp_policy": true,
+    "long_running": false,
+    "complete_network_plan": false,
+    "windows_configuration_changes": 0
+  },
+  "evidence": "target/network-dhcp-policy/formal-r1",
+  "archive": "target/network-dhcp-policy/roundtrip-r1/evidence.tar.gz",
+  "archive_sha256": "cc3ce63c5a79508bbb813e23f251b2e95719bdc38252e0248eb782c2a6e4d548",
+  "members": 1674,
+  "roundtrip": true,
+  "tamper_rejected": [
+    "wrong-route",
+    "missing-policy",
+    "duplicate-route",
+    "false-readback",
+    "unbalanced",
+    "old-epoch",
+    "mixed-boot",
+    "wrong-hint",
+    "missing-frame",
+    "forged-ack-both-captures",
+    "undamaged",
+    "wrong-damage",
+    "wrong-bank",
+    "torn-snapshot"
+  ]
+}

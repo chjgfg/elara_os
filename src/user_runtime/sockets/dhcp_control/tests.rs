@@ -12,6 +12,104 @@ use crate::task_runtime::policy::Bandwidth;
 use crate::user_runtime::sockets::{DhcpAction, DHCP_CONTROL_BYTES};
 const MAC: Mac = Mac([2, 0, 0, 0, 0, 42]);
 const XID: u32 = 0x0102_0304;
+
+#[test]
+fn configurable_policy_is_separate_pinned_charged_and_drives_original_dhcp() {
+    use crate::user_runtime::sockets::{DhcpPolicy, DhcpPolicyAction};
+    on_stack(|| {
+        let (mut r, p, _) = setup();
+        let (n, id) = network();
+        let mut io = DhcpIo(Service::new(n).unwrap());
+        io.0.authorize_dhcp(&mut r, p.pid, id, config()).unwrap();
+        let out = STACK_BASE + 512;
+        let packed = 20000u64 | (321u64 << 32) | (3u64 << 48);
+        let mut apply = [1, 1, out, 256, 750, 7000, 2000, packed];
+        r.memory.write(p.space, out, &[0xa5; 256]).unwrap();
+        let charged = r.io_totals();
+        assert_eq!(
+            request(&mut r, p, &mut io, 14, apply),
+            SysResult::Error(Errno::Permission)
+        );
+        assert_eq!(read(&mut r, p, out), [0xa5; 256]);
+        assert_ne!(r.io_totals(), charged);
+        io.0.authorize_dhcp_policy(&mut r, p.pid).unwrap();
+        assert_eq!(io.0.authorize_dhcp_policy(&mut r, p.pid), Err(Errno::Busy));
+        let charged = r.io_totals();
+        for (index, value) in [
+            (0, 2),
+            (1, 2),
+            (3, 255),
+            (4, 1001),
+            (5, 999),
+            (6, 999),
+            (7, packed | (1u64 << 63)),
+        ] {
+            let mut bad = apply;
+            bad[index] = value;
+            assert_eq!(
+                request(&mut r, p, &mut io, 14, bad),
+                SysResult::Error(Errno::Invalid)
+            );
+            assert_eq!(r.io_totals(), charged);
+            assert_eq!(read(&mut r, p, out), [0xa5; 256]);
+        }
+        for address in [0, USER_BASE, STACK_BASE - 128, u64::MAX - 1] {
+            apply[2] = address;
+            assert_eq!(
+                request(&mut r, p, &mut io, 14, apply),
+                SysResult::Error(Errno::Fault)
+            );
+            assert_eq!(r.io_totals(), charged);
+            assert_eq!(r.stats().physical.pinned, 0);
+        }
+        apply[2] = out;
+        assert_eq!(
+            request(&mut r, p, &mut io, 14, apply),
+            SysResult::Return(256)
+        );
+        let policy = read(&mut r, p, out);
+        assert_eq!(
+            [
+                word_at(&policy, 32),
+                word_at(&policy, 40),
+                word_at(&policy, 48),
+                word_at(&policy, 56),
+                word_at(&policy, 64),
+                word_at(&policy, 72)
+            ],
+            [750, 7000, 3, 2000, 20000, 321]
+        );
+        assert!(policy[80..].iter().all(|b| *b == 0));
+        assert_eq!(call(&mut r, p, &mut io, 1, out), SysResult::Return(256));
+        assert_eq!(word_at(&read(&mut r, p, out), 64), 750);
+        assert_eq!(
+            request(&mut r, p, &mut io, 14, apply),
+            SysResult::Return(256)
+        );
+        apply[5] = 8000;
+        assert_eq!(
+            request(&mut r, p, &mut io, 14, apply),
+            SysResult::Error(Errno::Busy)
+        );
+        assert_eq!(
+            request(&mut r, p, &mut io, 14, [1, 0, out, 256, 0, 0, 0, 0]),
+            SysResult::Return(256)
+        );
+        assert_eq!(word_at(&read(&mut r, p, out), 40), 7000);
+        assert_eq!(
+            io.0.control_dhcp_policy(
+                p.pid,
+                DhcpPolicyAction::Apply(DhcpPolicy {
+                    retry_ms: 999,
+                    ..DhcpPolicy::default()
+                }),
+                &mut [0; 256]
+            ),
+            Err(Errno::Invalid)
+        );
+        assert_eq!(r.stats().physical.pinned, 0);
+    });
+}
 struct DhcpIo(Service<'static>);
 impl DeviceIo for DhcpIo {
     fn sockets(&mut self) -> Option<&mut dyn SocketServices> {

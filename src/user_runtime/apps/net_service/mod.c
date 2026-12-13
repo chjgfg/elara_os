@@ -1,6 +1,6 @@
 #include "service.h"
 #include "../../../service_manager/abi.h"
-#include "persist.h"
+#include "config.h"
 typedef struct {char bytes[192];unsigned size;} netd_record;
 static int text(netd_record *line,const char *s){
     while(*s){if(line->size==sizeof(line->bytes))return 0;line->bytes[line->size++]=*s++;}return 1;
@@ -22,9 +22,29 @@ static int decimal(const char *s,el_u64 *out){
     if(!s||!*s)return 0;el_u64 n=0;while(*s){unsigned d=(unsigned)(*s++-'0');if(d>9||n>(~(el_u64)0-d)/10)return 0;n=n*10+d;}*out=n;return 1;
 }
 static int prefix(const char *s,const char *p){while(*p)if(*s++!=*p++)return 0;return 1;}
+static int policy_cli(el_u64 argc,char **argv,el_u64 output){
+    el_dhcp_policy policy=policy_default();
+    if(argc==8&&el_equal(argv[1],"--policy-set")){
+        if(!decimal(argv[2],&policy.initial_delay_ms)||!decimal(argv[3],&policy.retry_ms)||
+           !decimal(argv[4],&policy.max_attempts)||!decimal(argv[5],&policy.probe_wait_ms)||
+           !decimal(argv[6],&policy.decline_wait_ms)||!decimal(argv[7],&policy.route_metric))return 2;
+        return policy_store(&policy);
+    }
+    if(argc==2&&el_equal(argv[1],"--policy-reset"))return policy_store(&policy);
+    if(argc!=2||!el_equal(argv[1],"--policy-show"))return 2;
+    policy_source source=policy_load(&policy);
+    if(source==POLICY_IO||source==POLICY_WAIT)return 78;
+    netd_record line;line.size=0;
+    if(!text(&line,"netd next-boot=")||!text(&line,source==POLICY_SAVED?"saved":source==POLICY_CORRUPT?"corrupt-default":"missing-default")||
+       !text(&line," delay=")||!number(&line,policy.initial_delay_ms)||!text(&line," retry=")||!number(&line,policy.retry_ms)||
+       !text(&line," attempts=")||!number(&line,policy.max_attempts)||!text(&line," probe=")||!number(&line,policy.probe_wait_ms)||
+       !text(&line," decline=")||!number(&line,policy.decline_wait_ms)||!text(&line," metric=")||!number(&line,policy.route_metric)||
+       !text(&line,"\n"))return 23;
+    return el_write(output,line.bytes,line.size)==(el_i64)line.size?0:23;
+}
 static int drive(el_u64 output,el_u64 errors,int limited,el_u64 deadline,int have_start,el_u64 start,el_u64 generation){
     netd_state state;netd_init(&state);el_dhcp_status snapshot;
-    netd_saved saved={0};unsigned persistent=generation!=0;
+    netd_saved saved={0};unsigned persistent=generation!=0,policy_done=0;
     if(have_start){state.have_tick=1;state.tick=start;}
     int have_origin=have_start;
     unsigned reported=0;netd_mode last_mode=NETD_DISABLED;el_u64 xid=0,last_xid=0,obtained=0,last_obtained=0,loss=0,last_loss=0;
@@ -42,6 +62,21 @@ static int drive(el_u64 output,el_u64 errors,int limited,el_u64 deadline,int hav
         if(result==0){xid=el_dhcp_word(snapshot.bytes,48);obtained=el_dhcp_word(snapshot.bytes,128);loss=el_dhcp_word(snapshot.bytes,72);}
         if(decision!=NETD_CONTINUE)break;
         if(persistent&&result==0){
+            if(!policy_done){
+                /* A live lease keeps its original policy across manager restarts.
+                 * A cold start must finish policy authorization before Ready/Start. */
+                el_dhcp_policy policy={0};
+                unsigned apply=!el_dhcp_word(snapshot.bytes,32);
+                if(apply){
+                    policy_source source=policy_load(&policy);
+                    if(source==POLICY_WAIT)goto wait_next;
+                    if(source==POLICY_IO)return 78;
+                }
+                el_i64 configured=el_dhcp_policy_control(apply,&policy);
+                if(configured==-EL_AGAIN||(apply&&configured==-EL_BUSY))goto wait_next;
+                if(configured)return 78;
+                policy_done=1;
+            }
             if(!saved.loaded){
                 if(!netd_saved_load(&saved,el_dhcp_word(snapshot.bytes,16)))goto wait_next;
                 if(saved.disposition==NETD_SAVED_IO)return 78;
@@ -83,6 +118,7 @@ int el_main(el_u64 argc,char **argv,char **env){
     }
     int supervised=argc==2&&el_equal(argv[1],"--supervised");
     if(!output&&!supervised)return 2;if(!errors)errors=output;
+    if(argc>=2&&prefix(argv[1],"--policy-"))return policy_cli(argc,argv,output);
     el_u64 generation=0;
     if(supervised){
         if(got_out||got_err)return 2;

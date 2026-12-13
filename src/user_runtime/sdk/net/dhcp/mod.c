@@ -33,3 +33,24 @@ el_i64 el_dhcp_start_preferred(el_u64 ipv4,el_dhcp_status *out){
     if(result<0)return result;
     return result==EL_DHCP_BYTES&&el_dhcp_valid(out)?0:-EL_INVALID;
 }
+int el_dhcp_policy_valid(const el_dhcp_policy *p){
+    return p&&p->initial_delay_ms<=1000&&p->retry_ms>=1000&&p->retry_ms<=60000&&
+        p->max_attempts>=1&&p->max_attempts<=8&&p->probe_wait_ms>=1000&&p->probe_wait_ms<=60000&&
+        p->decline_wait_ms>=10000&&p->decline_wait_ms<=600000&&p->route_metric<=65535;
+}
+el_i64 el_dhcp_policy_control(unsigned apply,el_dhcp_policy *policy){
+    if(!policy||apply>1||(apply&&!el_dhcp_policy_valid(policy)))return -EL_INVALID;
+    el_dhcp_status out={0};el_u64 request[8]={1,apply,(el_u64)&out,256,0,0,0,0};
+    if(apply){request[4]=policy->initial_delay_ms;request[5]=policy->retry_ms;request[6]=policy->probe_wait_ms;
+        request[7]=policy->decline_wait_ms|(policy->route_metric<<32)|(policy->max_attempts<<48);}
+    el_i64 result=el_call(49,14,(el_u64)request,sizeof(request));if(result<0)return result;
+    if(result!=256||el_dhcp_word(out.bytes,0)!=1||el_dhcp_word(out.bytes,8)!=256||
+        !el_dhcp_word(out.bytes,16)||el_dhcp_word(out.bytes,16)>4||!zero(out.bytes+80,176))return -EL_INVALID;
+    el_dhcp_policy actual={el_dhcp_word(out.bytes,32),el_dhcp_word(out.bytes,40),el_dhcp_word(out.bytes,48),
+        el_dhcp_word(out.bytes,56),el_dhcp_word(out.bytes,64),el_dhcp_word(out.bytes,72)};
+    if(!el_dhcp_policy_valid(&actual))return -EL_INVALID;
+    if(apply&&(actual.initial_delay_ms!=policy->initial_delay_ms||actual.retry_ms!=policy->retry_ms||
+        actual.max_attempts!=policy->max_attempts||actual.probe_wait_ms!=policy->probe_wait_ms||
+        actual.decline_wait_ms!=policy->decline_wait_ms||actual.route_metric!=policy->route_metric))return -EL_INVALID;
+    *policy=actual;return 0;
+}

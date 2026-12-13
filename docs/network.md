@@ -1,5 +1,11 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-13：可配置 DHCP 策略持久化（本块正式通过）
+
+在同一真实发行盘新增独立 `/data/netd.policy`（160字节 ENDP0001、6个 LE64 参数、保留区和 FNV64，写入沿用双快照事务）。控制台及其后代只有该精确文件的独立写权；受管 netd 的策略能力为非继承的精确 PID 授权，通过 syscall 49 op14 读取/应用，复用原完整输出 pin、接口代际和 I/O 预算。首次冷启动读取缺失策略时应用默认值 `0/4000/4/1000/10000/100`；修改仅影响下次冷启动，活动重启保留活动配置；checksum、版本和字段边界损坏回退默认值。6次真实启动含完整DORA/ARP与同盘租约续写，串口回读和独立查询路由表证明路由 metric 从100变为321并跨重启保留；三种损坏和reset均回到100。
+
+正式命令 `python -X utf8 -B -u tools/network/dhcp_policy_acceptance.py --out-dir target/network-dhcp-policy/formal-r1` 退出0：策略矩阵6启动，原max/SSE及netcfg回归6启动，共12；共享 Rust 1404、4 no_std、strict Clippy/格式通过。4项 Rust 机制摘门、netd 4793 native 检查及37控制+5监督摘门、SDK/netcfg 1010检查及3摘门通过。`python -X utf8 -B -u tools/network/dhcp_policy_verify.py --out-dir target/network-dhcp-policy/formal-r1 --roundtrip target/network-dhcp-policy/roundtrip-r1 --receipt docs/network-dhcp-policy-acceptance-2026-12-13.json` 退出0；1674成员原件重新导入复核，14项伪造/篡改均拒绝。证据边界是私有loopback DHCP、无公网 HTTPS、无真实断电和长期常驻主张；I/O失败仅由native合同摘门覆盖。主线和Gitee/GitHub交付以本块 main-verification 与 delivery 回执为准。完整计划仍未完成，类别3.4及3.3其余必要配置、故障回滚和长运行仍待续。Windows配置变更0；未授权清理，删除0。
+
 ## 2026-12-13：默认联网控制台启动（本块正式通过，P3闭环已验收）
 
 基线为已交付的6b89cdfdeab5461756a8029bae29ca9532215fc0，开发分支codex/network-default-boot。显式network-default-boot发行profile从真实受管init直接启动netd与Shell，无租约时立即提供离线控制台；复用原DHCP/NSS、生产根库、固定公钥认证时间、Runtime和设备资源门。时间收发为有界非阻塞状态机，成功30000tick刷新，失败500/2000/6000tick退避，不延长旧60000tick授权。原Cargo默认验收profile保留；发行profile实际启动卷不含boot-probe。
@@ -14,7 +20,7 @@ Shell及spawn/fork/exec后代绑定独立控制台服务域。ABI63 op15启动�
 
 独立核对真实kernel、22文件启动卷及helper/根/权限probe实际字节，双bank日志全部租约字段/epoch、每次新DORA与ARP、4份签名及nonce/RTT/漂移误差、完整原回归。冻结1282输入；1561成员、统计输入339807811字节（不含formal.json本身），65560606字节归档重新导入后再次全语义审核/篡改拒绝。包target/network-default-boot/roundtrip-r2/evidence.tar.gz，SHA256 d2f3878737e057aa8ff8835a871cdca5a5500442642d10143e2bd4082e79af5e。正式原件与失败/开发批均保留，不拼接。
 
-实际终端命令`python -X utf8 -B -u tools/network/default_boot.py --console target/network-default-boot/formal-r1/image`复用已构建镜像，校验kernel/QEMU/只读启动卷，允许/data日志变化，通过loopback UART接终端。production_time=true、lease_persistence_verified=true、default_network_startup=true；本块及既交付证据补齐P3必需闭环，主线及双远端交付身份以target/network-default-boot/main-verification-2026-12-13.json和delivery-2026-12-13.json真实内容为准，无delivered不认领推送。complete_network_plan=false；下一块按完整计划类别3继续。业务在BSP，AP在线不代表双核网络业务；单pin信任、16个HTTPS源端口累计上限、通用策略持久化/手工配置优先级与长期常驻仍有边界。Windows配置与宿主时钟修改0。本块尚无具体删除授权，实际删除0。
+实际终端命令`python -X utf8 -B -u tools/network/default_boot.py --console target/network-default-boot/formal-r1/image`复用已构建镜像，校验kernel/QEMU/只读启动卷，允许/data日志变化，通过loopback UART接终端。production_time=true、lease_persistence_verified=true、default_network_startup=true；本块及既交付证据补齐P3必需闭环，主线及双远端交付身份以target/network-default-boot/main-verification-2026-12-13.json和delivery-2026-12-13.json真实内容为准，无delivered不认领推送。complete_network_plan=false；类别3.3通用DHCP策略持久化已由后续独立里程碑补齐，必要配置其余项、类别3.4手工配置优先级及长期常驻仍待办。业务在BSP，AP在线不代表双核网络业务；单pin信任和16个HTTPS源端口累计上限仍是边界。Windows配置与宿主时钟修改0。本块尚无具体删除授权，实际删除0。
 
 ## 2026-12-13：固定 Roughtime 公钥认证时间与公网 HTTPS（本块正式通过，P3 继续）
 

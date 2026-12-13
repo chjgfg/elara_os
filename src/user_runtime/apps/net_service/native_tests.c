@@ -15,8 +15,17 @@ static el_u64 saved_position;
 static el_i64 saved_open_error,saved_read_error,saved_write_error,saved_sync_error,saved_length_error,saved_close_error,saved_truncate_error;
 static unsigned saved_partial_read,saved_partial_write;
 static unsigned preferred_starts;
+static unsigned char policy_disk[160];
+static unsigned policy_size,policy_commits,policy_closes,policy_applies,policy_reads,policy_fault,policy_wait;
+static el_dhcp_policy effective;
 static void check(int yes,const char *why);
 el_i64 el_open(const char *path,el_u64 n,el_u64 flags){
+    if(el_equal(path,NETD_POLICY_PATH)){
+        check(n==17&&(flags==EL_READ||flags==(EL_WRITE|EL_CREATE)),"fixed policy path without destructive open");
+        if(policy_fault==1)return -13;
+        if(policy_wait){policy_wait--;return -EL_AGAIN;}
+        return !policy_size&&!(flags&EL_CREATE)?-2:28;
+    }
     check(el_equal(path,"/data/netd.lease")&&n==16,"only fixed lease persistence path");
     saved_opens++;saved_position=0;
     if(saved_open_error)return saved_open_error;
@@ -35,6 +44,8 @@ static void lease(unsigned at,int renewed){
 }
 static void bound(void){active(4);lease(96,0);}
 static void reset(void){
+    policy_size=policy_commits=policy_closes=policy_applies=policy_reads=policy_fault=policy_wait=0;
+    effective=policy_default();memset(policy_disk,0,sizeof(policy_disk));
     memset(saved_disk,0,sizeof(saved_disk));saved_size=saved_opens=saved_commits=saved_syncs=saved_closes=0;saved_position=0;
     saved_open_error=saved_read_error=saved_write_error=saved_sync_error=saved_length_error=saved_close_error=saved_truncate_error=0;
     saved_partial_read=saved_partial_write=0;preferred_starts=0;
@@ -43,6 +54,33 @@ static void reset(void){
     service_generation=0x100000001LL;notify_result=3;generation_calls=notifications=last_control_valid=0;
 }
 static el_i64 mock_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){
+    if(a==28&&(n==0||n==1||n==8||n==13||n==14||n==15)){
+        if(n==8){policy_closes++;return policy_fault==5?-5:0;}
+        if(n==13)return policy_fault==2?-5:(el_i64)policy_size;
+        if(n==14){check(!b&&policy_size>160,"repair only oversized policy");policy_size=0;return 0;}
+        if(n==15)return policy_fault==4?-5:0;
+        check(c==160,"one complete bounded policy transfer");
+        if(n==0){memcpy((void *)b,policy_disk,160);return policy_fault==6?159:160;}
+        check(n==1,"policy write syscall");if(policy_fault==3)return 159;
+        memcpy(policy_disk,(void *)b,160);policy_size=160;policy_commits++;return 160;
+    }
+    if(n==49&&a==14){
+        const el_u64 *r=(const el_u64 *)b;
+        check(c==64&&r[0]==1&&r[1]<=1&&r[3]==256&&!(r[7]>>56),"exact policy header");
+        if(policy_fault==7)return -13;
+        if(r[1]){
+            policy_applies++;
+            effective=(el_dhcp_policy){r[4],r[5],r[7]>>48,r[6],r[7]&0xffffffffULL,(r[7]>>32)&65535};
+        }else{policy_reads++;check(!(r[4]|r[5]|r[6]|r[7]),"policy read has no hidden input");}
+        check(el_dhcp_policy_valid(&effective),"bounded live policy");
+        unsigned char *reply=(unsigned char *)r[2];memset(reply,0,256);
+        word(reply,0,1);word(reply,8,256);word(reply,16,1);word(reply,24,1000+tick*10);
+        word(reply,32,effective.initial_delay_ms);word(reply,40,effective.retry_ms);word(reply,48,effective.max_attempts);
+        word(reply,56,effective.probe_wait_ms);word(reply,64,effective.decline_wait_ms);word(reply,72,effective.route_metric);
+        if(policy_fault==8)reply[255]=1;
+        if(policy_fault==9)word(reply,72,333);
+        return 256;
+    }
     if(a==27&&(n==0||n==1||n==8||n==13||n==14||n==15)){
         if(n==8){saved_closes++;return saved_close_error;}
         if(n==13)return saved_length_error?saved_length_error:saved_size;
@@ -250,5 +288,38 @@ int main(void){
     check(netd_saved_load(&recovered,1)==NETD_SAVED_IO&&!recovered.preferred,"partial read never lends hint");
     reset();saved_open_error=-EL_AGAIN;
     check(el_main(2,supervised,missing)==130&&!starts&&!notifications&&saved_opens==4,"persistent read budget denial cannot bypass load before DHCP start");
+    char *set[]={"netd","--policy-set","750","7000","3","2000","20000","321"};
+    char *show[]={"netd","--policy-show"},*clear[]={"netd","--policy-reset"};
+    reset();check(!el_main(2,show,env)&&strstr(captured,"missing-default"),"missing policy is explicit");
+    check(!el_main(8,set,env)&&policy_commits==1&&!policy_applies,"CLI stages only one future policy");
+    check(!el_main(2,show,env)&&strstr(captured,"saved delay=750 retry=7000 attempts=3 probe=2000 decline=20000 metric=321"),"persisted policy roundtrip");
+    scenario=ACQUIRE;
+    check(el_main(2,supervised,missing)==130&&policy_applies==1&&effective.route_metric==321&&effective.max_attempts==3&&starts==1,"cold start applies saved policy before acquisition");
+    for(unsigned i=0;i<160;i++){
+        el_dhcp_policy result;policy_disk[i]^=1;
+        check(policy_load(&result)==POLICY_CORRUPT&&result.route_metric==100,"every corrupt policy byte falls back to defaults");
+        policy_disk[i]^=1;
+    }
+    for(unsigned i=0;i<4;i++){
+        el_dhcp_policy result;policy_encode(policy_disk,&effective);
+        if(i==0)policy_disk[7]='2';if(i==1)policy_disk[64]=1;
+        if(i==2)word(policy_disk,24,999);if(i==3)word(policy_disk,56,65536);
+        word(policy_disk,152,netd_saved_hash(policy_disk));
+        check(policy_load(&result)==POLICY_CORRUPT&&result.route_metric==100,"semantic policy validation survives recomputed checksum");
+    }
+    check(!el_main(2,clear,env)&&!el_main(2,show,env)&&strstr(captured,"saved delay=0 retry=4000"),"policy reset commits defaults");
+    reset();bound();check(!el_main(8,set,env)&&el_main(2,supervised,missing)==130&&policy_reads==1&&!policy_applies&&!starts,"active restart reads effective policy without applying staged edit");
+    for(unsigned i=1;i<=5;i++){
+        reset();policy_fault=i;check(el_main(8,set,env)==78&&policy_closes==(i!=1),"uncertain policy writes never acknowledge success");
+    }
+    for(unsigned i=1;i<=9;i++){
+        if(i==3||i==4)continue;
+        reset();check(!el_main(8,set,env),"seed policy failure");policy_fault=i;
+        check(el_main(2,supervised,missing)==78&&!notifications&&!starts,"policy failure blocks ready and acquisition");
+    }
+    reset();policy_wait=5;
+    check(el_main(2,supervised,missing)==130&&!notifications&&!starts&&!policy_applies,"policy budget wait cannot bypass load");
+    reset();set[2]="1001";check(el_main(8,set,env)==2&&!policy_commits,"invalid policy bounds never reach disk");
+    set[2]="18446744073709551616";check(el_main(8,set,env)==2&&!policy_commits,"decimal overflow never reaches disk");
     printf("NET_SERVICE_NATIVE_OK checks=%u host_network_operations=0 boundary=modeled_only\n",checks);return 0;
 }

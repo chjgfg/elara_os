@@ -3,6 +3,7 @@ use super::*;
 use crate::network::dhcp::{Config, Failure, Lease, Loss, Phase, Progress, Status};
 use crate::network::Link;
 use crate::user_runtime::sockets::{DhcpAction, DHCP_CONTROL_BYTES};
+mod policy;
 #[cfg(test)]
 mod tests;
 
@@ -15,9 +16,16 @@ enum Identity {
 pub(super) struct Controller {
     interface: InterfaceId,
     config: Config,
+    grant_config: Config,
     identity: Identity,
+    policy_owner: Option<Pid>,
 }
 impl Controller {
+    pub(super) fn forget_policy_owner(&mut self, pid: Pid) {
+        if self.policy_owner == Some(pid) {
+            self.policy_owner = None;
+        }
+    }
     fn observe(&mut self, status: Status) {
         if let Status::Active(state) = status {
             if let Identity::Next(next) = self.identity {
@@ -32,8 +40,8 @@ impl Controller {
     }
 }
 impl Service<'_> {
-    /// Trusted configuration only: users choose neither interface identities
-    /// nor timing/probe/retry parameters. Fork inherits authority; exit removes
+    /// Fork inherits lease driving only. Policy changes require a separate
+    /// exact-process grant. Exit removes
     /// authority without stopping another process's shared interface lease.
     pub fn authorize_dhcp<
         B: Backend,
@@ -69,7 +77,7 @@ impl Service<'_> {
             .iter()
             .position(|c| c.is_some_and(|c| c.interface == interface))
         {
-            if self.dhcp_controls[at].is_some_and(|c| c.config != config) {
+            if self.dhcp_controls[at].is_some_and(|c| c.grant_config != config) {
                 return Err(Errno::Busy);
             }
             at
@@ -94,7 +102,9 @@ impl Service<'_> {
             let mut controller = Controller {
                 interface,
                 config,
+                grant_config: config,
                 identity: Identity::Next(config.transaction_id),
+                policy_owner: None,
             };
             controller.observe(
                 self.network
