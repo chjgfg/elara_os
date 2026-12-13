@@ -28,9 +28,9 @@ a.UART_COMMANDS = a.UART_COMMANDS[:-1] + [
 ]
 a.UART_EVENTS = [('sleep 100000', ('JOB_WAIT_READY', 'foreground='), b'\x1a'), ('fg', 'foreground=', b'\x03')]
 _capture_vm = a.capture_vm
-def capture_vm(args, expected, on_line=None, timeout=180):
-    result = _capture_vm(args, expected, on_line, timeout=timeout)
-    if expected == 33:
+def capture_vm(args, expected, on_line=None, timeout=180, *, shell_responses=None):
+    result = _capture_vm(args, expected, on_line, timeout=timeout, shell_responses=shell_responses)
+    if expected == 33 and shell_responses is None:
         out = result['stdout']
         for marker in ['IFUNC_CONSTRUCTOR_RING3_OK', 'DLOPEN_DLSYM_TLS_REOPEN_RING3_OK',
             'SIGNAL_MASK_HANDLER_SIGRETURN_RING3_OK', 'SOCKETPAIR_BIDIRECTIONAL_EOF_RING3_OK',

@@ -1,19 +1,26 @@
 //! Public Elara management ABI. The kernel binds the initial controller explicitly.
-use super::{Backend, Config, Manager, Operation, Outcome, CONFIG_BYTES};
+use super::{
+    Backend, Collection, Config, Domain, Instance, Manager, Operation, Outcome, CONFIG_BYTES,
+};
 use crate::{
     memory::Backend as MemoryBackend,
     user_runtime::{
-        service_copy_in, service_copy_out, Call, DeviceIo, Errno, Runtime, ServiceAdapter,
-        SysResult,
+        service_copy_in, service_copy_out, Call, DeviceIo, Errno, ProcessState, Runtime,
+        ServiceAdapter, SysResult,
     },
 };
 pub const ABI: u64 = 63;
 pub const STATUS_BYTES: usize = 128;
+enum Console {
+    Idle(u64),
+    Active(Instance),
+}
 pub struct Control {
     pub manager: Option<Manager>,
     pub pid: u64,
     pub task: crate::task_runtime::policy::TaskKey,
     epoch: u64,
+    console: Console,
 }
 impl Control {
     pub fn bind(pid: u64, task: crate::task_runtime::policy::TaskKey) -> Self {
@@ -22,6 +29,7 @@ impl Control {
             pid,
             task,
             epoch: 0,
+            console: Console::Idle(0),
         }
     }
     pub fn poll<
@@ -35,10 +43,31 @@ impl Control {
         r: &mut Runtime<B, F, V, M, C>,
         io: &mut impl DeviceIo,
     ) -> Outcome {
-        match self.manager.as_mut() {
+        let outcome = match self.manager.as_mut() {
             Some(m) => m.poll(&mut ServiceAdapter { runtime: r, io }),
             None => Outcome::Unchanged,
+        };
+        if let Console::Active(instance) = self.console {
+            let mut backend = ServiceAdapter { runtime: r, io };
+            if backend.identity(self.pid) != Ok(self.task) {
+                let owner = Instance {
+                    pid: self.pid,
+                    task: self.task,
+                    domain: instance.domain,
+                };
+                if let Err(error) = backend.signal(owner, instance, true) {
+                    return Outcome::Rejected(error);
+                }
+                match backend.collect(instance) {
+                    Ok(Collection::Released(_)) => {
+                        self.console = Console::Idle(instance.domain.generation)
+                    }
+                    Ok(Collection::Live | Collection::Exiting(_)) => return Outcome::Pending,
+                    Err(error) => return Outcome::Rejected(error),
+                }
+            }
         }
+        outcome
     }
 }
 fn status(outcome: Outcome) -> Result<i64, Errno> {
@@ -120,6 +149,60 @@ pub fn dispatch<
         }
         if op == 0 {
             return configure(control, r, call);
+        }
+        // Console launch/collection belongs only to the originally bound TaskKey.
+        // Never reap its root with ordinary wait: orphaned jobs share this domain.
+        if op == 15 || op == 16 {
+            if raw != control.pid || r.task(pid) != Ok(control.task) {
+                return Err(Errno::Permission);
+            }
+            if call.args[2] != 0 || control.manager.is_none() {
+                return Err(Errno::Invalid);
+            }
+            if op == 15 {
+                let generation = match control.console {
+                    Console::Idle(n) => n.checked_add(1).ok_or(Errno::Again)?,
+                    Console::Active(_) => return Err(Errno::Busy),
+                };
+                let instance = r.service_console_launch(
+                    pid,
+                    call.args[1],
+                    Domain {
+                        manager: control.task,
+                        service: u8::MAX,
+                        generation,
+                    },
+                    io,
+                )?;
+                control.console = Console::Active(instance);
+                return Ok(instance.pid as i64);
+            }
+            let instance = match control.console {
+                Console::Active(i) if i.pid == call.args[1] => i,
+                Console::Active(_) => return Err(Errno::Permission),
+                Console::Idle(_) => return Err(Errno::NotFound),
+            };
+            let root = r.lookup(instance.pid).map_err(|_| Errno::Permission)?;
+            if r.task(root) != Ok(instance.task) {
+                return Err(Errno::Permission);
+            }
+            if !core::matches!(r.state(root), Ok(ProcessState::Zombie { .. })) {
+                return Err(Errno::Again);
+            }
+            let owner = Instance {
+                pid: raw,
+                task: control.task,
+                domain: instance.domain,
+            };
+            let mut backend = ServiceAdapter { runtime: r, io };
+            backend.signal(owner, instance, true)?;
+            return match backend.collect(instance)? {
+                Collection::Released(exit) => {
+                    control.console = Console::Idle(instance.domain.generation);
+                    Ok(exit.status())
+                }
+                Collection::Live | Collection::Exiting(_) => Err(Errno::Again),
+            };
         }
         let m = control.manager.as_mut().ok_or(Errno::NotFound)?;
         if op == 12 {

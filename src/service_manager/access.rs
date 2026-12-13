@@ -246,6 +246,41 @@ pub fn service_copy_out<
 impl<B: MemoryBackend, const F: usize, const V: usize, const M: usize, const C: usize>
     Runtime<B, F, V, M, C>
 {
+    /// A controller-owned interactive domain keeps explicitly passed capabilities
+    /// and normal child policy. Collection still uses the service drain gates.
+    #[inline(never)]
+    pub(crate) fn service_console_launch(
+        &mut self,
+        parent: Pid,
+        address: u64,
+        domain: Domain,
+        io: &mut impl DeviceIo,
+    ) -> Result<Instance, Errno> {
+        let owner = self.process(parent).map_err(super::program::as_errno)?;
+        if owner.task != domain.manager || owner.service_domain.is_some() {
+            return Err(Errno::Permission);
+        }
+        let request = self.request(parent, address)?;
+        let (args, env) = request.arguments();
+        let (argc, envc) = request.counts();
+        let boot = self.spawn_path(
+            parent,
+            request.path(),
+            &args[..argc],
+            &env[..envc],
+            &request.handles[..request.handle_count],
+            io,
+        )?;
+        self.processes[boot.task.slot()]
+            .as_mut()
+            .expect("published console")
+            .service_domain = Some(domain);
+        Ok(Instance {
+            pid: boot.pid.raw(),
+            task: boot.task,
+            domain,
+        })
+    }
     pub(crate) fn service_pid_epoch(&mut self, epoch: u64) -> Result<(), Errno> {
         if epoch == 0 || epoch > 0x7fff_fffe {
             return Err(Errno::Invalid);

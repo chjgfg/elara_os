@@ -1,6 +1,16 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-13：认证时间正式通过，正在交付主线）
+## 当前接续（2026-12-13：默认联网启动正式通过，正在交付main）
+
+目标按[完整计划](network-completion-plan.md)先完成P3，再继续第5节11类；唯一状态账本为[network.md顶部](network.md)。当前codex/network-default-boot，基线6b89cdfdeab5461756a8029bae29ca9532215fc0。正式矩阵formal-r1已退出0，无运行中的60389任务，不重启或覆盖原批。1282冻结输入、12次启动、7公网HTTPS、1400共享测试、4no_std、6协议/16时间及7策略/4控制台摘门全过。实际命令及结果见唯一账本。
+
+独立原命令在归档构造时因Python3.12的WindowsPath兼容错误退出1，roundtrip-r1只有0字节包，无回执；冻结工具未修改。成功命令`python -X utf8 -B -u target/network-default-boot/finalize_r1.py`仅适配tarfile文件名，退出0；[正式回执](network-default-boot-acceptance-2026-12-13.json)已完整读回，roundtrip-r2包1561成员重新导入、全语义及10篡改审核通过。包及原件保留，不删失败证据。
+
+下一步：本块文件单中文提交，合main后运行target/network-default-boot/verify_main_r1.py核主线blob/冻结/保护15件/完整复验，再运行deliver_r1.py分别push和ls-remote。以main-verification-2026-12-13.json及delivery-2026-12-13.json真实内容为准，未取得delivered不推定双远端完成。随后直接按类别3推进通用策略/必要配置持久化、手工与DHCP优先级及长期服务；complete_network_plan=false。
+
+dev-image-domain-r2仅内核/C/Clippy成功，build-only末尾因新增工具导致冻结变化退出1，不认领其冻结通过。此前开发来宾及摘门仅作开发溯源，本次正式矩阵不依赖拼接。保护target/network-https-public/protected-inputs-2026-12-11.json中的15件其他会话输入、全部旧worktree和共享缓存；无本块删除授权。Windows配置与宿主时钟修改0。以下为历史接续，不覆盖本节。
+
+## 历史接续（2026-12-13：认证时间正式通过，正在交付主线）
 
 主线目标仍按[完整网络计划](network-completion-plan.md)：先完成P3，再连续推进第5节11类。唯一能力账本为[network.md](network.md)顶部。认证时间formal-r6已退出0：7次认证profile启动、4公网HTTPS、12必要性对照、1398共享测试、6协议/16时间测试、6次原回归均通过。production_time=true仅在固定公钥/批准熵/1000ppm漂移的明确边界内；complete_p3=false，默认发行联网策略仍缺。
 

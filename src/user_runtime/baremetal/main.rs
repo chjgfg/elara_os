@@ -981,7 +981,9 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     let free = free - network_probe::DMA_PAGES;
     pass("unified_boot_pool");
     let mut boots = [None; 16];
-    let modes: &[usize] = if EXCEPTION_PROBES {
+    let modes: &[usize] = if cfg!(feature = "network-default-boot") {
+        &[]
+    } else if EXCEPTION_PROBES {
         &[13, 15, 0]
     } else {
         &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
@@ -1013,7 +1015,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         }
         boots[mode] = Some(boot);
     }
-    if !EXCEPTION_PROBES {
+    if !EXCEPTION_PROBES && !cfg!(feature = "network-default-boot") {
         unsafe {
             (*addr_of_mut!(CONTEXTS)
                 .cast::<Context>()
@@ -1107,10 +1109,22 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
     };
     #[cfg(feature = "network-tls-provider-probe")]
     entropy_probe::prepare_stacks();
-    let next = k.runtime.dispatch().unwrap().unwrap();
-    let context = context_for(k, next);
     KERNEL_READY.store(true, Ordering::Release);
     initialize_traps();
+    let context = if cfg!(feature = "network-default-boot") {
+        #[cfg(feature = "network-default-boot")]
+        {
+            machine::print(format_args!(
+                "NETWORK_DEFAULT_BOOT entry=init acceptance_probes=false\n"
+            ));
+            service_kernel::launch(k)
+        }
+        #[cfg(not(feature = "network-default-boot"))]
+        unreachable!()
+    } else {
+        let next = k.runtime.dispatch().unwrap().unwrap();
+        context_for(k, next)
+    };
     #[cfg(feature = "diagnostics-simultaneous-probe")]
     if cfg!(feature = "diagnostics-simultaneous-probe") {
         smp::start_remote(5, diagnostics_fault_peer as *const () as u64, 0);
@@ -1263,7 +1277,8 @@ fn process_user_interrupt(
         // Keep the first exit/fault status and proceed to the common detach.
         smp::reschedule_others();
     } else if vector == 128 {
-        if !k.stack_probe
+        if !cfg!(feature = "network-default-boot")
+            && !k.stack_probe
             && context.frame[14] == 2
             && (context.frame[3] == 2 || context.frame[3] == 9)
         {
@@ -1273,7 +1288,8 @@ fn process_user_interrupt(
                 "peer never ran before CPU-bound exit"
             );
         }
-        if !EXCEPTION_PROBES
+        if !cfg!(feature = "network-default-boot")
+            && !EXCEPTION_PROBES
             && !k.stack_probe
             && context.frame[14] == 2
             && (context.frame[3] == 13 || context.frame[3] == 15)

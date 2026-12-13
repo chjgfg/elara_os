@@ -87,6 +87,8 @@
 
 ### P3：交付用户指定的完整联网闭环
 
+2026-12-13 默认发行启动增量：network-default-boot正式矩阵12启动、7次百度/Chinaz公网HTTPS、1400共享Rust及独立证据往返均通过，见[正式回执](network-default-boot-acceptance-2026-12-13.json)和[唯一网络账本](network.md)顶部。自动受管netd、离线Shell、认证时间刷新、真实link恢复、同盘重启及控制台后代清退补齐P3必需闭环；main与双远端身份须读本块真实交付回执，不由开发结果推定。发行profile显式选择，原默认验收profile保留；BSP、单pin、16累计HTTPS源端口等边界保留。接下来依次推进类别3及其余类别，complete_network_plan=false。本段取代下述旧增量中“默认发行策略仍缺”的当前判断，保留历史范围。
+
 2026-12-13 最新增量：固定Roughtime公钥的认证时间、真实Ring3百度/Chinaz HTTPS和拒绝profile已正式通过；13次启动（含6原回归）、1398共享Rust、6协议/16时间测试、12必要性对照及独立往返见[权威回执r2](network-authenticated-time-acceptance-2026-12-13-r2.json)与[唯一网络账本](network.md)顶部。单pin、漂移/熵假设、有界Draft08/11子集及原JSON导出比较修订均明确记账；production_time=true，默认发行联网启动策略仍待交付，complete_p3=false。P3通过后仍继续第5节全部11类，不缩减范围。下述旧增量保留各自历史边界。
 
 2026-12-12 最新增量：真实 /data 固定160字节租约记录、同盘重启重新DORA/ARP/DNS/HTTPS及三类坏记录回退正式通过；11次启动、1392共享Rust、4 no_std、netd3841/netcfg1010检查、必要性对照和独立往返见[正式回执](network-lease-persistence-acceptance-2026-12-12.json)与[唯一网络账本](network.md)顶部。lease_persistence_verified=true；5次HTTPS均为私网fixture，未新增公网。记录只提供非可信地址偏好，固定重确认策略不等于通用可配置策略持久化。生产可信时间、默认发行启动策略仍待交付，complete_p3=false。下述旧增量保留各自验收时的历史边界。

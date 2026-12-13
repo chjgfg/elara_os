@@ -251,7 +251,7 @@ static void network_change(void){
         if(el_ticks()>=deadline)fail("network change timeout");el_sleep_until(el_ticks()+1);
     }
 }
-static void network_shell(void){
+static el_i64 network_shell_start(void){
     if(!entropy||!time_source)fail("TLS handles");
     char settings[4][64];setting(settings[0],"ELARA_STDIN=",output);
     setting(settings[1],"ELARA_STDOUT=",output);
@@ -261,14 +261,28 @@ static void network_shell(void){
     el_u64 handles[3]={output,entropy,time_source};el_string args[]={{"shell",5}};
     el_launch launch={{"/bin/shell",10},args,1,environment,4,handles,3};
     el_i64 pid;el_u64 deadline=el_ticks()+3000;
-    do{pid=el_spawn(&launch);if(pid==-EL_AGAIN)el_sleep_until(el_ticks()+1);}while(pid==-EL_AGAIN&&el_ticks()<deadline);
+    do{
+#ifdef EL_NET_DEFAULT_BOOT
+        pid=sm_call(15,(el_u64)&launch,0);
+#else
+        pid=el_spawn(&launch);
+#endif
+        if(pid==-EL_AGAIN)el_sleep_until(el_ticks()+1);
+    }while(pid==-EL_AGAIN&&el_ticks()<deadline);
     if(pid<0)fail("network shell spawn");
     if(el_setpgid((el_u64)pid,(el_u64)pid)<0||el_tcsetpgrp((el_u64)pid)<0||el_killpg((el_u64)pid,EL_SIGCONT)<0)fail("network shell foreground");
+    return pid;
+}
+static void network_shell(void){
+    el_i64 pid=network_shell_start();
     el_i64 result;do{result=el_wait((el_u64)pid);if(result==-EL_AGAIN)el_sleep_until(el_ticks()+1);}while(result==-EL_AGAIN);
     if(el_tcsetpgrp(el_getpid())<0)fail("init foreground return");
     if(result!=47){print("HTTPS_LIFECYCLE_SHELL_EXIT ");number((el_u64)result);print("\n");fail("network shell exit");}
     print("HTTPS_LIFECYCLE_SHELL_COMPLETE status=47\n");
 }
+#endif
+#ifdef EL_NET_DEFAULT_BOOT
+#include "default_boot.h"
 #endif
 int el_main(el_u64 argc,char **argv,char **env){
     for(;*env;env++){
@@ -290,6 +304,9 @@ int el_main(el_u64 argc,char **argv,char **env){
     n=load(argc>1?argv[1]:"/etc/init.commands",commands,sizeof(commands));if(n<=0)fail("command file");
 #ifdef EL_NET_HTTPS_LIFECYCLE
     network_prepare_state();
+#ifdef EL_NET_DEFAULT_BOOT
+    el_memset(&boot_time,0,sizeof(boot_time));
+#endif
 #endif
     el_u64 baseline[16];resource(baseline);
     print("SERVICE_INIT_RING3_RUNNING\n");
@@ -333,6 +350,10 @@ int el_main(el_u64 argc,char **argv,char **env){
             sm_status s;if(count!=2||sm_query((el_u64)index,&s)<0||!s.failure)fail("failure reason");print("SERVICE_FAILURE_EXPLAINED\n");
 
 #ifdef EL_NET_HTTPS_LIFECYCLE
+
+#ifdef EL_NET_DEFAULT_BOOT
+        }else if(el_equal(verb,"network-console")){if(count!=1)fail(verb);network_console();
+#endif
         }else if(el_equal(verb,"network-ready")){if(count!=1)fail(verb);network_ready();
         }else if(el_equal(verb,"network-watch")){if(count!=1)fail(verb);network_watch();
         }else if(el_equal(verb,"network-change")){if(count!=1)fail(verb);network_change();

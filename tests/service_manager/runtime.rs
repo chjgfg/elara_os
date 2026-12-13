@@ -28,6 +28,26 @@ impl DeviceIo for NetworkFiles {
     }
 }
 #[test]
+fn restricted_service_cannot_inherit_controller_diagnostics_but_shell_child_can() {
+    let mut r = runtime();
+    let owner = controller(&mut r);
+    r.grant_diagnostics(owner.pid, DIAG_ALL).unwrap();
+    let mut files = Files::new(owner.pid, 0);
+    let normal = r
+        .spawn_path(owner.pid, "/bin/prog", &[b"prog"], &[], &[], &mut files)
+        .unwrap();
+    let service = ServiceAdapter {
+        runtime: &mut r,
+        io: &mut files,
+    }
+    .launch(owner_id(owner), domain(owner), &definition())
+    .unwrap();
+    let restricted = r.lookup(service.pid).unwrap();
+    assert_eq!(r.process(normal.pid).unwrap().diagnostics, DIAG_ALL);
+    assert_eq!(r.process(restricted).unwrap().diagnostics, 0);
+    assert_eq!(r.process(owner.pid).unwrap().diagnostics, DIAG_ALL);
+}
+#[test]
 fn restricted_service_does_not_inherit_controller_network_grants_but_ordinary_child_does() {
     use crate::network::{InterfaceConfig, Ipv4, Mac, Network};
     use crate::network_runtime::sockets::{Policy, Service};
@@ -558,4 +578,182 @@ fn real_management_abi_requires_controller_task_and_validated_configuration() {
     );
     assert!(c.manager.is_none());
     assert_eq!(r.service_resources()[0], 2);
+}
+
+#[test]
+fn controller_console_domain_cleans_orphaned_jobs_before_collecting_and_rejects_foreign_calls() {
+    use crate::service_manager::{dispatch as manage, Control, ABI};
+    let mut r = runtime();
+    let owner = controller(&mut r);
+    let outsider = r.spawn(&elf(), Spawn::default()).unwrap();
+    r.grant_diagnostics(owner.pid, DIAG_ALL).unwrap();
+    let mut files = Files::new(owner.pid, 0);
+    let token = r.grant(owner.pid, 44, true, false).unwrap();
+    let header = STACK_BASE;
+    let path = header + 128;
+    let handles = path + 32;
+    let mut launch = [0u8; 64];
+    for (i, value) in [path, 9, 0, 0, 0, 0, handles, 1].iter().enumerate() {
+        launch[i * 8..i * 8 + 8].copy_from_slice(&u64::to_le_bytes(*value));
+    }
+    r.write_user_for_test(owner.pid, header, &launch).unwrap();
+    r.write_user_for_test(owner.pid, path, b"/bin/prog")
+        .unwrap();
+    r.write_user_for_test(owner.pid, handles, &token.to_le_bytes())
+        .unwrap();
+    r.dispatch().unwrap();
+    let mut c = Control::bind(owner.pid.raw(), owner.task);
+    c.manager = Some(crate::service_manager::Manager::new(
+        crate::service_manager::Config::parse(
+            b"a|/bin/prog|daemon|notify|never|10|5|2|8|3|100|64|10|81920|/home|-|-|prog|MODE=test",
+        )
+        .unwrap(),
+        owner.pid.raw(),
+        owner.task,
+    ));
+    let start = Call {
+        number: ABI,
+        args: [15, header, 0],
+    };
+    let baseline = r.service_resources();
+    let wrong_task = c.task;
+    c.task = outsider.task;
+    assert_eq!(
+        manage(&mut c, &mut r, &mut files, start),
+        SysResult::Error(Errno::Permission)
+    );
+    c.task = wrong_task;
+    files.denied = 2;
+    assert_eq!(
+        manage(&mut c, &mut r, &mut files, start),
+        SysResult::Error(Errno::Permission)
+    );
+    assert_eq!(r.service_resources(), baseline);
+    assert_eq!(files.actors, vec![owner.pid]);
+    files.denied = 0;
+    let instance_pid = match manage(&mut c, &mut r, &mut files, start) {
+        SysResult::Return(pid) if pid > 0 => pid as u64,
+        other => panic!("console domain launch must succeed: {other:?}"),
+    };
+    let console = r.lookup(instance_pid).unwrap();
+    let domain = r.process(console).unwrap().service_domain.unwrap();
+    assert_eq!(domain.service, u8::MAX);
+    assert_eq!(r.process(console).unwrap().diagnostics, DIAG_ALL);
+    assert!(r
+        .process(console)
+        .unwrap()
+        .handles
+        .iter()
+        .flatten()
+        .any(|h| h.token == token));
+    assert_eq!(
+        manage(&mut c, &mut r, &mut files, start),
+        SysResult::Error(Errno::Busy)
+    );
+    assert_eq!(
+        manage(
+            &mut c,
+            &mut r,
+            &mut files,
+            Call {
+                number: ABI,
+                args: [16, instance_pid, 0]
+            }
+        ),
+        SysResult::Error(Errno::Again)
+    );
+    r.dispatch().unwrap();
+    assert_eq!(r.current(), Some(outsider.pid));
+    assert_eq!(
+        manage(&mut c, &mut r, &mut files, start),
+        SysResult::Error(Errno::Permission)
+    );
+    r.dispatch().unwrap();
+    assert_eq!(r.current(), Some(console));
+    let job = r.fork(console, &mut files).unwrap();
+    r.processes[job.task.slot()].as_mut().unwrap().group = job.pid.raw();
+    r.exit(console, Exit::Signal(9)).unwrap();
+    r.dispatch().unwrap();
+    r.dispatch().unwrap();
+    while r.current() != Some(owner.pid) {
+        r.dispatch().unwrap();
+    }
+    assert_eq!(r.process(job.pid).unwrap().parent, None);
+    assert_eq!(r.process(job.pid).unwrap().service_domain, Some(domain));
+    let collect = Call {
+        number: ABI,
+        args: [16, instance_pid, 0],
+    };
+    assert_eq!(
+        manage(&mut c, &mut r, &mut files, collect),
+        SysResult::Error(Errno::Again)
+    );
+    assert!(matches!(
+        r.state(job.pid).unwrap(),
+        ProcessState::Zombie { .. }
+    ));
+    r.dispatch().unwrap();
+    while r.current() != Some(owner.pid) {
+        r.dispatch().unwrap();
+    }
+    assert_eq!(
+        manage(&mut c, &mut r, &mut files, collect),
+        SysResult::Return(Exit::Signal(9).status())
+    );
+    assert!(r.lookup(instance_pid).is_err());
+    assert!(r.lookup(job.pid.raw()).is_err());
+    assert!(!matches!(
+        r.state(outsider.pid).unwrap(),
+        ProcessState::Zombie { .. }
+    ));
+    assert_eq!(r.service_resources(), baseline);
+    assert_eq!(
+        manage(&mut c, &mut r, &mut files, collect),
+        SysResult::Error(Errno::NotFound)
+    );
+    let next_pid = match manage(&mut c, &mut r, &mut files, start) {
+        SysResult::Return(pid) if pid > 0 => pid as u64,
+        other => panic!("replacement console: {other:?}"),
+    };
+    let next = r.lookup(next_pid).unwrap();
+    assert_eq!(
+        r.process(next).unwrap().service_domain.unwrap().generation,
+        domain.generation + 1
+    );
+    assert_eq!(
+        manage(&mut c, &mut r, &mut files, collect),
+        SysResult::Error(Errno::Permission)
+    );
+    r.exit(next, Exit::Code(7)).unwrap();
+    r.dispatch().unwrap();
+    while r.current() != Some(owner.pid) {
+        r.dispatch().unwrap();
+    }
+    assert_eq!(
+        manage(
+            &mut c,
+            &mut r,
+            &mut files,
+            Call {
+                number: ABI,
+                args: [16, next_pid, 0]
+            }
+        ),
+        SysResult::Return(7)
+    );
+    assert_eq!(r.service_resources(), baseline);
+    // Loss of the bound controller also closes its console domain through poll.
+    let final_pid = match manage(&mut c, &mut r, &mut files, start) {
+        SysResult::Return(pid) if pid > 0 => pid as u64,
+        other => panic!("final console: {other:?}"),
+    };
+    r.exit(owner.pid, Exit::Code(1)).unwrap();
+    c.poll(&mut r, &mut files);
+    assert!(matches!(
+        r.state(r.lookup(final_pid).unwrap()).unwrap(),
+        ProcessState::Zombie { .. }
+    ));
+    r.dispatch().unwrap();
+    c.poll(&mut r, &mut files);
+    assert!(r.lookup(final_pid).is_err());
 }

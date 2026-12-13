@@ -51,11 +51,12 @@ def check(boot, host, epoch, expected_hint=None):
     provider.require('fixture_operator_assertion' not in raw, 'no fixture time authority')
     return result
 
-def build(out, controls=False, control=None):
+def build(out, controls=False, control=None, *, default_boot=False):
     app = shell.users(https.QEMU, provider.ZIG)
     app.snapshot = lifecycle.source
     build_cache.wrap_guest_capture(app, provider.CACHE)
     features=['network-authenticated-time']
+    if default_boot: features.append('network-default-boot')
     if control == 'entropy': features.append('network-cli-entropy-unapproved-control')
     if control == 'expired': features.append('network-authenticated-time-short-lease-control')
     kernel = app.build_kernel(output=out, features=features)
@@ -68,6 +69,7 @@ def build(out, controls=False, control=None):
         sdk/'net/client/mod.c', sdk/'net/http/mod.c']
     for path in sources: provider.require(path.is_file(), 'actual init source '+str(path))
     defines = ['-DEL_NET_AUTHENTICATED_TIME=1']
+    if default_boot: defines.append('-DEL_NET_DEFAULT_BOOT=1')
     if controls: defines.append('-DEL_NET_AUTHENTICATED_TIME_CONTROLS=1')
     if control == 'timeout': defines.append('-DEL_NET_AUTHENTICATED_TIME_TIMEOUT=1')
     init = app.capture([*compiler_memory.flags(provider.ZIG), *defines,
@@ -97,6 +99,8 @@ def build(out, controls=False, control=None):
                     data=data.replace(b'network-shell\n',b'network-time-expired\nnetwork-time-tls-denied\n')
                 elif control == 'timeout':
                     data=data.replace(b'network-shell\n',b'network-time-tls-denied\n')
+                if default_boot:
+                    data=b'network-console\nresources\nquit\n'
                 member.size = len(data)
             target.addfile(member, io.BytesIO(data) if data is not None else None)
     volume = stream.getvalue()

@@ -134,6 +134,13 @@ pub fn launch(k: &mut Kernel) -> usize {
         k.io.network.lifecycle_start(&mut k.runtime, child.pid);
         k.runtime.bind_terminal(child.pid, 3).unwrap();
     }
+    #[cfg(feature = "network-default-boot")]
+    {
+        k.runtime
+            .grant_diagnostics(child.pid, crate::user_runtime::DIAG_ALL)
+            .expect("trusted init diagnostic grant");
+        k.diagnostic_owner = Some(k.runtime.io_owner(child.pid).expect("init drain owner"));
+    }
     k.runtime.exit(parent.pid, Exit::Code(0)).unwrap();
     k.runtime.flush_io(&mut k.io).unwrap();
     k.services = Some(Box::new(Control::bind(child.pid.raw(), child.task)));
@@ -148,6 +155,10 @@ pub fn launch(k: &mut Kernel) -> usize {
     resume(context_for(k, next))
 }
 pub fn finish(k: &mut Kernel) -> ! {
+    #[cfg(feature = "network-default-boot")]
+    {
+        k.diagnostic_owner = None;
+    }
     let control = k.services.as_ref().unwrap();
     let m = control.manager.as_ref().expect("init configured services");
     assert!(m.idle(), "service domain still owned");

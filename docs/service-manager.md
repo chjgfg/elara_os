@@ -22,6 +22,8 @@ r2正式max重启后及SSE首启均在wait beta失败。追加仅修改init超�
 
 ## 实现入口和接线
 
+2026-12-13默认联网启动正式增量：ABI63 op15以原launch请求启动独立控制台domain（service=u8::MAX、单调generation），op16在根退出后清退全部domain后代，等待原Collection/CR3/off-CPU/device门才返回原Exit状态；外部caller或旧PID拒绝，原controller丢失时poll清退。普通Shell保留显式继承句柄及原诊断/网络继承，受限服务diagnostics清零；service_console_launch禁止内联。真实exec/SIGKILL/权限/终端重启、1400共享测试及4个指定断言摘门已由[默认启动正式回执](network-default-boot-acceptance-2026-12-13.json)与[网络账本](network.md)独立验收；实际main及双远端身份读取本块交付回执。原服务回执不抵充新增能力。
+
 - [模块入口](../src/service_manager/mod.rs)：集中导出配置、策略、状态和 ABI。
 - [配置](../src/service_manager/config.rs)、[依赖与生命周期](../src/service_manager/manager.rs)、[管理协议](../src/service_manager/protocol.rs)。
 - [受保护 Runtime 适配](../src/service_manager/access.rs)：原装载、文件授权、I/O 准入、信号、用户拷贝、收集及跨启动 PID 区间适配。

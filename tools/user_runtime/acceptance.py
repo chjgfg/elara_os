@@ -166,7 +166,7 @@ def uart_control_ready(event, observed, line):
     observed.update(marker for marker in markers if marker in line)
     return bool(markers) and all(marker in observed for marker in markers)
 
-def capture_vm(args,expected,on_line=None,timeout=180):
+def capture_vm(args,expected,on_line=None,timeout=180,*,shell_responses=None):
     args=list(map(str,args))
     listener=socket.socket();listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(30)
     args[args.index("-serial")+1]="chardev:uart"
@@ -210,7 +210,8 @@ def capture_vm(args,expected,on_line=None,timeout=180):
     require(not expired.is_set(),"VM timeout");require(code==expected,"unexpected VM exit")
     if expected==33:
         require(sent==commands,"interactive commands not consumed")
-        for value in ["hello shell","disk-input!","error=2","hello data\nagain","status=47"]:require(value in result["stdout"],"missing shell response: "+value)
+        responses = ["hello shell","disk-input!","error=2","hello data\nagain","status=47"] if shell_responses is None else shell_responses
+        for value in responses:require(value in result["stdout"],"missing shell response: "+value)
     return result
 
 def baremetal(candidate=None,failure=None,cpu="max"):

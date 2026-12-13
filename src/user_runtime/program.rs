@@ -339,6 +339,10 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
         };
         let install = (|| {
             if restricted {
+                self.processes[boot.task.slot()]
+                    .as_mut()
+                    .expect("child")
+                    .diagnostics = 0;
                 // A managed service starts with its own empty network domain.
                 // The trusted service binding may grant that exact instance
                 // authority after launch; manager grants are not ambient rights.

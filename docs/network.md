@@ -1,5 +1,21 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-13：默认联网控制台启动（本块正式通过，P3闭环已验收）
+
+基线为已交付的6b89cdfdeab5461756a8029bae29ca9532215fc0，开发分支codex/network-default-boot。显式network-default-boot发行profile从真实受管init直接启动netd与Shell，无租约时立即提供离线控制台；复用原DHCP/NSS、生产根库、固定公钥认证时间、Runtime和设备资源门。时间收发为有界非阻塞状态机，成功30000tick刷新，失败500/2000/6000tick退避，不延长旧60000tick授权。原Cargo默认验收profile保留；发行profile实际启动卷不含boot-probe。
+
+Shell及spawn/fork/exec后代绑定独立控制台服务域。ABI63 op15启动、op16非阻塞收集仅允许原controller完整Pid/TaskKey；根退出先SIGKILL域内残留后代，待原Collection/off-CPU/CR3/device drain完成才报告退出，否则Again。controller丢失由原poll清退。普通Shell保留原诊断/网络继承与显式句柄；受限服务diagnostics清零，DHCP-only权限不扩张。exit0停机，非零清退后100tick重启。service_console_launch禁止内联以限制常用trap帧。
+
+正式命令：`python -X utf8 -B -u tools/network/default_boot_acceptance.py --out-dir target/network-default-boot/formal-r1`退出0，输出`DEFAULT_BOOT_FORMAL_RESULTS_OK boots=12 public_https=7 native=1400 pending_independent=true`。同盘首次与重启均全新DORA/ARP/NSS/签名时间、百度与Chinaz HTTPS200；首次等待后自动刷新并第三次HTTPS。真实link down离线启动→QMP恢复→普通getent/HTTP/两站HTTPS、实际CLI stdin、exec残留60000tick后台作业清退、自SIGKILL/权限拒绝，共6默认启动；另原默认max/SSE冷暖4次、network-config冷暖2次。七次HTTPS均curl0、verify_flags0、live_bytes0，TLS峰值55980或63874字节，小于原131072上限。每次最终tasks/fd/ipc/device/timers0、actors/sockets/references0、DMA3页回收。
+
+同冻结共享Rust1400项、4no_std、格式/strict Clippy，6协议/16时间及authenticated-time no_std/strict Clippy通过；C策略697检查、close失败显式fatal2、7个策略摘门、4个控制台摘门均命中指定断言。控制台对照分别摘后代终止、收集等待、controller授权、controller丢失清退，严格构建成功后原测试exit101；不以编译失败代替必要性。
+
+独立命令`python -X utf8 -B -u tools/network/default_boot_verify.py --out-dir target/network-default-boot/formal-r1 --roundtrip target/network-default-boot/roundtrip-r1 --receipt docs/network-default-boot-acceptance-2026-12-13.json`在原件审核/10类篡改拒绝后，因Python3.12流式gzip收到WindowsPath退出1，留下0字节不完整包，未产生回执。保留冻结复验器不变；实际成功命令`python -X utf8 -B -u target/network-default-boot/finalize_r1.py`只对tarfile文件名施加os.fspath适配，完整重跑原audit/tamper/run，退出0，输出`DEFAULT_BOOT_EVIDENCE_OK boots=12 public_https=7 roundtrip=true complete_p3=true network_plan_complete=false`。[正式回执](network-default-boot-acceptance-2026-12-13.json)为milestone_passed；修订溯源见target/network-default-boot/independent-failure-r1.json与适配脚本。
+
+独立核对真实kernel、22文件启动卷及helper/根/权限probe实际字节，双bank日志全部租约字段/epoch、每次新DORA与ARP、4份签名及nonce/RTT/漂移误差、完整原回归。冻结1282输入；1561成员、统计输入339807811字节（不含formal.json本身），65560606字节归档重新导入后再次全语义审核/篡改拒绝。包target/network-default-boot/roundtrip-r2/evidence.tar.gz，SHA256 d2f3878737e057aa8ff8835a871cdca5a5500442642d10143e2bd4082e79af5e。正式原件与失败/开发批均保留，不拼接。
+
+实际终端命令`python -X utf8 -B -u tools/network/default_boot.py --console target/network-default-boot/formal-r1/image`复用已构建镜像，校验kernel/QEMU/只读启动卷，允许/data日志变化，通过loopback UART接终端。production_time=true、lease_persistence_verified=true、default_network_startup=true；本块及既交付证据补齐P3必需闭环，主线及双远端交付身份以target/network-default-boot/main-verification-2026-12-13.json和delivery-2026-12-13.json真实内容为准，无delivered不认领推送。complete_network_plan=false；下一块按完整计划类别3继续。业务在BSP，AP在线不代表双核网络业务；单pin信任、16个HTTPS源端口累计上限、通用策略持久化/手工配置优先级与长期常驻仍有边界。Windows配置与宿主时钟修改0。本块尚无具体删除授权，实际删除0。
+
 ## 2026-12-13：固定 Roughtime 公钥认证时间与公网 HTTPS（本块正式通过，P3 继续）
 
 受管 init 经原 DHCP/NSS 解析 time.txryan.com:2002，内核持有固定 Ed25519 公钥、批准熵 nonce、原 PIT 单调采样及策略；DNS 响应不能选择信任公钥。独立无分配 no_std Roughtime crate 严格验证委托与响应两层 Ed25519、nonce/Merkle、整个签名区间的委托有效期、最大半径及往返上限。ABI53/54 复用原 Runtime、读写句柄、用户页权限/pin 和 I/O 预算，验签失败同样计费；独立 Protocol::UdpTime/UDP2002 授权不扩大 DNS UDP53 权限。成功时原子安装 UTC、误差及有期 TLS 授权；失败不发布半份锚点或续期旧授权。普通时钟质量仍为 ExternalUnverified，TLS 信任单独表达。认证 profile 不读写 RTC，不批准 fixture 时间。

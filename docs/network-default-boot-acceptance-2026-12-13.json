@@ -1,0 +1,78 @@
+{
+  "schema": "elara.default-network-boot.acceptance.v1",
+  "status": "milestone_passed",
+  "result": {
+    "guest_boots": 6,
+    "regression_boots": 6,
+    "public_https": 7,
+    "native_tests": 1400,
+    "signed": [
+      [
+        {
+          "nonce": "87620a963ecae03bad06c0eee289d21bd5bd5ba92da76fcc1dd62914f41b6f5d",
+          "tick": 247,
+          "midpoint": 1797132597,
+          "radius": 3,
+          "delegation_min": 1797095161,
+          "delegation_max": 1797181561,
+          "version": 2147483659,
+          "packet_sha256": "7763545234c529e6d9644070a1725d43eded4e5cedc3298ba44bea629f199893"
+        },
+        {
+          "nonce": "03ac14bc1a97cbf349a3f867506d18c0aa8ecda747077b5e2f29bf6f350e7b6f",
+          "tick": 30301,
+          "midpoint": 1797132919,
+          "radius": 3,
+          "delegation_min": 1797095161,
+          "delegation_max": 1797181561,
+          "version": 2147483659,
+          "packet_sha256": "8d5916633f42b39b3bc543410351791e9a8eb37b5bd2a7b497fad181ec9f8ac6"
+        }
+      ],
+      [
+        {
+          "nonce": "d6fdc445126f510e8e3432826e2cbfc174cdb6b56c0f91300dfb3f2b20ccbd76",
+          "tick": 302,
+          "midpoint": 1797133083,
+          "radius": 3,
+          "delegation_min": 1797095161,
+          "delegation_max": 1797181561,
+          "version": 2147483659,
+          "packet_sha256": "db54fbf0c4e456ed0639b9ebf1a680eed87efdfd02e7264bc79ccb3ee555a20d"
+        }
+      ],
+      [
+        {
+          "nonce": "f8687c339a67becc884823b653154ce584c7a7ad7ade375afaa0c06107ccd099",
+          "tick": 1088,
+          "midpoint": 1797133230,
+          "radius": 3,
+          "delegation_min": 1797095161,
+          "delegation_max": 1797181561,
+          "version": 2147483659,
+          "packet_sha256": "0eb1452e23c9173f4ae2643952cb9481ecbeaf56fbcc4e08b5912a08efbe6129"
+        }
+      ]
+    ],
+    "frozen_inputs": 1282,
+    "complete_p3": true,
+    "complete_network_plan": false,
+    "windows_configuration_changes": 0
+  },
+  "evidence": "target/network-default-boot/formal-r1",
+  "archive": "target/network-default-boot/roundtrip-r2/evidence.tar.gz",
+  "archive_sha256": "d2f3878737e057aa8ff8835a871cdca5a5500442642d10143e2bd4082e79af5e",
+  "roundtrip": true,
+  "tamper_rejected": [
+    "time-signature",
+    "time-nonce",
+    "missing-time-response",
+    "duplicate-time-response",
+    "missing-nonce-log",
+    "wrong-time-uncertainty",
+    "bad-certificate-flags",
+    "bad-provider-cleanup",
+    "missing-resource-gate",
+    "wrong-signal-status"
+  ]
+}
