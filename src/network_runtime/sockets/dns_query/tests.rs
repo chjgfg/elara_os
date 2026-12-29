@@ -1,6 +1,7 @@
 use super::*;
 #[path = "../diagnostic/dns_tests.rs"]
 mod diagnostic_tests;
+mod manual_config;
 use crate::memory::*;
 use crate::network::dhcp::{Config, Progress, Status};
 use crate::network::{InterfaceConfig, Mac};

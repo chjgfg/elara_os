@@ -143,6 +143,39 @@ pub struct Route {
     pub gateway: Option<Ipv4>,
     pub metric: u16,
 }
+/// One fixed-capacity IPv4 route in a privileged manual configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ManualRoute {
+    pub network: Ipv4,
+    pub prefix: u8,
+    pub gateway: Option<Ipv4>,
+    pub metric: u16,
+}
+/// Complete bounded IPv4 address, route, and DNS configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ManualNetworkConfig {
+    pub address: Ipv4,
+    pub prefix: u8,
+    pub dns: [Option<Ipv4>; 2],
+    pub routes: [Option<ManualRoute>; ROUTES],
+}
+/// A committed withdrawal is distinct from publication of its replacement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManualConfigProgress {
+    Applied,
+    /// Poll the original TCP pool, then retry the same configuration request.
+    /// The old IPv4 configuration is withdrawn; the replacement is not live.
+    RetiringTcp,
+}
+/// Pending requests are not applied configuration and cannot authorize traffic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManualConfigState {
+    Inactive,
+    Applied(ManualNetworkConfig),
+    Retiring {
+        requested: Option<ManualNetworkConfig>,
+    },
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InterfaceStats {
     pub rx_frames: u64,

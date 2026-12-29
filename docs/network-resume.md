@@ -1,6 +1,45 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-13：可配置 DHCP 策略正式验收，待主线交付）
+## 当前接续（2026-12-30：手工IPv4基础增量收口，按增量主线交付）
+
+当前正式批次为 target/network-manual-config/foundation-formal-r2，工具会话60049已退出0，formal.json=results_passed；1483项输入重新冻结，82件本增量文件、47件受保护文件。AGENTS.md在冻结时列为保护文件，仍参加完整输入检查；用户随后明确要求一并提交，现只将其原字节纳入Git交付，内容不改，其余46件外部文件不提交。见[交付范围修订](../target/network-manual-config/foundation-delivery-scope-r2.json)；冻结合同/ownership保留历史原文，旧“不提交AGENTS.md”条款由本次授权覆盖。r2另补默认内核自身build/Clippy、精确features、冻结source/实际artifact及原guest门，正例和3项指定拒绝已实测；见[守卫测试](../target/network-manual-config/foundation-default-kernel-guard-tests-r1.json)。正式原件和冻结源码/工具保持不变，不覆盖r1、不拼接其成功片段。
+
+当前已能运行并真实通过：正式runner20步骤，1432共享Rust/28定向、4 no_std、17 Rust/71 C必要性对照和7次来宾；独立复验命令 tools/network/manual_config_foundation_verify.py 的r2原件审核、9项语义拒绝、556成员导出再导入完整审核均退出0。[正式回执](network-manual-config-foundation-acceptance-2026-12-30.json)为milestone_passed，归档SHA-256 60c8c3d8d0720faa4dbae6b188ca4dae519ca4d64e5963a4cfb4f3096807d244。详细实测/边界以[唯一账本](network.md)顶部为准，r1失败结论不改。
+
+当前交付步骤：精确84件（原82+正式回执+用户授权AGENTS.md）单中文提交，快进main；执行 target/network-manual-config/verify_main_foundation_r2.py 核主线blob、冻结、保护字节与两份证据，再执行同目录 deliver_foundation_r2.py 分别push与ls-remote。当前是否交付只读 foundation-main-verification-2026-12-30.json 和 foundation-delivery-2026-12-30.json，不以本段或开发结果推定。没有本增量旧worktree可删，主仓target/共享缓存/4个其他旧worktree保留，删除0。下一增量是真实CLI文件写入、netd Apply/Clear及NSS/应用/恢复，不重跑已通过基础块。完整计划仍active。
+
+上一批正式结论：`target/network-manual-config/foundation-formal-r1` 已退出1，formal.json为failed；20个子步骤均退出0，但最终1483项输入重核发现只有AGENTS.md变化，故整批不得认领通过、不得拼接开发回执。详情见[输入漂移原始比对](../target/network-manual-config/foundation-r1-input-drift.json)：冻结2777字节，当前3372字节；mtime为2026-12-30 04:56，新增本次worktree清理条款，明确主仓库target不在清理范围。本会话未写该文件、未还原或暂存；曾询问用户确认归属，用户现已明确要求一并提交，未改该文件；受保护分类和新冻结仍按当时原件保留，具体见上段。本增量仍未提交、未合main、未推送。
+
+42个旧开发目录、612件/1696203885字节已完整归档并逐件流式重导入核验；[旧批次保留清单](../target/network-manual-config/old-batches-2026-12-30-r1.json)及归档保留，SHA-256 f1a0a52b576bc6130c2e3c136963c3481b760c82bf3bb4061c0845d47f3ad320。因上述新增条款，刚提出的这42个主仓库target目录删除申请已撤回，删除0；不把归档成功当成删除授权。本次直接使用主工作区，没有新建worktree；原4个旧worktree不属本增量且继续保留。下面开发记录只作历史，不抵充正式通过。
+
+继续按[完整计划](network-completion-plan.md)的原范围推进；唯一状态在[network.md](network.md)顶部。分支 `codex/network-manual-config`，HEAD/main仍为 `8fc0e980f23ef7286d7c58c47a8f7887d72e78ec`。2026-12-30分别实跑git ls-remote，Gitee/GitHub main均为此SHA；GitHub首次连接被重置、重试成功，不是本增量已推送。本增量尚未提交、未合main。交接文件 `target/network-lease-persistence/handoff-2026-12-12.md` 已记录用户直接开发/提交授权；不要再要求手抄或重问范围。P3和可配置DHCP策略已正式交付，不重跑旧批。
+
+当前代码：`src/network/engine/manual_config/` 的核心事务和原TCP退休继续保留，路由唯一存储、208字节互斥配置、Network=170904字节均未增加。可信Service先核心预检，再advance并立即刷新原publication/UDP/Echo；手工DNS已有显式来源和配置代际，原op9在byte94区分DHCP0/manual1，手工来源无伪造租约或期限，DNS-bound UDP仍过原授权及完整身份门。路由单独变化也撤销旧DNS身份；Echo同地址切换绑定原配置代际。核心/API/SDK在宿主层已接通不等于实际NSS解析或Ring3验收。
+
+新op15内核开发入口见[ABI合同](../src/user_runtime/sockets/manual_config/README.md)：160字节输入、256字节输出，独立精确Pid/接口授权，不收用户接口号和时钟，不继承，退出只撤销权限；复用原完整写pin、Service身份和256字节预算。Read/Apply/Clear及Applied/RetiringApply/RetiringClear明确区分。C控制SDK及netcfg manual已完成开发态原生模型/ELF构建；默认发行现仅向精确受管netd授权。Read协调已有来宾smoke，真实手工Apply及持久化应用仍缺。原DHCP和DHCP policy权限不能借来手工配置。
+
+实际命令及开发证据：
+
+- `cargo test --lib manual_config --offline --locked -- --nocapture` 最新退出0：22项通过，包含原双栈报文交换、新Service发布/撤销和真实Runtime op15授权/pin/预算/非继承；输出Network/Interface/IPv4状态布局。
+- 复用既有 `tools/network/tls_provider_acceptance.py` 的native入口（原dhcp_policy_acceptance引用的同一路径），参数 `expected_tests=1426`，输出 `target/network-manual-config/native-r6`。[native.json](../target/network-manual-config/native-r6/native.json)记录1426共享测试、4 no_std、格式和strict Clippy全部退出0，沿用原16MiB测试栈，不能声称默认栈全量通过。r2=1417仅核心阶段，r4=1422为Service阶段；r3的network no_std可见性/dead_code失败、r5的测试RX地址判据错误均已修复但不算整批通过，原件保留。
+- `python -X utf8 -B -u tools/network/manual_config_controls.py --out-dir target/network-manual-config/retirement-control-r2` 退出0：[control.json](../target/network-manual-config/retirement-control-r2/control.json)确认只摘退休等待门、严格编译0、原同址报文测试在Applied/RetiringTcp指定断言退出101。首次工具调用遗漏原tests目录的内存展开输入，在编译之前停止；已沿用原控制工具做法补齐，不计作成功对照。
+- `python -X utf8 -B -u tools/network/manual_config_service_acceptance.py --out-dir target/network-manual-config/service-sdk-r1` 退出0：[SDK](../target/network-manual-config/service-sdk-r1/sdk.json)原357检查/22调用、新手工DNS来源293检查通过。这是DNS读取SDK，与下述已实现的op15 C控制SDK分别记账。
+- `python -X utf8 -B -u tools/network/manual_config_service_controls.py --out-dir target/network-manual-config/service-controls-r1` 退出0：[4个Service对照](../target/network-manual-config/service-controls-r1/controls.json)严格编译0并在各自指定业务断言101，覆盖预检先于时钟、立即刷新、Echo代际及路由单独变化的DNS代际；冻结点早于op15，不冒充当前完整冻结。
+- `python -X utf8 -B -u tools/network/manual_config_stack_probe.py --out-dir target/network-manual-config/stack-control-r4` 已实际执行新版UTF-8字节冻结/编译，原HEAD溢出/Box宿主fixture通过/仅摘Box又溢出，[probe.json](../target/network-manual-config/stack-control-r4/probe.json)三方成立；r3仅作历史。默认Cargo网络全量仍遇原有IPv6 fixture溢出，[原HEAD/工作版额外对照](../target/network-manual-config/stack-control-r4/ipv6-default-stack-baseline.json)均0xc00000fd，不将原16MiB合同冒称修复默认栈。
+
+op15四项摘门已全部完成，见[ABI controls](../target/network-manual-config/abi-controls-r1/controls.json)，全部严格编译0/指定业务101，不再收集运行终态。[C控制SDK](../target/network-manual-config/control-sdk-r2/sdk.json)1339检查/58调用及freestanding通过，[SDK四对照](../target/network-manual-config/control-sdk-controls-r1/controls.json)指定C业务exit1。上面的service-sdk-r1只是DNS读取SDK，不与本控制SDK混同。
+
+本轮新增netcfg manual status/clear/apply和同SDK构建接线：[CLI r3](../target/network-manual-config/cli-r3/dhcp-control-acceptance.json)1545检查=原1010+新535，原3项DHCP摘门通过；[CLI四对照](../target/network-manual-config/cli-controls-r1/controls.json)全部严格编译0/指定业务exit1；[原deadline四项](../target/network-manual-config/cli-deadline-r1/dhcp-deadline-acceptance.json)及[原输出六项](../target/network-manual-config/cli-output-r1/output-record-acceptance.json)全部通过。Apply完整解析后只调用一次op15，拒绝重复键/槽及尾部垃圾；待退休返回75、标requested、不自动重试或借DHCP启动。当前默认发行只向精确受管netd根授予此权限；普通spawn不能用程序名字取得。
+
+CLI r1超过原16KiB门80字节失败；r2复用.comment剔除后误套原固定9节比较器失败，原件保留。原比较器未放宽，r3新增本ELF专用逐节/完整program header/完整装载字节比较，16464→16184字节，只剔除280字节非装载元数据。实际镜像flags[构建r2](../target/network-manual-config/cli-build-r2/build.json)14584字节、原ELF结构/无未定义符号检查及12个allocated节字节破坏拒绝通过。复现命令：python -X utf8 -B -u tools/network/manual_config_cli_build.py --metadata-evidence target/network-manual-config/cli-r3 --out-dir target/network-manual-config/cli-build-r2；输出目录已存在，重跑须新目录。不把构建当Ring3，也不提高容量。
+
+最新完整开发回归改读[1432项r8](../target/network-manual-config/native-r8/native.json)：4 no_std、格式和strict Clippy全部通过，16MiB测试栈。当前manual_config过滤测试28项全部通过。r6/r7均保留为前阶段，不当作当前冻结。受管授权、netd优先级、默认镜像/来宾Read、受保护文件ACL及192字节codec的逐项证据、失败修订见[唯一账本当前段](network.md#2026-12-30-接线与基础增量收口尚未主线交付)。
+
+用户最新要求为“做完一个增量→合main→双推核对→清理对应旧目录/产物”。据此先交付可独立验收的手工IPv4事务/受管权限/期望记录基础，不等待类别3.4整体完成；不得把尚未接通的CLI文件写入、netd文件应用及真实手工Apply称为本增量已交付。先冻结正式矩阵、独立复核与往返，再单中文提交、main身份验收、Gitee/GitHub分别push和ls-remote；之后按具体清单获批清理，不删共享缓存、其他会话目录或唯一正式证据。然后继续真实配置应用及完整计划其余类别。
+
+保护其他会话的.gitattributes、README.md、Shell文档/测试/示例、network-interactive.md、interactive.py、旧r6回执与pycache；保留所有旧worktree和共享来宾缓存。src/network/tcp/channels/mod.rs经局部格式工具访问后可能显示状态，但当前git diff无内容差异，不将其混入本块。没有删除授权，本次清理0；Windows配置变更0。类别3.4与整份网络计划继续，不能把本开发验证认领为正式里程碑。
+
+## 历史接续（2026-12-13：可配置 DHCP 策略正式验收，待主线交付）
 
 按[完整计划](network-completion-plan.md)连续推进；唯一状态见[network.md](network.md)顶部。本块 `target/network-dhcp-policy/formal-r1` 冻结源码完整，正式runner退出0：12次启动（6策略、6原回归）、1404共享Rust、4 no_std、strict Clippy/格式、netd4793/native 37+5对照、SDK/netcfg1010及3对照。独立复核命令：`python -X utf8 -B -u tools/network/dhcp_policy_verify.py --out-dir target/network-dhcp-policy/formal-r1 --roundtrip target/network-dhcp-policy/roundtrip-r1 --receipt docs/network-dhcp-policy-acceptance-2026-12-13.json` 退出0，1674项归档往返及14项拒绝控制通过。真实路由metric 100→321同盘重启保留；三类坏记录和 reset 回默认100。无公网/断电/长期常驻认领。
 

@@ -1,5 +1,7 @@
 //! Actual Runtime, Service, DHCP state machine and original backend admission.
 use super::*;
+#[path = "tests/manual_config/mod.rs"]
+mod manual_config;
 use crate::network::{
     dhcp::{Config, Status},
     Budget, InterfaceConfig, InterfaceId, Ipv4, Mac, Network, Receive, TransmitStatus,

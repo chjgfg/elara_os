@@ -78,6 +78,16 @@ impl Probe {
                 self.service
                     .authorize_dhcp(runtime, pid, self.interface, Config::bounded(0x454c_0001))
                     .and_then(|()| self.service.authorize_dhcp_policy(runtime, pid))
+                    .and_then(|()| {
+                        #[cfg(feature = "network-default-boot")]
+                        return self.service.authorize_supervised_manual_config(
+                            runtime,
+                            manager,
+                            self.interface,
+                        );
+                        #[cfg(not(feature = "network-default-boot"))]
+                        Ok(())
+                    })
             };
             if let Err(error) = result {
                 machine::print(format_args!(
@@ -137,8 +147,12 @@ impl Probe {
             // profile separately assigns bounded query/socket authority to init.
             let owner = runtime.lookup(control.pid).expect("live init");
             self.owner = Some(runtime.io_owner(owner).expect("init worker budget"));
-            machine::print(format_args!("NETD_GRANT pid={} slot={} task_generation={} runtime={} generation={} dhcp_only=true\n",
-                instance.pid, instance.task.slot(), instance.task.generation(), instance.task.namespace(), instance.domain.generation));
+            machine::print(format_args!("NETD_GRANT pid={} slot={} task_generation={} runtime={} generation={} dhcp_only={}\n",
+                instance.pid, instance.task.slot(), instance.task.generation(), instance.task.namespace(), instance.domain.generation,
+                !cfg!(feature = "network-default-boot")));
+            #[cfg(feature = "network-default-boot")]
+            machine::print(format_args!("NETD_MANUAL_GRANT pid={} generation={} inherited=false query=false sockets=false\n",
+                instance.pid, instance.domain.generation));
         }
         let mut bytes = [0; 256];
         assert_eq!(

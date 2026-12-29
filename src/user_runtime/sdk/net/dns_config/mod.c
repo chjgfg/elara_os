@@ -8,8 +8,9 @@ int el_dns_config_valid(const el_dns_config *s){
     el_u64 state=el_dns_config_word(b,56),detail=el_dns_config_word(b,64);
     if(state==EL_DNS_READY){
         for(unsigned i=0;i<4;i++)if(!el_dns_config_word(b,24+i*8))return 0;
-        if(detail>3||b[92]>32||!b[93]||b[93]>3||!zero(b+94,2)||!unicast(b+88))return 0;
+        if(detail>3||b[92]>32||!b[93]||b[93]>3||b[94]>EL_DNS_SOURCE_MANUAL||b[95]||!unicast(b+88))return 0;
         for(unsigned i=0;i<2;i++)if(b[93]&(1U<<i)){if(!unicast(b+80+i*4))return 0;}else if(!zero(b+80+i*4,4))return 0;
+        if(b[94]==EL_DNS_SOURCE_MANUAL)return detail==0&&zero(b+96,32);
         el_u64 now=el_dns_config_word(b,72),obtained=el_dns_config_word(b,96),renew=el_dns_config_word(b,104),rebind=el_dns_config_word(b,112),expires=el_dns_config_word(b,120);
         return obtained<renew&&renew<rebind&&rebind<expires&&obtained<=now&&now<expires;
     }

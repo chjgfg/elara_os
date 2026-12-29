@@ -76,10 +76,12 @@ def main():
         require(marker + "_OK" in item["native"]["output"], "actual formatter assertions " + name)
         elf = out / (name + ".elf")
         relative = "src/user_runtime/apps/" + app + "/mod.c"
-        item["elf_build"] = run([*elf_flags, sdk / "start.S", sdk / "runtime.c", sdk / "threads.c", sdk / "thread.S", sdk / ("net/" + component + "/mod.c"), ROOT / relative, "-o", elf])
+        item["elf_build"] = run([*elf_flags, '-Wl,--no-undefined', sdk / "start.S", sdk / "runtime.c", sdk / "threads.c", sdk / "thread.S", sdk / ("net/" + component + "/mod.c"), *([sdk / 'net/manual_config/mod.c', '-Wl,-T,' + str(ROOT / dhcp.compiler_memory.DISCARD_COMMENTS_SCRIPT)] if name == 'netcfg' else []), ROOT / relative, "-o", elf])
         require(elf.read_bytes()[:5] == b"\x7fELF\x02" and elf.stat().st_size <= 16384, "actual bounded ELF " + name)
         item["elf"] = {"bytes": elf.stat().st_size, "sha256": hashlib.sha256(elf.read_bytes()).hexdigest(), "executed": False}
         current = (ROOT / relative).read_text(encoding="utf-8").replace('#include "../../sdk/net/' + component + '/' + component + '.h"', "", 1)
+        if name == 'netcfg':
+            current = dhcp.command_source()
         historical = subprocess.check_output(["git", "show", commit + ":" + relative], cwd=ROOT, text=True, encoding="utf-8").replace('#include "../../sdk/net/' + component + '/' + component + '.h"', "", 1)
         require(source.count(current) == 1, "exact current production formatter " + name)
         current_emit, historical_emit = emitter(current), emitter(historical)

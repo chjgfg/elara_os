@@ -8,6 +8,7 @@ struct Files {
     denied: u8,
     reads: usize,
     actors: Vec<Pid>,
+    path: &'static str,
 }
 struct NetworkFiles {
     files: Files,
@@ -140,6 +141,7 @@ impl Files {
             denied,
             reads: 0,
             actors: vec![actor],
+            path: "/bin/prog",
         }
     }
 }
@@ -155,7 +157,7 @@ impl FileServices for Files {
     }
     fn executable(&mut self, actor: Pid, path: &str, _: usize) -> Result<&[u8], Errno> {
         self.reads += 1;
-        if self.denied == 2 || !self.actors.contains(&actor) || path != "/bin/prog" {
+        if self.denied == 2 || !self.actors.contains(&actor) || path != self.path {
             return Err(Errno::Permission);
         }
         Ok(&self.image)
@@ -182,6 +184,8 @@ impl DeviceIo for Files {
         Some(self)
     }
 }
+#[path = "runtime/manual_config/mod.rs"]
+mod manual_config;
 fn definition() -> crate::service_manager::Definition {
     *crate::service_manager::Config::parse(
         b"a|/bin/prog|daemon|notify|never|10|5|2|8|3|100|64|10|81920|/home|-|-|prog|MODE=test",

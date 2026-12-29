@@ -1,6 +1,9 @@
 #include "service.h"
 #include "../../../service_manager/abi.h"
 #include "config.h"
+#ifdef EL_NETD_MANUAL_CONFIG
+#include "manual_config/mod.h"
+#endif
 typedef struct {char bytes[192];unsigned size;} netd_record;
 static int text(netd_record *line,const char *s){
     while(*s){if(line->size==sizeof(line->bytes))return 0;line->bytes[line->size++]=*s++;}return 1;
@@ -52,6 +55,25 @@ static int drive(el_u64 output,el_u64 errors,int limited,el_u64 deadline,int hav
         el_u64 now=el_ticks();if(!have_origin){start=now;have_origin=1;}
         netd_decision decision=netd_clock(&state,now,limited,deadline);
         if(decision!=NETD_CONTINUE)break;
+#ifdef EL_NETD_MANUAL_CONFIG
+        if(persistent){
+            el_manual_status manual;
+            el_i64 observed=el_manual_control(EL_MANUAL_READ,0,&manual);
+            /* No Start/Ready after a delayed control reply reaches the original
+             * tick deadline. Manual service milliseconds are not user ticks. */
+            decision=netd_clock(&state,el_ticks(),limited,deadline);
+            if(decision!=NETD_CONTINUE)break;
+            netd_manual_decision ownership=netd_manual_observe(&state,observed,&manual);
+            if(ownership==NETD_MANUAL_FATAL)break;
+            if(ownership==NETD_MANUAL_WAIT)goto wait_next;
+            if(ownership==NETD_MANUAL_HOLD){
+                int ready=netd_manual_ready(&generation);if(ready)return ready;
+                /* Manager readiness is driver liveness, never proof that a
+                 * RetiringApply payload is installed or a lease exists. */
+                goto wait_next;
+            }
+        }
+#endif
         if(persistent&&!saved.loaded)state.action=EL_DHCP_STATUS;
         el_i64 result=state.action==EL_DHCP_START&&saved.preferred?
             el_dhcp_start_preferred(saved.preferred,&snapshot):el_dhcp_control(state.action,&snapshot);

@@ -16,6 +16,9 @@ pub fn syscall(k: &mut Kernel, call: Call) -> SysResult {
                 k.io.volume
                     .grant_policy_writer(console)
                     .expect("bound console");
+                k.io.volume
+                    .grant_manual_writer(console)
+                    .expect("bound console manual writer");
             }
             return result;
         }

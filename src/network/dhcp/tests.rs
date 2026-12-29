@@ -2,7 +2,7 @@ extern crate std;
 use super::*;
 use crate::network::{wire as netwire, *};
 use core::matches;
-use std::{vec, vec::Vec};
+use std::{boxed::Box, vec, vec::Vec};
 
 const MAC: Mac = Mac([2, 0, 0, 0, 0, 42]);
 const SERVER_MAC: Mac = Mac([2, 0, 0, 0, 0, 1]);
@@ -19,11 +19,14 @@ fn config() -> Config {
         ..Config::bounded(XID)
     }
 }
-fn new() -> (Network, InterfaceId) {
+fn new() -> (Box<Network>, InterfaceId) {
     with_config(config())
 }
-fn with_config(config: Config) -> (Network, InterfaceId) {
-    let mut n = Network::new().unwrap();
+fn with_config(config: Config) -> (Box<Network>, InterfaceId) {
+    // The fixture passes one owner through new/bound/bound_with. Returning the
+    // 170 KiB inline Network at each layer exhausts the default debug-test
+    // stack before real UDP traffic starts; keep this host-only owner on heap.
+    let mut n = Box::new(Network::new().unwrap());
     let id = n
         .add_interface(InterfaceConfig::ethernet_unconfigured(MAC, MTU).unwrap())
         .unwrap();
@@ -156,10 +159,10 @@ fn probing(n: &mut Network, id: InterfaceId) {
     );
     assert_eq!(n.config(id).unwrap().address(), ZERO);
 }
-fn bound() -> (Network, InterfaceId, Lease) {
+fn bound() -> (Box<Network>, InterfaceId, Lease) {
     bound_with(config())
 }
-fn bound_with(config: Config) -> (Network, InterfaceId, Lease) {
+fn bound_with(config: Config) -> (Box<Network>, InterfaceId, Lease) {
     let (mut n, id) = with_config(config);
     probing(&mut n, id);
     let probe = take(&mut n, id);

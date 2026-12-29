@@ -76,6 +76,7 @@ impl Service<'_> {
             query: Some(grant),
             diagnostic,
             dhcp,
+            manual: self.domains[at].and_then(|d| d.manual),
         });
         Ok(())
     }

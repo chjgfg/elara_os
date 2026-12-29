@@ -1,4 +1,4 @@
-//! Trusted publication of applied DHCP DNS configuration, never a user grant.
+//! Trusted publication of applied IPv4 DNS configuration, never a user grant.
 use super::*;
 use crate::network::{
     dhcp::{Failure, Lease, Loss, Phase, Status},
@@ -7,13 +7,45 @@ use crate::network::{
 
 static PUBLISHERS: AtomicU64 = AtomicU64::new(1);
 
+/// Manual configuration has no DHCP server or fabricated lease deadlines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DnsSource {
+    Dhcp(Lease),
+    Manual {
+        address: Ipv4,
+        prefix: u8,
+        dns: [Option<Ipv4>; 2],
+        configuration_generation: u64,
+    },
+}
+impl DnsSource {
+    pub fn dns(self) -> [Option<Ipv4>; 2] {
+        match self {
+            Self::Dhcp(lease) => lease.dns,
+            Self::Manual { dns, .. } => dns,
+        }
+    }
+    pub fn address(self) -> Ipv4 {
+        match self {
+            Self::Dhcp(lease) => lease.address,
+            Self::Manual { address, .. } => address,
+        }
+    }
+    pub fn prefix(self) -> u8 {
+        match self {
+            Self::Dhcp(lease) => lease.prefix,
+            Self::Manual { prefix, .. } => prefix,
+        }
+    }
+}
+
 /// A copyable configuration identity. Only its original live Service validates it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DnsPublication {
     publisher: u64,
     interface: InterfaceId,
     generation: u64,
-    lease: Lease,
+    source: DnsSource,
 }
 impl DnsPublication {
     pub fn publisher(self) -> u64 {
@@ -25,9 +57,16 @@ impl DnsPublication {
     pub fn generation(self) -> u64 {
         self.generation
     }
-    /// Includes DNS servers, source address, server identity and absolute expiry.
-    pub fn lease(self) -> Lease {
-        self.lease
+    pub fn source(self) -> DnsSource {
+        self.source
+    }
+    /// Old DHCP-only fixtures must explicitly fail on a non-DHCP publication.
+    #[cfg(test)]
+    pub(crate) fn lease(self) -> Lease {
+        match self.source {
+            DnsSource::Dhcp(lease) => lease,
+            DnsSource::Manual { .. } => panic!("DHCP fixture received manual DNS"),
+        }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +114,7 @@ pub enum DnsValidation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Observed {
-    Ready(Lease),
+    Ready(DnsSource),
     Unavailable(DnsUnavailable),
     Blocked(DnsBlocked),
 }
@@ -139,6 +178,32 @@ fn observe(network: &Network, interface: InterfaceId, now: u64) -> (Observed, Dn
     if !current.up {
         return (Observed::Blocked(DnsBlocked::LinkDown), DnsUpdate::Stable);
     }
+    if let Ok(Some(config)) = network.manual_configuration(interface) {
+        if config.dns == [None; 2] {
+            return (
+                Observed::Unavailable(DnsUnavailable::NoServers),
+                DnsUpdate::Stable,
+            );
+        }
+        let generation = match network.ipv4_configuration_generation(interface) {
+            Ok(value) => value,
+            Err(_) => {
+                return (
+                    Observed::Blocked(DnsBlocked::GenerationExhausted),
+                    DnsUpdate::Stable,
+                )
+            }
+        };
+        return (
+            Observed::Ready(DnsSource::Manual {
+                address: config.address,
+                prefix: config.prefix,
+                dns: config.dns,
+                configuration_generation: generation,
+            }),
+            DnsUpdate::Stable,
+        );
+    }
     let state = match network.dhcp_status(interface) {
         Ok(Status::Active(value)) => value,
         Ok(Status::Disabled) => {
@@ -185,7 +250,7 @@ fn observe(network: &Network, interface: InterfaceId, now: u64) -> (Observed, Dn
             Phase::ApplyBlocked => DnsUpdate::CandidateBlocked,
             _ => DnsUpdate::Stable,
         };
-        return (Observed::Ready(lease), update);
+        return (Observed::Ready(DnsSource::Dhcp(lease)), update);
     }
     let observed = if state.phase == Phase::ApplyBlocked {
         Observed::Blocked(DnsBlocked::CandidateNotApplied)
@@ -211,12 +276,12 @@ impl Service<'_> {
             return DnsSnapshot::Blocked(DnsBlocked::GenerationExhausted);
         }
         match observed {
-            Observed::Ready(lease) => DnsSnapshot::Ready {
+            Observed::Ready(source) => DnsSnapshot::Ready {
                 publication: DnsPublication {
                     publisher: self.dns_publications.identity,
                     interface,
                     generation: self.dns_publications.generations[interface.slot],
-                    lease,
+                    source,
                 },
                 update,
             },

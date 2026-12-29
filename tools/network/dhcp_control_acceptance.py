@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import compiler_memory
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +19,50 @@ spec = importlib.util.spec_from_file_location("config_acceptance", ROOT / "tools
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
 require, run = base.require, base.run
+
+
+def command_source(source=None):
+    if source is None:
+        source = (ROOT / 'src/user_runtime/apps/net_dhcp/mod.c').read_text(encoding='utf-8')
+    for include in ['#include "../../sdk/net/dhcp/dhcp.h"',
+                    '#include "../../sdk/net/manual_config/manual_config.h"']:
+        source = source.replace(include, '', 1)
+    return source
+
+
+def netcfg_comment_metadata_compare(original, compact):
+    # The old net_cli_dhcp comparison freezes exactly nine allocated sections.
+    # This command is a different ELF (14 sections); keep that old guard intact.
+    before, old_ph, programs, old = compiler_memory._comment_elf(original)
+    after, new_ph, _, new = compiler_memory._comment_elf(compact)
+    require(len(original) > 16384 >= len(compact), 'unchanged ELF file capacity')
+    require(all(a == b for i, (a, b) in enumerate(zip(before, after)) if i not in {6, 12, 13})
+            and after[12] == before[12] - 1, 'only section metadata header changes')
+    require(old_ph == new_ph, 'identical complete program headers')
+    require(set(old) - set(new) == {'.comment'} and not set(new) - set(old), 'only comment removed')
+    for name in old.keys() & new.keys():
+        if name != '.shstrtab':
+            require(old[name] == new[name], 'identical section header and bytes: ' + name)
+    require({name for name, item in old.items() if not item['row'][2] & 2} == {'', '.comment', '.shstrtab'}
+            and old['.comment']['row'][1:4] == (1, 48, 0), 'comment is nonallocated metadata only')
+    require(all(item['row'][1:4] == (3, 0, 0) for item in (old['.shstrtab'], new['.shstrtab'])),
+            'section names are nonallocated metadata only')
+    loads = []
+    for segment in programs:
+        if segment[0] != 1:
+            continue
+        at, size = segment[2], segment[5]
+        a, b = bytearray(original[at:at + size]), bytearray(compact[at:at + size])
+        for start, end in ((40, 48), (60, 64)):
+            for offset in range(max(at, start), min(at + size, end)):
+                a[offset - at] = b[offset - at] = 0
+        require(a == b, 'all loaded bytes including padding unchanged')
+        loads.append(dict(offset=at, bytes=size, sha256=hashlib.sha256(a).hexdigest()))
+    require(loads, 'actual load segments compared')
+    return dict(original_bytes=len(original), compact_bytes=len(compact), saved_bytes=len(original)-len(compact),
+                load_segments=loads, removed_section='.comment',
+                allocated_sections=sorted(name for name, item in old.items() if item['row'][2] & 2),
+                program_headers_sha256=hashlib.sha256(old_ph).hexdigest())
 
 
 def native_source():
@@ -36,17 +81,23 @@ def native_source():
     for relative, include in [
         ("src/user_runtime/sdk/net/dhcp/dhcp.h", '#include "../../elara.h"'),
         ("src/user_runtime/sdk/net/dhcp/mod.c", '#include "dhcp.h"'),
-        ("src/user_runtime/apps/net_dhcp/mod.c", '#include "../../sdk/net/dhcp/dhcp.h"'),
+        ("src/user_runtime/sdk/net/manual_config/manual_config.h", '#include "../../elara.h"'),
+        ("src/user_runtime/sdk/net/manual_config/mod.c", '#include "manual_config.h"'),
     ]:
         source = (ROOT / relative).read_text(encoding="utf-8")
         require(source.count(include) == 1, "actual source include " + relative)
         parts.append(source.replace(include, "", 1))
-    parts.append((ROOT / "src/user_runtime/apps/net_dhcp/native_tests.c").read_text(encoding="utf-8"))
+    parts.append(command_source())
+    tests = (ROOT / "src/user_runtime/apps/net_dhcp/native_tests.c").read_text(encoding="utf-8")
+    include = '#include "manual_native_tests.c"'
+    require(tests.count(include) == 1, 'actual manual command tests')
+    parts.append(tests.replace(include, (ROOT / 'src/user_runtime/apps/net_dhcp/manual_native_tests.c').read_text(encoding='utf-8'), 1))
     return "\n".join(parts)
 
 
 def hashes():
-    paths = [Path(__file__), ROOT / "tools/network/config_acceptance.py"]
+    paths = [Path(__file__), ROOT / "tools/network/config_acceptance.py",
+             ROOT / 'tools/network/compiler_memory.py', ROOT / compiler_memory.DISCARD_COMMENTS_SCRIPT]
     for directory in ["src/network", "src/network_runtime", "src/user_runtime", "src/memory", "src/task_runtime/policy", "src/timekeeping", "src/device"]:
         paths.extend(p for p in (ROOT / directory).rglob("*") if p.is_file() and p.suffix in {".rs", ".h", ".c", ".S", ".md"})
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(set(paths))}
@@ -80,7 +131,18 @@ def main():
                  "-mno-red-zone", "-Oz", "-g0", "-Werror", "-Wall", "-Wextra", "-fPIC",
                  "-ffunction-sections", "-fdata-sections", "-fvisibility=hidden", "-shared",
                  "-Wl,-e,_start,--gc-sections,-s,--hash-style=sysv,-z,now,-z,relro,--build-id=none,-z,max-page-size=4096"]
-    evidence["freestanding_build"] = run([*elf_flags, sdk / "start.S", sdk / "runtime.c", sdk / "threads.c", sdk / "thread.S", sdk / "net/dhcp/mod.c", ROOT / "src/user_runtime/apps/net_dhcp/mod.c", "-o", elf])
+    evidence["freestanding_build"] = run([*elf_flags, '-Wl,--no-undefined', sdk / "start.S", sdk / "runtime.c", sdk / "threads.c", sdk / "thread.S", sdk / "net/dhcp/mod.c", sdk / 'net/manual_config/mod.c', ROOT / "src/user_runtime/apps/net_dhcp/mod.c", "-o", elf])
+    if elf.stat().st_size > 16 * 1024:
+        original = elf.read_bytes()
+        original_path = out / 'netcfg-with-comments.elf'
+        require(not original_path.exists(), 'preserve original oversized ELF')
+        original_path.write_bytes(original)
+        evidence['compact_build'] = run([*elf_flags, '-Wl,--no-undefined',
+            '-Wl,-T,' + str(ROOT / compiler_memory.DISCARD_COMMENTS_SCRIPT),
+            sdk / 'start.S', sdk / 'runtime.c', sdk / 'threads.c', sdk / 'thread.S',
+            sdk / 'net/dhcp/mod.c', sdk / 'net/manual_config/mod.c',
+            ROOT / 'src/user_runtime/apps/net_dhcp/mod.c', '-o', elf])
+        evidence['comment_metadata'] = netcfg_comment_metadata_compare(original, elf.read_bytes())
     require(elf.read_bytes()[:5] == b"\x7fELF\x02" and elf.stat().st_size <= 16 * 1024, "bounded real ELF")
     evidence["elf"] = {"bytes": elf.stat().st_size, "sha256": hashlib.sha256(elf.read_bytes()).hexdigest(), "executed": False}
     evidence["native_controls"] = []
@@ -108,12 +170,12 @@ def main():
         binary = out / "control.exe"
         evidence["rust_build"] = run(["rustc", *rust_flags, "--test", "-", "-o", binary], source=base.harness())
         evidence["rust_control"] = run([binary, "dhcp_control", "--test-threads=1", "--nocapture"])
-        require("19 passed; 0 failed" in evidence["rust_control"]["output"] and
+        require("23 passed; 0 failed" in evidence["rust_control"]["output"] and
                 "preferred_start_uses_original_output_grant_budget_and_busy_gates" in evidence["rust_control"]["output"] and
                 "policy_owner_is_exact_not_inherited_and_restart_keeps_active_configuration" in evidence["rust_control"]["output"] and
                 "configurable_policy_is_separate_pinned_charged_and_drives_original_dhcp" in evidence["rust_control"]["output"] and
                 "preferred_start_cannot_bypass_existing_runtime_budget" in evidence["rust_control"]["output"],
-                "all nineteen DHCP control tests including policy and saved-address admission")
+                "all twenty-three DHCP/manual control tests including policy and saved-address admission")
         evidence["rust_all"] = run([binary, "--test-threads=1", "--quiet"])
         evidence["no_std"] = run(["rustc", *rust_flags, "--crate-type", "lib", "-", "-o", out / "control.rlib"], source=base.harness())
         controls = [

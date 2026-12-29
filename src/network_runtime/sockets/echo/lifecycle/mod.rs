@@ -14,6 +14,7 @@ enum LeaseBinding {
 pub(super) struct Binding {
     config: InterfaceConfig,
     lease: LeaseBinding,
+    configuration_generation: u64,
 }
 #[derive(Clone, Copy)]
 pub(in crate::network_runtime::sockets) enum Revocation {
@@ -44,6 +45,10 @@ impl Service<'_> {
         Ok(Binding {
             config: current.config,
             lease,
+            configuration_generation: self
+                .network
+                .ipv4_configuration_generation(interface)
+                .map_err(errno)?,
         })
     }
     pub(super) fn revalidate_echo(&mut self, at: usize) -> Result<(), Errno> {

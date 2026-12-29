@@ -3,6 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 static el_dhcp_status fixture;
+static el_manual_status manual_fixture;
+static el_manual_config manual_input;
+static unsigned manual_calls,manual_action;
 static unsigned calls,checks,sleeps,polls,flow,never_bound,short_output,write_calls,fail_after,control_tick_change;
 static unsigned actions[128];
 static el_u64 ticks,deadline_limit,after_control;
@@ -13,7 +16,7 @@ static void set_word(unsigned char *b,unsigned at,el_u64 v){for(unsigned i=0;i<8
 static void base(void){memset(&fixture,0,sizeof(fixture));set_word(fixture.bytes,0,1);set_word(fixture.bytes,8,256);set_word(fixture.bytes,16,3);set_word(fixture.bytes,24,9876);}
 static void active(unsigned phase){base();set_word(fixture.bytes,32,1);set_word(fixture.bytes,40,phase);set_word(fixture.bytes,48,42);set_word(fixture.bytes,56,1);set_word(fixture.bytes,64,10000);}
 static void lease_at(unsigned at){unsigned char *p=fixture.bytes+at;set_word(p,0,1);const unsigned char ip[]={10,0,0,42},router[]={10,0,0,1},dns[]={10,0,0,53};memcpy(p+8,ip,4);p[12]=24;p[13]=3;memcpy(p+16,router,4);memcpy(p+20,dns,4);memcpy(p+28,router,4);set_word(p,32,100);set_word(p,40,20100);set_word(p,48,35100);set_word(p,56,40100);}
-static void reset(void){base();calls=sleeps=polls=flow=never_bound=short_output=write_calls=fail_after=control_tick_change=0;ticks=0;deadline_limit=after_control=0;syscall_result=256;sleep_result=0;captured_size=0;captured[0]=0;}
+static void reset(void){base();manual_calls=manual_action=0;memset(&manual_fixture,0,sizeof(manual_fixture));memset(&manual_input,0,sizeof(manual_input));calls=sleeps=polls=flow=never_bound=short_output=write_calls=fail_after=control_tick_change=0;ticks=0;deadline_limit=after_control=0;syscall_result=256;sleep_result=0;captured_size=0;captured[0]=0;}
 static el_i64 mock_call(el_u64 n,el_u64 op,el_u64 ptr,el_u64 size){
     if(n==1||n==23){
         check(n==1,"one raw write per complete record");
@@ -26,6 +29,15 @@ static el_i64 mock_call(el_u64 n,el_u64 op,el_u64 ptr,el_u64 size){
     }
     if(n==4){check(!op&&!ptr&&!size,"only original tick query");return (el_i64)ticks;}
     if(n==26){check(!ptr&&!size&&op>ticks,"sleep uses a future absolute deadline");check(!deadline_limit||op<=deadline_limit,"absolute deadline remains bounded");sleeps++;if(sleep_result<0)return sleep_result;ticks=op;return 0;}
+    if(n==49&&op==15){
+        check(size==64,"fixed manual request size");const el_u64 *r=(const el_u64 *)ptr;
+        check(r[0]==1&&r[1]<=2&&r[3]==256&&!r[6]&&!r[7],"manual dedicated opcode and reserved words");
+        check((r[1]==1&&r[4]&&r[5]==160)||(r[1]!=1&&!r[4]&&!r[5]),"manual exact input shape");
+        manual_calls++;manual_action=(unsigned)r[1];
+        if(r[1]==1)memcpy(&manual_input,(void *)r[4],160);
+        if(syscall_result<0)return syscall_result;
+        memcpy((void *)r[2],manual_fixture.bytes,256);return syscall_result;
+    }
     check(n==49&&op==8&&size==64,"only actual DHCP control syscall is permitted");
     const el_u64 *r=(const el_u64 *)ptr;check(r[0]==1&&r[1]<=3&&r[3]==256,"fixed version action and output size");for(unsigned i=4;i<8;i++)check(!r[i],"reserved request words are zero");
     check(calls<128,"absolute deadline remains bounded");check(!deadline_limit||ticks<deadline_limit,"no configuration attempt after deadline");actions[calls++]=(unsigned)r[1];
@@ -39,6 +51,7 @@ static el_i64 mock_call(el_u64 n,el_u64 op,el_u64 ptr,el_u64 size){
 }
 el_i64 el_write_all(el_u64 fd,const void *p,el_u64 n){return el_write_wait(fd,p,n);}
 static int run(unsigned argc,char **argv){char *env[]={"ELARA_STDOUT=11","ELARA_STDERR=12",0};captured_size=write_calls=0;captured[0]=0;return el_main(argc,argv,env);}
+#include "manual_native_tests.c"
 int main(void){
     reset();check(el_dhcp_valid(&fixture),"valid disabled snapshot");
     char *status[]={"netcfg","dhcp","status"},*start[]={"netcfg","dhcp","start"},*stop[]={"netcfg","dhcp","stop"},*poll[]={"netcfg","dhcp","poll"},*acquire[]={"netcfg","dhcp","acquire","100"};
@@ -87,5 +100,6 @@ int main(void){
     reset();active(4);check(!el_dhcp_valid(&fixture),"bound requires installed lease");
     const unsigned lease_offsets[]={96,104,108,109,110,128,136,144,152,160,175};const unsigned lease_values[]={2,0,33,8,1,255,0,0,0,1,1};
     for(unsigned i=0;i<sizeof(lease_offsets)/sizeof(lease_offsets[0]);i++){reset();active(4);lease_at(96);fixture.bytes[lease_offsets[i]]=(unsigned char)lease_values[i];if(i==1)memset(fixture.bytes+104,0,4);if(i==5)memset(fixture.bytes+128,255,8);if(i==6)memset(fixture.bytes+136,0,8);if(i==7)memset(fixture.bytes+144,0,8);if(i==8)memset(fixture.bytes+152,0,8);check(!el_dhcp_valid(&fixture),"invalid lease record rejected");}
+    manual_tests();
     printf("NET_DHCP_NATIVE_OK checks=%u host_network_operations=0 boundary=modeled_only\n",checks);return 0;
 }

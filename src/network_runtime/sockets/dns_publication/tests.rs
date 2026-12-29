@@ -527,7 +527,7 @@ fn dns_publication_refreshes_renewal_at_ingress_without_a_read() {
         ingest(&mut service, &mut runtime, boot, id, now + 1, (5, xid, 55));
         let entry = service.dns_publications.entries[id.slot].unwrap();
         assert!(
-            matches!(entry.observed,Observed::Ready(lease) if lease.dns[0]==Some(Ipv4([10,0,0,55]))),
+            matches!(entry.observed,Observed::Ready(DnsSource::Dhcp(lease)) if lease.dns[0]==Some(Ipv4([10,0,0,55]))),
             "ingress must refresh already published identity"
         );
         assert!(service.dns_publications.generations[id.slot] > old.generation());

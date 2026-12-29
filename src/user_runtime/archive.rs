@@ -4,6 +4,10 @@ use super::{DeviceIo, Errno, FileServices, IoResult, OpenOptions, Pid, ServiceKe
 use crate::memory::SectorDevice;
 use core::array;
 const POLICY_PATH: &str = "/data/netd.policy";
+const MANUAL_PATH: &str = "/data/netd.manual";
+fn reserved_config(path: &str) -> bool {
+    path == POLICY_PATH || path == MANUAL_PATH
+}
 #[derive(Clone, Copy)]
 struct Entry {
     name: [u8; 256],
@@ -30,6 +34,7 @@ pub struct BootArchive<D: SectorDevice> {
     descriptions: [Option<Description>; 128],
     actors: [Option<Pid>; 16],
     policy_writers: [bool; 16],
+    manual_writers: [bool; 16],
     next: u64,
     image: [u8; EXEC_BYTES],
     interpreter: [u8; EXEC_BYTES],
@@ -83,6 +88,7 @@ impl<D: SectorDevice> BootArchive<D> {
             descriptions: [None; 128],
             actors: [None; 16],
             policy_writers: [false; 16],
+            manual_writers: [false; 16],
             next: 1024,
             image: [0; EXEC_BYTES],
             interpreter: [0; EXEC_BYTES],
@@ -255,6 +261,30 @@ impl<D: SectorDevice> BootArchive<D> {
             .enumerate()
             .any(|(i, p)| *p == Some(pid) && self.policy_writers[i])
     }
+    /// A separate capability for desired manual configuration. Ordinary /data
+    /// access and the DHCP-policy writer grant do not authorize this file.
+    pub fn grant_manual_writer(&mut self, pid: Pid) -> Result<(), Errno> {
+        let at = self
+            .actors
+            .iter()
+            .position(|p| *p == Some(pid))
+            .ok_or(Errno::Permission)?;
+        self.manual_writers[at] = true;
+        Ok(())
+    }
+    fn manual_writer(&self, pid: Pid) -> bool {
+        self.actors
+            .iter()
+            .enumerate()
+            .any(|(i, p)| *p == Some(pid) && self.manual_writers[i])
+    }
+    fn config_writer(&self, pid: Pid, path: &str) -> bool {
+        match path {
+            POLICY_PATH => self.policy_writer(pid),
+            MANUAL_PATH => self.manual_writer(pid),
+            _ => true,
+        }
+    }
     pub fn open_descriptions(&self) -> usize {
         self.descriptions.iter().flatten().count()
     }
@@ -400,7 +430,7 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
         Ok(None)
     }
     fn mkdir(&mut self, pid: Pid, path: &str) -> Result<(), Errno> {
-        if path == POLICY_PATH {
+        if reserved_config(path) {
             return Err(Errno::Permission);
         }
         if !self.actors.contains(&Some(pid)) {
@@ -413,7 +443,7 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
             .map(|_| ())
     }
     fn remove(&mut self, pid: Pid, path: &str, directory: bool) -> Result<(), Errno> {
-        if path == POLICY_PATH {
+        if reserved_config(path) {
             return Err(Errno::Permission);
         }
         if !self.actors.contains(&Some(pid)) {
@@ -432,7 +462,7 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
         data.remove(&mut self.disk, path, directory)
     }
     fn rename(&mut self, pid: Pid, from: &str, to: &str) -> Result<(), Errno> {
-        if from == POLICY_PATH || to == POLICY_PATH {
+        if reserved_config(from) || reserved_config(to) {
             return Err(Errno::Permission);
         }
         if !self.actors.contains(&Some(pid)) {
@@ -455,7 +485,7 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
     fn open(&mut self, pid: Pid, path: &str, o: OpenOptions) -> Result<u64, Errno> {
         let o = OpenOptions::new(o.0)?;
         super::services::validate_path(path.as_bytes())?;
-        if path == POLICY_PATH && o.write() && !self.policy_writer(pid) {
+        if o.write() && !self.config_writer(pid, path) {
             return Err(Errno::Permission);
         }
         if !self.actors.contains(&Some(pid)) {
@@ -645,9 +675,13 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
             return Err(Errno::Permission);
         }
         let writer = self.policy_writer(parent);
+        let manual = self.manual_writer(parent);
         self.bind(child)?;
         if writer {
             self.grant_policy_writer(child)?;
+        }
+        if manual {
+            self.grant_manual_writer(child)?;
         }
         Ok(())
     }
@@ -762,6 +796,7 @@ impl<D: SectorDevice> FileServices for BootArchive<D> {
         for (i, p) in self.actors.iter_mut().enumerate() {
             if *p == Some(pid) {
                 self.policy_writers[i] = false;
+                self.manual_writers[i] = false;
                 *p = None;
             }
         }

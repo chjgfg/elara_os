@@ -62,7 +62,7 @@ def main():
     require("NET_DHCP_NATIVE_OK" in evidence["native"]["output"], "all actual SDK and command assertions")
     relative = "src/user_runtime/apps/net_dhcp/mod.c"
     include = '#include "../../sdk/net/dhcp/dhcp.h"'
-    current = (ROOT / relative).read_text(encoding="utf-8").replace(include, "", 1)
+    current = dhcp.command_source()
     historical = subprocess.check_output(["git", "show", commit + ":" + relative], cwd=ROOT, text=True, encoding="utf-8").replace(include, "", 1)
     require(source.count(current) == 1 and historical.count(CONTROL) == 1, "exact actual current and historical command")
     require(POST not in historical, "historical command predates the post-control deadline gate")

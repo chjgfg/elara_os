@@ -11,6 +11,7 @@ mod echo;
 mod echo6;
 mod fair;
 mod listeners;
+mod manual_config;
 mod policy_set;
 mod query;
 mod retirement;
@@ -56,7 +57,7 @@ use core::{
 };
 use dns_binding::Binding as DnsBinding;
 pub use dns_publication::{
-    DnsBlocked, DnsPublication, DnsSnapshot, DnsUnavailable, DnsUpdate, DnsValidation,
+    DnsBlocked, DnsPublication, DnsSnapshot, DnsSource, DnsUnavailable, DnsUpdate, DnsValidation,
 };
 pub(crate) use echo::rx::EchoRxControl;
 pub use echo::rx::EchoRxState;
@@ -240,6 +241,7 @@ struct Domain {
     query: Option<query::Grant>,
     diagnostic: Option<diagnostic::Grant>,
     dhcp: Option<InterfaceId>,
+    manual: Option<InterfaceId>,
 }
 #[derive(Clone, Copy)]
 struct Description {
@@ -524,6 +526,7 @@ impl<'a> Service<'a> {
             query,
             diagnostic,
             dhcp,
+            manual: self.domains[at].and_then(|d| d.manual),
         });
         Ok(())
     }
@@ -1068,6 +1071,14 @@ impl SocketServices for Service<'_> {
     ) -> Result<(), Errno> {
         self.dhcp_policy(caller, action, output)
     }
+    fn control_manual_config(
+        &mut self,
+        caller: Pid,
+        action: crate::user_runtime::sockets::ManualConfigAction,
+        output: &mut [u8; crate::user_runtime::sockets::MANUAL_CONTROL_BYTES],
+    ) -> Result<(), Errno> {
+        self.manual_control(caller, action, output)
+    }
     fn open_udp(&mut self, caller: Pid, request: UdpOpen) -> Result<u64, Errno> {
         // An explicit time grant owns this class when present. Without one,
         // preserve an existing general UDP grant's original exact bounds.
@@ -1441,6 +1452,7 @@ impl SocketServices for Service<'_> {
                 query: parent.query,
                 diagnostic: parent.diagnostic,
                 dhcp: parent.dhcp,
+                manual: None,
             });
         }
         Ok(())

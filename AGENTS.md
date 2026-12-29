@@ -18,4 +18,5 @@
 - 提交信息一律使用中文，只客观描述改动和实测结果。
 - 设备模型/PCI/驱动统一放在 src/device/，unsafe仅在独立baremetal crate；DMA复用原PhysicalMemory，I/O复用原Runtime/IoShaper。取消或超时不得提前回收已发布DMA，须reset确认及禁busmaster读回，或获绑定设备身份的VT-d撤销、缓存失效及硬件drain证明后释放；PCI absent本身不是停止证明。独立INTx/MSI/MSI-X探针、集成异步IRQ及显式Polled分支见[设备账本](docs/device-model.md)。
 - 完成并验收的里程碑必须合入 `main`，分别推送 Gitee、GitHub，并使用 `git ls-remote` 核对两个远端的 `main` 与本地提交一致。
+- 核对通过后必须清理本次增量对应的旧 worktree 及其构建产物：对 `C:\Users\Administrator\.codex\worktrees\<名称>` 下本次使用的 worktree 执行 `git worktree remove <路径>`（连同其中 `target/` 等构建产物一并删除），再执行 `git worktree prune`，并删除已无内容的 `<名称>` 外层目录。删除前必须确认该 worktree 的 HEAD 已合入 `main` 且没有未提交改动；有未提交改动的不得删除，先列清单报告。主仓库自身的 `target/` 与其他人或其他进行中任务的 worktree 不在清理范围内。
 - 开发中的增量留在开发分支，不将局部验证报告为整个模块完成。

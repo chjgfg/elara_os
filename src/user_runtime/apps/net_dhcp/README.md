@@ -1,4 +1,22 @@
-# 受权 DHCP 控制客户端
+# 受权网络配置客户端
+
+## 手工 IPv4 控制（2026-12-30开发增量）
+
+复用同一个netcfg、原Runtime/Service及独立syscall49 op15，字节合同见[手工ABI](../../sockets/manual_config/README.md)。C SDK和CLI已通过原生模型与实际freestanding ELF构建，但真实发行仍未为普通Shell/netcfg授予手工配置能力；没有此独立精确Pid授权就会拒绝。下列是程序语法，不是普通Shell现已能配置网络的交付声明。
+
+- netcfg manual status
+- netcfg manual clear
+- netcfg manual apply ADDRESS/PREFIX [dns=IP|-] [dns2=IP|-] [route=SLOT,NET/PREFIX,VIA|-,METRIC]...
+
+Apply一次提交完整配置，不合并旧DNS/路由；不写任何option即为空DNS/空自有路由，不能回退到旧DHCP DNS。两个DNS槽、八个稀疏路由槽（0..7），metric为0..65535；重复键/槽、尾随垃圾、未知选项和越界值先于任何系统调用拒绝。示例：netcfg manual apply 10.0.0.42/24 dns=10.0.0.53 route=7,0.0.0.0/0,10.0.0.1,100。实际地址、网络规范、网关及容量仍由核心门校验，CLI语法校验不提供拓扑合法性保证。
+
+每次命令仅调用一次op15；不带用户接口索引或时钟，不借DHCP权限，不自动调用Stop/Start，不擅自重试。退出0表示本次有效的非pending结果；配置退休中返回75（status观察到退休也返回75），输出requested而非active，必须由原TCP worker清退后重试同一请求。错误1、语法2、输出失败23、中断130分别保留；输出失败不回滚已被内核接受的配置。Inactive仅表示无手工配置，不推断是否有DHCP地址。
+
+开发命令：python -X utf8 -B -u tools/network/dhcp_control_acceptance.py --native-only --out-dir target/network-manual-config/cli-r3。实际1545检查=原1010+新增535，通过原3项DHCP摘门；另manual_config_cli_controls.py完成4项指定C业务失败。dhcp_deadline_acceptance.py的原4项和output_record_acceptance.py的原6项全部通过。回执、精确命令和容量修订以[网络账本](../../../../docs/network.md)为准；上述已存在输出目录不可覆盖复跑。
+
+两处原专项ELF构建及config_ring3_acceptance.users均接入同一个manual SDK和既有非装载.comment剔除脚本，保持16KiB上限。真实镜像flags构建的netcfg为14584字节，未运行Ring3；不能用链接通过代替可信授权/NSS/实际NIC切换验收。
+
+## 原 DHCP 控制
 
 本目录提供 freestanding x86-64 用户程序 netcfg，通过 syscall49 op8 调用原 Network/Service 的 DHCP 状态机。它不调用 Windows 或宿主网络 API。
 

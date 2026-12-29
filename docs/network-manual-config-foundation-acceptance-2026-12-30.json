@@ -1,0 +1,27 @@
+{
+  "schema": "elara.manual-config-foundation-acceptance.v1",
+  "status": "milestone_passed",
+  "rust_tests": 1432,
+  "focused_tests": 28,
+  "guest_boots": 7,
+  "record_checks": 2077,
+  "complete_category_3_4": false,
+  "complete_network_plan": false,
+  "manual_apply_ring3": false,
+  "formal": "target\\network-manual-config\\foundation-formal-r2",
+  "roundtrip": "target\\network-manual-config\\foundation-roundtrip-r2",
+  "archive_sha256": "60c8c3d8d0720faa4dbae6b188ca4dae519ca4d64e5963a4cfb4f3096807d244",
+  "archive_members": 556,
+  "semantic_refusals": [
+    "scope",
+    "test-count",
+    "control-exit",
+    "record-count",
+    "guest-authority",
+    "guest-cleanup",
+    "kernel-clippy",
+    "kernel-features",
+    "kernel-source"
+  ],
+  "windows_configuration_changes": 0
+}

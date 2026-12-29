@@ -1,6 +1,8 @@
 use super::*;
 use crate::user_runtime::journal::{Journal, Recovery, DATA_SECTORS};
 use std::{cell::RefCell, rc::Rc};
+#[path = "journal_tests/manual_config/mod.rs"]
+mod manual_config;
 #[derive(Clone)]
 struct Disk(Rc<RefCell<Media>>);
 #[derive(Clone)]

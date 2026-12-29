@@ -5,7 +5,59 @@ pub use policy::{DhcpPolicy, DhcpPolicyAction};
 enum Request {
     Lease(DhcpAction),
     Policy(DhcpPolicyAction),
+    Manual(ManualConfigAction),
 }
+
+/// op15: [1,read0/apply1/clear2,out,256,input160,input_bytes,0,0].
+/// Input is copied before admission; the original complete output pin and
+/// 256-byte Runtime charge below precede every provider side effect.
+pub(super) fn execute_manual<
+    B: Backend,
+    const F: usize,
+    const V: usize,
+    const M: usize,
+    const C: usize,
+>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    header: &[u8; 64],
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    if word(header, 0) != 1
+        || word(header, 1) > 2
+        || word(header, 3) != MANUAL_CONTROL_BYTES as u64
+        || header[48..] != [0; 16]
+    {
+        return SysResult::Error(Errno::Invalid);
+    }
+    let action = match word(header, 1) {
+        1 => {
+            if word(header, 5) != MANUAL_CONFIG_BYTES as u64 {
+                return SysResult::Error(Errno::Invalid);
+            }
+            let mut bytes = [0; MANUAL_CONFIG_BYTES];
+            if let Err(error) = r.copy_from(pid, word(header, 4), &mut bytes) {
+                return SysResult::Error(error);
+            }
+            match ManualIpv4Config::decode(&bytes) {
+                Ok(config) => ManualConfigAction::Apply(config),
+                Err(error) => return SysResult::Error(error),
+            }
+        }
+        action => {
+            if header[32..48] != [0; 16] {
+                return SysResult::Error(Errno::Invalid);
+            }
+            if action == 0 {
+                ManualConfigAction::Read
+            } else {
+                ManualConfigAction::Clear
+            }
+        }
+    };
+    execute_request(r, pid, header, io, Request::Manual(action))
+}
+const _: () = core::assert!(MANUAL_CONTROL_BYTES == DHCP_CONTROL_BYTES);
 
 pub(super) fn execute<
     B: Backend,
@@ -124,6 +176,7 @@ fn execute_request<B: Backend, const F: usize, const V: usize, const M: usize, c
         let controlled = match request {
             Request::Lease(action) => sockets.control_dhcp(pid, action, &mut bytes),
             Request::Policy(action) => sockets.control_dhcp_policy(pid, action, &mut bytes),
+            Request::Manual(action) => sockets.control_manual_config(pid, action, &mut bytes),
         };
         r.io.complete(
             permit,

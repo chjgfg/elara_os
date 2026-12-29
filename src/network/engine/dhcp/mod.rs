@@ -15,13 +15,16 @@ impl Network {
     ) -> Result<(), Error> {
         let at = self.interface_index(id)?;
         let i = self.interface(at);
-        if !matches!(i.config.link, Link::Ethernet(_))
+        if matches!(
+            i.ipv4_configuration,
+            Configuration::Manual { .. } | Configuration::PendingManual { .. }
+        ) || !matches!(i.config.link, Link::Ethernet(_))
             || i.config.mtu < 576
             || i.config.address != ZERO
         {
             return Err(Error::InvalidConfig);
         }
-        if i.dhcp.is_some()
+        if i.dhcp().is_some()
             || self.sockets.iter().flatten().any(|s| {
                 s.interface == id && s.family == AddressFamily::Ipv4 && s.port == dhcp::CLIENT_PORT
             })
@@ -30,13 +33,13 @@ impl Network {
         }
         let client = Client::new(config, now)?;
         self.time(now)?;
-        self.interface_mut(at).dhcp = Some(client);
+        self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
         Ok(())
     }
     pub fn dhcp_status(&self, id: InterfaceId) -> Result<Status, Error> {
         Ok(self
             .interface(self.interface_index(id)?)
-            .dhcp
+            .dhcp()
             .map_or(Status::Disabled, |client| Status::Active(client.state)))
     }
     /// Reconfirm an untrusted saved address through ordinary DORA and ARP.
@@ -54,8 +57,7 @@ impl Network {
         self.start_dhcp(id, config, now)?;
         let at = self.interface_index(id)?;
         self.interface_mut(at)
-            .dhcp
-            .as_mut()
+            .dhcp_mut()
             .expect("started DHCP client")
             .preferred = Some(preferred);
         Ok(())
@@ -65,11 +67,11 @@ impl Network {
     pub fn stop_dhcp(&mut self, id: InterfaceId, now: u64) -> Result<(), Error> {
         let at = self.interface_index(id)?;
         self.time(now)?;
-        if self.interface(at).dhcp.is_none() {
+        if self.interface(at).dhcp().is_none() {
             return Ok(());
         }
         self.lose_dhcp(at, id, Loss::Stopped, now);
-        self.interface_mut(at).dhcp = None;
+        self.interface_mut(at).ipv4_configuration = Configuration::Unmanaged;
         Ok(())
     }
     pub fn poll_dhcp(&mut self, id: InterfaceId, now: u64) -> Result<Progress, Error> {
@@ -79,7 +81,7 @@ impl Network {
             return Err(Error::LinkDown);
         }
         for _ in 0..4 {
-            let mut client = self.interface(at).dhcp.ok_or(Error::InvalidConfig)?;
+            let mut client = self.interface(at).dhcp().ok_or(Error::InvalidConfig)?;
             let phase = client.state.phase;
             if let Tx::Submitted(kind) = client.tx {
                 // Untimed TX APIs cannot anchor a wait to their old enqueue
@@ -98,7 +100,7 @@ impl Network {
                 } else {
                     client.fail(Failure::ClockExhausted);
                 }
-                self.interface_mut(at).dhcp = Some(client);
+                self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
                 continue;
             }
             if let Some(failure) = client.state.failure {
@@ -116,7 +118,7 @@ impl Network {
                 } else {
                     client.fail(Failure::IdentityExhausted);
                 }
-                self.interface_mut(at).dhcp = Some(client);
+                self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
                 continue;
             }
             if phase == Phase::Renewing
@@ -127,7 +129,7 @@ impl Network {
             {
                 self.purge_dhcp(at);
                 client.phase(Phase::Rebinding, now);
-                self.interface_mut(at).dhcp = Some(client);
+                self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
                 continue;
             }
             if phase == Phase::ApplyBlocked
@@ -141,14 +143,13 @@ impl Network {
                     // Resource failure must retain both this proof and the
                     // candidate conflict monitor until application or discard.
                     client.candidate_check = CandidateCheck::ProbeComplete;
-                    self.interface_mut(at).dhcp = Some(client);
+                    self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
                 }
                 return match self.apply_dhcp(at, id, lease) {
                     Ok(()) => Ok(Progress::Bound(lease)),
                     Err(error) => {
                         self.interface_mut(at)
-                            .dhcp
-                            .as_mut()
+                            .dhcp_mut()
                             .expect("DHCP client")
                             .state
                             .phase = Phase::ApplyBlocked;
@@ -168,7 +169,7 @@ impl Network {
             if phase == Phase::Backoff {
                 self.purge_dhcp(at);
                 client.restart(now);
-                self.interface_mut(at).dhcp = Some(client);
+                self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
                 continue;
             }
             if client.state.transmissions >= client.config.max_attempts {
@@ -181,7 +182,7 @@ impl Network {
                     return Ok(Progress::Waiting { phase, until });
                 }
                 client.fail(Failure::AttemptsExhausted);
-                self.interface_mut(at).dhcp = Some(client);
+                self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
                 return Ok(Progress::Failed(Failure::AttemptsExhausted));
             }
             let kind = match phase {
@@ -237,11 +238,7 @@ impl Network {
                     self.enqueue(at, wire::wrap_ethernet(packet, mac, Mac::BROADCAST))?;
                 }
             }
-            self.interface_mut(at)
-                .dhcp
-                .as_mut()
-                .expect("DHCP client")
-                .tx = Tx::Queued(kind);
+            self.interface_mut(at).dhcp_mut().expect("DHCP client").tx = Tx::Queued(kind);
             return Ok(Progress::Queued { phase });
         }
         Err(Error::WouldBlock)
@@ -251,7 +248,7 @@ impl Network {
             let Some(i) = &self.interfaces[at] else {
                 continue;
             };
-            let Some(client) = i.dhcp else {
+            let Some(client) = i.dhcp() else {
                 continue;
             };
             if client.state.lease.is_some_and(|l| now >= l.expires_at)
@@ -267,7 +264,7 @@ impl Network {
         }
     }
     pub(super) fn lose_dhcp(&mut self, at: usize, id: InterfaceId, reason: Loss, now: u64) {
-        let mut client = self.interface(at).dhcp.expect("DHCP loss has a client");
+        let mut client = self.interface(at).dhcp().expect("DHCP loss has a client");
         self.clear_ipv4(at, id, true);
         if let Some(slot) = client.route {
             self.routes[slot] = None;
@@ -296,12 +293,12 @@ impl Network {
         } else {
             client.fail(Failure::ClockExhausted);
         }
-        self.interface_mut(at).dhcp = Some(client);
+        self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
     }
     fn apply_dhcp(&mut self, at: usize, id: InterfaceId, lease: Lease) -> Result<(), Error> {
         let mut client = self
             .interface(at)
-            .dhcp
+            .dhcp()
             .expect("DHCP application has a client");
         let current = self.interface(at).config;
         let Link::Ethernet(mac) = current.link else {
@@ -399,10 +396,10 @@ impl Network {
         client.candidate_check = CandidateCheck::None;
         client.offered = None;
         client.phase(Phase::Bound, lease.renew_at);
-        self.interface_mut(at).dhcp = Some(client);
+        self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
         Ok(())
     }
-    fn clear_ipv4(&mut self, at: usize, id: InterfaceId, revoke_sockets: bool) {
+    pub(super) fn clear_ipv4(&mut self, at: usize, id: InterfaceId, revoke_sockets: bool) {
         self.sent_history.revoke(id, |_| true, false);
         self.revoke_deferred(id, icmp::ErrorRevocation::Ipv4Reconfigured);
         self.revoke_errors(at);
@@ -446,7 +443,7 @@ impl Network {
     }
     fn purge_dhcp(&mut self, at: usize) {
         let i = self.interface_mut(at);
-        let Some(client) = i.dhcp else {
+        let Some(client) = i.dhcp() else {
             return;
         };
         for _ in 0..i.transmit.len() {
@@ -458,7 +455,7 @@ impl Network {
                 assert!(i.transmit.push(packet).is_ok(), "vacated TX slot");
             }
         }
-        i.dhcp.as_mut().expect("DHCP client").tx = Tx::Idle;
+        i.dhcp_mut().expect("DHCP client").tx = Tx::Idle;
     }
     pub(super) fn receive_dhcp(
         &mut self,
@@ -467,7 +464,7 @@ impl Network {
         bytes: &[u8],
         now: u64,
     ) -> Result<Receive, Error> {
-        let mut client = self.interface(at).dhcp.ok_or(Error::InvalidConfig)?;
+        let mut client = self.interface(at).dhcp().ok_or(Error::InvalidConfig)?;
         let config = self.interface(at).config;
         let Link::Ethernet(mac) = config.link else {
             return Err(Error::InvalidConfig);
@@ -490,7 +487,7 @@ impl Network {
                 self.purge_dhcp(at);
                 client.offered = Some((reply.address, reply.server));
                 client.phase(Phase::Requesting, now);
-                self.interface_mut(at).dhcp = Some(client);
+                self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
                 Ok(Receive::Dhcp(Event::OfferAccepted))
             }
             (Phase::Requesting | Phase::Renewing | Phase::Rebinding, 5 | 6) => {
@@ -530,7 +527,7 @@ impl Network {
                     },
                     now,
                 );
-                self.interface_mut(at).dhcp = Some(client);
+                self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
                 if same && self.apply_dhcp(at, id, lease).is_ok() {
                     Ok(Receive::Dhcp(Event::Renewed))
                 } else {
@@ -547,7 +544,7 @@ impl Network {
         arp: &wire::Arp,
         now: u64,
     ) -> Result<bool, Error> {
-        let Some(mut client) = self.interface(at).dhcp else {
+        let Some(mut client) = self.interface(at).dhcp() else {
             return Ok(false);
         };
         if !matches!(client.state.phase, Phase::Probing | Phase::ApplyBlocked)
@@ -575,7 +572,7 @@ impl Network {
         self.purge_dhcp(at);
         client.state.last_loss = Some(Loss::AddressConflict);
         client.phase(Phase::Declining, now);
-        self.interface_mut(at).dhcp = Some(client);
+        self.interface_mut(at).ipv4_configuration = Configuration::Dhcp(client);
         Ok(true)
     }
 }
@@ -600,7 +597,7 @@ fn matches_tx(client: Client, bytes: &[u8]) -> bool {
             .is_some_and(|l| arp.target_ip == l.address)
 }
 pub(super) fn committed(i: &mut Interface, bytes: &[u8]) {
-    let Some(client) = &mut i.dhcp else {
+    let Some(client) = i.dhcp_mut() else {
         return;
     };
     if let Tx::Queued(kind) = client.tx {
@@ -611,7 +608,7 @@ pub(super) fn committed(i: &mut Interface, bytes: &[u8]) {
     }
 }
 pub(super) fn discarded(i: &mut Interface, bytes: &[u8]) {
-    let Some(client) = &mut i.dhcp else {
+    let Some(client) = i.dhcp_mut() else {
         return;
     };
     if matches_tx(*client, bytes) {
@@ -619,7 +616,7 @@ pub(super) fn discarded(i: &mut Interface, bytes: &[u8]) {
     }
 }
 pub(super) fn link_down(i: &mut Interface) {
-    if let Some(client) = &mut i.dhcp {
+    if let Some(client) = i.dhcp_mut() {
         client.tx = Tx::Idle;
         if matches!(client.state.phase, Phase::Probing | Phase::ApplyBlocked)
             && client.candidate_check.monitors_conflicts()

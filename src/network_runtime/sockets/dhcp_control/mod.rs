@@ -97,6 +97,7 @@ impl Service<'_> {
             query: old.and_then(|d| d.query),
             diagnostic: old.and_then(|d| d.diagnostic),
             dhcp: Some(interface),
+            manual: old.and_then(|d| d.manual),
         });
         if self.dhcp_controls[control].is_none_or(|c| c.interface != interface) {
             let mut controller = Controller {

@@ -1,4 +1,4 @@
-//! Authorized projection of the original applied DHCP DNS publication.
+//! Authorized projection of the original applied DHCP or manual DNS publication.
 use super::*;
 use crate::network::dhcp::{Failure, Loss, Phase};
 use crate::user_runtime::sockets::{DnsExpectation, DnsQuery, DnsQueryState, DNS_CONFIG_BYTES};
@@ -50,25 +50,32 @@ impl Service<'_> {
                             {
                                 put(&mut bytes, 24 + at * 8, value);
                             }
-                            let lease = publication.lease();
-                            for (at, server) in lease.dns.into_iter().enumerate() {
+                            let source = publication.source();
+                            for (at, server) in source.dns().into_iter().enumerate() {
                                 if let Some(server) = server {
                                     bytes[80 + at * 4..84 + at * 4].copy_from_slice(&server.0);
                                     bytes[93] |= 1 << at;
                                 }
                             }
-                            bytes[88..92].copy_from_slice(&lease.address.0);
-                            bytes[92] = lease.prefix;
-                            for (at, value) in [
-                                lease.obtained_at,
-                                lease.renew_at,
-                                lease.rebind_at,
-                                lease.expires_at,
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                put(&mut bytes, 96 + at * 8, value);
+                            bytes[88..92].copy_from_slice(&source.address().0);
+                            bytes[92] = source.prefix();
+                            match source {
+                                DnsSource::Dhcp(lease) => {
+                                    for (at, value) in [
+                                        lease.obtained_at,
+                                        lease.renew_at,
+                                        lease.rebind_at,
+                                        lease.expires_at,
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    {
+                                        put(&mut bytes, 96 + at * 8, value);
+                                    }
+                                }
+                                // Byte 94 is an explicit source discriminant.
+                                // Manual configuration carries no lease timestamps.
+                                DnsSource::Manual { .. } => bytes[94] = 1,
                             }
                             (
                                 DnsQueryState::Ready,

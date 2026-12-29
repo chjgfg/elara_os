@@ -27,6 +27,8 @@ mod ipv6_nd;
 mod ipv6_ra;
 mod ipv6_rs;
 mod ipv6_tcp;
+mod manual_config;
+use manual_config::Configuration;
 mod query;
 pub use query::InterfaceSnapshot;
 mod selection;
@@ -86,7 +88,7 @@ struct Neighbor {
     state: NeighborState,
 }
 struct Interface {
-    dhcp: Option<super::dhcp::Client>,
+    ipv4_configuration: Configuration,
     ipv6: Option<Address6>,
     addressing: super::ipv6::addressing::State,
     router_discovery: super::ipv6::ra::State,
@@ -230,7 +232,7 @@ impl Network {
             .checked_add(1)
             .ok_or(Error::IdentityExhausted)?;
         self.interfaces[at] = Some(Interface {
-            dhcp: None,
+            ipv4_configuration: Configuration::Unmanaged,
             ipv6: None,
             addressing: super::ipv6::addressing::State::new(),
             router_discovery: super::ipv6::ra::State::new(),
@@ -289,7 +291,7 @@ impl Network {
             self.reassembly.clear(id, None);
             if self
                 .interface(at)
-                .dhcp
+                .dhcp()
                 .is_some_and(|client| client.state.lease.is_some())
             {
                 self.lose_dhcp(at, id, crate::network::dhcp::Loss::LinkDown, self.now);
@@ -505,15 +507,17 @@ impl Network {
         Ok(())
     }
     pub fn remove_route(&mut self, route: Route) -> Result<(), Error> {
-        self.interface_index(route.interface)?;
-        let (position, slot) = self
+        let at = self.interface_index(route.interface)?;
+        let position = self
             .routes
-            .iter_mut()
-            .enumerate()
-            .find(|(_, r)| **r == Some(route))
+            .iter()
+            .position(|entry| *entry == Some(route))
             .ok_or(Error::NoRoute)?;
-        *slot = None;
-        if let Some(client) = &mut self.interface_mut(route.interface.slot).dhcp {
+        if self.interface(at).manual_route_positions()[position].is_some() {
+            return Err(Error::InvalidRoute);
+        }
+        self.routes[position] = None;
+        if let Some(client) = self.interface_mut(route.interface.slot).dhcp_mut() {
             if client.route == Some(position) {
                 client.route = None;
             }
@@ -564,6 +568,9 @@ impl Network {
         let i = self.interface(at);
         if i.tcp_active {
             return Err(Error::TransportInUse);
+        }
+        if matches!(i.ipv4_configuration, Configuration::PendingManual { .. }) {
+            return Err(Error::WouldBlock);
         }
         if !i.up {
             return Err(Error::LinkDown);
@@ -778,7 +785,7 @@ impl Network {
         }
         if family == AddressFamily::Ipv4
             && port == super::dhcp::CLIENT_PORT
-            && self.interface(interface_at).dhcp.is_some()
+            && self.interface(interface_at).dhcp().is_some()
         {
             return Err(Error::AddressInUse);
         }
@@ -1524,7 +1531,7 @@ impl Network {
             },
             Link::Ethernet(mac) => {
                 let frame = wire::ethernet(bytes)?;
-                let dhcp_broadcast = self.interface(at).dhcp.is_some()
+                let dhcp_broadcast = self.interface(at).dhcp().is_some()
                     && frame.destination == Mac::BROADCAST
                     && frame.protocol == 0x0800
                     && super::dhcp::wire::reply_ports(frame.data);
@@ -1621,7 +1628,7 @@ impl Network {
             },
             Link::Ethernet(mac) => {
                 let frame = wire::ethernet(bytes)?;
-                let dhcp_reply = self.interface(at).dhcp.is_some()
+                let dhcp_reply = self.interface(at).dhcp().is_some()
                     && frame.protocol == 0x0800
                     && super::dhcp::wire::reply_ports(frame.data)
                     && (frame.destination == mac || frame.destination == Mac::BROADCAST);

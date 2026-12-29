@@ -76,8 +76,11 @@ def build(out, controls=False, control=None, *, default_boot=False):
         *lifecycle.init_flags(out), sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
         *sources, '-o', out/'users/init'])
     provider.save(out/'init-build.json', init)
-    netd = app.capture([*compiler_memory.flags(provider.ZIG), sdk/'start.S', sdk/'runtime.c',
+    netd = app.capture([*compiler_memory.flags(provider.ZIG),
+        *(['-DEL_NETD_MANUAL_CONFIG=1', '-Wl,--version-script=' + str(ROOT/'src/script/contract/shell-exports.ld')]
+          if default_boot else []), sdk/'start.S', sdk/'runtime.c',
         sdk/'threads.c', sdk/'thread.S', sdk/'net/dhcp/mod.c',
+        *([sdk/'net/manual_config/mod.c'] if default_boot else []),
         ROOT/'src/user_runtime/apps/net_service/policy.c', ROOT/'src/user_runtime/apps/net_service/mod.c',
         '-o', out/'users/netd'])
     provider.save(out/'netd-build.json', netd)

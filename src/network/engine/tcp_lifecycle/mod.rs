@@ -69,7 +69,7 @@ impl Network {
         if !i.up {
             return Err(Error::LinkDown.into());
         }
-        if let Some(client) = i.dhcp {
+        if let Some(client) = i.dhcp() {
             let applied = client.state.lease.ok_or(Error::NoRoute)?;
             if now >= applied.expires_at {
                 return Err(LifecycleError::ConfigurationLost);

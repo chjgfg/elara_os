@@ -84,7 +84,7 @@ impl Service<'_> {
         if request.expected.words() != current_words {
             return Err(DnsBindingOpenError::State(DnsBindingReason::Stale));
         }
-        let server = publication.lease().dns[request.dns_slot as usize]
+        let server = publication.source().dns()[request.dns_slot as usize]
             .ok_or(DnsBindingOpenError::State(DnsBindingReason::NoServer))?;
         let udp = UdpOpen {
             local_port: request.local_port,

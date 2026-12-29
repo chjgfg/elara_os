@@ -114,6 +114,8 @@ def users(args):
             path = output / 'users' / name
             a.capture([*compiler_memory.flags(args.zig), '-Wl,--no-undefined', sdk / 'start.S', sdk / 'runtime.c',
                        sdk / 'threads.c', sdk / 'thread.S', sdk / 'net' / component / 'mod.c',
+                       *([sdk / 'net/manual_config/mod.c'] if name == 'netcfg' else []),
+                       *(['-Wl,-T,' + str(root / compiler_memory.DISCARD_COMMENTS_SCRIPT)] if name == 'netcfg' else []),
                        root / 'src/user_runtime/apps' / app / 'mod.c', '-o', path])
             elf.elf_audit(path.read_bytes())
     a.build_users = build_users

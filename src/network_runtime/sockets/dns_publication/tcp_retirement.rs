@@ -1,10 +1,11 @@
 //! Real Service reference ownership and DNS revocation during TCP4 recovery.
 use super::*;
 use crate::network::tcp::{channels::Buffers, SocketStorage};
+use crate::network::{ManualConfigProgress, ManualNetworkConfig, ROUTES};
 use crate::user_runtime::{SocketServices, TcpListen, TcpOpen};
 use core::{assert, assert_eq, assert_ne, matches};
 
-fn exercise(expired: bool) {
+fn exercise(expired: bool, manual: bool) {
     on_stack(move || {
         let mut storage = [SocketStorage::EMPTY; 4];
         let (mut rx, mut tx) = ([[0; 128]; 4], [[0; 128]; 4]);
@@ -65,7 +66,28 @@ fn exercise(expired: bool) {
         service.retain(listener).unwrap();
         let before = service.stats();
         assert_eq!((before.sockets, before.references), (2, 5));
-        let after = if expired {
+        let requested = ManualNetworkConfig {
+            address: old_dns.source().address(),
+            prefix: 24,
+            dns: [Some(Ipv4([10, 0, 0, 55])), None],
+            routes: [None; ROUTES],
+        };
+        let after = if manual {
+            assert_eq!(
+                service.apply_manual_config(id, requested, 1004),
+                Ok(ManualConfigProgress::RetiringTcp)
+            );
+            assert!(matches!(
+                service.dns_snapshot(id),
+                DnsSnapshot::Unavailable(_)
+            ));
+            assert_eq!(service.network.config(id).unwrap().address(), Ipv4([0; 4]));
+            assert_eq!(
+                service.apply_manual_config(id, requested, 1004),
+                Ok(ManualConfigProgress::RetiringTcp)
+            );
+            1004
+        } else if expired {
             service.advance(old_dns.lease().expires_at).unwrap();
             old_dns.lease().expires_at
         } else {
@@ -97,40 +119,51 @@ fn exercise(expired: bool) {
             3,
             "unaccepted backlog is reclaimed, old stream remains owned"
         );
-        let start = match service.dhcp_status(id).unwrap() {
-            Status::Disabled => {
-                let start = after + 10;
-                service
-                    .start_dhcp(id, Config::bounded(XID + 10), start)
-                    .unwrap();
-                start
-            }
-            Status::Active(state) => state.next_at.max(after + 10),
-        };
-        service.poll_dhcp(id, start).unwrap();
-        transmit(&mut service, &mut runtime, boot, id);
-        let Status::Active(state) = service.dhcp_status(id).unwrap() else {
-            panic!("restarted DHCP");
-        };
-        for (message, now) in [(2, start + 1), (5, start + 2)] {
-            ingest(
-                &mut service,
-                &mut runtime,
-                boot,
-                id,
-                now,
-                (message, state.transaction_id, 53),
+        if manual {
+            assert_eq!(
+                service.apply_manual_config(id, requested, after + 1),
+                Ok(ManualConfigProgress::Applied)
             );
-            service.poll_dhcp(id, now).unwrap();
+            assert!(matches!(
+                ready(&mut service, id).source(),
+                DnsSource::Manual { .. }
+            ));
+        } else {
+            let start = match service.dhcp_status(id).unwrap() {
+                Status::Disabled => {
+                    let start = after + 10;
+                    service
+                        .start_dhcp(id, Config::bounded(XID + 10), start)
+                        .unwrap();
+                    start
+                }
+                Status::Active(state) => state.next_at.max(after + 10),
+            };
+            service.poll_dhcp(id, start).unwrap();
             transmit(&mut service, &mut runtime, boot, id);
+            let Status::Active(state) = service.dhcp_status(id).unwrap() else {
+                panic!("restarted DHCP");
+            };
+            for (message, now) in [(2, start + 1), (5, start + 2)] {
+                ingest(
+                    &mut service,
+                    &mut runtime,
+                    boot,
+                    id,
+                    now,
+                    (message, state.transaction_id, 53),
+                );
+                service.poll_dhcp(id, now).unwrap();
+                transmit(&mut service, &mut runtime, boot, id);
+            }
+            service.poll_dhcp(id, start + 3).unwrap();
+            assert!(
+                matches!(service.poll_dhcp(id, start + 1003), Ok(Progress::Bound(_))),
+                "retired original pool permits DHCP reapplication"
+            );
         }
-        service.poll_dhcp(id, start + 3).unwrap();
-        assert!(
-            matches!(service.poll_dhcp(id, start + 1003), Ok(Progress::Bound(_))),
-            "retired original pool permits DHCP reapplication"
-        );
         let new_dns = ready(&mut service, id);
-        assert_eq!(new_dns.lease().address, old_dns.lease().address);
+        assert_eq!(new_dns.source().address(), old_dns.source().address());
         assert_ne!(new_dns, old_dns);
         assert_eq!(
             service.validate_dns(old_dns),
@@ -183,9 +216,13 @@ fn exercise(expired: bool) {
 }
 #[test]
 fn ipv4_expiry_retirement_preserves_references_and_revokes_dns_across_same_address_recovery() {
-    exercise(true);
+    exercise(true, false);
 }
 #[test]
 fn ipv4_stop_retirement_preserves_references_and_revokes_dns_across_same_address_recovery() {
-    exercise(false);
+    exercise(false, false);
+}
+#[test]
+fn manual_config_service_waits_for_original_pool_then_publishes_manual_dns() {
+    exercise(false, true);
 }

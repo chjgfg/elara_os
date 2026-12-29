@@ -59,6 +59,7 @@ impl Service<'_> {
             query: previous.and_then(|d| d.query),
             diagnostic: Some(grant),
             dhcp: previous.and_then(|d| d.dhcp),
+            manual: previous.and_then(|d| d.manual),
         });
         Ok(())
     }

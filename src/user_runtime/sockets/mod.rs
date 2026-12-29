@@ -4,10 +4,15 @@ use crate::memory::{Access, Backend, PAGE_SIZE};
 use crate::task_runtime::policy::IoAdmission;
 use core::matches;
 mod dhcp_control;
+mod manual_config;
 pub use dhcp_control::{DhcpPolicy, DhcpPolicyAction};
-mod echo6;
+pub use manual_config::{
+    ManualConfigAction, ManualIpv4Config, ManualIpv4Route, MANUAL_CONFIG_BYTES,
+    MANUAL_CONTROL_BYTES, MANUAL_ROUTES,
+};
 mod diagnostic;
 mod dns_query;
+mod echo6;
 mod listeners;
 mod ownership;
 mod query;
@@ -92,6 +97,15 @@ pub enum TcpQuiescence {
 /// Failed receive MUST preserve the authorized datagram, including short buffers.
 pub trait SocketServices {
     fn key(&self) -> &ServiceKey;
+    /// Independent exact-process configuration authority; query/DHCP is insufficient.
+    fn control_manual_config(
+        &mut self,
+        _caller: Pid,
+        _action: ManualConfigAction,
+        _output: &mut [u8; MANUAL_CONTROL_BYTES],
+    ) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
     /// Existing query grant only. Identity revalidation grants no socket rights.
     fn query_dns(
         &mut self,
@@ -340,7 +354,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     block: bool,
 ) -> SysResult {
     let mut header = [0; 64];
-    if call.args[0] > 14 || call.args[2] != 64 {
+    if call.args[0] > 15 || call.args[2] != 64 {
         return SysResult::Error(Errno::Invalid);
     }
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
@@ -364,6 +378,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
         7 => query::execute(r, pid, &header, io),
         8 => dhcp_control::execute(r, pid, &header, io),
         14 => dhcp_control::execute_policy(r, pid, &header, io),
+        15 => dhcp_control::execute_manual(r, pid, &header, io),
         9 => dns_query::execute(r, pid, &header, io),
         10 => dns_query::open(r, pid, &header, io),
         11 => dns_query::status(r, pid, &header, io),

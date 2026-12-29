@@ -56,7 +56,8 @@ const char *netd_mode_name(netd_mode mode){
     static const char *names[]={
         "disabled","selecting","requesting","probing","bound","renewing","rebinding","declining","backoff","apply-blocked",
         "attempts-exhausted","identity-exhausted","service-clock-exhausted","budget-wait","start-race","control-error","interrupted",
-        "tick-reversed","service-reversed","tick-exhausted","sleep-stalled","sleep-error","stopped","link-down"
+        "tick-reversed","service-reversed","tick-exhausted","sleep-stalled","sleep-error","stopped","link-down",
+        "manual-applied","manual-retiring-apply","manual-retiring-clear"
     };
     return names[(unsigned)mode];
 }

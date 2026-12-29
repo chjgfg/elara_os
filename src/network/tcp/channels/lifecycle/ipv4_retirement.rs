@@ -1,5 +1,7 @@
 //! Real wire TCP/DHCP regression: ordinary calls must observe forced IPv4 loss.
 use super::*;
+#[path = "ipv4_retirement/manual_config/mod.rs"]
+mod manual_config;
 use crate::network::{
     tcp::channels::{BindingState, Release},
     AddressState6, Endpoint6,

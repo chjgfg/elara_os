@@ -246,6 +246,49 @@ pub fn service_copy_out<
 impl<B: MemoryBackend, const F: usize, const V: usize, const M: usize, const C: usize>
     Runtime<B, F, V, M, C>
 {
+    /// Read-only trusted wiring gate. A Manager row or program name alone is
+    /// not proof of a live root service in this Runtime and service generation.
+    pub fn supervised_process(
+        &self,
+        manager: &crate::service_manager::Manager,
+        index: usize,
+    ) -> Result<Pid, Errno> {
+        use crate::service_manager::Phase;
+        manager
+            .config
+            .definition(index)
+            .map_err(|_| Errno::Permission)?;
+        let owner = self
+            .lookup(manager.owner.pid)
+            .map_err(|_| Errno::Permission)?;
+        let controller = self.process(owner).map_err(|_| Errno::Permission)?;
+        if controller.task != manager.owner.task
+            || matches!(controller.state, ProcessState::Zombie { .. })
+        {
+            return Err(Errno::Permission);
+        }
+        let row = manager.records.get(index).ok_or(Errno::Permission)?;
+        let instance = row.instance.ok_or(Errno::Permission)?;
+        if !matches!(row.phase, Phase::Starting | Phase::Ready)
+            || row.generation == 0
+            || instance.domain.manager != manager.owner.task
+            || instance.domain.service as usize != index
+            || instance.domain.generation != row.generation
+        {
+            return Err(Errno::Permission);
+        }
+        let pid = self.lookup(instance.pid).map_err(|_| Errno::Permission)?;
+        let process = self.process(pid).map_err(|_| Errno::Permission)?;
+        if process.task != instance.task
+            || process.parent != Some(owner)
+            || process.service_domain != Some(instance.domain)
+            || matches!(process.state, ProcessState::Zombie { .. })
+        {
+            return Err(Errno::Permission);
+        }
+        self.io_owner(pid).map_err(|_| Errno::Permission)?;
+        Ok(pid)
+    }
     /// A controller-owned interactive domain keeps explicitly passed capabilities
     /// and normal child policy. Collection still uses the service drain gates.
     #[inline(never)]
