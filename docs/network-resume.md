@@ -1,6 +1,10 @@
 # 网络任务开发与历史接续记录
 
-## 2026-12-31 当前入口：SLAAC 生命周期与原用户数据绑定
+## 2026-12-31 当前入口：默认路由有效时的自主地址恢复
+
+基线 207f2b7c2634d4a27f410a0ed03be6ef6d0d8aee 已核 delivery_closed，分支 codex/network-ipv6-prefix-recovery。[账本](network.md)、[合同与命令](network-ipv6-prefix-recovery-contract.md)、[实时状态](../target/network-manual-apply/prefix-recovery-status-2026-12-31.json)。开发核心 r1 复现 PREFIX_REFRESH_DUE，r2 观察器误把已到期的 L 前缀也要求保留，改为同时核路由不变且 L 前缀消失，r3 通过。native r1、guest --prefix r1 通过，四场 59 项报文拒绝。[正式回执](network-ipv6-prefix-recovery-acceptance-2026-12-31.json)：r1 共享 1502、54 组机制、20 次启动、1560 成员往返、138 项报文和 17 项汇总拒绝通过。合入、主线重建、双端核对和清理看实时状态。delivery_closed 后继续类别 2.1：在原受权配置服务与用户 ABI 接入 IPv6 状态、有效期与生命周期控制，用真实 Ring3 路径验证。保留 47 件保护输入、主仓 target、失败原件与其他四个工作区。
+
+## 2026-12-31 历史：SLAAC 生命周期与原用户数据绑定已交付
 
 已核主动 RS 的 delivery_closed，基线 7c9e91a39ec3c3b599e871b6edf8864014911e42。分支 codex/network-ipv6-slaac-worker。[账本](network.md)、[合同与命令](network-ipv6-slaac-worker-contract.md)、[正式回执](network-ipv6-slaac-worker-acceptance-2026-12-31.json)：r1 1498 共享、46 组机制、19 启动、1548 成员往返通过。开发核心 r1 指定断言失败、r2 通过；native r1 缺真实句柄、r2 通过；guest r1 三启动通过。保留主仓 target、原件、47 件保护输入和非本轮四个工作区。主线重建、两端核验和清理以[实时状态](../target/network-manual-apply/slaac-worker-status-2026-12-31.json)为准。delivery_closed 后继续类别 2.1：分开验证默认路由仍有效但自主地址失效时的恢复，再接入受权配置服务与用户 ABI。
 

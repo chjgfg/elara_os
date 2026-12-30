@@ -177,6 +177,14 @@ impl Service<'_> {
         })
     }
 
+    /// Privileged snapshot at the core's last processed clock, without polling.
+    pub fn ipv6_router_discovery(
+        &self,
+        interface: InterfaceId,
+    ) -> Result<crate::network::ipv6::ra::RouterDiscovery6, Error> {
+        self.network.ipv6_router_discovery(interface)
+    }
+
     /// Kernel configuration only. Disabling also retires existing discovery
     /// traffic using the core's original egress revocation path.
     pub fn set_ipv6_router_discovery(

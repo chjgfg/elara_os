@@ -1,6 +1,7 @@
 //! Learned IPv6 routing shares the original frame queue and neighbor cache.
 use super::*;
 use crate::network::ipv6::{
+    addressing::PrefixRefresh,
     ra::{self, Route6, RouterDiscovery6},
     wire as wire6,
 };
@@ -113,13 +114,21 @@ impl Network {
         self.interface_mut(at).router_discovery = updated;
         self.interface_mut(at).addressing = addressing;
         self.interface_mut(at).neighbor_detection6 = neighbor_detection6;
-        let state = &mut self.interface_mut(at).router_discovery;
+        let i = self.interface_mut(at);
+        let state = &mut i.router_discovery;
         // apply() has expired old routers and processed withdrawals. Prefixes
         // alone are not a default route (RFC 7559 §2.1).
         if state.has_router() {
-            state.solicitation = crate::network::ipv6::rs::RouterSolicitation6::RouterReceived {
-                accepted: state.solicitation.accepted(),
-            };
+            // A router-only advertisement cannot answer a refresh that
+            // has not left the NIC. A new candidate already cleared it.
+            if i.addressing.refresh != PrefixRefresh::Soliciting {
+                state.stop_soliciting();
+            } else if state.solicitation.accepted() != 0 {
+                i.addressing.refresh = PrefixRefresh::Idle;
+                state.stop_soliciting();
+            }
+        } else {
+            i.addressing.refresh = PrefixRefresh::Idle;
         }
         self.observe_neighbor6(
             at,

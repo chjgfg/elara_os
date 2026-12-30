@@ -20,6 +20,200 @@ fn activated() -> (Network, InterfaceId, AddressId6) {
 }
 
 #[test]
+fn prefix_expiry_with_live_router_rearms_only_after_activated_valid_lifetime() {
+    use crate::network::ipv6::rs::{
+        Poll6::{NeedsSample, Progress},
+        RouterSolicitation6::*,
+    };
+    let (mut n, i, old) = activated();
+    use crate::network::ipv6::ra::{LearnedRouter6, Lifetime6, RouterDiscovery6};
+    // L and A expire together here. Neither is the router lifetime.
+    let routers = RouterDiscovery6::Enabled {
+        routers: [
+            Some(LearnedRouter6 {
+                address: local(2),
+                lifetime: Lifetime6::Until(301_000),
+            }),
+            None,
+        ],
+        prefixes: [None; 4],
+    };
+    for now in [11_000, 20_999] {
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, now, None),
+            Ok(Progress(RouterReceived { accepted: 0 }))
+        );
+    }
+    for now in [21_000, 21_010] {
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, now, None),
+            Ok(NeedsSample),
+            "PREFIX_REFRESH_DUE"
+        );
+        assert_eq!(n.ipv6_router_discovery(i).unwrap(), routers);
+        assert!(n.egress_candidates(i).unwrap()[0].is_none());
+    }
+    let waiting = Progress(Waiting {
+        accepted: 0,
+        retry_at: 24_610,
+    });
+    assert_eq!(n.poll_ipv6_resilient_rs(i, 21_010, Some(0)), Ok(waiting));
+    assert_eq!(n.poll_ipv6_resilient_rs(i, 24_609, None), Ok(waiting));
+    assert_eq!(
+        n.poll_ipv6_resilient_rs(i, 24_610, None),
+        Ok(Progress(Queued { accepted: 0 }))
+    );
+    assert_eq!(n.ipv6_router_discovery(i).unwrap(), routers);
+    n.take_transmit(i, &mut credit()).unwrap();
+    advertise(&mut n, i, 1, 30, 20, 24_620);
+    assert_eq!(
+        n.poll_ipv6_resilient_rs(i, 24_620, None),
+        Ok(Progress(RouterReceived { accepted: 1 }))
+    );
+    let fresh = candidate(&n, i).id;
+    assert_eq!(fresh.address(), old.address());
+    assert_ne!(fresh, old);
+    assert_eq!(
+        n.activate_ipv6_slaac(i, fresh, 24_620),
+        Err(Error::AddressTentative)
+    );
+    ready(&mut n, i, 24_620);
+    assert_eq!(n.activate_ipv6_slaac(i, old, 25_620), Err(Error::NoRoute));
+    n.activate_ipv6_slaac(i, fresh, 25_620).unwrap();
+    assert_eq!(n.select_ipv6_source(i, global(2, 18)), Ok(fresh));
+}
+
+#[test]
+fn prefix_recovery_ignores_inactive_epochs_and_policy_changes_cancel_unsent_rs() {
+    use crate::network::ipv6::rs::{Poll6::Progress, RouterSolicitation6::*};
+    let (mut n, i) = setup();
+    advertise(&mut n, i, 1, 20, 10, 1000);
+    ready(&mut n, i, 1000);
+    assert_eq!(
+        n.poll_ipv6_resilient_rs(i, 21_000, None),
+        Ok(Progress(RouterReceived { accepted: 0 })),
+        "PREFIX_NO_PASSIVE_RECOVERY"
+    );
+    for replaced in [false, true] {
+        let (mut n, i, _) = activated();
+        n.poll_ipv6_resilient_rs(i, 21_000, Some(0)).unwrap();
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, 24_600, None),
+            Ok(Progress(Queued { accepted: 0 }))
+        );
+        let ticket = n.egress_candidates(i).unwrap()[0].unwrap();
+        if replaced {
+            advertise(&mut n, i, 2, 30, 20, 24_600);
+            assert_eq!(candidate(&n, i).prefix, global(2, 0));
+        } else {
+            n.set_ipv6_slaac(i, SlaacPolicy6::Disabled, 24_600).unwrap();
+            n.set_ipv6_slaac(i, policy(), 24_600).unwrap();
+        }
+        assert!(
+            !n.egress_candidates(i).unwrap().contains(&Some(ticket)),
+            "PREFIX_REVOKE_QUEUE"
+        );
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, 24_601, None),
+            Ok(Progress(RouterReceived { accepted: 0 }))
+        );
+    }
+}
+
+#[test]
+fn prefix_router_only_ra_preserves_unsent_request_but_stops_after_delivery() {
+    use crate::network::ipv6::rs::{Poll6::Progress, RouterSolicitation6::*};
+    let (mut n, i, _) = activated();
+    n.poll_ipv6_resilient_rs(i, 21_000, Some(0)).unwrap();
+    n.poll_ipv6_resilient_rs(i, 24_600, None).unwrap();
+    let ticket = n.egress_candidates(i).unwrap()[0].unwrap();
+    // L without A supplies a route, not a new autonomous epoch.
+    for now in [24_601, 24_602] {
+        assert_eq!(
+            deliver(&mut n, i, ra(2, 0x80, 64, 30, 20), mac(2), now),
+            Ok(Receive::RouterAdvertisement)
+        );
+        assert_eq!(
+            n.egress_candidates(i).unwrap()[0],
+            Some(ticket),
+            "PREFIX_UNSENT_RA"
+        );
+    }
+    n.take_transmit(i, &mut credit()).unwrap();
+    deliver(&mut n, i, ra(2, 0x80, 64, 30, 20), mac(2), 24_603).unwrap();
+    assert_eq!(
+        n.poll_ipv6_resilient_rs(i, 50_000, None),
+        Ok(Progress(RouterReceived { accepted: 1 })),
+        "PREFIX_STOP_ON_REPLY"
+    );
+    assert_eq!(n.select_ipv6_source(i, global(2, 18)), Err(Error::NoRoute));
+}
+
+#[test]
+fn prefix_loss_is_bounded_by_handoffs_unless_last_default_is_lost() {
+    use crate::network::ipv6::rs::{
+        Poll6::{NeedsSample, Progress},
+        RouterSolicitation6::*,
+    };
+    for lose_router in [false, true] {
+        let (mut n, i, _) = activated();
+        let mut now = 21_000;
+        for (accepted, delta) in [(0, 3600), (1, 6840), (2, 12996)] {
+            assert_eq!(n.poll_ipv6_resilient_rs(i, now, None), Ok(NeedsSample));
+            assert_eq!(
+                n.poll_ipv6_resilient_rs(i, now, Some(0)),
+                Ok(Progress(Waiting {
+                    accepted,
+                    retry_at: now + delta
+                }))
+            );
+            now += delta;
+            let queued = Ok(Progress(Queued { accepted }));
+            assert_eq!(n.poll_ipv6_resilient_rs(i, now, None), queued);
+            assert_eq!(
+                n.transmit_with::<()>(i, &mut credit(), |_| TransmitStatus::Backpressured),
+                Ok(TransmitStatus::Backpressured)
+            );
+            assert_eq!(
+                n.set_filter(i, Policy::new(Action::Allow, Action::Drop)),
+                Ok(1)
+            );
+            n.set_filter(i, Policy::new(Action::Allow, Action::Allow))
+                .unwrap();
+            assert_eq!(n.poll_ipv6_resilient_rs(i, now, None), queued);
+            if lose_router && accepted == 1 {
+                now = 301_000;
+                assert_eq!(n.poll_ipv6_resilient_rs(i, now, None), queued);
+            }
+            n.take_transmit(i, &mut credit()).unwrap();
+        }
+        if lose_router {
+            assert_eq!(
+                n.poll_ipv6_resilient_rs(i, now, None),
+                Ok(NeedsSample),
+                "PREFIX_ROUTE_PRIORITY"
+            );
+            assert_eq!(
+                n.poll_ipv6_resilient_rs(i, now, Some(0)),
+                Ok(Progress(Waiting {
+                    accepted: 3,
+                    retry_at: now + 24693
+                }))
+            );
+        } else {
+            for time in [now, 300_999] {
+                assert_eq!(
+                    n.poll_ipv6_resilient_rs(i, time, None),
+                    Ok(Progress(RouterReceived { accepted: 3 })),
+                    "PREFIX_CAP"
+                );
+            }
+            assert_eq!(n.poll_ipv6_resilient_rs(i, 301_000, None), Ok(NeedsSample));
+        }
+    }
+}
+
+#[test]
 fn autonomous_echo_reply_preview_and_ingest_share_the_active_address() {
     use crate::network::{ingress::Echo6Preview, ipv6::echo};
     let (mut n, i, id) = activated();

@@ -9,10 +9,11 @@ LINK = bytes.fromhex('fe800000000000000000000000000001')
 PREFIX = bytes.fromhex('20010db800010000') + bytes(8)
 GLOBAL = PREFIX[:8] + (17).to_bytes(8, 'big')
 MODES = ('acquire', 'reacquire', 'duplicate')
+RECOVERY_MODES = (*MODES, 'prefix')
 
 
 def commands(mode):
-    # The second discovery follows the first router's expiry plus real backoff.
+    # The second discovery follows address expiry, with or without route loss.
     wait = 600 if mode == 'acquire' else 1600
     lines = ['echo SLAAC_WAIT_BEGIN', 'sleep '+str(wait), 'status', 'echo SLAAC_WAIT_END']
     lines += ping6_guest.commands('allowed')
@@ -21,8 +22,10 @@ def commands(mode):
     return lines
 
 
-def advertise(short):
+def advertise(short, *, retain_router=False):
     lifetime, valid, preferred = (5, 5, 3) if short else (300, 300, 180)
+    if retain_router:
+        lifetime = 300
     body = bytes.fromhex('860000000000') + lifetime.to_bytes(2, 'big') + bytes(8)
     body += bytes((1, 1)) + p.PEER
     body += bytes((3, 4, 64, 0x40)) + struct.pack('!III', valid, preferred, 0) + PREFIX
@@ -31,7 +34,7 @@ def advertise(short):
 
 class Fixture(p.transport.Fixture):
     def __init__(self, mode):
-        p.require(mode in MODES, 'slaac-profile')
+        p.require(mode in RECOVERY_MODES, 'slaac-profile')
         self.mode = mode
         self.rounds = 1 if mode == 'acquire' else 2
         self.dad = self.rs = self.probes = self.dns = 0
@@ -55,7 +58,7 @@ class Fixture(p.transport.Fixture):
                       and raw[55] == 0 and raw[58:] == bytes(4)+bytes((1, 1))+p.MAC
                       and p.checksum(p.pseudo(LINK, rs.ROUTERS, raw[54:])) == 0, 'slaac-rs-source')
             self.rs += 1
-            self.schedule(advertise(self.rs < self.rounds), .08)
+            self.schedule(advertise(self.rs < self.rounds, retain_router=self.mode == 'prefix'), .08)
         elif raw[54] == 135 and raw[22:38] == bytes(16):
             target = LINK if self.dad == 0 else GLOBAL
             p.require(self.dad == self.rs and p.neighbor(raw, dad_target=target)[0] == 'dad', 'slaac-fresh-DAD')

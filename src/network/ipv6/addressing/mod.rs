@@ -159,8 +159,16 @@ pub(crate) enum Slot {
         reason: SlaacRetirement6,
     },
 }
+/// One recovery opportunity per previously activated epoch, never per poll.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrefixRefresh {
+    Idle,
+    Due,
+    Soliciting,
+}
 #[derive(Clone, Copy)]
 pub(crate) struct State {
+    pub refresh: PrefixRefresh,
     pub policy: SlaacPolicy6,
     pub generation: u64,
     pub slot: Slot,
@@ -171,6 +179,7 @@ impl State {
     pub const fn new() -> Self {
         Self {
             policy: SlaacPolicy6::Disabled,
+            refresh: PrefixRefresh::Idle,
             generation: 0,
             slot: Slot::Empty,
             active: None,
@@ -178,6 +187,12 @@ impl State {
         }
     }
     pub fn retire(&mut self, reason: SlaacRetirement6) {
+        self.refresh = if reason == SlaacRetirement6::ValidLifetimeExpired && self.active.is_some()
+        {
+            PrefixRefresh::Due
+        } else {
+            PrefixRefresh::Idle
+        };
         self.active = None;
         if let Slot::Live(c) = self.slot {
             self.slot = Slot::Retired {
@@ -315,6 +330,7 @@ impl State {
                             };
                             self.slot = Slot::Live(c);
                             self.generation = generation;
+                            self.refresh = PrefixRefresh::Idle;
                             self.update = SlaacUpdate6::Created;
                         }
                         _ => {}

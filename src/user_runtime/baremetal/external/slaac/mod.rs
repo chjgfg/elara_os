@@ -90,11 +90,27 @@ impl Probe {
     }
 }
 
-pub(super) fn check_transmit<E>(sent: &OwnedTransmit<E>, worker: IoOwner, now: u64) {
+pub(super) fn check_transmit<E>(
+    sent: &OwnedTransmit<E>,
+    worker: IoOwner,
+    now: u64,
+    service: &Service<'_>,
+    interface: InterfaceId,
+) {
     let Transmit::Accepted { charged, .. } = &sent.outcome else {
         return;
     };
     let ms = now.checked_mul(10).unwrap();
+    if matches!(
+        sent.egress.origin,
+        Origin::Control(ControlOrigin::Icmp6 { kind: 133 })
+    ) {
+        machine::print(format_args!(
+            "SLAAC_RS_ROUTES now_ms={} snapshot={:?}\n",
+            ms,
+            service.ipv6_router_discovery(interface).unwrap()
+        ));
+    }
     if matches!(
         sent.egress.origin,
         Origin::Control(ControlOrigin::Icmp6 { kind: 135 })

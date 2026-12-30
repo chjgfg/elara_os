@@ -81,6 +81,11 @@ pub(crate) struct State {
     prefixes: [Option<OnLinkPrefix6>; RA_PREFIXES],
 }
 impl State {
+    pub(crate) fn stop_soliciting(&mut self) {
+        self.solicitation = super::rs::RouterSolicitation6::RouterReceived {
+            accepted: self.solicitation.accepted(),
+        };
+    }
     pub(crate) fn has_router(&self) -> bool {
         self.routers.iter().any(Option::is_some)
     }

@@ -38,8 +38,9 @@ def hashes(paths):
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 
 
-def run(out, *, learning=False, router=False, slaac=False):
-    assert sum((learning, router, slaac)) <= 1
+def run(out, *, learning=False, router=False, slaac=False, prefix=False):
+    assert sum((learning, router, slaac, prefix)) <= 1
+    slaac = slaac or prefix
     if slaac:
         import ipv6_slaac_fixture as fixture
         import ipv6_slaac_wire as replay
@@ -82,7 +83,8 @@ def run(out, *, learning=False, router=False, slaac=False):
         state['volume'] = volume.prepare(h, app, image); save()
         initial = zlib.decompress(h.product(state['volume']['initial']).read_bytes())
         disk = ROOT/state['volume']['disk']
-        for mode in fixture.MODES:
+        modes = fixture.RECOVERY_MODES if prefix else fixture.MODES
+        for mode in modes:
             disk.write_bytes(initial)
             record = dict(status='running', fixture_errors=[])
             state['boots'][mode] = record; save()
@@ -110,7 +112,7 @@ def run(out, *, learning=False, router=False, slaac=False):
             assert sources == hashes(paths), 'frozen inputs changed'
             print('NUD_LIFECYCLE_BOOT_OK mode='+mode+' Echo=4 DNS=4 formal=false', flush=True)
         state['status'] = 'development_lifecycle_passed'; save()
-        print('NUD_LIFECYCLE_DEVELOPMENT_OK boots='+str(len(fixture.MODES))+' formal=false full_nud=false', flush=True)
+        print('NUD_LIFECYCLE_DEVELOPMENT_OK boots='+str(len(modes))+' formal=false full_nud=false', flush=True)
     except BaseException as error:
         state.update(status='failed', error=repr(error)); save(); raise
     return state
@@ -122,4 +124,5 @@ if __name__ == '__main__':
     profile.add_argument('--learning', action='store_true')
     profile.add_argument('--router', action='store_true')
     profile.add_argument('--slaac', action='store_true')
-    args = parser.parse_args(); run(args.out_dir, learning=args.learning, router=args.router, slaac=args.slaac)
+    profile.add_argument('--prefix', action='store_true')
+    args = parser.parse_args(); run(args.out_dir, learning=args.learning, router=args.router, slaac=args.slaac, prefix=args.prefix)

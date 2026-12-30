@@ -103,7 +103,9 @@ def worker(kind, out, *, spec=sys.modules[__name__]):
         controls.run(out/'controls', library, part=int(kind[-1]), roster=getattr(spec, 'CASES', controls.CASES))
     elif kind in ('guest', 'learning', 'router', 'slaac'):
         import ipv6_nud_guest as guest
-        guest.run(out/kind, learning=kind == 'learning', router=kind == 'router', slaac=kind == 'slaac')
+        prefix = kind == 'slaac' and getattr(spec, 'PREFIX_RECOVERY', False)
+        guest.run(out/kind, learning=kind == 'learning', router=kind == 'router',
+                  slaac=kind == 'slaac' and not prefix, prefix=prefix)
     elif kind == 'regressions':
         import netd_supervision_acceptance as regression
         regression.regressions(out/'regressions')

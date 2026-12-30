@@ -11,7 +11,29 @@ ALL = bytes.fromhex('ff020000000000000000000000000001')
 ROUTERS = ALL[:-1] + bytes((2,))
 PREFIX = bytes.fromhex('20010db8000100000000000000000000')
 GLOBAL = PREFIX[:8] + bytes(7) + bytes((17,))
-MODES = {'acquire': 1, 'duplicate': 2, 'reacquire': 2}
+MODES = {'acquire': 1, 'duplicate': 2, 'reacquire': 2, 'prefix': 2}
+
+
+def retained_router(raw, source, retired, solicit, ingress, rs_position):
+    snapshots = list(re.finditer(r'^SLAAC_RS_ROUTES now_ms=(\d+) snapshot=(.+)$', raw, re.M))
+    empty = 'Enabled { routers: [None, None], prefixes: [None, None, None, None] }'
+    until = int(ingress[0][1]) + 300_000
+    router = 'Some(LearnedRouter6 { address: Ipv6('+str(list(ROUTER))+'), lifetime: Until('+str(until)+') })'
+    require(len(snapshots) == raw.count('SLAAC_RS_ROUTES ') == 2 and snapshots[0][2] == empty
+            and snapshots[1][2] == empty.replace('None', router, 1)
+            and all(s[1] == a[1] and s.start() < a.start() for s,a in zip(snapshots,solicit))
+            and rs_position < snapshots[1].start() < solicit[1].start() < ingress[1].start()
+            and int(solicit[1][1]) < until, 'prefix-live-default')
+    timing = list(re.finditer(r'^RS_STATE now_ms=(\d+) state=Waiting \{ accepted: 0, retry_at: (\d+) \} '
+                              r'charged=176 completed=56 reads=1 instance=(\d+) generation=(\d+) object=(\d+)$', raw, re.M))
+    require(len(timing) == 2 and timing[1].groups()[2:] == source and 'RS_DEFERRED' not in raw,
+            'prefix-worker-entropy')
+    wait = timing[1]
+    queued = list(re.finditer(r'^RS_STATE now_ms=(\d+) state=Queued \{ accepted: 0 \} charged=0 completed=0 reads=0 ', raw, re.M))
+    require(len(queued) == 2 and retired.start() < wait.start() < queued[1].start() < rs_position
+            and int(retired[1]) <= int(wait[1]) and 3600 <= int(wait[2])-int(wait[1]) <= 4400
+            and int(wait[2]) <= int(queued[1][1]) <= int(solicit[1][1]), 'prefix-fresh-backoff')
+    return until
 
 
 def verify(raw, events, mode):
@@ -92,7 +114,7 @@ def verify(raw, events, mode):
         valid, preferred = (5,3) if epoch < count else (300,180)
         check(rs, bytes.fromhex('333300000002')+p.MAC, LINK, ROUTERS, bytes(4)+bytes((1,1))+p.MAC, 'slaac-rs')
         check(advert, bytes.fromhex('333300000001')+p.PEER, ROUTER, ALL,
-              bytes(2)+valid.to_bytes(2,'big')+bytes(8)+bytes((1,1))+p.PEER+bytes.fromhex('03044040')
+              bytes(2)+(300 if mode == 'prefix' else valid).to_bytes(2,'big')+bytes(8)+bytes((1,1))+p.PEER+bytes.fromhex('03044040')
               +struct.pack('!III',valid,preferred,0)+PREFIX, 'slaac-prefix-lifetimes')
         dad(probe, GLOBAL, p.MAC)
         require(rs['position'] < solicit[epoch-1].start() < ingress.start() < advert['position'] < probe['position'] < ack.start()
@@ -132,6 +154,8 @@ def verify(raw, events, mode):
             require(group[-1][2] == 'Inactive' and group[-1][3].startswith('Retired {')
                     and group[-1][3].endswith('reason: ValidLifetimeExpired }')
                     and valid_at <= int(group[-1][1]) <= int(solicit[epoch][1])-3600, 'slaac-retired')
+            if mode == 'prefix':
+                router_until = retained_router(raw, source, group[-1], solicit, ra, rows[cursor]['position'])
     require(trace == states[1:] and states[-1].start() < raw.index('SLAAC_WAIT_END\n') < raw.index('NET_SHELL_MEMORY_BEGIN\n')
             < raw.index('NET_SHELL_MEMORY_OVERRIDE_END\n') < tx[0]['position'], 'slaac-complete-states')
     sent = list(re.finditer(r'^SLAAC_ECHO now_ms=(\d+) source='+re.escape('Ipv6('+str(list(GLOBAL))+')')+' generation='+str(count)+'$', raw, re.M))
@@ -141,8 +165,11 @@ def verify(raw, events, mode):
     require(len(echo_bindings) == 4 and all(binding.endswith(', '+addr) and binding in states[-1][3]
             and link == '1' and peer == 'Ipv6('+str(list(p.TARGET))+')' for binding, link, peer in echo_bindings),
             'slaac-rx-binding')
-    return dict(mode=mode, RS=count, RA=count, DAD=count+1, duplicate=len(conflict), Echo=4, DNS=4,
-                sample=sample, jitter=jitter, active_generation=count, original_owner=True)
+    summary = dict(mode=mode, RS=count, RA=count, DAD=count+1, duplicate=len(conflict), Echo=4, DNS=4,
+                   sample=sample, jitter=jitter, active_generation=count, original_owner=True)
+    if mode == 'prefix':
+        summary.update(router_until=router_until, refresh_accepted=int(solicit[1][1]))
+    return summary
 
 
 def controls(raw, events, mode):
@@ -182,8 +209,16 @@ def controls(raw, events, mode):
     replace(reply, reply.replace('slot: Autonomous, generation: ', 'slot: Autonomous, generation: 9'), 'slaac-rx-binding')
     if mode != 'acquire':
         replace('reason: ValidLifetimeExpired', 'reason: PolicyChanged', 'slaac-retired')
-    if mode == 'reacquire':
+    if mode in ('reacquire', 'prefix'):
         replace('state=CandidateDeprecated(', 'state=CandidatePreferred(', 'slaac-deprecated')
+    if mode == 'prefix':
+        flip('RX', 134, 61, 'slaac-prefix-lifetimes')
+        snapshot = re.findall(r'^SLAAC_RS_ROUTES .+$', raw, re.M)[1]
+        replace(snapshot, snapshot.replace('Until(', 'Until(9'), 'prefix-live-default')
+        replace(snapshot, snapshot.split('snapshot=')[0]+'snapshot=Enabled { routers: [None, None], prefixes: [None, None, None, None] }', 'prefix-live-default')
+        refresh = re.findall(r'^RS_STATE .*?Waiting \{ accepted: 0, .+$', raw, re.M)[1]
+        replace(refresh, refresh.replace('charged=176', 'charged=175'), 'prefix-worker-entropy')
+        replace(refresh, refresh.replace('retry_at: ', 'retry_at: 9'), 'prefix-fresh-backoff')
     if mode == 'duplicate':
         replace('state=Duplicate(', 'state=CandidatePreferred(', 'slaac-duplicate')
     rejected = []

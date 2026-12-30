@@ -36,8 +36,15 @@ impl Network {
             self.ipv6_source(at)?;
         }
         self.time(now)?;
-        let state = &mut self.interface_mut(at).addressing;
+        let i = self.interface_mut(at);
+        let state = &mut i.addressing;
         if state.policy != policy {
+            if state.refresh == addressing::PrefixRefresh::Soliciting {
+                i.router_discovery.expire(now);
+                if i.router_discovery.has_router() {
+                    i.router_discovery.stop_soliciting();
+                }
+            }
             state.retire(SlaacRetirement6::PolicyChanged);
             state.policy = policy;
         }
@@ -205,12 +212,15 @@ impl Network {
                 .transmit
                 .get(position)
                 .expect("original bounded queue");
-            if self.validate_slaac_transmit(at, frame).is_err() {
+            if self.validate_slaac_transmit(at, frame).is_err()
+                || self.validate_rs_transmit(at, frame).is_err()
+            {
                 let i = self.interface_mut(at);
                 let frame = i
                     .transmit
                     .remove(position)
-                    .expect("invalid original DAD frame");
+                    .expect("invalid original DAD or RS frame");
+                super::ipv6_rs::discarded(i, frame.as_bytes());
                 let (frames, _) = frame.cost(i.config.link, i.config.mtu);
                 i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(frames as u64);
                 purged += 1;

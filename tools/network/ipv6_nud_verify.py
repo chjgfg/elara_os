@@ -124,12 +124,16 @@ def business(e, roster=controls.CASES):
     return len(roster)+1
 
 
-def lifecycle(e, *, learning=False, router=False, slaac=False):
+def lifecycle(e, *, learning=False, router=False, slaac=False, prefix=False):
     require(sum((learning, router, slaac)) <= 1, 'one lifecycle per replay')
+    require(not prefix or slaac, 'prefix requires SLAAC')
     if slaac:
         import ipv6_slaac_wire as replay
         root, modes = 'slaac/', {'acquire', 'reacquire', 'duplicate'}
         feature, expected_refusals = 'network-ipv6-slaac-probe', 40
+        if prefix:
+            modes.add('prefix')
+            expected_refusals += 19
     elif router:
         import ipv6_rs_wire as replay
         root, modes = 'router/', {'first', 'zero', 'expire', 'loss'}
@@ -221,9 +225,10 @@ def audit(e, current=False, *, spec=contract):
         summaries.update(routes); refusals += additional
         require(len(summaries) == 9 and refusals == 79, 'complete worker wire coverage')
     if 'slaac' in spec.STEPS:
-        addresses, additional = lifecycle(e, slaac=True)
+        prefix = getattr(spec, 'PREFIX_RECOVERY', False)
+        addresses, additional = lifecycle(e, slaac=True, prefix=prefix)
         summaries.update(addresses); refusals += additional
-        require(len(summaries) == 12 and refusals == 119, 'complete autonomous wire coverage')
+        require((len(summaries), refusals) == ((13, 138) if prefix else (12, 119)), 'complete autonomous wire coverage')
     defaults.regressions(e, {n: item['sha256'] for n, item in frozen.items()})
     foundation.default_kernel(e, frozen)
     manifest = e.load('default-image/image.json')
@@ -275,6 +280,12 @@ def semantic_controls(e, *, spec=contract):
             ('wrong-slaac-profile', 'slaac/image/kernel-build.json', lambda d: d.update(features=['network-ipv6-rs-probe']),
              'actual strict NUD kernel and frozen source'),
             ('old-active-epoch', 'slaac/development.json', lambda d: d['boots']['reacquire']['wire'].update(active_generation=1),
+             'independent original-byte NUD replay'),
+        ])
+    if getattr(spec, 'PREFIX_RECOVERY', False):
+        cases.extend([
+            ('missing-prefix', 'slaac/development.json', lambda d: d['boots'].pop('prefix'), 'complete actual boot subset'),
+            ('expired-default', 'slaac/development.json', lambda d: d['boots']['prefix']['wire'].update(router_until=0),
              'independent original-byte NUD replay'),
         ])
     rejected = []

@@ -1,6 +1,7 @@
 //! RS shares the original bounded ND queue, filters and committed TX gate.
 use super::*;
 use crate::network::ipv6::{
+    addressing::PrefixRefresh,
     rs::{self, Poll6, Retry, RouterSolicitation6, RS_ATTEMPTS, RS_INTERVAL_MS},
     wire as wire6,
 };
@@ -37,7 +38,24 @@ impl Network {
                 .map(Poll6::Progress);
         }
         self.poll_ipv6_router_discovery(id, now)?;
-        let state = &self.interface(at).router_discovery;
+        let i = self.interface_mut(at);
+        let state = &mut i.router_discovery;
+        // A missing default always wins: continue the same packet, deadline
+        // and backoff as normal discovery, without the prefix-only cap.
+        if !state.has_router() {
+            i.addressing.refresh = PrefixRefresh::Idle;
+        } else if i.addressing.refresh == PrefixRefresh::Soliciting
+            && matches!(
+                progress,
+                Submitted {
+                    accepted: RS_ATTEMPTS
+                }
+            )
+        {
+            i.addressing.refresh = PrefixRefresh::Idle;
+            state.stop_soliciting();
+            return Ok(Poll6::Progress(state.solicitation));
+        }
         let (initial, accepted, previous) = match (progress, state.retry) {
             (Ready { accepted: 0 }, Retry::Bounded) => (true, 0, 0),
             (Submitted { accepted }, Retry::Resilient { previous_ms }) => {
@@ -46,6 +64,9 @@ impl Network {
             // Last default lost to expiry, withdrawal or NUD. Wait a fresh
             // IRT rather than letting route churn trigger immediate sends.
             (RouterReceived { .. }, _) if !state.has_router() => (false, 0, 0),
+            (RouterReceived { .. }, _) if i.addressing.refresh == PrefixRefresh::Due => {
+                (false, 0, 0)
+            }
             (
                 Submitted { .. }
                 | RouterSolicitation6::Exhausted { .. }
@@ -64,7 +85,9 @@ impl Network {
         } else {
             rs::interval(previous, word)
         };
-        let state = &mut self.interface_mut(at).router_discovery;
+        if i.addressing.refresh == PrefixRefresh::Due {
+            i.addressing.refresh = PrefixRefresh::Soliciting;
+        }
         state.retry = Retry::Resilient {
             previous_ms: if initial { 0 } else { delay },
         };

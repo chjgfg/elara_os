@@ -1,6 +1,14 @@
 # 网络子系统能力与验收账本
 
-## 2026-12-31 批次：原 worker 的 SLAAC 地址代际通过正式验收
+## 2026-12-31 批次：有效默认路由下的自主地址恢复（正式验收）
+
+[本块合同](network-ipv6-prefix-recovery-contract.md)、[实时状态](../target/network-manual-apply/prefix-recovery-status-2026-12-31.json)。原 worker 在已激活地址失效后仍停在 RouterReceived，指定测试先退出 101。现在仅该代 Valid 失效才触发一次有界刷新；最多三次实际交付，丢失最后默认路由则由原持续发现接管。仅路由公告不能吞掉首个未交付请求，新候选或停用策略会撤销不再需要的请求。收到有效默认路由应答但无新前缀时结束本轮，不保证地址一定重获。
+
+[正式回执](network-ipv6-prefix-recovery-acceptance-2026-12-31.json)：r1 共享 1502（含核心 594）、四 no_std、54 组机制对照、20 次启动通过。1560 个归档成员重导入，原件和导入件分别验证 138 个报文拒绝、17 个汇总拒绝。正式 prefix 场首条 RA 于 20590 ms 到达，25590 ms 地址失效；29570 ms 第二次 RS 交付时原路由仍截至 320590 ms，剩余 291020 ms。第二代在 30720 ms 激活，随后四次 Echo6、四次 DNS 通过。
+
+仅限显式私网 worker；不代表配置服务 ABI、发行默认启用、完整 NUD、完整 IPv6 或公网验收。合入、主线重建、双端核对及清理以实时状态为准；delivery_closed 后按[接续](network-resume.md)继续类别 2.1。
+
+## 2026-12-31 历史：原 worker 的 SLAAC 地址代际已交付 207f2b7c2634d4a27f410a0ed03be6ef6d0d8aee
 
 [本块合同](network-ipv6-slaac-worker-contract.md)与[实时状态](../target/network-manual-apply/slaac-worker-status-2026-12-31.json)。静态 Echo6 预览在已激活地址上误报 Worker(NotLocal)，原测试编译成功、退出 101；改为绑定实际地址代际后核心 590 通过。首次共享测试直接创建 Service 描述而无 Runtime 句柄，不能证明创建者付费；改经真实 syscall 49 开启并发送，两类协议均核实创建者。共享 1498、四 no_std 和严格 Clippy 通过。
 

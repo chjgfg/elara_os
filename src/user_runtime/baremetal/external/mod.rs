@@ -826,7 +826,13 @@ impl Probe {
                 {
                     Ok(sent) => {
                         #[cfg(feature = "network-ipv6-slaac-probe")]
-                        slaac::check_transmit(&sent, owner, runtime.now());
+                        slaac::check_transmit(
+                            &sent,
+                            owner,
+                            runtime.now(),
+                            &self.service,
+                            self.interface,
+                        );
                         #[cfg(feature = "network-ipv6-rs-probe")]
                         if matches!(
                             sent.egress.origin,
