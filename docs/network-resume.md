@@ -1,5 +1,13 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-30当前入口：租约真实块I/O正式r1及684成员往返通过，进入main交付
+
+策略块I/O已交付main及Gitee/GitHub完整SHA 02a013bfd348ba85480866155dcc5ab885fdc941；policy-block-delivery/cleanup-2026-12-30.json已回读，main30定向+8boot及1549冻结/原件/导入件/15门核验通过。AGENTS.md包含清理条款；仅主仓无独占旧worktree，实际删除0，47保护及其他四worktree/主仓target/共享缓存不动，不重做策略正式矩阵。
+
+当前codex/network-lease-block-io，formal与verify均已实际退出0，1434共享/30定向/四no_std及六组原生、22boot、13私网HTTP/26DNS、15指定门拒绝及完整684成员安全往返通过。[正式回执](network-lease-block-acceptance-2026-12-30.json)为milestone_passed；1553冻结输入、47保护均重核。完整能力状态只看[账本顶部](network.md)，不可重跑已完成矩阵；Clear=0不等于随后租约保存确认。开发r1 tuple→JSON list失败仍failed，r2仅开发来源，不拼正式。
+
+[冻结合同](network-lease-block-io-contract.md)保持冻结时原样。下一步精确7文件单中文提交→快进main→target/network-manual-apply/lease_block_verify_main.py只读核1553冻结及原件/导入件/15门→lease_block_main_tests.py实际重建30定向及8boot→lease_block_deliver.py分别push/ls-remote→lease_block_finish_delivery.py回读归属清单。实际交付以同目录lease-block-main-verification/main-tests/delivery/cleanup-2026-12-30.json为准，不由正式通过推定已双推。无本块旧worktree，清理候选0；主仓target/必要证据/共享缓存/其他四worktree保留。AGENTS.md已在main历史，无差异不重复交；生产/Windows配置改动0，物理断电/真实长运行及完整计划仍active。
+
 ## 2026-12-30当前入口：策略块I/O正式r1及完整往返通过，进入main交付
 
 当前codex/network-policy-block-io，基线1a7ecd466ff094958f963d618bd60b5a8c128e5e。本块唯一能力状态见[账本顶部](network.md)、[合同](network-policy-block-io-contract.md)、[正式回执](network-policy-block-acceptance-2026-12-30.json)。formal及verify均实际退出0：1434共享/30定向/四no_std及当前六组native、22boot、13私网HTTP/26DNS、15指定门拒绝、完整684成员安全往返。1549冻结输入和47保护核对通过，无生产/Windows配置修改；不拼开发批，不重跑整批。

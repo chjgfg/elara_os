@@ -1,5 +1,22 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-30当前状态：租约自动保存真实块I/O正式r1及独立往返通过
+
+策略增量已单中文提交并快进main，Gitee/GitHub分别push及ls-remote核完整SHA 02a013bfd348ba85480866155dcc5ab885fdc941。[main身份](../target/network-manual-apply/policy-block-main-verification-2026-12-30.json)、[main实跑](../target/network-manual-apply/policy-block-main-tests-2026-12-30.json)、[双远端交付](../target/network-manual-apply/policy-block-delivery-2026-12-30.json)、[清理归属](../target/network-manual-apply/policy-block-cleanup-2026-12-30.json)均实际回读：30定向、实际默认发行重建及8boot通过，正式kernel/volume逐字相同；1549冻结中3个受保护外部输入不认领已提交，47保护未变。AGENTS.md已在main历史，无差异，不重复提交。仅主仓无本块独占worktree，删除0目录/0字节；主仓target/必要证据/共享cache/其他四worktree保留。
+
+本块开发分支codex/network-lease-block-io，基线02a013bfd348ba85480866155dcc5ab885fdc941。[冻结合同](network-lease-block-io-contract.md)中的尚未验收是冻结时历史状态，本段以[正式回执](network-lease-block-acceptance-2026-12-30.json)更新：milestone_passed，不等于类别3.3或[完整计划](network-completion-plan.md)完成。
+
+- 实跑 python -X utf8 -B -u tools/network/lease_block_formal.py --out-dir target/network-manual-apply/lease-block-formal-r1，退出0，LEASE_BLOCK_RESULTS_OK rust_tests=1434 boots=22 private_http=13 private_dns=26 power_loss=false。1553冻结输入及47保护输入结束逐件核验；1434共享Rust唯一身份、30定向、四no_std、fmt/strict Clippy；SDK I/O5286/5反例、reconcile77/7、request CLI2590/5、netd Apply1813/5、DHCP-only daemon4793/37及5监督反例、DHCP SDK1545/3均按当前源码重跑。宿主栈明确16MiB，不声称默认栈通过；原16384 ELF门与授权未扩大，syscall模型不冒充来宾。
+- 当前默认发行实际重建/strict Clippy，三项真实qemu-io及两项采集生命周期控制通过。seed真实冷启动DHCP15并保存历史租约，再由手工42/24、DNS3、metric321持有。原CLI Clear提交tombstone后，新DORA/ARP取得15/metric100，再由原netd自动保存/data/netd.lease；故障命中这次租约事务，不是启动epoch或Clear。正常及五故障均Clear=0；五故障后manual读取78，ip/route/NSS/HTTP仍0，不把live联网当持久化确认。原服务一次20tick退避，新代际Ready前Failed105；无写风暴，原资源/DMA清退。
+- CLI前73成功写/3flush/0错误；Clear窗口包含Clear自身及其后lease两次事务，none/payload/payload72/header/flush1/flush2的成功写/成功flush/失败写/失败flush分别为(146,6,0,0)/(73,3,1,0)/(144,3,1,0)/(145,4,1,0)/(145,3,0,1)/(146,4,0,1)。原始QMP回复、实际graph、设备身份及错误事件独立核验。首payload恢复Committed OLD，末payload/header/首flush恢复Previous OLD并核discarded_bank，末flush恢复Committed NEW但旧服务未确认，不补造耐久成功。
+- 六场景各故障/同盘恢复加seed共13boot；每次原失败盘直接重启，不复制回seed、不清journal，完整disk/kernel/非journal身份及journal连续。每恢复都要求新DORA/ARP，历史15仅作option50偏好，本boot ACK前不得复活历史IPv4。最终160字节lease全部字段、序号及obtained与本boot ACK匹配；Rewritten与Unchanged分支显式分账，实际观测分支见原件，不外推未命中分支。13私网HTTP/26 fixture.elara DNS，新增公网/HTTPS0。
+- 从实际seed原字节复制、不清journal，原manual_config_apply_ring3默认无后端三boot通过，原-drive命令无-blockdev/-qmp/-S；原max/qemu64冷暖四boot和network-config冷暖两boot完整回归通过，合计22boot。不拼开发批，不重复认领前块故障矩阵。
+- 实跑 python -X utf8 -B -u tools/network/lease_block_verify.py --out-dir target/network-manual-apply/lease-block-formal-r1 --roundtrip target/network-manual-apply/lease-block-roundtrip-r1 --receipt docs/network-lease-block-acceptance-2026-12-30.json，退出0，LEASE_BLOCK_EVIDENCE_OK rust_tests=1434 boots=22 private_http=13 private_dns=26 roundtrip=true power_loss=false。独立原UART/QMP/有序逐帧peer/双bank复审，15项指定门语义破坏拒绝；完整684成员安全导出再导入后全语义复审通过。[归档](../target/network-manual-apply/lease-block-roundtrip-r1/evidence.tar.gz) SHA256为43e55e89d6c485682c522ea4c4a35b88d9a438e6e4c9f8559aa5050702707359。
+
+开发r1正常三boot/raw行为通过，但cost tuple经JSON变list导致runner严格往返退出1，整批仍failed；[失败修订](../target/network-manual-apply/lease-block-r1-review.json)与源码归档保留。根修JSON API后开发r2七boot/raw review/叶审计通过，1202输入改前逐件核后归档；这些不是正式批，不拼接。本块精确7文件（合同、network/resume、三个新工具、正式回执），生产Rust/C/SDK/授权未改，47保护不混入。AGENTS.md已在b1d4463提交，main含清理规则，不重复提交。
+
+正式通过不是Git交付证明。main核验/实际重建30定向及8boot、分别双push/ls-remote、归属清理依次运行已存在的target/network-manual-apply/lease_block_verify_main.py、lease_block_main_tests.py、lease_block_deliver.py、lease_block_finish_delivery.py；实际状态只认同目录lease-block-main-verification/main-tests/delivery/cleanup-2026-12-30.json的回读。仅主仓，无本块独占旧worktree；主仓target、必要证据/共享缓存及其他四worktree保留，清理候选0。TCG虚拟块I/O错误不是物理磁盘故障/主机掉电；物理断电耐久、真实长期运行、Ring3 IPv6 sibling及其余完整计划仍未完成，Windows配置/时钟改动0。
+
 ## 2026-12-30：DHCP策略真实块I/O与同盘恢复正式r1通过
 
 基线main为1a7ecd466ff094958f963d618bd60b5a8c128e5e，开发分支codex/network-policy-block-io。本段更新[冻结合同](network-policy-block-io-contract.md)中冻结时尚未验收的历史状态；[正式回执](network-policy-block-acceptance-2026-12-30.json)已为milestone_passed，不等于类别3.3或[完整计划](network-completion-plan.md)完成。
