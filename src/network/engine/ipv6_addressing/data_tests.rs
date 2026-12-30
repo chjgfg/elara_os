@@ -8,6 +8,7 @@ use crate::network::{
     ipv6::addressing::{AddressId6, AddressSlot6, SourcePolicy6, IPV6_ADDRESSES},
     Endpoint, Endpoint6, Ipv6Config, RecordedTransmit, TransmitStatus,
 };
+use core::matches;
 
 fn activated() -> (Network, InterfaceId, AddressId6) {
     let (mut n, i) = setup();
@@ -201,6 +202,239 @@ fn activation_requires_exact_preferred_candidate_and_does_not_switch_old_static_
     assert_eq!(
         other.n.bind_udp6_address(other.i, id, 5001),
         Err(Error::NoRoute)
+    );
+}
+
+#[test]
+fn detect_mode_preserves_bound_autonomous_source_on_original_ns_na_udp_path() {
+    use crate::network::ipv6::nud::{Mode, Timers};
+    let mut a = Node::new(1);
+    let mut b = Node::new(3);
+    for node in [&mut a, &mut b] {
+        node.n
+            .set_ipv6_neighbor_detection(
+                node.i,
+                Mode::Detect(Timers::new(30_000, 1000).unwrap()),
+                2000,
+            )
+            .unwrap();
+    }
+    a.send(&mut b, b"NUD-A\0\xff", 2000);
+    b.send(&mut a, b"NUD-B\0\xfe", 2000);
+}
+
+#[test]
+fn detect_initial_retries_keep_deprecated_binding_and_expired_epoch_never_reaches_backend() {
+    use crate::network::ipv6::nud::{Mode, Timers};
+    let (mut n, i, id) = activated();
+    n.set_ipv6_neighbor_detection(i, Mode::Detect(Timers::new(30_000, 1000).unwrap()), 2000)
+        .unwrap();
+    let socket = n.bind_udp6_address(i, id, 5000).unwrap();
+    let to = target(global(1, 18));
+    n.send_udp6(socket, to, b"initial", 2000).unwrap();
+    n.take_transmit(i, &mut credit()).unwrap();
+    n.poll_ipv6_neighbors(i, 2000).unwrap();
+    // Preferred expired at 11000, but the original established binding and
+    // its retry source remain valid until 21000. No new user binding is made.
+    n.poll_ipv6_neighbors(i, 11_000).unwrap();
+    let ns = n.transmit_head(i, &credit()).unwrap();
+    let ip = wire6::packet(wire::ethernet(ns.as_bytes()).unwrap().data).unwrap();
+    assert_eq!(ip.source, id.address());
+    let ticket = n.egress_candidates(i).unwrap()[0].unwrap();
+    let mut budget = credit();
+    let remaining = budget.remaining();
+    assert_eq!(
+        n.transmit_candidate_recorded_with::<()>(ticket, &mut budget, 21_000, |_, _| {
+            panic!("expired original NUD source must not reach backend")
+        }),
+        Err(SelectionError::Network(Error::NoRoute))
+    );
+    assert_eq!(
+        n.commit_transmit_at(i, 0, &mut budget).err(),
+        Some(Error::NoRoute)
+    );
+    assert_eq!(budget.remaining(), remaining);
+    assert_eq!(
+        n.poll_ipv6_neighbors(i, 21_000).unwrap(),
+        crate::network::NeighborMaintenance6::Detect(crate::network::NeighborPoll6 {
+            queued: 0,
+            deferred: 0,
+            failed: 1,
+        })
+    );
+    assert_eq!(
+        n.ipv6_neighbor(i, to.address),
+        Ok(crate::network::NeighborSnapshot6::Absent)
+    );
+    assert_eq!(
+        n.take_transmit(i, &mut credit()).err(),
+        Some(Error::WouldBlock)
+    );
+}
+
+#[test]
+fn detect_cached_unicast_probe_uses_live_deprecated_global_source_not_link_local() {
+    use crate::network::ipv6::nud::{Mode, State, Timers};
+    let mut a = Node::new(1);
+    let mut b = Node::new(3);
+    for node in [&mut a, &mut b] {
+        advertise(&mut node.n, node.i, 1, 120, 1, 2000);
+        node.n
+            .set_ipv6_neighbor_detection(
+                node.i,
+                Mode::Detect(Timers::new(30_000, 1000).unwrap()),
+                2000,
+            )
+            .unwrap();
+    }
+    a.send(&mut b, b"resolve", 2000);
+    a.n.poll_ipv6_neighbors(a.i, 32_000).unwrap();
+    a.send(&mut b, b"stale-data", 32_000);
+    a.n.poll_ipv6_neighbors(a.i, 37_000).unwrap();
+    let ns = a.n.take_transmit(a.i, &mut credit()).unwrap();
+    let ethernet = wire::ethernet(ns.as_bytes()).unwrap();
+    let ip = wire6::packet(ethernet.data).unwrap();
+    assert_eq!(ethernet.destination, mac(3));
+    assert_eq!(ip.source, a.address.address());
+    assert_eq!(ip.destination, b.address.address());
+    assert_eq!(
+        b.n.ingest(b.i, ns.as_bytes(), 37_000, &mut credit()),
+        Ok(Receive::ReplyQueued)
+    );
+    let na = b.n.take_transmit(b.i, &mut credit()).unwrap();
+    assert_eq!(
+        a.n.ingest(a.i, na.as_bytes(), 37_000, &mut credit()),
+        Ok(Receive::NeighborLearned)
+    );
+    assert!(matches!(
+        a.n.ipv6_neighbor(a.i, b.address.address()).unwrap(),
+        crate::network::NeighborSnapshot6::Cached {
+            state: State::Reachable { until: 67_000 },
+            ..
+        }
+    ));
+}
+
+#[test]
+fn detect_retired_epoch_and_same_bytes_recreation_cannot_reuse_old_probe_or_na() {
+    use crate::network::ipv6::nud::{Mode, Timers};
+    let (mut n, i, id) = activated();
+    n.set_ipv6_neighbor_detection(i, Mode::Detect(Timers::new(30_000, 1000).unwrap()), 2000)
+        .unwrap();
+    let socket = n.bind_udp6_address(i, id, 5000).unwrap();
+    let to = target(global(1, 18));
+    n.send_udp6(socket, to, b"old", 2000).unwrap();
+    let ticket = n.egress_candidates(i).unwrap()[0].unwrap();
+    assert_eq!(n.deactivate_ipv6_slaac(i, 2000), Ok(1));
+    n.poll_ipv6_neighbors(i, 2000).unwrap();
+    advertise(&mut n, i, 1, 20, 10, 2000);
+    ready(&mut n, i, 2000);
+    let fresh = candidate(&n, i).id;
+    assert_eq!(id.address(), fresh.address());
+    assert_ne!(id.generation(), fresh.generation());
+    n.activate_ipv6_slaac(i, fresh, 3000).unwrap();
+    let old_na = nd::advertisement(to.address, fresh.address(), mac(3), true);
+    assert_eq!(
+        deliver(&mut n, i, old_na.clone(), mac(3), 3000),
+        Ok(Receive::Ignored(Ignore::UnsolicitedNeighbor))
+    );
+    let socket = n.bind_udp6_address(i, fresh, 5000).unwrap();
+    assert!(matches!(
+        n.send_udp6(socket, to, b"new", 3000),
+        Ok(SendOutcome::Resolving { probes_sent: 0, .. })
+    ));
+    assert_eq!(
+        n.transmit_candidate_recorded_with::<()>(ticket, &mut credit(), 3000, |_, _| {
+            panic!("old address epoch must not submit a replacement NS")
+        }),
+        Err(SelectionError::StaleCandidate)
+    );
+    assert_eq!(
+        deliver(&mut n, i, old_na.clone(), mac(3), 3000),
+        Ok(Receive::Ignored(Ignore::UnsolicitedNeighbor))
+    );
+    n.take_transmit(i, &mut credit()).unwrap();
+    assert_eq!(
+        deliver(&mut n, i, old_na, mac(3), 3000),
+        Ok(Receive::NeighborLearned)
+    );
+}
+
+#[test]
+fn detect_final_probe_gate_checks_original_source_epoch_even_when_wire_address_is_live() {
+    use crate::network::ipv6::nud::{Mode, Timers};
+    let (mut n, i, id) = activated();
+    n.set_ipv6_neighbor_detection(i, Mode::Detect(Timers::new(30_000, 1000).unwrap()), 2000)
+        .unwrap();
+    let socket = n.bind_udp6_address(i, id, 5000).unwrap();
+    n.send_udp6(socket, target(global(1, 18)), b"epoch", 2000)
+        .unwrap();
+    let packet = n.transmit_head(i, &credit()).unwrap();
+    assert!(n.validate_address_transmit6(i.slot, &packet).is_ok());
+    // Fault injection isolates the NUD epoch gate from the generic source
+    // byte/lifetime gate: the wire still carries the real live address.
+    let neighbor = n
+        .interface_mut(i.slot)
+        .neighbors
+        .iter_mut()
+        .flatten()
+        .next()
+        .unwrap();
+    let NeighborState::Incomplete6 { source, .. } = &mut neighbor.state else {
+        panic!("actual original incomplete entry required");
+    };
+    source.generation += 1;
+    assert!(n.validate_address_transmit6(i.slot, &packet).is_ok());
+    let mut budget = credit();
+    let remaining = budget.remaining();
+    assert_eq!(
+        n.transmit_with::<()>(i, &mut budget, |_| { panic!("NUD_SOURCE_EPOCH_REQUIRED") }),
+        Err(Error::NoRoute)
+    );
+    assert_eq!(
+        n.commit_transmit_at(i, 0, &mut budget).err(),
+        Some(Error::NoRoute)
+    );
+    assert_eq!(budget.remaining(), remaining);
+}
+
+#[test]
+fn detect_source_retirement_is_not_evidence_that_a_learned_router_is_unreachable() {
+    use crate::network::ipv6::nud::{Mode, Timers};
+    let (mut n, i, id) = activated();
+    n.set_ipv6_neighbor_detection(i, Mode::Detect(Timers::new(30_000, 1000).unwrap()), 2000)
+        .unwrap();
+    let socket = n.bind_udp6_address(i, id, 5000).unwrap();
+    assert!(
+        matches!(n.send_udp6(socket, target(global(2, 18)), b"router", 2000),
+        Ok(SendOutcome::Resolving { next_hop, .. }) if next_hop == local(2))
+    );
+    assert!(n
+        .interface(i.slot)
+        .router_discovery
+        .is_router(local(2), 2000));
+    n.poll_ipv6_neighbors(i, 21_000).unwrap();
+    assert!(
+        n.interface(i.slot)
+            .router_discovery
+            .is_router(local(2), 21_000),
+        "local source retirement is not neighbor unreachability"
+    );
+    assert_eq!(
+        n.ipv6_neighbor(i, local(2)),
+        Ok(crate::network::NeighborSnapshot6::Absent)
+    );
+    let socket = n.bind_udp6(i, 5000).unwrap();
+    assert!(matches!(
+        n.send_udp6(socket, target(local(2)), b"static-control", 21_000),
+        Ok(SendOutcome::Resolving { probes_sent: 0, .. })
+    ));
+    let ns = n.take_transmit(i, &mut credit()).unwrap();
+    assert_eq!(
+        wire6::packet(wire::ethernet(ns.as_bytes()).unwrap().data)
+            .unwrap()
+            .source,
+        local(1)
     );
 }
 

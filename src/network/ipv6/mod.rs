@@ -4,6 +4,7 @@ use super::{Error, MTU};
 pub mod addressing;
 pub(crate) mod echo;
 pub mod nd;
+pub mod nud;
 pub mod ra;
 pub mod rs;
 pub(crate) mod wire;

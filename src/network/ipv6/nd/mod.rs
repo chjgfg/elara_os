@@ -73,6 +73,8 @@ pub(crate) enum Message {
         target: Ipv6,
         target_mac: Option<Mac>,
         solicited: bool,
+        override_mac: bool,
+        router: bool,
     },
 }
 /// Validate before touching DAD or the shared neighbor cache. Unknown options
@@ -137,6 +139,8 @@ pub(crate) fn parse(ip: &wire::Packet<'_>, source_mac: Mac) -> Result<Message, P
             target,
             target_mac: option,
             solicited,
+            override_mac: data[4] & 0x20 != 0,
+            router: data[4] & 0x80 != 0,
         })
     }
 }
@@ -165,6 +169,11 @@ pub(crate) fn advertisement(source: Ipv6, destination: Ipv6, mac: Mac, solicited
         if solicited { 0x60 } else { 0x20 },
         Some((2, mac)),
     );
+    finish(&mut packet);
+    packet
+}
+pub(crate) fn unicast_solicitation(source: Ipv6, target: Ipv6, mac: Mac) -> Frame {
+    let mut packet = message(source, target, target, 135, 0, Some((1, mac)));
     finish(&mut packet);
     packet
 }

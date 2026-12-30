@@ -80,6 +80,19 @@ pub(crate) struct State {
     prefixes: [Option<OnLinkPrefix6>; RA_PREFIXES],
 }
 impl State {
+    pub(crate) fn is_router(self, target: Ipv6, now: u64) -> bool {
+        self.routers
+            .iter()
+            .flatten()
+            .any(|r| r.address == target && r.lifetime.live(now))
+    }
+    pub(crate) fn remove_router(&mut self, target: Ipv6) {
+        for router in &mut self.routers {
+            if router.is_some_and(|r| r.address == target) {
+                *router = None;
+            }
+        }
+    }
     pub const fn new() -> Self {
         Self {
             enabled: false,
@@ -209,6 +222,12 @@ pub(crate) struct Advertisement<'a> {
     bytes: &'a [u8],
 }
 impl<'a> Advertisement<'a> {
+    pub(crate) fn neighbor_timers(&self) -> (u32, u32) {
+        (
+            u32::from_be_bytes(self.bytes[8..12].try_into().expect("RA fixed header")),
+            u32::from_be_bytes(self.bytes[12..16].try_into().expect("RA fixed header")),
+        )
+    }
     pub(crate) fn options(&self) -> &'a [u8] {
         &self.bytes[16..]
     }

@@ -96,6 +96,84 @@ fn learn(n: &mut Network, i: InterfaceId, last: u8, lifetime: u16, now: u64) {
         Ok(Receive::RouterAdvertisement)
     );
 }
+
+#[test]
+fn validated_ra_updates_managed_timers_atomically_without_confirming_neighbors() {
+    use crate::network::ipv6::nud::{Mode, Parameters, SampleResult, SamplingStatus};
+    let (mut n, i, _) = setup(None);
+    let SampleResult::Sampled(initial) = Parameters::new(30_000, 1000)
+        .unwrap()
+        .sample(u64::MAX, 1000)
+        .unwrap()
+    else {
+        panic!("accepted fixture word")
+    };
+    n.set_ipv6_neighbor_detection(i, Mode::Detect(initial), 1000)
+        .unwrap();
+    n.set_ipv6_router_discovery(i, true, 1000).unwrap();
+    let mut packet = advertisement(2, 100);
+    packet.bytes[48..52].copy_from_slice(&40_000u32.to_be_bytes());
+    packet.bytes[52..56].copy_from_slice(&2000u32.to_be_bytes());
+    checksum(&mut packet);
+    deliver(&mut n, i, packet, 2, 1000).unwrap();
+    let Mode::Detect(pending) = n.ipv6_neighbor_timers(i).unwrap() else {
+        panic!("managed mode must survive RA")
+    };
+    assert_eq!(
+        pending.sampling_status(1000),
+        Ok(SamplingStatus::Required {
+            parameters: Parameters::new(40_000, 2000).unwrap()
+        })
+    );
+    assert_eq!(pending.retransmit_ms(), 2000);
+    assert_eq!(
+        n.ipv6_neighbor(i, router(2)),
+        Ok(crate::network::NeighborSnapshot6::Absent)
+    );
+    let route = n.ipv6_router_discovery(i).unwrap();
+    let mut invalid = advertisement(3, 200);
+    invalid.bytes[48..52].copy_from_slice(&3_600_001u32.to_be_bytes());
+    checksum(&mut invalid);
+    assert_eq!(
+        deliver(&mut n, i, invalid, 3, 1001),
+        Err(Error::InvalidConfig)
+    );
+    assert_eq!(
+        n.ipv6_router_discovery(i).unwrap(),
+        route,
+        "invalid timer cannot half-install an RA route"
+    );
+    assert_eq!(n.ipv6_neighbor_timers(i), Ok(Mode::Detect(pending)));
+    let SampleResult::Sampled(fresh) = Parameters::new(40_000, 2000)
+        .unwrap()
+        .sample(u64::MAX, 1002)
+        .unwrap()
+    else {
+        panic!("accepted fixture word")
+    };
+    assert_eq!(
+        n.refresh_ipv6_neighbor_timers(i, initial, fresh, 1002),
+        Err(Error::StaleNeighborTimers)
+    );
+    n.refresh_ipv6_neighbor_timers(i, pending, fresh, 1002)
+        .unwrap();
+    deliver(&mut n, i, advertisement(2, 100), 2, 1002).unwrap();
+    assert_eq!(
+        n.ipv6_neighbor_timers(i),
+        Ok(Mode::Detect(fresh)),
+        "unspecified fields preserve sampled timer and refresh deadline"
+    );
+    let before = n.ipv6_router_discovery(i).unwrap();
+    let mut corrupt = advertisement(3, 200);
+    corrupt.bytes[48..52].copy_from_slice(&50_000u32.to_be_bytes());
+    assert!(deliver(&mut n, i, corrupt, 3, 1003).is_err());
+    assert_eq!(
+        n.ipv6_neighbor_timers(i),
+        Ok(Mode::Detect(fresh)),
+        "checksum gate precedes all parameter updates"
+    );
+    assert_eq!(n.ipv6_router_discovery(i).unwrap(), before);
+}
 fn endpoint() -> Endpoint6 {
     Endpoint6 {
         address: address(9, 2),

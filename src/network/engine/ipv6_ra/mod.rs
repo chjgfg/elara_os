@@ -101,9 +101,17 @@ impl Network {
             return Ok(Receive::Ignored(Ignore::NotForUs));
         }
         let addressing = self.prepare_slaac_advertisement(at, &advertisement, now)?;
+        let neighbor_detection6 = match i.neighbor_detection6 {
+            crate::network::ipv6::nud::Mode::ResolutionOnly => i.neighbor_detection6,
+            crate::network::ipv6::nud::Mode::Detect(timers) => {
+                let (base, retransmit) = advertisement.neighbor_timers();
+                crate::network::ipv6::nud::Mode::Detect(timers.advertised(base, retransmit)?)
+            }
+        };
         let updated = i.router_discovery.apply(advertisement, now)?;
         self.interface_mut(at).router_discovery = updated;
         self.interface_mut(at).addressing = addressing;
+        self.interface_mut(at).neighbor_detection6 = neighbor_detection6;
         let state = &mut self.interface_mut(at).router_discovery;
         state.solicitation = crate::network::ipv6::rs::RouterSolicitation6::RouterReceived {
             accepted: state.solicitation.accepted(),
@@ -117,6 +125,7 @@ impl Network {
         self.validate_address_transmit6(at, frame)?;
         self.validate_slaac_transmit(at, frame)?;
         self.validate_rs_transmit(at, frame)?;
+        self.validate_nud_transmit(at, frame)?;
         let i = self.interface(at);
         if !i.router_discovery.enabled {
             return Ok(());
@@ -136,8 +145,22 @@ impl Network {
             };
         }
         if i.neighbors.iter().flatten().any(|n| {
-            n.address == hop && matches!(n.state, NeighborState::Reachable { mac, expires } if self.now < expires && mac == ethernet.destination)
-        }) { Ok(()) } else { Err(Error::NoRoute) }
+            n.address == hop
+                && match n.state {
+                    NeighborState::Reachable { mac, expires } => {
+                        self.now < expires && mac == ethernet.destination
+                    }
+                    NeighborState::Nud6 { reachable, .. } => {
+                        reachable.state() != crate::network::ipv6::nud::State::Failed
+                            && reachable.mac() == ethernet.destination
+                    }
+                    _ => false,
+                }
+        }) {
+            Ok(())
+        } else {
+            Err(Error::NoRoute)
+        }
     }
     fn purge_ra_transmit(&mut self, at: usize, force: bool) -> Result<usize, Error> {
         let count = self.interface(at).transmit.len();
@@ -156,6 +179,8 @@ impl Network {
             if discard {
                 let i = self.interface_mut(at);
                 let original = i.transmit.remove(position).expect("selected invalid frame");
+                super::ipv6_nd::discarded(i, original.as_bytes());
+                super::ipv6_rs::discarded(i, original.as_bytes());
                 let (frames, _) = original.cost(i.config.link, i.config.mtu);
                 i.stats.tx_discarded = i.stats.tx_discarded.saturating_add(frames as u64);
                 purged += 1;

@@ -12,6 +12,7 @@ mod echo6;
 mod fair;
 mod listeners;
 mod manual_config;
+pub mod nud_entropy;
 mod policy_set;
 mod query;
 mod retirement;
@@ -551,6 +552,7 @@ impl<'a> Service<'a> {
             return Err(Error::ClockReversed);
         }
         self.network.expire_fragments(now_ms)?;
+        self.network.maintain_neighbors6(now_ms)?;
         self.now_ms = now_ms;
         self.refresh_dns_publications();
         Ok(())
@@ -1474,6 +1476,7 @@ fn errno(error: Error) -> Errno {
         | Error::WouldBlock
         | Error::TransmitFull
         | Error::NeighborFull
+        | Error::NeighborTimersExpired
         | Error::SentHistoryFull => Errno::Again,
         Error::BufferTooSmall { .. } | Error::MessageTooLarge => Errno::TooBig,
         Error::AddressInUse => Errno::Exists,

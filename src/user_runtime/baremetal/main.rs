@@ -1461,7 +1461,11 @@ fn process_user_interrupt(
     #[cfg(feature = "network-irq-probe")]
     k.io.network.poll(&k.runtime);
     #[cfg(feature = "network-socket-probe")]
-    k.io.network.service(&mut k.runtime);
+    k.io.network.service(
+        &mut k.runtime,
+        #[cfg(feature = "network-ipv6-nud-probe")]
+        &mut k.io.entropy,
+    );
     k.runtime.poll_io(&mut k.io).unwrap();
     k.runtime.flush_io(&mut k.io).unwrap();
     #[cfg(feature = "service-manager")]
@@ -2461,7 +2465,11 @@ extern "C" fn process_idle_loop() -> ! {
             #[cfg(feature = "network-irq-probe")]
             k.io.network.poll(&k.runtime);
             #[cfg(feature = "network-socket-probe")]
-            k.io.network.service(&mut k.runtime);
+            k.io.network.service(
+                &mut k.runtime,
+                #[cfg(feature = "network-ipv6-nud-probe")]
+                &mut k.io.entropy,
+            );
             k.runtime.poll_io(&mut k.io).unwrap();
             #[cfg(feature = "service-manager")]
             service_kernel::poll(k);

@@ -8,6 +8,8 @@ mod wire_expectation;
     not(feature = "network-https-lifecycle-probe")
 ))]
 core::compile_error!("netd supervision requires its independent DHCP service profile");
+#[cfg(feature = "network-ipv6-nud-probe")]
+mod nud;
 #[cfg(feature = "network-ping6-probe")]
 mod ping6;
 #[cfg(all(
@@ -127,6 +129,8 @@ pub struct Probe {
     echo6_rx: echo6_rx::Probe,
     #[cfg(feature = "network-ping6-probe")]
     ping6: ping6::Probe,
+    #[cfg(feature = "network-ipv6-nud-probe")]
+    nud: nud::Probe,
     #[cfg(feature = "network-dhcp-dns-probe")]
     dhcp_bound: bool,
     #[cfg(feature = "network-dhcp-dns-probe")]
@@ -281,6 +285,8 @@ impl Probe {
             echo_rx: echo_rx::Probe::new(),
             #[cfg(feature = "network-echo6-rx-probe")]
             echo6_rx: echo6_rx::Probe::new(),
+            #[cfg(feature = "network-ipv6-nud-probe")]
+            nud: nud::Probe::new(),
             #[cfg(feature = "network-ping6-probe")]
             ping6: ping6::Probe::new(),
             #[cfg(feature = "network-dhcp-dns-probe")]
@@ -629,7 +635,11 @@ impl Probe {
         ));
         self.link_state = Some(up);
     }
-    pub fn service(&mut self, runtime: &mut Processes) {
+    pub fn service(
+        &mut self,
+        runtime: &mut Processes,
+        #[cfg(feature = "network-ipv6-nud-probe")] entropy: &mut super::platform_entropy::Platform,
+    ) {
         #[cfg(feature = "network-echo-rx-probe")]
         self.echo_rx.reap(runtime);
         #[cfg(feature = "network-echo6-rx-probe")]
@@ -695,6 +705,13 @@ impl Probe {
         self.service
             .advance(runtime.now().checked_mul(10).unwrap())
             .unwrap();
+        #[cfg(feature = "network-ipv6-nud-probe")]
+        if !self
+            .nud
+            .poll(&mut self.service, runtime, owner, self.interface, entropy)
+        {
+            return;
+        }
         // Keep lease/publication clocks moving, but do not poll the TCP pool
         // or drive hardware I/O while the physical link is down. The core has
         // already retired the old IPv4 state in set_link().

@@ -1,5 +1,87 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-30当前：原缓存受管NUD有限增量通过正式复验，Git交付读取实时回执
+
+[正式回执](network-ipv6-nud-acceptance-2026-12-30.json)为milestone_passed；[Git交付实时状态](../target/network-manual-apply/nud-status-2026-12-30.json)单独记录main身份、实际main重建、双远端和归属清理。只有实时状态delivery_closed且对应原回执齐全才算本增量交付；formal回执中的main_merged=false/pushed=false是其生成时快照，不是后续交付状态。完整计划仍active。
+
+本块在原8槽共享邻居缓存、原FIFO/Runtime/Accepted及最终交付门实现有限INCOMPLETE/REACHABLE/STALE/DELAY/PROBE；STALE数据可用，DELAY/PROBE继续业务，三次真正Accepted及末次完整等待才失败重新解析。真实批准Platform的ERS1采样由原Runtime计费176/完成56，无来源明确失败和退避，不用固定回退。Detect初始NS携完整AddressId6并保持合法deprecated绑定，最终交付核epoch；SourceRetired与Unreachable分型，不能用本地源失效撤销健康路由。
+
+新冻结nud-formal-r5：1481唯一共享测试（含6项Detect和7项既有large-exec；不与子集合相加）、四no_std、Rustfmt及严格Clippy通过。20项必要性均先严格编译再指定业务101，原worker host三种来源条件/100tick退避另作正例。9次真实启动=NUD confirm/fail各1+原默认max/qemu64冷暖4+原config冷暖2+发行离线控制台1；每个NUD boot四Echo/四DNS，完整原kernel/任务/IRQ/DMA清退。无新增公网结果，无Windows配置修改。
+
+独立原件/安全导出/落盘重导入逐字节一致并全语义复审；19项wire指定拒绝与8项汇总指定拒绝在原件和导入件各核同一集合，不累加。47保护输入不变。r1漏计large-exec清单、r2格式检查拒绝均保持failed，不拼批、不用编译失败充当业务反例。原件与工具入口见[合同](network-ipv6-nud-contract.md)、[formal](../tools/network/ipv6_nud_formal.py)、[verify](../tools/network/ipv6_nud_verify.py)、[main身份复核](../target/network-manual-apply/nud_verify_main.py)、[main实际重建](../target/network-manual-apply/nud_main_tests.py)。
+
+AGENTS.md交付/清理规则已随b1d4463d830585b9ec88ff5507fb60c697e18e0f进入main历史，未造重复差异。本块没有独占旧worktree，其他四worktree/主仓target/共享缓存/正式与失败证据不属于可删旧工作目录；实际清理数由实时回执记录，不能声称已经释放空间。
+
+边界仍为complete_nud=false、complete_ipv6=false、default_nud_enabled=false、complete_network_plan=false；初始payload保留/ICMP Code3、RA/NS/Redirect隐式邻居学习与RA IsRouter同步、TCP上层确认、默认发行全面接通等仍在完整计划类别2.1，不能将本块当全部NUD或整个网络完成。下一步先收齐实时交付闭环，再按原计划补依赖就绪增量，不重跑已过历史大批。
+
+正式证据归档SHA256：73eb6b95bda147c36816c95fe72e566d07715361cdd1bfc2dc3a6c9a36b067e3；成员783。
+
+## 2026-12-30历史开发：Detect地址修复与20机制门通过，进入正式新冻结
+
+r3已完整退出1，20机制/共享/四no_std/前8boot通过；发行离线旧Read观察器与现行Apply回执结构不符，原批保持failed。另校准修正独立verifier的guest.h入口。原观察器按显式构建profile根修并保留原权限/资源门，新增主构建标记及链接库两项拒绝；新完整冻结r4，汇总拒绝8项。
+
+正式r1已退出1，止于清单数量门，尚未执行测试及后续lane；冻结输入漂移0。逐项与1468旧批核对缺失0，新增6项Detect及7项既有large-exec测试，实际1481唯一项。原估1474漏计large-exec条件集合，已原位修订矩阵并新增固定逐项清单，r1保留failed；r2随后1481共享和四no_std已通过，但原RA新增tuple未格式化被Rustfmt拒绝，批次保持failed；修正格式后新冻结r3，并将逐项身份校验纳入原汇总语义门。
+
+本块仍在codex/network-ipv6-nud，基线main为dceffa67d0698e962ea020439d87322068aca9b7；未提交/合main/双推/清理，完整计划active。AGENTS.md已在main历史b1d4463d830585b9ec88ff5507fb60c697e18e0f且无差异，不重复造提交；47外部保护及其他worktree/主仓target保留。
+
+采样r2已实际退出0：1468原共享/严格no_std、8个先编译成功再命中指定业务失败的变体。随后nud_current_checkpoint.py实际退出0，[194成员综合往返](../target/network-manual-apply/nud-current-checkpoint-r1/checkpoint.json)同时核两boot/19语义拒绝/原worker host门/47保护；其归档SHA256为9cc1b3f4632a5121045c6c3928d88c2cc60f245ffe19c324e3a33e47f99a855f。该检查点属于下面修复之前的源码，不再称当前最终冻结；8个采样摘门、worker host与旧两boot不能自动抵充新源正式矩阵。
+
+继续复审原SLAAC/地址代际/最终交付门时，新增测试复用原双栈NS→NA→UDP路径，实际跑红：Detect的初始NS错误使用静态link-local源，而不是原绑定自主全局源。原命令和指定断言见[失败原输出](../target/network-manual-apply/nud-autonomous-source-red.json)，没有降低原判据。当前修复让INCOMPLETE显式携带原AddressId6，首次/重试保留完整代际及仍有效的deprecated绑定；最终NS交付单独校验epoch与wire源；原Service/NIC维护不新建缓存/Runtime。已知邻居单播探测选择当前已激活且valid的源，不能以静态link-local替代全局源；缺源清退与真正不可达用Retirement6分型，源失效不撤销仍有效的学习路由。RA队列删除补原ND/RS discard回调，保持Queued/Accepted分账。
+
+新增6项Detect地址回归覆盖真实双栈交换、deprecated重试/单播、最终epoch门、同地址新代际/旧ticket/未发布NA，以及源失效不伪造路由器不可达。开发r11因测试重复移动Frame而编译失败，保持failed；修成测试显式clone后r12严格no_std及576core已实际通过（包含前4项），不是业务摘门。随后r13最终578core/18原缓存定向/严格no_std实际退出0，全部6项包含在core集合内，不累加。
+
+实际执行tools/network/ipv6_nud_controls.py的nud-business-controls-r1已退出0：[20机制门](../target/network-manual-apply/nud-business-controls-r1/controls.json)全部先严格编译成功，再指定单项业务101；原worker host正例含未批准/不可用/unsupported三条件与100tick退避。结束后逐件核587源码不变并导出[后置源码捕获说明](../target/network-manual-apply/nud-business-controls-r1/postrun-source-capture.json)，明确captured_after_run=true，不假称启动前冻结；归档SHA256为682e64bc1ca210e2fbf9aa27ace0ca3977e3d6023c818dd95e5ebfef92b2aabe。随后补宏显式导入，原sockets/tests.rs恢复HEAD的CRLF，diff只余4行模块声明；新正式矩阵将重新冻结，不冒用旧原件逐字身份。
+
+已建立可随仓复现的formal/verify工具及[矩阵合同](network-ipv6-nud-contract.md)：1481共享/四no_std、20机制门、2真实NUD+6原回归+1发行离线boot；独立19wire/6汇总指定语义拒绝及完整安全往返。源码重建、选择器唯一性、5类安全tar拒绝与Python编译已实际校准，正式仍待执行。此次只交付原缓存有限状态/受管采样接线，complete_nud=false；初始payload保留/ICMP Code3、RA/NS/Redirect邻居学习及RA IsRouter同步、上层确认和默认发行接通仍保留在完整计划，不从“本增量可交付”外推类别2.1或完整IPv6完成。
+
+## 2026-12-30历史开发：NUD真实生命周期与独立往返通过，尚未正式交付
+
+基线和当前main仍为dceffa67d0698e962ea020439d87322068aca9b7，分支codex/network-ipv6-nud。接手再次实际执行git ls-remote，Gitee/GitHub main均为此完整SHA；这是前块租约交付身份，不是当前NUD提交。47件保护输入SHA逐件未变；AGENTS.md与main语义内容一致、清理条款已在历史中，不重复造提交。主仓target和其他四worktree保留，本块尚未执行提交/合main/推送/清理，完整计划active。
+
+新增受管Parameters/SamplingStatus：在整数毫秒区间ceil(Base/2)..floor(3*Base/2)对完整u64样本做拒绝取模，零不被额外剔除，拒绝要求新样本，不使用固定回退。Base支持1..=3,600,000ms，Retransmit为非零u32；本项目明确选择两小时重采样周期，不称规范精确常量。到期或RA改变Base后拒绝新的REACHABLE确认，但既有确认期限不被重采样延长，STALE数据和已Accepted探测仍走原机器。RA零字段保留原值，仅Retransmit改变保留采样期限，超出支持范围明确返回InvalidConfig且不半安装路由；CallerProvided保持显式fixture分支，不冒充受管来源。
+
+原缓存refresh校验接口/链路、完整expected计时快照、采样参数与sampled_at==now；不能用旧RA快照提交，不能把重采样当确认、清队列或清Accepted次数。实际命令python -X utf8 -B -u target/network-manual-apply/nud_cache_development.py --out-dir target/network-manual-apply/nud-cache-r10退出0：[core r10](../target/network-manual-apply/nud-cache-r10/development.json)严格no_std、18原缓存定向和完整572 core通过，宿主栈16MiB。18项包含在572中，不累加。r10未执行Service，不外推真实熵来源或来宾。
+
+新增原Service::sample_ipv6_neighbor_timers，显式Enable/Refresh，复用调用者原Runtime/IoOwner和原批准熵服务的ERS1包，不建source/Runtime、不批准或扩大权限。每包48+8字节，原cost(56)准入176字节；每调用至多4包、每包原provider至多16次word尝试。拒绝样本/后端失败保留准入计费；Wait/Denied不读源。完整校验magic/version/header/source/quality/virtualized/instance/generation/object/seed长度/reserved。无批准、后端失败/短读/超报、包错误、拒绝耗尽、Wait、Denied和安装错误分开返回，兼容模式/未到期不消耗熵。
+
+实际命令python -X utf8 -B -u target/network-manual-apply/nud_service_development.py --out-dir target/network-manual-apply/nud-service-r5退出0：[Service r5](../target/network-manual-apply/nud-service-r5/development.json)严格Clippy、原2定向和全部266 network_runtime通过。r4因新增测试漏导入、私有访问和泛型推断而编译失败，原件保持failed，不算业务反例。r5后追加了链路/配置读源前门及两项有界重采样/中途Wait控制，因此r5不是这次追加后源码的最终冻结结果。当前新共享根/摘门验证从target/network-manual-apply/nud_sampling_controls.py开始，未退出前不认领通过。
+
+后续同一采样源码的nud-service-r6已实际退出0，strict Clippy、2原定向/268完整network_runtime通过；nud-sampling-controls-r1亦退出0，原共享harness完整1468项/严格no_std通过，8项摘门都严格编译成功后命中指定业务单项101，分别验证拒绝取模、到期拒绝、RA重采样、expected快照、熵包身份/reserved、176计费和四次拒绝上限。实际执行nud_sampling_checkpoint.py --out-dir target/network-manual-apply/nud-sampling-checkpoint-r1退出0，[采样开发检查点](../target/network-manual-apply/nud-sampling-checkpoint-r1/checkpoint.json)将21成员安全导入后再次语义复审，47保护核同；归档SHA256 c2acdc7cbaa2e2731758304d6b207874132eef9942af790a6cde63444af03323。该归档包括添加本索引前文档快照，不是正式/Git交付回执。
+
+随后新增显式network-ipv6-nud-probe feature（复用原ping6 profile）及external/nud/实际调用者，复用Io内同一个Platform实例、原identity/descriptor/read和原worker/Runtime，未创建来源或批准；原main两处service轮询均传同一实例。每次包读取有四样本上限，失败原worker按100tick退避、日志限两次，不改成固定计时或旧模式。默认feature未启用NUD，不改变用户授权。实际Platform smoke r1严格构建/Clippy通过后因旧归档观察器拒绝当前只读信任目录而failed；已按原BootArchive的32 regular槽门新建独立观察器，不删目录、不扩容量。r2真实采样/四ping/四DNS出现在raw，但旧UART采集器不支持原tuple控制事件而TypeError，整批仍failed。根修为复用当前原生capture_vm及其completion守卫后，python -X utf8 -B -u target/network-manual-apply/nud_guest_development.py --out-dir target/network-manual-apply/nud-platform-smoke-r3实际退出0：[r3原件](../target/network-manual-apply/nud-platform-smoke-r3/development.json)完整kernel生命周期、原四Ring3 ping6与四DNS、独立wire通过；采样41561ms、原实例1/代际1/object4611686018427387906与ENTROPY_SOURCE一致，176计费/56完成/1包。失败原件保留；smoke不包含到期/单播，不等于正式完整NUD。
+
+旧nud-integrated-checkpoint-r1及下面五批仅为新采样改动之前的历史开发证据；nud-sampling-checkpoint-r1为随后添加baremetal调用者之前的源码，二者source_current均不能外推为当前最终冻结，不覆盖旧回执。当前后续开发已补真正Ring3单播NS与数据/失败重解析，见下一段；完整正式矩阵、其余地址/最终门复审和main出口仍待完成，不把本次两boot开发往返当正式出口。本段不认领NUD或类别2.1完成；Windows配置/时钟改动0。
+
+后续加入只读Service::ipv6_neighbor观察入口，裸机profile只在快照变化时记录原缓存，读数不驱动时钟或转换。实际执行python -X utf8 -B -u tools/network/ipv6_nud_guest.py --out-dir target/network-manual-apply/nud-lifecycle-r1退出0：[两boot原件](../target/network-manual-apply/nud-lifecycle-r1/development.json)含确认/失败两场景，均真实Shell等待5000/510/400tick（10ms/tick），不快进/重写时钟。每boot均四独立Ring3 Echo及四DNS、原kernel/任务/IRQ/DMA回收回归；当前源码baremetal严格构建及Clippy均通过。确认场景STALE首用仍交付旧MAC数据，5秒后一个真正单播NS获合法NA回REACHABLE；失败场景三个单播NS实际Accepted，PROBE期间第三Echo仍成功，末次完整1000ms后Absent，第四Echo新多播解析后成功。普通Echo Reply没有刷新邻居确认。两boot不是公网、默认发行配置、任意IPv6规模或正式完整NUD。
+
+实际执行python -X utf8 -B -u target/network-manual-apply/nud_lifecycle_review.py --out-dir target/network-manual-apply/nud-lifecycle-review-r1退出0：[独立复审/往返](../target/network-manual-apply/nud-lifecycle-review-r1/review.json)重开两份原raw及有序完整Ethernet，原冻结reader与当前加严reader均通过；19次指定语义门拒绝（9/10），32 regular槽未扩大，当前31 regular/33成员保留两个只读信任目录。13成员归档安全再导入后再次全复审，47保护核同。boot后仅ipv6_nud_wire.py增加DAD、真实sleep、Queued与Accepted分账及语义控制，差异在回执中点名；不是所有tools逐字未变，更不拿旧source_current冒充新冻结。
+
+原baremetal NUD worker源码另在宿主共享根上直接导入，不重写worker机器；[worker r2](../target/network-manual-apply/nud-worker-host-r2/development.json)已实际退出0：未批准/连续不可用/unsupported三条件均不安装、不降级，原100tick重试，无忙读，读取及16次provider上限分账。摘掉worker失败返回门的变体先严格编译成功后，指定单项必须命中NUD_WORKER_NO_FALLBACK/101；这只是host fixture，不称不支持CPU实际启动。worker r1因Stats::attempts实际u64而harness声明usize编译失败，仍failed，不计业务反例。
+
+当前Service r7已实际退出0：[当前源码回归](../target/network-manual-apply/nud-service-r7/development.json)strict Clippy、2原定向及全部268 network_runtime通过（集合有重叠不累加）。采样controls-r2已完整1468共享/no_std通过，八项变体仍运行中，整批未退出前不认领全部通过。上述都是开发检查点，未提交/合main/双推；完整11类计划active。
+
+## 2026-12-30开发历史：租约块I/O已双推，IPv6 NUD原缓存接线检查点
+
+租约增量已按单中文提交→快进main→主线验收→分别双push/ls-remote→归属清理完成，main和两远端实际均dceffa67d0698e962ea020439d87322068aca9b7。[主线独立核验](../target/network-manual-apply/lease-block-main-verification-2026-12-30.json)实际核1553冻结输入、原件/导入件及15门；3个外部输入不冒称已提交。[主线实测](../target/network-manual-apply/lease-block-main-tests-2026-12-30.json)30定向及实际重建8boot通过，正式kernel/volume一致；[双远端交付](../target/network-manual-apply/lease-block-delivery-2026-12-30.json)及[归属回读](../target/network-manual-apply/lease-block-cleanup-2026-12-30.json)均退出0。47保护未变，AGENTS.md已在main历史且清理条款不变；无本块独占旧worktree，实际删除0目录/0字节，保留主仓target/必要证据/共享缓存/其他四worktree。不重跑租约整批。
+
+当前分支codex/network-ipv6-nud，依[开发契约](network-ipv6-nud-contract.md)推进类别2.1原8槽共享缓存上的NUD，不重复已有RA/RS/SLAAC核心。新增src/network/ipv6/nud/状态转换模块，实际cargo test --offline --locked --lib network::ipv6::nud::tests:: -- --nocapture在显式16MiB栈下7 passed/0 failed；Queued/Submitted/Waiting、被动STALE、首用DELAY、三次实际提交及末次完整等待、确认/丢弃/溢出均有模块测试。随后python -X utf8 -B -u target/network-manual-apply/nud_state_development.py实际退出0，NUD_STATE_DEVELOPMENT_OK tests=7 controls=6 no_std=true production_cache_integrated=false formal=false；[开发原件](../target/network-manual-apply/nud-state-r1/development.json)保留原源/实际cap-3依赖身份及命令输出。独立原源no_std严格编译通过；六变体各先严格编译成功，再命中指定单测试业务断言，均退出101/0 passed/1 failed，不以编译失败或超时充数。
+
+后续开发修订：上述7项/6变体是接线前nud-state-r1历史原件，不代表当前源码身份。当前src/network/engine/ipv6_nud/已接原8槽IPv4/IPv6共享缓存及原TX FIFO、Accepted/discarded回调，Service::advance驱动邻居维护；NA的Solicited/Override/Router、旧MAC数据和排队NS撤销均在原接收/最终交付门执行。默认显式ResolutionOnly保持旧有限解析，不宣称NUD；Detect必须由特权调用者在首次解析前启用，活条目不允许换模式。
+
+当前开发命令python -X utf8 -B -u target/network-manual-apply/nud_cache_development.py --out-dir target/network-manual-apply/nud-cache-r9实际退出0：[原缓存r9](../target/network-manual-apply/nud-cache-r9/development.json)独立no_std严格编译、15项原缓存测试及全部564项core测试通过，显式宿主栈16MiB；15项包含在564中，不累加。原缓存测试覆盖初始多播及后续单播各3次Accepted与末次完整等待、被动STALE/首用DELAY、filter purge不清零、无新业务持续轮询、未知/缺选项NA、Override、真正RA默认路由撤销及替代选择、原IPv4共享8槽、link/身份与时间错误。
+
+python -X utf8 -B -u target/network-manual-apply/nud_service_development.py --out-dir target/network-manual-apply/nud-service-r3实际退出0，[Service r3](../target/network-manual-apply/nud-service-r3/development.json)当前源码严格Clippy、2项定向及全部259项network_runtime根库测试通过，冻结前后身份一致。两定向实际走原Service/Runtime/transmit_owned：无新业务时继续3次单播NS、末次完整等待后重新多播解析；Network预算、Runtime Wait、backend背压/拒绝分别验证，NS仍归原WireCharge::Control。2项包含在259中，core、根库和共享根集合也有重叠，不相加。
+
+[原缓存反事实r2](../target/network-manual-apply/nud-cache-controls-r2/development.json)8项均先-D warnings严格编译成功，再命中指定业务测试的101/0 passed/1 failed，覆盖可达期限、Accepted次数、末次等待、未发布确认、Override、Solicited、旧MAC数据purge和Router标志撤销。[Service必要性r2](../target/network-manual-apply/nud-service-control-r2/development.json)原共享根的同一指定测试先通过，只摘掉Service维护调用后严格编译仍通过，但单项真实报Network(WouldBlock)/101；不把编译失败、超时或“有调用没生效”当必要性通过。nud-cache-r7/r8、controls-r1和service-control-r1均为各自源码身份的历史开发来源，不外推为当前正式结果。
+
+python -X utf8 -B -u target/network-manual-apply/nud_shared_development.py --out-dir target/network-manual-apply/nud-shared-r2 --control target/network-manual-apply/nud-service-control-r2 --baseline target/network-manual-apply/nud-cache-r9实际退出0，[共享根r2](../target/network-manual-apply/nud-shared-r2/development.json)原src/network_runtime/harness.rs的全部1451项测试、无过滤完整执行及严格no_std编译通过，实际smoltcp cap-3依赖和当前源逐件核同。该共享集包含原core/Service/用户运行模块的交叉测试，不与564/259或定向重复相加；未运行默认发行或来宾启动，不以宿主证明NIC/公网。
+
+开发检查点命令python -X utf8 -B -u target/network-manual-apply/nud_checkpoint.py --out-dir target/network-manual-apply/nud-integrated-checkpoint-r1已实际退出0，[检查点](../target/network-manual-apply/nud-integrated-checkpoint-r1/checkpoint.json)为development_checkpoint_reviewed/formal=false：当前五批源逐件匹配、47保护未变，38成员[开发证据归档](../target/network-manual-apply/nud-integrated-checkpoint-r1/development-evidence.tar.gz)已安全再导入并逐成员核SHA，另重新打开core/Service两份源码归档逐件核原回执。归档SHA256为e516eb910afaacbce702976ddd2547d99d76bd1935c5488cf2a4a23f3009e440；归档包含本段添加检查点索引前的账本快照及失败原件，不冒充正式冻结或Git交付回执。
+
+两处生产半提交均先原门实证再修复：nud-cache-r2在满原FIFO后残留新INCOMPLETE，指定测试退出101；现在成功入队前不安装新条目。nud-cache-r5在返回期限溢出前已入队重试NS，指定测试退出101；现在send和维护均先检完整重试期限。两红批原件保留；nud-cache-r4测试漏导入Matcher/Rule导致编译失败，仍判failed，不计业务反例。service-r1虽然原命令2/259通过，但冻结后源码变化，整批仍failed；service-r2仍因两处nonminimal_bool严格Clippy拒绝而failed。修复布尔门表达式后用r9/r3及新反事实批重跑，不修改或抵充旧失败批。
+
+ReachableTime仍只是调用者参数，开发固定样本不是随机来源；真实采样/重采样、原批准熵服务接线、实际Ring3/NIC、正式矩阵和新源码反事实复核仍待完成。当前无本块正式回执、未提交/合main/双推，不声称NUD、类别2.1、长期运行、物理断电耐久或完整网络已完成；Windows配置/时钟改动0。后续仍须完成本块出口后单中文提交、main实测、分别双push/ls-remote及按归属清理；不能为赶交付先合局部开发代码。
+
 ## 2026-12-30当前状态：租约自动保存真实块I/O正式r1及独立往返通过
 
 策略增量已单中文提交并快进main，Gitee/GitHub分别push及ls-remote核完整SHA 02a013bfd348ba85480866155dcc5ab885fdc941。[main身份](../target/network-manual-apply/policy-block-main-verification-2026-12-30.json)、[main实跑](../target/network-manual-apply/policy-block-main-tests-2026-12-30.json)、[双远端交付](../target/network-manual-apply/policy-block-delivery-2026-12-30.json)、[清理归属](../target/network-manual-apply/policy-block-cleanup-2026-12-30.json)均实际回读：30定向、实际默认发行重建及8boot通过，正式kernel/volume逐字相同；1549冻结中3个受保护外部输入不认领已提交，47保护未变。AGENTS.md已在main历史，无差异，不重复提交。仅主仓无本块独占worktree，删除0目录/0字节；主仓target/必要证据/共享cache/其他四worktree保留。
@@ -3177,3 +3259,5 @@ TCP收尾修订：端口政策修复后，第三轮完整链通过17项新必要
 延迟ACK修订：21项开发对照通过后，backlog来宾Code(80)仍被原wire连续seq门拒绝；逐帧复现得到第二流server data+FIN三次发送，而client没有最终ACK，tx=1764/rx=1464，因此检查器拒绝正确，未放宽重传、最终ACK或总字节判据。确定性单测在真实data+FIN入站后、外层队列为空时复现quiescence过早返回FinAcknowledged。查询现临时隔离本流原协议描述符，通过原Interface::poll_at和Socket::ack_delay检查协议仍持有的ACK；使用原Service时间加实际ACK配置作为保守窗口，无固定sleep证明、隐藏时钟或新Runtime，保留原延迟ACK策略。临近的其他本流定时器可能额外保持Pending，代价显式保守，不把它映射为Ready；兄弟流描述符复原且其待发工作不阻塞本流。单测分别覆盖协议仍持有ACK、实际ACK产生/排出及兄弟协议待发；新增协议门和时延窗口两项严格摘门，完整门现为574项、23项新对照、77次启动。
 
 同轮RST响应修订：逐文件复核读取原smoltcp的SYN-RECEIVED非法ACK直接响应门后，在内存副本把原SYN/RST/新SYN序列扩展为SYN/非法ACK/RST/新SYN，严格编译成功而原端口断言失败（53000而非53001）。旧版本完整链虽已通过574项共享测试、25/169项根库检查及Clippy，仍主动停止，退出1，不生成本轮通过回执。根因是半开RST返回Listen时只清核心队列和历史，漏掉本轮ingress刚产生的staged响应；capture_peers现先保存原tuple，再统一复用purge_owned同时清退staged/core/history，仍在下一次ingress前完成，不增加缓冲或放宽预算。原无非法ACK序列保留，并增加有直接响应序列；新reset-peer-staging对照保留core purge、仅摘同轮staging清退。当前完整门为574项、24项新对照和77次启动，必须在更新后的同一冻结源码上全部重跑。
+
+2026-12-30执行接续修订：r4外层退出1且无Python结束回执，formal仍running，另存interruption.json判定interrupted_not_passed；冻结输入无漂移，父进程缺失后仅停止该批遗留QEMU，不改原formal。r5不拼r4成功片段，使用同一冻结的prepare/逐step/finalize模式，controls0/1/2分别7/7/5业务变体且最后一段加worker正反；各段独立实际退出/完整日志，最终全体齐全并重核输入/工具/保护才生成通过回执。

@@ -226,6 +226,8 @@ pub enum Error {
     ReceiveFull,
     NeighborFull,
     NeighborTimeout,
+    NeighborTimersExpired,
+    StaleNeighborTimers,
     ReassemblyFull,
     DeferredErrorFull,
     StaleDeferredError,

@@ -195,6 +195,9 @@ impl Network {
             self.enqueue(at, wire::wrap_ethernet(packet, mac, mac))?;
             return Ok(SendOutcome::Queued { bytes });
         }
+        if let crate::network::ipv6::nud::Mode::Detect(timers) = i.neighbor_detection6 {
+            return self.send_nud6(at, hop, packet, now, timers);
+        }
         let slot = self.neighbor_slot(at, hop, now)?;
         let (attempts, expires) = match self.interface(at).neighbors[slot] {
             Some(n) if n.address == hop => match n.state {
@@ -318,7 +321,24 @@ impl Network {
                 target,
                 target_mac,
                 solicited,
+                override_mac,
+                router,
             } => {
+                if let crate::network::ipv6::nud::Mode::Detect(timers) =
+                    self.interface(at).neighbor_detection6
+                {
+                    return self.receive_nud6(
+                        at,
+                        ip,
+                        target,
+                        target_mac,
+                        solicited,
+                        override_mac,
+                        router,
+                        now,
+                        timers,
+                    );
+                }
                 if ip.destination != a.config.address
                     && ip.destination != Ipv6::ALL_NODES
                     && self.data_address6(at, ip.destination).is_err()
@@ -358,7 +378,7 @@ impl Network {
             }
         }
     }
-    fn duplicate_ipv6(&mut self, at: usize) {
+    pub(super) fn duplicate_ipv6(&mut self, at: usize) {
         self.retire_echo6(at);
         let i = self.interface_mut(at);
         i.ipv6.as_mut().expect("configured IPv6").state = AddressState6::Duplicate;
@@ -383,7 +403,7 @@ impl Network {
         }
     }
 }
-fn solicitation_target(bytes: &[u8]) -> Option<(Ipv6, Ipv6)> {
+pub(super) fn solicitation_target(bytes: &[u8]) -> Option<(Ipv6, Ipv6)> {
     let ethernet = wire::ethernet(bytes).ok()?;
     if ethernet.protocol != 0x86dd {
         return None;
@@ -412,7 +432,18 @@ pub(super) fn committed(i: &mut Interface, bytes: &[u8]) {
         }
     } else {
         for n in i.neighbors.iter_mut().flatten() {
-            if n.address == target && matches!(n.state, NeighborState::Pending { .. }) {
+            if n.address != target || !n.queued {
+                continue;
+            }
+            if let NeighborState::Incomplete6 { resolution, .. } = &mut n.state {
+                resolution.accepted().expect("original queued multicast NS");
+                n.published = true;
+                n.queued = false;
+            } else if let NeighborState::Nud6 { reachable, .. } = &mut n.state {
+                reachable.accepted().expect("original queued unicast NS");
+                n.published = true;
+                n.queued = false;
+            } else if matches!(n.state, NeighborState::Pending { .. }) {
                 n.published = true;
                 n.queued = false;
             }
@@ -438,8 +469,14 @@ pub(super) fn discarded(i: &mut Interface, bytes: &[u8]) {
     } else {
         for n in &mut i.neighbors {
             if let Some(entry) = n {
-                if entry.address == target {
-                    if entry.published {
+                if entry.address == target && entry.queued {
+                    if let NeighborState::Incomplete6 { resolution, .. } = &mut entry.state {
+                        resolution.discarded().expect("queued multicast NS purge");
+                        entry.queued = false;
+                    } else if let NeighborState::Nud6 { reachable, .. } = &mut entry.state {
+                        reachable.discarded().expect("queued unicast NS purge");
+                        entry.queued = false;
+                    } else if entry.published {
                         entry.queued = false;
                     } else {
                         *n = None;

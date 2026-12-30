@@ -938,7 +938,7 @@ fn preferred_address_defends_dad_with_unsolicited_all_nodes_advertisement() {
     let ip = wire6::packet(eth.data).unwrap();
     assert_eq!(ip.destination, Ipv6::ALL_NODES);
     assert!(
-        matches!(parse(&ip,mac(1)),Ok(Message::Advertisement {solicited:false,target_mac:Some(m),target}) if m==mac(1) && target==addr(1))
+        matches!(parse(&ip,mac(1)),Ok(Message::Advertisement {solicited:false,target_mac:Some(m),target,..}) if m==mac(1) && target==addr(1))
     );
     assert_eq!(n.ipv6_address(i).unwrap().state, AddressState6::Preferred);
 }

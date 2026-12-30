@@ -95,6 +95,10 @@ impl Platform {
     pub fn identity(&self) -> Identity {
         self.service.identity()
     }
+    #[cfg(feature = "network-ipv6-nud-probe")]
+    pub fn descriptor(&self) -> Descriptor {
+        self.service.descriptor()
+    }
     #[cfg(feature = "entropy-probe")]
     pub fn reads(&self) -> usize {
         self.reads

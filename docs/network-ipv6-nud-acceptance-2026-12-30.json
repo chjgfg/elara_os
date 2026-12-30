@@ -1,0 +1,68 @@
+{
+  "status": "milestone_passed",
+  "schema": "elara.ipv6-nud-acceptance.v1",
+  "shared": 1481,
+  "no_std": 4,
+  "business_controls": 20,
+  "wire_semantic_refusals": 19,
+  "boots": 9,
+  "summaries": {
+    "confirm": {
+      "mode": "confirm",
+      "sample": {
+        "reachable_ms": 18430,
+        "sampled_at": 16120,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 1,
+      "unicast_NS": 1,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 10,
+      "original_owner": true,
+      "full_nud": false
+    },
+    "fail": {
+      "mode": "fail",
+      "sample": {
+        "reachable_ms": 31223,
+        "sampled_at": 11810,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 2,
+      "unicast_NS": 3,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 16,
+      "original_owner": true,
+      "full_nud": false
+    }
+  },
+  "full_ipv6": false,
+  "complete_nud": false,
+  "complete_network_plan": false,
+  "formal_origin": "target/network-manual-apply/nud-formal-r5",
+  "members": 783,
+  "roundtrip": true,
+  "archive_sha256": "73eb6b95bda147c36816c95fe72e566d07715361cdd1bfc2dc3a6c9a36b067e3",
+  "protected": 47,
+  "main_merged": false,
+  "pushed": false,
+  "matrix_semantic_refusals": [
+    "declared-scope",
+    "shared-roster",
+    "no-std",
+    "compile-not-business",
+    "missing-business-failure",
+    "worker-fallback-marker",
+    "release-build-flag",
+    "release-linked-library"
+  ],
+  "default_nud_enabled": false,
+  "public_connections": 0,
+  "windows_configuration_changes": 0
+}

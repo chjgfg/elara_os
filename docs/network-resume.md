@@ -1,5 +1,45 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-30当前入口：NUD正式r5及独立往返通过，正在完成Git交付
+
+当前唯一能力与边界见[网络账本顶部](network.md)，[正式回执](network-ipv6-nud-acceptance-2026-12-30.json)已milestone_passed：1481共享、四no_std、20机制、9boot、19wire及8汇总拒绝，783成员导出重导入全复审通过。formal中的main_merged/pushed是生成时快照；后续只读[Git实时状态](../target/network-manual-apply/nud-status-2026-12-30.json)，delivery_closed才算本增量交付。
+
+依次执行main身份/原件与导入件复核、main实际重建9boot、分别双push及逐个ls-remote、归属清理。AGENTS.md规则已在main历史；47保护、主仓target/共享cache/正式与失败原件及其他四worktree保留，本块没有独占旧worktree。合同保留冻结前措辞作为历史，当前结果以账本和正式回执为准；r1/r2/r3失败及r4外层中断不改判、不拼批。
+
+完整计划继续active；本块不等于complete_nud/complete_ipv6/default_nud_enabled/complete_network_plan。完成本块交付后继续类别2.1原ND学习与自动IPv6生命周期等缺口，不重跑历史整批。
+
+## 2026-12-30历史入口：Detect地址6回归/20必要性开发通过，准备新冻结正式矩阵
+
+r3已完整退出1，20机制/共享/四no_std/前8boot通过；发行离线旧Read观察器与现行Apply回执结构不符，原批保持failed。另校准修正独立verifier的guest.h入口。原观察器按显式构建profile根修并保留原权限/资源门，新增主构建标记及链接库两项拒绝；新完整冻结r4，汇总拒绝8项。
+
+正式r1已退出1，止于清单数量门，尚未执行测试及后续lane；冻结输入漂移0。逐项与1468旧批核对缺失0，新增6项Detect及7项既有large-exec测试，实际1481唯一项。原估1474漏计large-exec条件集合，已原位修订矩阵并新增固定逐项清单，r1保留failed；r2随后1481共享和四no_std已通过，但原RA新增tuple未格式化被Rustfmt拒绝，批次保持failed；修正格式后新冻结r3，并将逐项身份校验纳入原汇总语义门。
+
+当前codex/network-ipv6-nud，HEAD/main为dceffa67d0698e962ea020439d87322068aca9b7；未提交/合main/双推/清理。AGENTS.md已在b1d4463历史，47保护和其他worktree不动。完整11类仍active，当前状态只看[账本顶部](network.md)。
+
+旧采样r2及nud-current-checkpoint-r1已实际退出0，194成员安全往返/两boot/19语义拒绝/47保护核同；随后复审Detect自主源时发现真实回归，新增原双栈测试实际跑红NS源错用link-local。失败原输出保留，当前源已根修为INCOMPLETE携完整AddressId6、初始/重试/最终交付核epoch；单播探测可用当前仍valid的deprecated激活源；SourceRetired与Unreachable分型，前者不撤销学习路由。RA删除补原ND/RS discard回调。旧检查点不再代表当前源码。
+
+nud-cache-r13已实际退出0，最终6项Detect地址回归包含在578core，18原缓存定向/严格no_std通过。随后tools/network/ipv6_nud_controls.py实际退出0，nud-business-controls-r1的20项机制变体全部先严格编译成功，再命中指定单项101；原worker的3来源条件及100tick退避正例通过。原件后补587源码归档时逐件核同，并明确captured_after_run=true；不冒称启动前冻结。随后仅补宏显式导入及原tests.rs行尾最小化，因此这些开发批不代替新冻结结果。r11仍是测试Frame移动编译失败，不是业务反例。
+
+正式runner/独立verifier均已创建并通过Python编译，19选择器唯一性、已完成变体的源输入重建、5类安全tar拒绝和工具版本读取已实测。接下来执行tools/network/ipv6_nud_formal.py --out-dir target/network-manual-apply/nud-formal-r1；1481共享/四no_std、20机制门、2真实NUD+6原回归+1发行离线boot，新冻结期间不改src或tools。之后独立原件/19wire+6汇总指定拒绝和完整安全往返，才单中文提交/main实测/双push逐个ls-remote和归属清理。完整NUD仍保留初始payload/ICMP Code3、RA/NS/Redirect邻居学习及RA IsRouter同步、上层确认/默认发行接通等缺口，不将本有限增量当类别2.1完成。
+
+## 2026-12-30历史入口：NUD真实两场景与独立往返通过，收齐当前源摘门
+
+当前codex/network-ipv6-nud，HEAD/main仍dceffa67d0698e962ea020439d87322068aca9b7；AGENTS.md含清理规则已在main历史，无差异不重复提交。唯一状态见[账本顶部](network.md)，范围仍为[完整计划](network-completion-plan.md)11类；未提交/合main/双推/清理，不能结束完整goal。
+
+不要重跑已过开发整批：Platform smoke r3完整原kernel/4ping6/4DNS通过；随后nud-lifecycle-r1真正50秒等待，两boot分别验证单播NA确认和3次Accepted/末次完整等待/PROBE数据/失败后新多播，均实际退出0。[独立raw复审](../target/network-manual-apply/nud-lifecycle-review-r1/review.json)原冻结/当前加严reader、19次指定语义拒绝、13成员安全往返及47保护通过；所有src当前核同，boot后只加严wire观察器，差异点名，不宣称所有tools身份没变。smoke r1/r2仍failed，不拼批。
+
+当前Service r7 strict Clippy/2原定向/268 runtime通过；原baremetal worker源码host r2未批准/不可用/unsupported三条件与100tick退避、严格编译后的失败返回门摘除对照通过，guest=false，不冒称真实无来源CPU启动。worker r1是harness u64/usize编译失败，保持failed。
+
+当前仍有nud-sampling-controls-r2命令运行中（原共享1468/严格no_std已通过，8变体尚未全部退出）；先收实际退出及development.json，不在冻结期间编辑src。随后补当前源综合检查点、Detect地址/最终交付余门及默认回归，冻结正式完整矩阵、独立原件/语义控制与全往返，才做单中文提交/main实测/分别双推ls-remote/归属清理。主仓target、共享缓存和其他四worktree保留，本块无独占旧worktree，不抢先删。
+
+## 2026-12-30历史入口：租约块I/O交付关闭，IPv6 NUD原缓存及Service开发中
+
+main及两远端main实际已核dceffa67d0698e962ea020439d87322068aca9b7，租约7件单提交、main核1553冻结/原件/导入件/15门、实际重建30定向与8boot全部退出0；lease-block-delivery/cleanup-2026-12-30.json均回读。47外部保护未动，AGENTS.md已在main历史；无本块独占旧worktree，实际清理0，主仓target/正式证据/共享缓存/其他四worktree保留，不重跑租约整批。
+
+当前codex/network-ipv6-nud，原8槽缓存/原FIFO及Accepted/discarded/NA/RA最终门和Service::advance已接线，未建新缓存、Runtime或队列。原缓存开发r9实际退出0，15项定向/全部564core/独立no_std严格编译通过；原件[development.json](../target/network-manual-apply/nud-cache-r9/development.json)。Service r3严格Clippy、2项定向及259项network_runtime根库测试通过；8项当前原缓存反事实和1项Service维护必要性对照均编译成功后指定业务101。当前能力及证据入口仅看[账本顶部](network.md)，约束见[契约](network-ipv6-nud-contract.md)。r2满FIFO、r5时间溢出均先红再根修；r4缺导入、service-r1身份漂移、service-r2严格Clippy拒绝均保留failed，历史批不覆盖或拼接。
+
+接续先回读[开发检查点](../target/network-manual-apply/nud-integrated-checkpoint-r1/checkpoint.json)：已实际退出0，development_checkpoint_reviewed/formal=false，当前五批源匹配、1451共享根与严格no_std、38成员安全往返及两个源码归档复审、47保护均已核；当前无活跃命令，不重跑已通过的开发整批。随后做真正ReachableTime采样/重采样及原批准CPU熵门、Detect分支余下地址/最终交付正反门、实际Ring3/NIC与正式出口。固定30秒只是fixture；不得直接复用拒绝0的TCP seed helper来宣称无偏u64采样。尚无正式回执，开发中不合main，完整计划active。
+
 ## 2026-12-30当前入口：租约真实块I/O正式r1及684成员往返通过，进入main交付
 
 策略块I/O已交付main及Gitee/GitHub完整SHA 02a013bfd348ba85480866155dcc5ab885fdc941；policy-block-delivery/cleanup-2026-12-30.json已回读，main30定向+8boot及1549冻结/原件/导入件/15门核验通过。AGENTS.md包含清理条款；仅主仓无独占旧worktree，实际删除0，47保护及其他四worktree/主仓target/共享缓存不动，不重做策略正式矩阵。
@@ -1965,7 +2005,7 @@ root开发预检session79312正在执行，已实过58/1076、原SDK356/21、绑
 
 DNS op9已在`6d9afc33cc72e5cde1ee9ad220ad6429b0b13d69`合入main并双推，双端main相同SHA已核实。随后从`4d65486ccf525de924014986cb50e7b80d90fefe`精准导入lease-aware C DNS adapter。首次root运行因模型拼接runtime.c时把真实`compiler_memory/mod.h`带入native TU、且没有include path而编译失败；已按runtime原`el_mem*`实现边界修正runner，从`compiler_memory/mod.h`前截取，不建替身。
 
-完整同源session14215 exit0；独立session verify也exit0。正式[target回执](../target/dhcp-dns-resolver-root-r3/dhcp-dns-lookup.json) SHA256 `70e54a031f12a559dbcd5efc6de3812a3658ef2bc95ac56c2c8770b53607e093`，427源码、20真实EXE/ELF产物、16必要性对照全部回放。adapter 56场景/904检查，原DNS SDK 356/21，显式server/DNS/HTTP回归8192敌对输入，所有16摘门严格编译后命中指定断言。严格无undefined freestanding ELF 10976字节，仅_start导出、未执行。
+完整同源session14215 exit0；独立session verify也exit0。历史回执（2026-12-30引用复审：原target文件现场缺失，本段仅保留当时报告，不作为当前验收证据） SHA256 `70e54a031f12a559dbcd5efc6de3812a3658ef2bc95ac56c2c8770b53607e093`，427源码、20真实EXE/ELF产物、16必要性对照全部回放。adapter 56场景/904检查，原DNS SDK 356/21，显式server/DNS/HTTP回归8192敌对输入，所有16摘门严格编译后命中指定断言。严格无undefined freestanding ELF 10976字节，仅_start导出、未执行。
 
 本回执`scope=native_development_passed`、`fresh_boots=0`，仅原生模型及链接证据；adapter绑定字段仍UNPROVEN，未证实DNS query grant与实际UDP Policy完整InterfaceId一致，也没有NSS/Ring3/NIC或网络连接证据。root已委派DNS agent继续核查原Service open/send/close/队列/Policy门，并按op10/11与原UDP描述符实现applied DNS原子绑定、锁存失效及未handoff队列清退；不得据旧Exact SDK适配器推断TOCTOU闭合。源码及docs/network.md已改成与此边界一致，当前计划重新核对源码与文档后点名提交并双推。
 
@@ -2454,3 +2494,5 @@ bc687bc1453ecb45bcffddc991f2c0342d462ab1：DNS持久连接/4槽流水线，608�
 EDNS完整门已经实际结束，session66020为exit0，禁止继续poll。输出DNS_EDNS_OK status=milestone_passed shared=620 new_tests=12 edns_controls=14 pipeline_controls=10 fresh_boots=0；--verify-receipt也实际通过，输出DNS_EDNS_RECEIPT_OK shared=620 edns_controls=14 pipeline_controls=10 fresh_boots=0。根库network_runtime31/user_runtime169、DNS58、严格no_std/全目标Clippy全部通过；16份历史JSON原字节保留。上文03:35的full运行中描述是历史记录。
 
 本记录与EDNS源码/正式JSON将属于同一个中文里程碑提交。提交自身精确HEAD、main、两个远端及恢复ZIP路径/hash由target/network-dns-pipeline/checkpoint-latest.json记录；开机必须现场核对。停电前不再开启新模块或长测试。整体网络目标未完成，下一步回到网络账本覆盖矩阵，优先推进Ethernet IPv6/ND及对应原Runtime/Ring3通路，再逐项收口剩余能力。
+
+2026-12-30执行接续修订：r4外层退出1且无Python结束回执，formal仍running，另存interruption.json判定interrupted_not_passed；冻结输入无漂移，父进程缺失后仅停止该批遗留QEMU，不改原formal。r5不拼r4成功片段，使用同一冻结的prepare/逐step/finalize模式，controls0/1/2分别7/7/5业务变体且最后一段加worker正反；各段独立实际退出/完整日志，最终全体齐全并重核输入/工具/保护才生成通过回执。

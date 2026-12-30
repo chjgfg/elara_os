@@ -24,6 +24,8 @@ mod ipv4_tcp;
 mod ipv6;
 mod ipv6_addressing;
 mod ipv6_nd;
+mod ipv6_nud;
+pub use ipv6_nud::{NeighborMaintenance6, NeighborPoll6, NeighborSnapshot6};
 mod ipv6_ra;
 mod ipv6_rs;
 mod ipv6_tcp;
@@ -37,6 +39,14 @@ use super::{ipv6::nd::Address6, Ipv6};
 static INSTANCES: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy)]
 enum NeighborState {
+    Incomplete6 {
+        resolution: super::ipv6::nud::Resolution,
+        source: super::ipv6::addressing::AddressId6,
+    },
+    Nud6 {
+        reachable: super::ipv6::nud::Reachability,
+        router: bool,
+    },
     Pending {
         attempts: u8,
         retry_at: u64,
@@ -88,6 +98,7 @@ struct Neighbor {
     state: NeighborState,
 }
 struct Interface {
+    neighbor_detection6: super::ipv6::nud::Mode,
     ipv4_configuration: Configuration,
     ipv6: Option<Address6>,
     addressing: super::ipv6::addressing::State,
@@ -252,6 +263,7 @@ impl Network {
             echoes6: Queue::new(),
             echo6_epoch: Some(1),
             neighbors: [None; NEIGHBORS],
+            neighbor_detection6: super::ipv6::nud::Mode::ResolutionOnly,
             stats: InterfaceStats::default(),
         });
         self.interface_generations[at] = generation;
@@ -1166,6 +1178,10 @@ impl Network {
                         state: NeighborState::Pending { expires, .. },
                         ..
                     }) => now >= *expires,
+                    Some(Neighbor {
+                        state: NeighborState::Incomplete6 { .. } | NeighborState::Nud6 { .. },
+                        ..
+                    }) => false,
                 })
             })
             .ok_or(Error::NeighborFull)

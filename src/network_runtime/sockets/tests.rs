@@ -21,6 +21,10 @@ mod tcp6_tests;
 mod udp6_tests;
 #[path = "udp6/rx_tests.rs"]
 mod udp6_rx_tests;
+#[path = "udp6/nud_tests/mod.rs"]
+mod udp6_nud_tests;
+#[path = "nud_entropy/tests.rs"]
+mod nud_entropy_tests;
 #[path = "wire/tests.rs"]
 mod wire_tests;
 #[path = "tcp_rx/tests.rs"]
