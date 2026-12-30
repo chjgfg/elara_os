@@ -98,6 +98,139 @@ fn learn(n: &mut Network, i: InterfaceId, last: u8, lifetime: u16, now: u64) {
 }
 
 #[test]
+fn detect_ra_slla_routes_first_udp_as_stale_and_retires_old_mac() {
+    use crate::network::ipv6::nud::{Mode, State, Timers};
+    use crate::network::NeighborSnapshot6::Cached;
+    let (mut n, i, s) = setup(None);
+    n.set_ipv6_neighbor_detection(i, Mode::Detect(Timers::new(30_000, 1000).unwrap()), 1000)
+        .unwrap();
+    n.set_ipv6_router_discovery(i, true, 1000).unwrap();
+    learn(&mut n, i, 2, 300, 1000);
+    let cached = |last, state| {
+        Ok(Cached {
+            mac: mac(last),
+            state,
+            router: true,
+        })
+    };
+    assert_eq!(
+        n.ipv6_neighbor(i, router(2)),
+        cached(2, State::Stale),
+        "ND_RA_STALE"
+    );
+    assert!(matches!(
+        n.send_udp6(s, endpoint(), b"first", 1000),
+        Ok(SendOutcome::Queued { .. })
+    ));
+    let packet = n.take_transmit(i, &mut credit()).unwrap();
+    let eth = wire::ethernet(packet.as_bytes()).unwrap();
+    assert_eq!(eth.destination, mac(2));
+    assert_eq!(wire6::packet(eth.data).unwrap().protocol, 17);
+    learn(&mut n, i, 2, 300, 1010);
+    assert_eq!(
+        n.ipv6_neighbor(i, router(2)),
+        cached(2, State::Delay { until: 6000 }),
+        "ND_RA_SAME_MAC"
+    );
+    n.send_udp6(s, endpoint(), b"old", 1020).unwrap();
+    n.poll_ipv6_neighbors(i, 6000).unwrap();
+    let before = n.stats(i).unwrap().tx_discarded;
+    let mut changed = advertisement(2, 300);
+    changed.bytes[58..64].copy_from_slice(&mac(7).0);
+    checksum(&mut changed);
+    assert!(deliver(&mut n, i, changed.clone(), 2, 6001).is_err());
+    assert_eq!(n.stats(i).unwrap().tx_discarded, before);
+    deliver(&mut n, i, changed, 7, 6002).unwrap();
+    assert_eq!(n.ipv6_neighbor(i, router(2)), cached(7, State::Stale));
+    assert_eq!(n.stats(i).unwrap().tx_discarded, before + 2, "ND_RA_PURGE");
+    assert_eq!(
+        n.take_transmit(i, &mut credit()).err(),
+        Some(Error::WouldBlock)
+    );
+    n.send_udp6(s, endpoint(), b"fresh", 6002).unwrap();
+    let packet = n.take_transmit(i, &mut credit()).unwrap();
+    assert_eq!(
+        wire::ethernet(packet.as_bytes()).unwrap().destination,
+        mac(7)
+    );
+}
+
+#[test]
+fn bare_ra_changes_only_router_identity_even_on_withdrawal_or_pending_resolution() {
+    use crate::network::ipv6::nud::{Mode, State, Timers};
+    use crate::network::NeighborSnapshot6::{Absent, Cached};
+    let (mut n, i, s) = setup(None);
+    n.set_ipv6_neighbor_detection(i, Mode::Detect(Timers::new(30_000, 1000).unwrap()), 1000)
+        .unwrap();
+    n.set_ipv6_router_discovery(i, true, 1000).unwrap();
+    let bare = |n: &mut Network, lifetime, now| {
+        let mut p = advertisement(2, lifetime);
+        p.len = 56;
+        p.bytes[4..6].copy_from_slice(&16u16.to_be_bytes());
+        checksum(&mut p);
+        assert_eq!(deliver(n, i, p, 2, now), Ok(Receive::RouterAdvertisement));
+    };
+    bare(&mut n, 0, 1000);
+    assert_eq!(n.ipv6_neighbor(i, router(2)), Ok(Absent), "ND_RA_NO_MAC");
+    let target = Endpoint6 {
+        address: router(2),
+        port: 6000,
+    };
+    n.send_udp6(s, target, b"pending", 1000).unwrap();
+    let before = n.ipv6_neighbor(i, router(2));
+    bare(&mut n, 300, 1001);
+    assert_eq!(n.ipv6_neighbor(i, router(2)), before);
+    let ns = nd::unicast_solicitation(router(2), address(0, 1), mac(2));
+    let frame = wire::wrap_ethernet(ns, mac(2), mac(1));
+    n.ingest(i, frame.as_bytes(), 1002, &mut credit()).unwrap();
+    assert_eq!(
+        n.ipv6_neighbor(i, router(2)),
+        Ok(Cached {
+            mac: mac(2),
+            state: State::Stale,
+            router: true
+        }),
+        "ND_ROUTER_PENDING"
+    );
+    n.take_transmit(i, &mut credit()).unwrap();
+    n.send_udp6(s, target, b"first", 1003).unwrap();
+    n.take_transmit(i, &mut credit()).unwrap();
+    n.poll_ipv6_neighbors(i, 6003).unwrap();
+    n.take_transmit(i, &mut credit()).unwrap();
+    let host = nd::advertisement(router(2), address(0, 1), mac(2), true);
+    n.ingest(
+        i,
+        wire::wrap_ethernet(host, mac(2), mac(1)).as_bytes(),
+        6004,
+        &mut credit(),
+    )
+    .unwrap();
+    let reachable = |router| {
+        Ok(Cached {
+            mac: mac(2),
+            state: State::Reachable { until: 36004 },
+            router,
+        })
+    };
+    assert_eq!(n.ipv6_neighbor(i, router(2)), reachable(false));
+    bare(&mut n, 300, 6005);
+    assert_eq!(
+        n.ipv6_route(i, endpoint().address),
+        Ok(Route6::LearnedRouter {
+            next_hop: router(2)
+        })
+    );
+    bare(&mut n, 0, 6006);
+    assert_eq!(n.ipv6_route(i, endpoint().address), Ok(Route6::Unavailable));
+    n.ingest(i, frame.as_bytes(), 6007, &mut credit()).unwrap();
+    assert_eq!(
+        n.ipv6_neighbor(i, router(2)),
+        reachable(true),
+        "ND_ROUTER_WITHDRAWAL"
+    );
+}
+
+#[test]
 fn validated_ra_updates_managed_timers_atomically_without_confirming_neighbors() {
     use crate::network::ipv6::nud::{Mode, Parameters, SampleResult, SamplingStatus};
     let (mut n, i, _) = setup(None);
@@ -128,7 +261,11 @@ fn validated_ra_updates_managed_timers_atomically_without_confirming_neighbors()
     assert_eq!(pending.retransmit_ms(), 2000);
     assert_eq!(
         n.ipv6_neighbor(i, router(2)),
-        Ok(crate::network::NeighborSnapshot6::Absent)
+        Ok(crate::network::NeighborSnapshot6::Cached {
+            mac: mac(2),
+            state: crate::network::ipv6::nud::State::Stale,
+            router: true,
+        })
     );
     let route = n.ipv6_router_discovery(i).unwrap();
     let mut invalid = advertisement(3, 200);

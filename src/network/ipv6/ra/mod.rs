@@ -1,5 +1,5 @@
-//! Opt-in RA routing on an existing static IPv6 address. This does not assign
-//! addresses, trust advertised MACs, run timers, or implement SLAAC/NUD/SEND.
+//! Opt-in RA routing on an existing static IPv6 address. The engine may use
+//! a validated SLLA as a stale hint, never as reachability or SEND proof.
 use super::{wire, Ipv6, Ipv6Config};
 use crate::network::{Error, Mac, PacketError};
 
@@ -218,6 +218,7 @@ impl State {
 }
 pub(crate) struct Advertisement<'a> {
     source: Ipv6,
+    pub(crate) source_mac: Option<Mac>,
     router_lifetime: u16,
     bytes: &'a [u8],
 }
@@ -250,7 +251,7 @@ pub(crate) fn parse<'a>(
         return Err(PacketError::Checksum);
     }
     let mut at = 16;
-    let mut source_option = false;
+    let mut source_option = None;
     while at < data.len() {
         if data.len() - at < 2 {
             return Err(PacketError::Options);
@@ -261,7 +262,7 @@ pub(crate) fn parse<'a>(
         }
         match data[at] {
             1 => {
-                if size != 8 || source_option {
+                if size != 8 || source_option.is_some() {
                     return Err(PacketError::Options);
                 }
                 let mac = Mac(data[at + 2..at + 8]
@@ -270,7 +271,7 @@ pub(crate) fn parse<'a>(
                 if mac != source_mac || !mac.unicast() {
                     return Err(PacketError::Source);
                 }
-                source_option = true;
+                source_option = Some(mac);
             }
             3 if size != 32 || data[at + 2] > 128 => return Err(PacketError::Options),
             5 if size != 8 => return Err(PacketError::Options),
@@ -280,6 +281,7 @@ pub(crate) fn parse<'a>(
     }
     Ok(Advertisement {
         source: ip.source,
+        source_mac: source_option,
         router_lifetime: u16::from_be_bytes([data[6], data[7]]),
         bytes: data,
     })

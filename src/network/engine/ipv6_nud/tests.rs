@@ -101,6 +101,308 @@ fn resolved() -> (Network, InterfaceId, SocketId) {
 fn snapshot(n: &Network, i: InterfaceId) -> NeighborSnapshot6 {
     n.ipv6_neighbor(i, address(2)).unwrap()
 }
+fn solicitation(
+    n: &mut Network,
+    i: InterfaceId,
+    from: Ipv6,
+    sender: Mac,
+    now: u64,
+) -> Result<Receive, Error> {
+    let packet = nd::unicast_solicitation(from, address(1), sender);
+    let frame = wire::wrap_ethernet(packet, sender, mac(1));
+    n.ingest(i, frame.as_bytes(), now, &mut credit())
+}
+
+#[test]
+fn detect_ns_learns_stale_cancels_resolution_and_preserves_same_mac_probe() {
+    let (mut n, i, s) = setup();
+    send(&mut n, s, 1000).unwrap();
+    assert_eq!(
+        solicitation(&mut n, i, address(2), mac(2), 1001),
+        Ok(Receive::ReplyQueued)
+    );
+    assert_eq!(snapshot(&n, i), cached(State::Stale, false), "ND_NS_STALE");
+    let na_frame = n.take_transmit(i, &mut credit()).unwrap();
+    let eth = wire::ethernet(na_frame.as_bytes()).unwrap();
+    assert_eq!(wire6::packet(eth.data).unwrap().data[0], 136);
+    assert_eq!(n.stats(i).unwrap().tx_discarded, 1);
+    assert_eq!(
+        na(&mut n, i, 1002, mac(2), 0x60, true),
+        Ok(Receive::Ignored(Ignore::UnsolicitedNeighbor))
+    );
+    assert!(matches!(
+        send(&mut n, s, 1003),
+        Ok(SendOutcome::Queued { .. })
+    ));
+    n.take_transmit(i, &mut credit()).unwrap();
+    n.poll_ipv6_neighbors(i, 6003).unwrap();
+    let prior = snapshot(&n, i);
+    solicitation(&mut n, i, address(2), mac(2), 6004).unwrap();
+    assert_eq!(snapshot(&n, i), prior, "ND_NS_SAME_MAC");
+    let ns_frame = n.take_transmit(i, &mut credit()).unwrap();
+    assert_eq!(
+        super::super::ipv6_nd::solicitation_target(ns_frame.as_bytes()),
+        Some((address(1), address(2)))
+    );
+    n.take_transmit(i, &mut credit()).unwrap();
+    na(&mut n, i, 6005, mac(2), 0xe0, true).unwrap();
+    assert_eq!(
+        snapshot(&n, i),
+        cached(State::Reachable { until: 36005 }, true)
+    );
+    send(&mut n, s, 6005).unwrap();
+    solicitation(&mut n, i, address(2), mac(7), 6006).unwrap();
+    assert_eq!(
+        snapshot(&n, i),
+        NeighborSnapshot6::Cached {
+            mac: mac(7),
+            state: State::Stale,
+            router: true
+        },
+        "ND_NS_PRESERVE_ROUTER"
+    );
+    assert_eq!(n.stats(i).unwrap().tx_discarded, 2, "ND_NS_PURGE");
+    let reply = n.take_transmit(i, &mut credit()).unwrap();
+    assert_eq!(
+        wire::ethernet(reply.as_bytes()).unwrap().destination,
+        mac(7)
+    );
+}
+
+#[test]
+fn passive_capacity_reserves_demand_and_reclaims_only_for_outbound_resolution() {
+    let (mut n, i, s) = setup();
+    for last in 2..=10 {
+        assert_eq!(
+            solicitation(&mut n, i, address(last), mac(last), 1000),
+            Ok(Receive::ReplyQueued)
+        );
+        n.take_transmit(i, &mut credit()).unwrap();
+    }
+    assert_eq!(n.stats(i).unwrap().nd_learning_full, 1, "ND_FULL_COUNT");
+    assert_eq!(
+        n.ipv6_neighbor(i, address(10)),
+        Ok(NeighborSnapshot6::Absent)
+    );
+    let peer = Ipv4([10, 0, 0, 11]);
+    let arp = wire::arp_packet(1, mac(11), peer, Mac::BROADCAST, Ipv4([10, 0, 0, 1]));
+    assert_eq!(
+        n.ingest(i, arp.as_bytes(), 1000, &mut credit()),
+        Err(Error::NeighborFull),
+        "ND_NO_PASSIVE_EVICTION"
+    );
+    assert!(matches!(
+        send(&mut n, s, 1000),
+        Ok(SendOutcome::Queued { .. })
+    ));
+    let udp = n.take_transmit(i, &mut credit()).unwrap();
+    assert_eq!(wire::ethernet(udp.as_bytes()).unwrap().destination, mac(2));
+    let four = n.bind_udp(i, 7000).unwrap();
+    assert!(
+        matches!(
+            n.send_udp(
+                four,
+                Endpoint {
+                    address: peer,
+                    port: 8000
+                },
+                b"arp",
+                1000
+            ),
+            Ok(SendOutcome::Resolving { .. })
+        ),
+        "ND_RECLAIM_V4"
+    );
+    n.take_transmit(i, &mut credit()).unwrap();
+    assert_eq!(
+        n.ipv6_neighbor(i, address(3)),
+        Ok(NeighborSnapshot6::Absent)
+    );
+    assert!(
+        matches!(
+            n.send_udp6(
+                s,
+                Endpoint6 {
+                    address: address(10),
+                    port: 6000
+                },
+                b"v6",
+                1000
+            ),
+            Ok(SendOutcome::Resolving { .. })
+        ),
+        "ND_RECLAIM_V6"
+    );
+    assert_eq!(
+        n.ipv6_neighbor(i, address(4)),
+        Ok(NeighborSnapshot6::Absent)
+    );
+    n.interface_mut(i.slot).stats.nd_learning_full = u64::MAX;
+    solicitation(&mut n, i, address(12), mac(12), 1000).unwrap();
+    assert_eq!(n.stats(i).unwrap().nd_learning_full, u64::MAX);
+    assert_eq!(
+        snapshot(&n, i),
+        cached(State::Delay { until: 6000 }, false),
+        "ND_KEEP_DEMAND"
+    );
+    assert!(n
+        .interface(i.slot)
+        .neighbors
+        .iter()
+        .flatten()
+        .any(|v| v.address == peer));
+    assert_eq!(
+        n.ipv6_neighbor(i, address(10)),
+        Ok(NeighborSnapshot6::Incomplete(ResolutionStatus::Queued {
+            accepted: 0
+        }))
+    );
+}
+
+#[test]
+fn ns_requires_valid_admitted_option_and_real_local_target() {
+    let (mut n, i, _) = setup();
+    let packet = nd::unicast_solicitation(address(2), address(1), mac(2));
+    let frame = wire::wrap_ethernet(packet.clone(), mac(2), mac(1));
+    assert_eq!(
+        n.ingest(i, frame.as_bytes(), 1000, &mut Budget::new(0, 0, 0)),
+        Err(Error::BudgetExhausted)
+    );
+    n.set_filter(i, Policy::new(Action::Drop, Action::Allow))
+        .unwrap();
+    assert_eq!(
+        n.ingest(i, frame.as_bytes(), 1000, &mut credit()),
+        Ok(Receive::Ignored(Ignore::Filtered))
+    );
+    n.set_filter(i, Policy::new(Action::Allow, Action::Allow))
+        .unwrap();
+    let wrong = nd::unicast_solicitation(address(2), address(3), mac(2));
+    assert_eq!(
+        n.ingest(
+            i,
+            wire::wrap_ethernet(wrong, mac(2), mac(1)).as_bytes(),
+            1000,
+            &mut credit()
+        ),
+        Ok(Receive::Ignored(Ignore::NotForUs))
+    );
+    let mut corrupt = packet.clone();
+    corrupt.bytes[42] ^= 1;
+    let mut duplicate = packet.clone();
+    duplicate.bytes.copy_within(64..72, 72);
+    duplicate.len = 80;
+    let fix = |p: &mut Frame| {
+        p.bytes[4..6].copy_from_slice(&((p.len - 40) as u16).to_be_bytes());
+        p.bytes[42..44].fill(0);
+        let ip = wire6::packet(p.as_bytes()).unwrap();
+        let sum = wire6::transport_checksum(ip.source, ip.destination, 58, ip.data);
+        p.bytes[42..44].copy_from_slice(&sum.to_be_bytes());
+    };
+    fix(&mut duplicate);
+    for (bad, sender, reason) in [
+        (duplicate, mac(2), PacketError::Options),
+        (corrupt, mac(2), PacketError::Checksum),
+        (packet.clone(), mac(3), PacketError::Source),
+    ] {
+        assert_eq!(
+            n.ingest(
+                i,
+                wire::wrap_ethernet(bad, sender, mac(1)).as_bytes(),
+                1000,
+                &mut credit()
+            ),
+            Err(reason.into())
+        );
+    }
+    let mut bare = packet;
+    bare.len = 64;
+    fix(&mut bare);
+    assert_eq!(
+        n.ingest(
+            i,
+            wire::wrap_ethernet(bare, mac(2), mac(1)).as_bytes(),
+            1000,
+            &mut credit()
+        ),
+        Ok(Receive::ReplyQueued)
+    );
+    let dad = nd::solicitation(Ipv6::UNSPECIFIED, address(1), mac(2));
+    assert_eq!(
+        n.ingest(
+            i,
+            wire::wrap_ethernet(dad, mac(2), address(1).solicited_node().multicast_mac())
+                .as_bytes(),
+            1000,
+            &mut credit()
+        ),
+        Ok(Receive::ReplyQueued)
+    );
+    assert!(
+        n.interface(i.slot).neighbors.iter().all(Option::is_none),
+        "ND_NO_IMPLICIT_MAC"
+    );
+    n.set_link(i, false).unwrap();
+    n.set_link(i, true).unwrap();
+    assert_eq!(
+        solicitation(&mut n, i, address(2), mac(2), 1000),
+        Ok(Receive::Ignored(Ignore::TentativeAddress))
+    );
+    assert_eq!(snapshot(&n, i), NeighborSnapshot6::Absent);
+}
+
+#[test]
+fn admitted_ns_learning_is_independent_of_reply_and_failed_sends_do_not_pin() {
+    let (mut n, i, s) = setup();
+    n.set_filter(i, Policy::new(Action::Allow, Action::Drop))
+        .unwrap();
+    assert_eq!(
+        solicitation(&mut n, i, address(2), mac(2), 1000),
+        Err(Error::Filtered)
+    );
+    assert_eq!(
+        snapshot(&n, i),
+        cached(State::Stale, false),
+        "ND_RX_INDEPENDENT"
+    );
+    assert_eq!(send(&mut n, s, 1000), Err(Error::Filtered));
+    n.set_filter(i, Policy::new(Action::Allow, Action::Allow))
+        .unwrap();
+    while !n.interface(i.slot).transmit.full() {
+        solicitation(&mut n, i, address(2), mac(2), 1000).unwrap();
+    }
+    assert_eq!(send(&mut n, s, 1000), Err(Error::TransmitFull));
+    assert_eq!(
+        solicitation(&mut n, i, address(3), mac(3), 1000),
+        Err(Error::TransmitFull)
+    );
+    assert_eq!(
+        n.ipv6_neighbor(i, address(3)),
+        Ok(NeighborSnapshot6::Cached {
+            mac: mac(3),
+            state: State::Stale,
+            router: false
+        })
+    );
+    assert_eq!(snapshot(&n, i), cached(State::Stale, false));
+    assert!(
+        n.interface(i.slot)
+            .neighbors
+            .iter()
+            .flatten()
+            .all(|entry| matches!(
+                entry.state,
+                NeighborState::Nud6 {
+                    usage: NeighborUse6::Passive,
+                    ..
+                }
+            )),
+        "ND_NO_FAILED_PIN"
+    );
+    n.set_link(i, false).unwrap();
+    n.set_link(i, true).unwrap();
+    assert_eq!(snapshot(&n, i), NeighborSnapshot6::Absent);
+}
+
 fn cached(state: State, router: bool) -> NeighborSnapshot6 {
     NeighborSnapshot6::Cached {
         mac: mac(2),
@@ -756,18 +1058,18 @@ fn offlink() -> Endpoint6 {
     }
 }
 fn learn_router(n: &mut Network, i: InterfaceId, last: u8) {
+    // These two tests specifically require address resolution. Advertise a
+    // router without SLLA, so it supplies a route but no usable MAC.
     let mut frame = Frame::empty();
-    frame.len = 64;
+    frame.len = 56;
     frame.bytes[0] = 0x60;
-    frame.bytes[4..6].copy_from_slice(&24u16.to_be_bytes());
+    frame.bytes[4..6].copy_from_slice(&16u16.to_be_bytes());
     frame.bytes[6] = 58;
     frame.bytes[7] = 255;
     frame.bytes[8..24].copy_from_slice(&router(last).0);
     frame.bytes[24..40].copy_from_slice(&Ipv6::ALL_NODES.0);
     frame.bytes[40] = 134;
     frame.bytes[46..48].copy_from_slice(&300u16.to_be_bytes());
-    frame.bytes[56..58].copy_from_slice(&[1, 1]);
-    frame.bytes[58..64].copy_from_slice(&mac(last).0);
     let ip = wire6::packet(frame.as_bytes()).unwrap();
     let sum = wire6::transport_checksum(ip.source, ip.destination, 58, ip.data);
     frame.bytes[42..44].copy_from_slice(&sum.to_be_bytes());

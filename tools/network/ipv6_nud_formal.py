@@ -34,14 +34,14 @@ PREFIXES = ('src/network/engine/ipv6_nud/', 'src/network/ipv6/nud/',
             'src/user_runtime/baremetal/external/nud/', 'tools/network/ipv6_nud_')
 
 
-def inputs():
+def inputs(contract=CONTRACT, receipt=RECEIPT):
     result = base.inputs()
-    result.pop(RECEIPT, None)
-    result[CONTRACT] = dict(bytes=(ROOT/CONTRACT).stat().st_size, sha256=digest(ROOT/CONTRACT))
+    result.pop(receipt, None)
+    result[contract] = dict(bytes=(ROOT/contract).stat().st_size, sha256=digest(ROOT/contract))
     return dict(sorted(result.items()))
 
 
-def ownership():
+def ownership(tracked=TRACKED, prefixes=PREFIXES):
     protected = json.loads((ROOT/'target/network-manual-apply/lease-block-formal-r1/ownership.json').read_bytes())['protected']
     assert len(protected) == 47
     assert all(digest(ROOT/n) == h for n, h in protected.items())
@@ -49,7 +49,7 @@ def ownership():
     owned = []
     for name in sorted(changed):
         if name in protected: continue
-        assert name in TRACKED or name.startswith(PREFIXES), 'unclassified change '+name
+        assert name in tracked or name.startswith(prefixes), 'unclassified change '+name
         assert (ROOT/name).is_file(); owned.append(name)
     return dict(files=owned, protected=protected)
 
@@ -81,14 +81,18 @@ def toolchain():
     return result
 
 
-def worker(kind, out):
+def roster(frozen):
+    return json.loads(frozen[ROSTER])['identities']
+
+
+def worker(kind, out, *, spec=sys.modules[__name__]):
     if kind == 'native':
         import tls_provider_acceptance as native
         scope = json.loads((out/'ownership.json').read_bytes())
-        native.native(out/'native', expected_tests=1481,
+        native.native(out/'native', expected_tests=spec.expected()['shared_tests'],
                       extra_rust=[n for n in scope['files'] if n.endswith('.rs')])
         report = json.loads((out/'native/native.json').read_bytes())
-        assert report['identities'] == json.loads((ROOT/ROSTER).read_bytes())['identities'], 'exact shared test roster'
+        assert report['identities'] == spec.roster({ROSTER: (ROOT/ROSTER).read_bytes()}), 'exact shared test roster'
         dep = report['dependency']
         shutil.copyfile(ROOT/dep['path'], out/'native/libsmoltcp.rlib')
         assert digest(out/'native/libsmoltcp.rlib') == dep['sha256']
@@ -96,10 +100,10 @@ def worker(kind, out):
         import ipv6_nud_controls as controls
         dep = json.loads((out/'native/native.json').read_bytes())['dependency']
         library = ROOT/dep['path']; assert digest(library) == dep['sha256']
-        controls.run(out/'controls', library, part=int(kind[-1]))
-    elif kind == 'guest':
+        controls.run(out/'controls', library, part=int(kind[-1]), roster=getattr(spec, 'CASES', controls.CASES))
+    elif kind in ('guest', 'learning'):
         import ipv6_nud_guest as guest
-        guest.run(out/'guest')
+        guest.run(out/kind, learning=kind == 'learning')
     elif kind == 'regressions':
         import netd_supervision_acceptance as regression
         regression.regressions(out/'regressions')
@@ -124,46 +128,47 @@ def products(out):
             and (p.suffix in suffixes or 'users' in p.relative_to(out).parts)]
 
 
-def prepare(out):
+def prepare(out, *, spec=sys.modules[__name__]):
     out = out.resolve()
     assert out.is_relative_to(ROOT/'target/network-manual-apply') and not out.exists()
-    assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip() == BASELINE
-    scope, frozen, versions = ownership(), inputs(), toolchain()
+    assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip() == spec.BASELINE
+    scope, frozen, versions = spec.ownership(), spec.inputs(), toolchain()
     out.mkdir(); save(out/'ownership.json', scope); save(out/'inputs.json', frozen)
     save(out/'toolchain.json', versions)
     with tarfile.open(out/'frozen-inputs.tar.gz', 'x:gz') as archive:
         for name in frozen: archive.add(ROOT/name, arcname=name, recursive=False)
-    state = expected(); state['status'] = 'running'; save(out/'formal.json', state)
+    state = spec.expected(); state['status'] = 'running'; save(out/'formal.json', state)
     print('NUD_FREEZE_READY inputs='+str(len(frozen))+' owned='+str(len(scope['files']))+' protected=47', flush=True)
 
 
-def finalize(out):
+def finalize(out, *, spec=sys.modules[__name__]):
     out = out.resolve()
     assert json.loads((out/'formal.json').read_bytes())['status'] == 'running'
     frozen = json.loads((out/'inputs.json').read_bytes())
     versions = json.loads((out/'toolchain.json').read_bytes())
     scope = json.loads((out/'ownership.json').read_bytes())
-    for name in STEPS:
+    for name in spec.STEPS:
         row = json.loads((out/(name+'-execution.json')).read_bytes())
         assert row['name'] == name and row['exit_code'] == 0
         assert row['log_sha256'] == digest(out/row['log'])
-    assert frozen == inputs(), 'frozen input drift'
+    assert frozen == spec.inputs(), 'frozen input drift'
     assert versions == toolchain(), 'toolchain identity drift'
     assert all(digest(ROOT/n) == h for n, h in scope['protected'].items())
-    save(out/'formal.json', expected())
+    result = spec.expected()
+    save(out/'formal.json', result)
     save(out/'evidence-members.json', {p.relative_to(out).as_posix(): dict(bytes=p.stat().st_size, sha256=digest(p))
                                       for p in products(out)})
-    print('NUD_FORMAL_RESULTS_OK shared=1481 controls=20 boots=9 full_ipv6=false', flush=True)
+    print('NUD_FORMAL_RESULTS_OK shared={shared_tests} controls={business_controls} boots={total_boots} full_ipv6=false'.format(**result), flush=True)
 
 
-def run_step(kind, out):
+def run_step(kind, out, *, spec=sys.modules[__name__]):
     out = out.resolve()
     assert json.loads((out/'formal.json').read_bytes())['status'] == 'running'
-    assert json.loads((out/'inputs.json').read_bytes()) == inputs(), 'frozen input drift before step'
+    assert json.loads((out/'inputs.json').read_bytes()) == spec.inputs(), 'frozen input drift before step'
     assert json.loads((out/'toolchain.json').read_bytes()) == toolchain(), 'toolchain drift before step'
-    execute(out, kind, [sys.executable, '-X', 'utf8', '-B', '-u', Path(__file__).resolve(),
+    execute(out, kind, [sys.executable, '-X', 'utf8', '-B', '-u', Path(spec.__file__).resolve(),
                         '--out-dir', out, '--worker', kind])
-    assert json.loads((out/'inputs.json').read_bytes()) == inputs(), 'frozen input drift after step'
+    assert json.loads((out/'inputs.json').read_bytes()) == spec.inputs(), 'frozen input drift after step'
 
 
 def run(out):

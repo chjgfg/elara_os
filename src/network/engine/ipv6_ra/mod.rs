@@ -108,6 +108,7 @@ impl Network {
                 crate::network::ipv6::nud::Mode::Detect(timers.advertised(base, retransmit)?)
             }
         };
+        let source_mac = advertisement.source_mac;
         let updated = i.router_discovery.apply(advertisement, now)?;
         self.interface_mut(at).router_discovery = updated;
         self.interface_mut(at).addressing = addressing;
@@ -116,6 +117,11 @@ impl Network {
         state.solicitation = crate::network::ipv6::rs::RouterSolicitation6::RouterReceived {
             accepted: state.solicitation.accepted(),
         };
+        self.observe_neighbor6(
+            at,
+            ip.source,
+            super::ipv6_nud::Observation6::Router(source_mac),
+        )?;
         self.purge_ra_transmit(at, false)?;
         Ok(Receive::RouterAdvertisement)
     }

@@ -10,6 +10,8 @@ use crate::network::ipv6::{
 };
 use crate::network::AddressState6;
 use core::matches;
+mod learning;
+pub(super) use learning::Observation6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NeighborSnapshot6 {
@@ -126,7 +128,10 @@ impl Network {
                     ..
                 }) => NeighborSnapshot6::Incomplete(resolution.status()),
                 Some(Neighbor {
-                    state: NeighborState::Nud6 { reachable, router },
+                    state:
+                        NeighborState::Nud6 {
+                            reachable, router, ..
+                        },
                     ..
                 }) => NeighborSnapshot6::Cached {
                     mac: reachable.mac(),
@@ -192,17 +197,21 @@ impl Network {
         now: u64,
         timers: Timers,
     ) -> Result<SendOutcome<Ipv6>, Error> {
-        let slot = self.neighbor_slot(at, hop, now)?;
+        let slot = self.neighbor_slot(at, hop, now, Direction::Egress)?;
         let bytes = packet.len;
         if let Some(mut neighbor) = self.interface(at).neighbors[slot].filter(|n| n.address == hop)
         {
-            if let NeighborState::Nud6 { reachable, .. } = &mut neighbor.state {
+            if let NeighborState::Nud6 {
+                reachable, usage, ..
+            } = &mut neighbor.state
+            {
                 match reachable.for_send(now, timers)? {
                     SendDecision::Cached { mac: target } => {
                         let Link::Ethernet(mac) = self.interface(at).config.link else {
                             return Err(Error::InvalidConfig);
                         };
                         self.enqueue(at, wire::wrap_ethernet(packet, mac, target))?;
+                        *usage = NeighborUse6::Demand;
                         self.interface_mut(at).neighbors[slot] = Some(neighbor);
                         return Ok(SendOutcome::Queued { bytes });
                     }
@@ -249,6 +258,7 @@ impl Network {
                 state: NeighborState::Incomplete6 {
                     resolution,
                     source: binding,
+                    router: self.interface(at).router_discovery.is_router(hop, now),
                 },
             });
             return Ok(SendOutcome::Resolving {
@@ -262,6 +272,7 @@ impl Network {
         let NeighborState::Incomplete6 {
             mut resolution,
             source,
+            ..
         } = self.interface(at).neighbors[slot]
             .expect("pending original entry")
             .state
@@ -459,7 +470,9 @@ impl Network {
             return Ok(Receive::Ignored(Ignore::UnsolicitedNeighbor));
         };
         let mut neighbor = self.interface(at).neighbors[slot].expect("located original neighbor");
-        if !neighbor.published {
+        if !neighbor.published
+            && (solicited || matches!(neighbor.state, NeighborState::Incomplete6 { .. }))
+        {
             return Ok(Receive::Ignored(Ignore::UnsolicitedNeighbor));
         }
         let mut remove_router = false;
@@ -469,6 +482,7 @@ impl Network {
             NeighborState::Incomplete6 {
                 mut resolution,
                 source,
+                ..
             } => {
                 if self.address_binding6(source).is_err() {
                     self.retire_neighbor6(at, slot, Retirement6::SourceRetired)?;
@@ -490,6 +504,7 @@ impl Network {
             NeighborState::Nud6 {
                 mut reachable,
                 router: was_router,
+                ..
             } => {
                 let mac = target_mac.unwrap_or(reachable.mac());
                 let changed = mac != reachable.mac();
@@ -518,13 +533,15 @@ impl Network {
         if cancel_probe {
             self.purge_neighbor_probes6(at, target);
         }
-        let previous_router = match neighbor.state {
-            NeighborState::Nud6 { router, .. } => router,
-            _ => false,
+        let (previous_router, usage) = match neighbor.state {
+            NeighborState::Nud6 { router, usage, .. } => (router, usage),
+            NeighborState::Incomplete6 { router, .. } => (router, NeighborUse6::Demand),
+            _ => unreachable!("NUD mode rejects legacy entries"),
         };
         neighbor.state = NeighborState::Nud6 {
             reachable: new_reachable,
             router: if replace { router } else { previous_router },
+            usage,
         };
         if cancel_probe {
             neighbor.queued = false;
@@ -587,7 +604,9 @@ impl Network {
                 n.address == target
                     && n.queued
                     && match n.state {
-                        NeighborState::Incomplete6 { resolution, source } => {
+                        NeighborState::Incomplete6 {
+                            resolution, source, ..
+                        } => {
                             matches!(resolution.status(), ResolutionStatus::Queued { .. })
                                 && self.address_binding6(source).is_ok()
                                 && ip.source == source.address()

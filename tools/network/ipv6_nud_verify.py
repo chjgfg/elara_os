@@ -82,16 +82,16 @@ def runtime_source(e, prefix, original, *, mutation=None, worker=None):
     return re.sub(r'#\[path = "([^"]+)"\]', rewrite, harness)
 
 
-def business(e):
+def business(e, roster=controls.CASES):
     state = e.load('controls/controls.json')
     require(state['status'] == 'business_controls_passed' and state['guest'] is False and
             state['host_stack_bytes'] == 16777216, 'actual original host controls')
     require(state['sources'] == {n: sha(d) for n, d in e.frozen.items() if n.startswith('src/') and n.endswith('.rs')},
             'all controls use frozen original sources')
-    require(len(state['controls']) == len(controls.CASES) == 19, 'complete business control roster')
+    require(len(state['controls']) == len(roster), 'complete business control roster')
     network = {n.removeprefix('src/network/'): text(d) for n, d in e.frozen.items()
                if n.startswith('src/network/') and n.endswith('.rs')}
-    for row, case in zip(state['controls'], controls.CASES):
+    for row, case in zip(state['controls'], roster):
         name, file, old, new, guard = case
         require([row[k] for k in ('name', 'file', 'old', 'new', 'guard')] == list(case), 'exact business control identity')
         value = text(e.frozen['src/'+file]); require(value.count(old) == 1, 'unique business mutation')
@@ -121,21 +121,28 @@ def business(e):
                 row['test']['exit'] == code and row['guard'] in row['test']['command'] and '--exact' in row['test']['command'] and
                 ('1 passed; 0 failed' if not code else '0 passed; 1 failed') in row['test']['output'], 'worker host business result')
         if code: require('NUD_WORKER_NO_FALLBACK' in row['test']['output'], 'worker no-fallback necessity')
-    return 20
+    return len(roster)+1
 
 
-def lifecycle(e):
-    state = e.load('guest/development.json')
+def lifecycle(e, *, learning=False):
+    if learning:
+        import ipv6_nd_learning_wire as replay
+        root, modes = 'learning/', {'ra', 'ns', 'bare'}
+        feature, expected_refusals = 'network-ipv6-nd-learning-probe', 23
+    else:
+        root, modes, replay = 'guest/', {'confirm', 'fail'}, wire
+        feature, expected_refusals = 'network-ipv6-nud-probe', 19
+    state = e.load(root+'development.json')
     require(state['status'] == 'development_lifecycle_passed' and not state['formal'] and
-            set(state['boots']) == {'confirm', 'fail'}, 'complete actual two-boot subset')
-    source = safe_members(e.read('guest/frozen-sources.tar.gz'))
+            set(state['boots']) == modes, 'complete actual boot subset')
+    source = safe_members(e.read(root+'frozen-sources.tar.gz'))
     require({n: sha(d) for n, d in source.items()} == state['sources'] and
             all(e.frozen[n] == d for n, d in source.items()), 'exact guest and matrix frozen inputs')
-    image = e.load('guest/image/kernel-build.json'); kernel = e.read('guest/image/kernel.bin')
-    require(image['features'] == ['network-ipv6-nud-probe'] and image['source'] == state['sources'] and
+    image = e.load(root+'image/kernel-build.json'); kernel = e.read(root+'image/kernel.bin')
+    require(image['features'] == [feature] and image['source'] == state['sources'] and
             image['build']['exit_code'] == image['clippy']['exit_code'] == 0 and sha(kernel) == image['artifact']['sha256'],
             'actual strict NUD kernel and frozen source')
-    compressed = e.read('guest/image/initial.raw.zlib')
+    compressed = e.read(root+'image/initial.raw.zlib')
     reference = state['volume']['initial']
     require(sha(compressed) == reference['sha256'] and len(compressed) == reference['bytes'], 'actual initial guest volume')
     initial = zlib.decompress(compressed); window = initial[volume.BLOCK:2*volume.BLOCK]
@@ -148,51 +155,58 @@ def lifecycle(e):
     summaries = {}; refusals = 0
     for mode, boot in state['boots'].items():
         require(boot['status'] == 'development_boot_passed' and not boot['fixture_errors'], 'actual error-free NUD boot')
-        observed = e.load('guest/'+mode+'-raw.json')
+        observed = e.load(root+mode+'-raw.json')
         identity = dict(mode=mode, kernel_sha256=sha(kernel), disk_before_sha256=sha(initial))
         require(observed['identity'] == identity, 'actual NUD boot image identity')
         guest.h.config.observation_guard(observed, boot['run'], identity)
         guest.h.kernel_guard(boot['run'], 'allowed', 'intx', 'max', 'cold')
         command = boot['run']['command']
-        require(Path(command[command.index('-kernel')+1]).resolve() == e.folder/'guest/image/kernel.bin', 'actual executed NUD kernel')
+        require(Path(command[command.index('-kernel')+1]).resolve() == e.folder/root/'image/kernel.bin', 'actual executed NUD kernel')
         require(Path(command[0]).resolve() == Path(e.load('toolchain.json')['qemu']['path']), 'actual frozen NUD emulator')
-        result = wire.verify(boot['run']['stdout'], boot['backend_events'], mode)
+        result = replay.verify(boot['run']['stdout'], boot['backend_events'], mode)
         require(result == boot['wire'], 'independent original-byte NUD replay')
-        rejected = wire.controls(boot['run']['stdout'], boot['backend_events'], mode)
+        rejected = replay.controls(boot['run']['stdout'], boot['backend_events'], mode)
         refusals += len(rejected); summaries[mode] = result
-    require(refusals == 19, 'complete wire semantic necessity controls')
+    require(refusals == expected_refusals, 'complete wire semantic necessity controls')
     return summaries, refusals
 
 
-def audit(e, current=False):
+def audit(e, current=False, *, spec=contract):
     require(set(e.blobs) == set(e.files)|{'evidence-members.json'}, 'complete evidence member roster')
     for name, item in e.files.items():
         require(dict(bytes=len(e.read(name)), sha256=sha(e.read(name))) == item, 'exact evidence bytes '+name)
     frozen = e.load('inputs.json')
     require({n: dict(bytes=len(d), sha256=sha(d)) for n, d in e.frozen.items()} == frozen, 'exact full frozen source archive')
-    if current: require(frozen == contract.inputs(), 'unchanged live frozen inputs')
+    if current: require(frozen == spec.inputs(), 'unchanged live frozen inputs')
     tools = e.load('toolchain.json')
     require(set(tools) == {'rustc', 'cargo', 'qemu', 'zig'} and
             all(row['version'] and re.fullmatch('[0-9a-f]{64}', row['sha256']) for row in tools.values()),
             'complete actual compiler and emulator identities')
-    if current: require(tools == contract.toolchain(), 'unchanged actual toolchain')
-    require(e.load('formal.json') == contract.expected(), 'complete unexpanded passed formal contract')
+    if current: require(tools == spec.toolchain(), 'unchanged actual toolchain')
+    expected = spec.expected()
+    require(e.load('formal.json') == expected, 'complete unexpanded passed formal contract')
     scope = e.load('ownership.json')
     require(len(scope['protected']) == 47, 'complete protected ownership roster')
-    if current: require(all(contract.digest(ROOT/n) == h for n, h in scope['protected'].items()), 'unchanged protected external inputs')
-    for name in contract.STEPS:
+    if current: require(all(spec.digest(ROOT/n) == h for n, h in scope['protected'].items()), 'unchanged protected external inputs')
+    for name in spec.STEPS:
         row = e.load(name+'-execution.json')
         require(row['name'] == name and row['exit_code'] == 0 and row['log'] == name+'.log' and
                 row['log_sha256'] == sha(e.read(name+'.log')), 'completed actual formal step '+name)
     native = e.load('native/native.json')
-    require(len(native['identities']) == len(set(native['identities'])) == 1481 and
-            native['identities'] == e.load('frozen/'+contract.ROSTER)['identities'] and
-            '1481 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' in native['run']['output'], 'complete original shared native run')
+    require(len(native['identities']) == len(set(native['identities'])) == expected['shared_tests'] and
+            native['identities'] == spec.roster(e.frozen) and
+            str(expected['shared_tests'])+' passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' in native['run']['output'], 'complete original shared native run')
     for row in [native['compile'], native['listing'], native['run'], native['format'], native['clippy'], *native['no_std'].values()]:
         require(foundation.code(row) == 0, 'strict native build format Clippy and no_std')
     require(set(native['no_std']) == {'network', 'runtime', 'user', 'user-large'}, 'all four no_std roots')
     require(sha(e.read('native/libsmoltcp.rlib')) == native['dependency']['sha256'], 'actual frozen native dependency')
-    count = business(e); summaries, refusals = lifecycle(e)
+    count = business(e, getattr(spec, 'CASES', controls.CASES))
+    require(count == expected['business_controls'], 'exact control count')
+    summaries, refusals = lifecycle(e)
+    if 'learning' in spec.STEPS:
+        learned, additional = lifecycle(e, learning=True)
+        summaries.update(learned); refusals += additional
+        require(set(scope['files']) == spec.TRACKED-{spec.RECEIPT}, 'exact ND learning scope')
     defaults.regressions(e, {n: item['sha256'] for n, item in frozen.items()})
     foundation.default_kernel(e, frozen)
     manifest = e.load('default-image/image.json')
@@ -208,11 +222,11 @@ def audit(e, current=False):
     require(profile == smoke['build_profile'] == 'CurrentManualApply', 'current release observation profile')
     require(smoke['status'] == 'development_passed' and smoke['ring3'] and not smoke['manual_apply'] and
             smoke['windows_configuration_changes'] == 0 and smoke['disk_after_sha256'] == sha(disk), 'actual default compatibility and final disk')
-    return dict(shared=1481, no_std=4, business_controls=count, wire_semantic_refusals=refusals,
-                boots=9, summaries=summaries, full_ipv6=False, complete_nud=False, complete_network_plan=False)
+    return dict(shared=expected['shared_tests'], no_std=4, business_controls=count, wire_semantic_refusals=refusals,
+                boots=expected['total_boots'], summaries=summaries, full_ipv6=False, complete_nud=False, complete_network_plan=False)
 
 
-def semantic_controls(e):
+def semantic_controls(e, *, spec=contract):
     cases = [
         ('declared-scope', 'formal.json', lambda d: d.update(shared_tests=1473), 'complete unexpanded passed formal contract'),
         ('shared-roster', 'native/native.json', lambda d: d['identities'].pop(), 'complete original shared native run'),
@@ -226,10 +240,16 @@ def semantic_controls(e):
         ('release-linked-library', 'default-image/netd-build.json', lambda d: d['library'].update(
             sha256='0'*64), 'actual loaded manual Apply library'),
     ]
+    if 'learning' in spec.STEPS:
+        cases.extend([
+            ('missing-bare', 'learning/development.json', lambda d: d['boots'].pop('bare'), 'complete actual boot subset'),
+            ('wrong-profile', 'learning/image/kernel-build.json', lambda d: d.update(features=['network-ipv6-nud-probe']),
+             'actual strict NUD kernel and frozen source'),
+        ])
     rejected = []
     for label, name, mutate, gate in cases:
         value = e.load(name); mutate(value)
-        try: audit(Evidence(e.blobs, e.folder, {name: value}))
+        try: audit(Evidence(e.blobs, e.folder, {name: value}), spec=spec)
         except (AssertionError, RuntimeError) as error:
             require(str(error) == gate, 'semantic control hit wrong gate '+label+': '+str(error))
             rejected.append(label)
@@ -237,7 +257,7 @@ def semantic_controls(e):
     return rejected
 
 
-def run(folder, out, receipt):
+def run(folder, out, receipt, *, spec=contract):
     folder, out = folder.resolve(), out.resolve()
     require(folder.is_relative_to(ROOT/'target/network-manual-apply') and
             out.is_relative_to(ROOT/'target/network-manual-apply') and not out.exists(), 'owned new verification directory')
@@ -245,7 +265,7 @@ def run(folder, out, receipt):
     blobs = {name: (folder/name).read_bytes() for name in manifest}
     blobs['evidence-members.json'] = (folder/'evidence-members.json').read_bytes()
     evidence = Evidence(blobs, folder)
-    before = audit(evidence, current=True); rejected = semantic_controls(evidence)
+    before = audit(evidence, current=True, spec=spec); rejected = semantic_controls(evidence, spec=spec)
     out.mkdir(); archive = out/'evidence.tar.gz'
     with tarfile.open(archive, 'x:gz') as tar:
         for name, data in blobs.items():
@@ -259,17 +279,17 @@ def run(folder, out, receipt):
         path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(data)
     restored = {name: (destination/name).read_bytes() for name in imported}
     restored_evidence = Evidence(restored, folder)
-    require(audit(restored_evidence) == before and semantic_controls(restored_evidence) == rejected,
+    require(audit(restored_evidence, spec=spec) == before and semantic_controls(restored_evidence, spec=spec) == rejected,
             'complete semantic replay and designated refusals after disk reimport')
-    result = dict(status='milestone_passed', schema='elara.ipv6-nud-acceptance.v1', **before,
+    result = dict(status='milestone_passed', schema=spec.expected()['schema'].replace('-results.', '-acceptance.'), **before,
                   formal_origin=folder.relative_to(ROOT).as_posix(), members=len(blobs), roundtrip=True,
                   archive_sha256=sha(archive.read_bytes()), protected=47, main_merged=False, pushed=False,
                   matrix_semantic_refusals=rejected,
                   default_nud_enabled=False, public_connections=0, windows_configuration_changes=0)
-    contract.save(out/'verification.json', result)
+    spec.save(out/'verification.json', result)
     require(receipt.is_relative_to(ROOT/'docs') and not receipt.exists(), 'new formal receipt only')
-    contract.save(receipt, result)
-    print('NUD_EVIDENCE_OK shared=1481 business_controls=20 wire_refusals=19 boots=9 protected=47 roundtrip=true', flush=True)
+    spec.save(receipt, result)
+    print('NUD_EVIDENCE_OK shared={shared} business_controls={business_controls} wire_refusals={wire_semantic_refusals} boots={boots} protected=47 roundtrip=true'.format(**before), flush=True)
     return result
 
 

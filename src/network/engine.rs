@@ -38,14 +38,21 @@ mod tcp_lifecycle;
 use super::{ipv6::nd::Address6, Ipv6};
 static INSTANCES: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy)]
+enum NeighborUse6 {
+    Passive,
+    Demand,
+}
+#[derive(Clone, Copy)]
 enum NeighborState {
     Incomplete6 {
         resolution: super::ipv6::nud::Resolution,
         source: super::ipv6::addressing::AddressId6,
+        router: bool,
     },
     Nud6 {
         reachable: super::ipv6::nud::Reachability,
         router: bool,
+        usage: NeighborUse6,
     },
     Pending {
         attempts: u8,
@@ -1115,7 +1122,7 @@ impl Network {
         }
         let slot = match existing {
             Some(slot) => slot,
-            None => self.neighbor_slot(at, hop, now)?,
+            None => self.neighbor_slot(at, hop, now, Direction::Egress)?,
         };
         let (attempts, expires) = match self.interface(at).neighbors[slot] {
             Some(Neighbor {
@@ -1161,6 +1168,7 @@ impl Network {
         at: usize,
         address: impl Into<NeighborAddress>,
         now: u64,
+        direction: Direction,
     ) -> Result<usize, Error> {
         let address = address.into();
         let entries = &self.interface(at).neighbors;
@@ -1182,6 +1190,26 @@ impl Network {
                         state: NeighborState::Incomplete6 { .. } | NeighborState::Nud6 { .. },
                         ..
                     }) => false,
+                })
+            })
+            // Only unused passive hints yield to an actual resolution. They
+            // cannot own data or probes. Never evict a live ARP or NUD flow.
+            .or_else(|| {
+                if direction == Direction::Ingress {
+                    return None;
+                }
+                entries.iter().position(|entry| {
+                    matches!(
+                        entry,
+                        Some(Neighbor {
+                            queued: false,
+                            state: NeighborState::Nud6 {
+                                usage: NeighborUse6::Passive,
+                                ..
+                            },
+                            ..
+                        })
+                    )
                 })
             })
             .ok_or(Error::NeighborFull)
@@ -1718,7 +1746,7 @@ impl Network {
         let expires = now
             .checked_add(NEIGHBOR_TTL_MS)
             .ok_or(Error::TimeOverflow)?;
-        let slot = self.neighbor_slot(at, arp.sender_ip, now)?;
+        let slot = self.neighbor_slot(at, arp.sender_ip, now, Direction::Ingress)?;
         if arp.operation == 1 {
             self.enqueue(
                 at,

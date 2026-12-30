@@ -72,10 +72,11 @@ def runtime_overlay(folder, *, mutation=None, worker=None):
     return re.sub(r'#\[path = "([^"]+)"\]', rewrite, harness)
 
 
-def run(out, library, part=None):
+def run(out, library, part=None, *, roster=CASES):
     out, library = out.resolve(), library.resolve()
     assert out.is_relative_to(ROOT/'target/network-manual-apply') and library.is_file()
-    assert part in (None, 0, 1, 2)
+    last = (len(roster)-1)//7
+    assert part is None or 0 <= part <= last
     if part in (None, 0):
         assert not out.exists(); out.mkdir()
     else:
@@ -94,7 +95,7 @@ def run(out, library, part=None):
     env = runner.environment(); env['RUST_MIN_STACK'] = '16777216'
     network = {p.relative_to(core.SOURCE).as_posix(): p.read_text('utf-8') for p in core.SOURCE.rglob('*.rs')}
     try:
-        cases = CASES if part is None else CASES[part*7:(part+1)*7]
+        cases = roster if part is None else roster[part*7:(part+1)*7]
         for name, file, old, new, guard in cases:
             folder = out/name; folder.mkdir()
             original = (ROOT/'src'/file).read_text('utf-8')
@@ -115,7 +116,7 @@ def run(out, library, part=None):
         old, new = '        self.enabled\n    }', '        true\n    }'
         assert original.count(old) == 1
         guard = 'network_runtime::tests::worker_profile::external::actual_worker_missing_source_is_bounded_and_never_downgrades'
-        workers = [('worker-original', original, 0), ('worker-no-return-gate', original.replace(old, new, 1), 101)] if part in (None, 2) else []
+        workers = [('worker-original', original, 0), ('worker-no-return-gate', original.replace(old, new, 1), 101)] if part in (None, last) else []
         for name, text, code in workers:
             folder = out/name; folder.mkdir()
             worker = folder/'worker.rs'; worker.write_text(text, encoding='utf-8', newline='\n')
@@ -129,12 +130,12 @@ def run(out, library, part=None):
             persist()
         assert sources == {p.relative_to(ROOT).as_posix(): sha(p.read_bytes()) for p in files}
         state['status'] = 'business_controls_passed'; persist()
-        if part == 2:
-            prior = [json.loads((out/('controls-'+str(i)+'.json')).read_bytes()) for i in range(2)]
+        if part == last:
+            prior = [json.loads((out/('controls-'+str(i)+'.json')).read_bytes()) for i in range(last)]
             assert all(row['status'] == 'business_controls_passed' and row['sources'] == sources and
                        row['dependency'] == state['dependency'] for row in prior)
             state['controls'] = [case for row in prior+[state] for case in row['controls']]
-            assert len(state['controls']) == 19
+            assert [row['name'] for row in state['controls']] == [case[0] for case in roster]
             save(out/'controls.json', state)
         print('NUD_BUSINESS_CONTROLS_OK part='+str(part)+' controls='+str(len(cases))+' compiled_first=true guest=false', flush=True)
     except BaseException as error:

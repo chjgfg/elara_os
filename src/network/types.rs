@@ -178,6 +178,8 @@ pub enum ManualConfigState {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InterfaceStats {
+    /// Valid source options skipped because all shared slots were occupied.
+    pub nd_learning_full: u64,
     pub rx_frames: u64,
     pub rx_bytes: u64,
     pub rx_rejected: u64,

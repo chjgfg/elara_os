@@ -198,7 +198,7 @@ impl Network {
         if let crate::network::ipv6::nud::Mode::Detect(timers) = i.neighbor_detection6 {
             return self.send_nud6(at, hop, packet, now, timers);
         }
-        let slot = self.neighbor_slot(at, hop, now)?;
+        let slot = self.neighbor_slot(at, hop, now, Direction::Egress)?;
         let (attempts, expires) = match self.interface(at).neighbors[slot] {
             Some(n) if n.address == hop => match n.state {
                 NeighborState::Reachable {
@@ -308,8 +308,20 @@ impl Network {
                 let (destination, target_mac, solicited) = if ip.source == Ipv6::UNSPECIFIED {
                     (Ipv6::ALL_NODES, Ipv6::ALL_NODES.multicast_mac(), false)
                 } else {
-                    if self.data_address6(at, ip.source).is_ok() {
+                    let i = self.interface(at);
+                    if i.ipv6.is_some_and(|own| own.config.address == ip.source)
+                        || i.addressing.owns(ip.source, now)
+                    {
                         return Err(PacketError::Source.into());
+                    }
+                    if let Some(sender) = source_mac {
+                        // An admitted observation is independent of NA egress:
+                        // backpressure must not resurrect a superseded MAC.
+                        self.observe_neighbor6(
+                            at,
+                            ip.source,
+                            super::ipv6_nud::Observation6::Solicitation(sender),
+                        )?;
                     }
                     (ip.source, source_mac.unwrap_or(source), true)
                 };

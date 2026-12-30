@@ -37,8 +37,12 @@ impl Probe {
         entropy: &mut super::super::platform_entropy::Platform,
     ) -> bool {
         let now = runtime.now();
+        #[cfg(feature = "network-ipv6-nd-learning-probe")]
+        let subject = crate::network::Ipv6([0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 99]);
+        #[cfg(not(feature = "network-ipv6-nd-learning-probe"))]
+        let subject = super::ping6::address(2);
         let snapshot = service
-            .ipv6_neighbor(interface, super::ping6::address(2))
+            .ipv6_neighbor(interface, subject)
             .expect("NUD original neighbor observation");
         if self.previous != Some(snapshot) {
             self.previous = Some(snapshot);

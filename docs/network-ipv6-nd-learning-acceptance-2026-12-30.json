@@ -1,0 +1,118 @@
+{
+  "status": "milestone_passed",
+  "schema": "elara.ipv6-nd-learning-acceptance.v1",
+  "shared": 1487,
+  "no_std": 4,
+  "business_controls": 28,
+  "wire_semantic_refusals": 42,
+  "boots": 12,
+  "summaries": {
+    "confirm": {
+      "mode": "confirm",
+      "sample": {
+        "reachable_ms": 16332,
+        "sampled_at": 28070,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 1,
+      "unicast_NS": 1,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 10,
+      "original_owner": true,
+      "full_nud": false
+    },
+    "fail": {
+      "mode": "fail",
+      "sample": {
+        "reachable_ms": 34851,
+        "sampled_at": 17000,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 2,
+      "unicast_NS": 3,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 17,
+      "original_owner": true,
+      "full_nud": false
+    },
+    "ra": {
+      "mode": "ra",
+      "sample": {
+        "reachable_ms": 19556,
+        "sampled_at": 18830,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 0,
+      "multicast_NS": 0,
+      "unicast_NS": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "ns": {
+      "mode": "ns",
+      "sample": {
+        "reachable_ms": 42135,
+        "sampled_at": 19530,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 1,
+      "multicast_NS": 0,
+      "unicast_NS": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "bare": {
+      "mode": "bare",
+      "sample": {
+        "reachable_ms": 20923,
+        "sampled_at": 19060,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 0,
+      "multicast_NS": 1,
+      "unicast_NS": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    }
+  },
+  "full_ipv6": false,
+  "complete_nud": false,
+  "complete_network_plan": false,
+  "formal_origin": "target/network-manual-apply/nd-learning-formal-r3",
+  "members": 847,
+  "roundtrip": true,
+  "archive_sha256": "58a06da1a1c9425563ddeca642d9ca3ad9dcecf97eec9197e61fe7feebca0a3c",
+  "protected": 47,
+  "main_merged": false,
+  "pushed": false,
+  "matrix_semantic_refusals": [
+    "declared-scope",
+    "shared-roster",
+    "no-std",
+    "compile-not-business",
+    "missing-business-failure",
+    "worker-fallback-marker",
+    "release-build-flag",
+    "release-linked-library",
+    "missing-bare",
+    "wrong-profile"
+  ],
+  "default_nud_enabled": false,
+  "public_connections": 0,
+  "windows_configuration_changes": 0
+}

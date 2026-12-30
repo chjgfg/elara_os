@@ -1,6 +1,10 @@
 # 网络任务开发与历史接续记录
 
-## 2026-12-30当前入口：NUD正式r5及独立往返通过，正在完成Git交付
+## 2026-12-30 当前入口：RA / NS 被动学习
+
+基线 6c5af90086301449a37325bc61d0e7fcf72f4082 已核 delivery_closed；增量分支 codex/network-ipv6-nd-learning。[账本](network.md)、[合同与命令](network-ipv6-nd-learning-contract.md)、[正式回执](network-ipv6-nd-learning-acceptance-2026-12-30.json)：r3 1487 共享、28 机制、12 启动、847 成员往返通过，r1/r2 失败保留。Git 进度与清理读[实时状态](../target/network-manual-apply/nd-learning-status-2026-12-30.json)。delivery_closed 后继续类别 2.1 原 Service/worker 的 RS → RA 与地址生命周期，不重跑旧批。主仓 target、47 件保护输入、其他四个 worktree 和原件保留。
+
+## 2026-12-30 历史：NUD 正式 r5 及独立往返通过，后续 Git 交付已完成
 
 当前唯一能力与边界见[网络账本顶部](network.md)，[正式回执](network-ipv6-nud-acceptance-2026-12-30.json)已milestone_passed：1481共享、四no_std、20机制、9boot、19wire及8汇总拒绝，783成员导出重导入全复审通过。formal中的main_merged/pushed是生成时快照；后续只读[Git实时状态](../target/network-manual-apply/nud-status-2026-12-30.json)，delivery_closed才算本增量交付。
 

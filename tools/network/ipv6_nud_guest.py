@@ -38,7 +38,13 @@ def hashes(paths):
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 
 
-def run(out):
+def run(out, *, learning=False):
+    if learning:
+        import ipv6_nd_learning_fixture as fixture
+        import ipv6_nd_learning_wire as replay
+        feature = 'network-ipv6-nd-learning-probe'
+    else:
+        fixture, replay, feature = peer, wire, 'network-ipv6-nud-probe'
     out = out.resolve()
     assert out.is_relative_to(ROOT/'target/network-manual-apply') and not out.exists()
     out.mkdir(); runner.OUT = out
@@ -62,17 +68,17 @@ def run(out):
         native_capture = app.capture_vm
         original_commands = list(app.UART_COMMANDS)
         image = out/'image'; image.mkdir()
-        kernel = app.build_kernel(output=image, features=['network-ipv6-nud-probe'])
+        kernel = app.build_kernel(output=image, features=[feature])
         state['build'] = json.loads((image/'kernel-build.json').read_bytes()); save()
         state['volume'] = volume.prepare(h, app, image); save()
         initial = zlib.decompress(h.product(state['volume']['initial']).read_bytes())
         disk = ROOT/state['volume']['disk']
-        for mode in peer.MODES:
+        for mode in fixture.MODES:
             disk.write_bytes(initial)
             record = dict(status='running', fixture_errors=[])
             state['boots'][mode] = record; save()
-            app.UART_COMMANDS = commands() + original_commands
-            server = peer.Fixture(mode)
+            app.UART_COMMANDS = (fixture.commands(mode) if learning else commands()) + original_commands
+            server = fixture.Fixture(mode)
             try:
                 with server:
                     def capture(command, expected, on_line=None):
@@ -90,12 +96,12 @@ def run(out):
                 save()
             assert not server.errors, server.errors
             h.kernel_guard(record['run'], 'allowed', 'intx', 'max', 'cold')
-            record['wire'] = wire.verify(record['run']['stdout'], server.events, mode)
+            record['wire'] = replay.verify(record['run']['stdout'], server.events, mode)
             record['status'] = 'development_boot_passed'; save()
             assert sources == hashes(paths), 'frozen inputs changed'
             print('NUD_LIFECYCLE_BOOT_OK mode='+mode+' Echo=4 DNS=4 formal=false', flush=True)
         state['status'] = 'development_lifecycle_passed'; save()
-        print('NUD_LIFECYCLE_DEVELOPMENT_OK boots=2 formal=false full_nud=false', flush=True)
+        print('NUD_LIFECYCLE_DEVELOPMENT_OK boots='+str(len(fixture.MODES))+' formal=false full_nud=false', flush=True)
     except BaseException as error:
         state.update(status='failed', error=repr(error)); save(); raise
     return state
@@ -103,4 +109,5 @@ def run(out):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(); parser.add_argument('--out-dir', type=Path, required=True)
-    run(parser.parse_args().out_dir)
+    parser.add_argument('--learning', action='store_true')
+    args = parser.parse_args(); run(args.out_dir, learning=args.learning)

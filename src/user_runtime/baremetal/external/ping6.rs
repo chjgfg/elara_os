@@ -15,14 +15,22 @@ pub(super) fn address(last: u8) -> Ipv6 {
 }
 
 pub(super) fn configure(network: &mut Network, interface: InterfaceId) {
+    // The learning profile has no static route to the authorized Echo peer.
+    let discovery = cfg!(feature = "network-ipv6-nd-learning-probe");
+    let prefix = if discovery { 128 } else { 64 };
     network
         .configure_ipv6(
             interface,
-            Ipv6Config::new(address(1), 64, None).unwrap(),
+            Ipv6Config::new(address(1), prefix, None).unwrap(),
             0,
             0,
         )
         .unwrap();
+    if discovery {
+        network
+            .set_ipv6_router_discovery(interface, true, 0)
+            .unwrap();
+    }
 }
 
 pub(super) fn initial_policies(udp: Policy, tcp: Policy, interface: InterfaceId) -> PolicySet {

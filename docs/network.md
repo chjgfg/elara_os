@@ -1,6 +1,16 @@
 # 网络子系统能力与验收账本
 
-## 2026-12-30当前：原缓存受管NUD有限增量通过正式复验，Git交付读取实时回执
+## 2026-12-30 批次：Detect 下的 RA / NS 邻居学习通过正式验收
+
+[本块合同及命令](network-ipv6-nd-learning-contract.md)限定类别 2.1。[正式回执](network-ipv6-nd-learning-acceptance-2026-12-30.json)记录验收时快照；合入、main 重建、两个远端实际 SHA 与清理以[实时交付记录](../target/network-manual-apply/nd-learning-status-2026-12-30.json)为准，只有 delivery_closed 表示交付闭环。
+
+仅 Detect 使用通过校验的 RA / NS 来源选项在原 8 槽安装 STALE，撤销旧探测和失效数据；同 MAC 保留可达期和排队探测。无 SLLA 的 RA 仅同步已有项 IsRouter，不把 Ethernet 头当 MAC 证明；默认路由撤销与身份分开。满表跳过新提示并计数，主动 IPv4/IPv6 解析能回收未使用提示，入站 ARP 不回收。NS 回复失败不回滚已准入的观察。ResolutionOnly 兼容行为不变。
+
+r3 九步退出 0：1487 唯一共享测试（包含 584 核心）、四 no_std、格式及严格 Clippy、28 个编译后业务反例、12 次启动。新私网来宾每次 4 Echo 和 4 DNS：带 SLLA 的 RA、先 NS 后无 SLLA RA 均直接发首包，延迟后单播探测 fe80::63；仅无 SLLA RA 则先多播解析路由器。另有原 NUD 两次、原冷暖六次和发行离线一次。847 成员导出重导入一致；原件和落盘导入件各核同一组 42 个 wire、10 个汇总拒绝。r1 的 RA 对照被二次清退掩盖，r2 对端过早介入内存测试，两批保留失败原判；r3 独立完成，未拼批。
+
+仍为显式私网 profile、静态 /128 源和原授权，不代表自动配置、默认发行全面启用、物理或公网 IPv6。完整计划和完整 NUD 未完成；后续继续原 worker 的 RS、RA/前缀、SLAAC/DAD 生命周期、配置服务与 ABI，另保留初始 payload/ICMP Code 3、Redirect、上层确认等缺口。
+
+## 2026-12-30 历史：受管 NUD 已于 6c5af90086301449a37325bc61d0e7fcf72f4082 完成 main、双推及归属核验
 
 [正式回执](network-ipv6-nud-acceptance-2026-12-30.json)为milestone_passed；[Git交付实时状态](../target/network-manual-apply/nud-status-2026-12-30.json)单独记录main身份、实际main重建、双远端和归属清理。只有实时状态delivery_closed且对应原回执齐全才算本增量交付；formal回执中的main_merged=false/pushed=false是其生成时快照，不是后续交付状态。完整计划仍active。
 

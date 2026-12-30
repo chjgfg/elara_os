@@ -18,7 +18,7 @@ def sampled(raw):
     return dict(reachable_ms=reachable, sampled_at=now, reads=reads)
 
 
-def frames(raw, events):
+def ordered(raw, events):
     require([e['ordinal'] for e in events] == list(range(len(events)))
             and all(set(e) == {'ordinal', 'direction', 'elapsed_ns', 'hex'}
                     and e['direction'] in ('TX', 'RX') and type(e['elapsed_ns']) is int
@@ -29,6 +29,11 @@ def frames(raw, events):
     require(len(logged) == raw.count('EXTERNAL_NIC_TX hex=') + raw.count('EXTERNAL_NIC_RX hex=')
             and [(m[1], m[2]) for m in logged] == [(e['direction'], e['hex']) for e in events],
             'nud-wire-complete-ordered-uart-bijection')
+    return logged
+
+
+def frames(raw, events):
+    logged = ordered(raw, events)
     rows, all_frames = [], {'TX': [], 'RX': []}
     for match, event in zip(logged, events):
         frame = bytes.fromhex(event['hex']); direction = event['direction']
