@@ -101,7 +101,7 @@ def build(out):
 
 def exercise(out, kernel, disk, *, offline=False, public_https=False, refresh=False,
              commands=None, observer=None, link_initially_down=False, shell_exits=(7,0),
-             ethernet_fixture_port=None):
+             ethernet_fixture_port=None, block_backend=None):
     require(not (offline and public_https), 'public HTTPS requires network access')
     require(not refresh or public_https, 'refresh includes public HTTPS validation')
     app,args=public.command('www.baidu.com',kernel,disk)
@@ -129,11 +129,15 @@ def exercise(out, kernel, disk, *, offline=False, public_https=False, refresh=Fa
     if link_initially_down:
         require(observer is not None,'link controller required')
         args=observer.configure(args)
+    if block_backend is not None:
+        require(not link_initially_down,'block fault and link recovery are separate profiles')
+        args=block_backend.configure(args)
     try:
         with (out/'boot-serial.log').open('x',encoding='utf-8',newline='') as serial:
             def observe(line):
                 serial.write(line);serial.flush()
                 if observer is not None:observer(line)
+                if block_backend is not None:block_backend(line)
             boot=app.capture_vm(args,33,on_line=observe,timeout=900,
                 shell_responses=['DEFAULT_CONSOLE_READY','DEFAULT_CONSOLE_RESTARTED','disk-input!'])
     except Exception as error:

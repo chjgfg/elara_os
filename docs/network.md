@@ -1,5 +1,35 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-30：真实块I/O故障与同盘恢复正式r1通过
+
+开发基线cca3848ff94ff292b23924fd6d11ca9548205466；本块开发分支codex/network-manual-block-io。实际运行[正式入口](../tools/network/manual_config_block_formal.py)和[独立入口](../tools/network/manual_config_block_verify.py)均退出0，输出MANUAL_BLOCK_RESULTS_OK及MANUAL_BLOCK_EVIDENCE_OK；[正式回执](network-manual-block-acceptance-2026-12-30.json)为milestone_passed。冻结1545项输入及[合同](network-manual-block-io-contract.md)，1434唯一共享Rust/30定向/四no_std/fmt/strict Clippy通过；共享栈显式16MiB，不声称默认栈通过。原生SDK I/O5286/5对照、reconcile77/7对照、request CLI2590/5对照、netd Apply1813/5对照均当前源码严格编译重跑，保持原ELF容量；syscall模型与实际来宾分开记账。
+
+正式22启动由13故障/恢复、3默认无后端兼容、6原回归组成：实际重建当前默认发行/strict Clippy，seed一启动；正常控制及首payload/末payload/header/首flush/末flush六场景各两启动。实际QEMU11.1.0两工具版本与SHA另记emulator.json。CLI前精确73成功写/3成功flush/0错误，六场景CLI窗口成本分别(73,3,0,0)/(0,0,1,0)/(71,0,1,0)/(72,1,1,0)/(72,0,0,1)/(73,1,0,1)。五故障均有绑定原VirtIO后端的BLOCK_IO_ERROR，保存及随后desired读取78/error5、没有Saved，live42/321且原NSS/HTTP仍工作；同boot再次保存78且没有新增块写/flush，原netd20tick退避后新实例Ready前Failed105，没有风暴，最终原资源/DMA清退。
+
+每次失败后的原盘直接重启，前后完整disk/kernel/非journal区域身份与journal字节连续，不复制回seed。首payload实际Committed42；末payload/header/首flush为Previous42并核实际丢弃bank；末flush为Committed43。所有恢复随后实际保存43并NSS/HTTP，13boot合计19私网HTTP及38 fixture.elara DNS。**末flush失败仍是未确认提交，不保证未写入；新boot成功选43不将旧boot改判Saved。** 独立读取原始UART/QMP回复/有序peer/双bank完整192字节desired字段及序号，不依赖development汇总。
+
+默认兼容从真实seed原字节复制、不清空journal，实际执行原Apply/恢复Clear/tombstone三boot，原-drive命令无-blockdev/-qmp/-S；原max/qemu64冷暖四boot与network-config冷暖两boot的完整原场景及构建/Clippy重新通过。后端三项真实qemu-io与两项非Ring3采集生命周期控制通过；开发lifecycle-r1误复用exclusive目录失败仍保留，不改旧批/不拼批。13项独立语义破坏精确命中scope、共享身份、内核features/source、错误计数/提前错误/错误事件、实际graph、非journal盘身份、恢复连续性、live地址、恢复选择、默认命令门。完整588成员安全重导入后再次全语义复审；[归档](../target/network-manual-apply/block-roundtrip-r1/evidence.tar.gz)SHA及成员数以正式回执为准。冻结合同中的“尚未完成/无正式回执”为冻结时历史状态，由本段实际结果更新，不回写冻结原件。
+
+本块精确10件提交文件（9归属加正式回执），47件保护输入不混入；AGENTS.md已在b1d4463提交，当前主线须核仍含worktree清理条款。实际Git交付只读[main核验助手](../target/network-manual-apply/block_verify_main.py)、[main实际五boot重建助手](../target/network-manual-apply/block_main_tests.py)、[分别双推助手](../target/network-manual-apply/block_deliver.py)、[交付回读清理助手](../target/network-manual-apply/block_finish_delivery.py)对应现场回执，不由正式通过推定已推送。本块只用主仓，没有独占旧worktree，主仓target、必要证据、共享缓存和其他四worktree保留；清理候选0。生产Rust/C/SDK/授权和Windows配置/时钟均未改。
+
+本次是TCG真实来宾虚拟块I/O错误，不是物理硬盘故障或主机断电耐久；新增公网0。类别3.3其余必要配置/断电、Ring3 IPv6 sibling与真实长运行等仍按完整计划继续，complete_category_3_3=false、complete_network_plan=false。
+
+## 历史开发：真实来宾块 I/O 故障观察（不抵充正式交付）
+
+基线 main/HEAD 仍为 cca3848ff94ff292b23924fd6d11ca9548205466，前块 accepted stream 已交付，不重复提交。当前分支 codex/network-manual-block-io，范围和未完成出口见[本块合同](network-manual-block-io-contract.md)。新增 blkdebug 后端、Ring3 runner 和独立原始证据审计器；共享 default_boot 只新增显式 opt-in 参数，默认命令不变，生产 Rust/SDK/授权未改。
+
+实际命令 python -X utf8 -B -u tools/network/manual_config_block_ring3.py --out-dir target/network-manual-apply/block-ring3-r4 --kinds none payload header flush1 flush2 退出0。当前默认发行实际重建/strict Clippy 后，seed 加五个相同复制盘场景共6次真实启动退出33；去规则保存成功切到43/322，四故障保存和随后文件读取均78/error5、未报告Saved，live仍42/321。原受管服务只发生一次20 tick退避，再启动于Ready前Failed105；控制台及原资源/DMA清退正常。独立实际命令 manual_config_block_audit.py --out-dir target/network-manual-apply/block-ring3-r4 --receipt target/network-manual-apply/block-r4-audit.json 输出 MANUAL_BLOCK_RAW_AUDIT_OK cases=5 formal=false，不信任开发汇总。
+
+QMP在CLI前均严格为73成功写/3成功flush/0错误（init原service.epoch提交）；CLI窗口的成功写/成功flush/失败写/失败flush分别为none=(73,3,0,0)、payload=(0,0,1,0)、header=(72,1,1,0)、flush1=(72,0,0,1)、flush2=(73,1,0,1)。四故障均有绑定asyncblock实际VirtIO后端的一个BLOCK_IO_ERROR/report事件。前payload保留完整旧bank；header/首flush留下校验不完整的新payload并选旧42；末flush虽然旧boot未确认，盘面已有完整新43，不能误判为保证回滚。r4审计回执的旧字段remount仅表示离线盘面选择预测，尚无r4实际重启恢复，后续工具已改为disk_selection避免混淆。
+
+此前block-backend-r1/r2/r3和block-ring3-r1/r2/r3仍失败，原因与修订见合同，不拼批。尤其r3注入提前命中启动epoch而退出35，不算CLI故障通过，不绕过持久服务身份。独立4KiB盘预检block-backend-r4通过3项，只证明后端，不抵充Ring3或正式验收。
+
+全新block-ring3-r5现已退出0，输出MANUAL_BLOCK_RING3_DEVELOPMENT_OK cases=6 boots=13 formal=false；[开发记录](../target/network-manual-apply/block-ring3-r5/development.json)包括正常控制与五种故障各故障/同盘恢复，加seed共13启动。新增payload第72扇区失败精确成本=(71,0,1,0)，五故障后同boot再次保存均78且未再下发块写/flush；故障boot原NSS/HTTP仍使用42，重启实际挂载并成功重新保存43。payload首扇区恢复Committed42，late payload/header/首flush恢复Previous42，末flush恢复Committed43但旧boot仍未确认，无事后改判成功。
+
+实际独立命令 python -X utf8 -B -u target/network-manual-apply/block_r5_review.py 退出0，输出MANUAL_BLOCK_R5_RAW_REVIEW_OK boots=13 http=19 dns=38 counterfactual_refusals=3 formal=false。[只读复审](../target/network-manual-apply/block-r5-independent-review.json)重新核原始UART/QMP/peer字节、实际DATA_RECOVERY类型与序号、失败后journal-after等于恢复前journal-before、同盘恢复/再写及清退；共19次私网HTTP、38次fixture.elara DNS，公网0。三项纯内存观察器反事实分别去掉错误计数/错误事件/把错误提前到CLI前，均命中指定拒绝门，不冒称摘除了生产内核门。所有构建输入在未变更时按sources.json逐件核对后归档，入口为target/network-manual-apply/block-r5-frozen-sources.tar.gz；不是完整正式证据包或已通过往返。
+
+下一步仍须完整冻结正式矩阵、受影响回归、独立语义破坏与安全导出再导入，之后才单提交/main实测/双推与ls-remote/归属清理。本增量未提交，当前无活跃进程；不得重跑已通过开发批或把13boot冒称正式。47件外部保护输入已逐件核不变；AGENTS.md已在b1d4463提交；主仓target、共享缓存和其他worktree不删。真实物理断电、类别3.3、其余全计划仍未完成，Windows配置/时钟修改0。
+
 ## 2026-12-30：真实入站accepted stream及dup跨手工配置切换正式通过
 
 本段取代下面开发阶段的当前判断；[冻结合同](network-manual-accepted-contract.md)与[正式回执](network-manual-accepted-acceptance-2026-12-30.json)只验收本增量，不等于类别3.4或[完整网络计划](network-completion-plan.md)完成。

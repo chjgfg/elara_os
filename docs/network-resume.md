@@ -1,5 +1,19 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-30当前入口：真实块I/O正式r1与独立往返通过
+
+基线cca3848ff94ff292b23924fd6d11ca9548205466，本块开发分支codex/network-manual-block-io。当前能力唯一维护在[账本顶部](network.md)，固定出口读[本块合同](network-manual-block-io-contract.md)，[正式回执](network-manual-block-acceptance-2026-12-30.json)已milestone_passed。实际formal/verify均退出0：1434共享/30定向/四no_std、22boot、19私网HTTP/38fixture DNS、13指定门语义拒绝、588成员完整安全往返。1545冻结输入、所有正式原件及失败批保持不变，不以开发r5拼批。
+
+交付按单中文提交→快进main→target/network-manual-apply/block_verify_main.py只读核验→block_main_tests.py主线实际重建/五boot→block_deliver.py分别push与ls-remote→block_finish_delivery.py回读及归属清单。是否完成只读同目录block-main-verification-2026-12-30.json、block-main-tests-2026-12-30.json、block-delivery-2026-12-30.json、block-cleanup-2026-12-30.json，不从本段推定Git身份。AGENTS.md已在b1d4463，47保护输入不混入；本块无独占旧worktree，主仓target/共享cache/其他四worktree保留，清理候选0。物理断电、Ring3 IPv6 sibling、真实长运行及其余类别仍继续，完整计划active。
+
+## 历史开发入口：真实块 I/O 开发r5与13boot独立复审通过
+
+当前codex/network-manual-block-io，HEAD/main基线cca3848ff94ff292b23924fd6d11ca9548205466，前块已交付。当前状态唯一维护在[网络账本顶部](network.md)，未完成正式出口见[本块合同](network-manual-block-io-contract.md)。AGENTS.md已在b1d4463提交；47件保护输入核不变，其他worktree和主仓target保留。此增量未提交/合main/双推，完整计划active。
+
+实际命令 python -X utf8 -B -u tools/network/manual_config_block_ring3.py --out-dir target/network-manual-apply/block-ring3-r5 已退出0：MANUAL_BLOCK_RING3_DEVELOPMENT_OK cases=6 boots=13 formal=false。随后target/network-manual-apply/block_r5_review.py实际退出0，输出MANUAL_BLOCK_R5_RAW_REVIEW_OK boots=13 http=19 dns=38 counterfactual_refusals=3 formal=false；当前无活跃工具进程，不重启、不重复跑开发批。两份实际回执和全部边界见账本顶部。r3误命中启动epoch的退出35留存failed；未绕过原身份门。
+
+接续从正式工具与合同收口开始：r5归档target/network-manual-apply/block-r5-frozen-sources.tar.gz已逐件核全部sources.json，可直接复用开发行为认识，不必重做后端语法试验。补正式冻结/共享与兼容回归/独立破坏对照及完整往返，才按用户要求一增量一提交/main实测/双远端ls-remote/归属清理；正式runner和最终回执尚未创建，不得编造同名入口或提前宣称本块、类别3.3、断电耐久完成。
+
 ## 2026-12-30当前入口：真实入站accepted stream正式r3与独立往返通过
 
 权威结果见[网络账本顶部](network.md)、[冻结合同](network-manual-accepted-contract.md)及[正式回执](network-manual-accepted-acceptance-2026-12-30.json)。实际formal/verify均退出0：1434共享/30定向/四no_std，12正向+6拒绝boot；新accepted9TCP流/9DNS，其中3被动流6轮payload，旧live兼容另6TCP/6DNS；完整归档安全重导入全复审。r1/r2失败不改判，不拼批。
