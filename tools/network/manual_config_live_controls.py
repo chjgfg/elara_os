@@ -66,7 +66,10 @@ def wire_cases(raw,backend):
         ('bad-exit','status=0\n','status=1\n'),
         ('bad-binding','MANUAL_LIVE_UDP_REASON unavailable_disabled','MANUAL_LIVE_UDP_REASON stale')]:
         assert old in raw;cases.append((name,raw.replace(old,new,1),backend))
-    backend_changed=copy.deepcopy(backend);backend_changed['events'].pop()
+    backend_changed=copy.deepcopy(backend)
+    # Shutdown/time-service timing does not determine a control's target.
+    # Select an actual TX witness, not whichever direction happened last.
+    backend_changed['events'].remove(next(e for e in reversed(backend_changed['events']) if e['direction']=='TX'))
     cases.append(('missing-peer-frame',raw,backend_changed))
     for name,choose,mutate in [
         ('tcp-checksum',lambda d,p:p['protocol']==6 and bool(p['payload']),lambda b:b.__setitem__(-1,b[-1]^1)),
@@ -85,12 +88,27 @@ def wire_cases(raw,backend):
         cases.append((name,raw.replace('hex='+original+'\n','hex='+b.hex()+'\n',1),value))
     # Delete the real old SYN from BOTH witnesses, not just an index summary.
     value=copy.deepcopy(backend)
-    event=next(e for e in value['events'] if (p:=wire.packet(bytes.fromhex(e['hex']))) and
-        p['protocol']==6 and e['direction']=='TX' and p['first']==54000 and p['flags']==2)
-    value['events'].remove(event)
+    removed=[e for e in value['events'] if (p:=wire.packet(bytes.fromhex(e['hex']))) and
+        p['protocol']==6 and e['direction']=='TX' and p['first']==54000 and p['flags']==2]
+    assert removed
+    changed=raw
+    for event in removed:
+        value['events'].remove(event)
+        changed=changed.replace('EXTERNAL_NIC_TX hex='+event['hex']+'\n','',1)
     for i,e in enumerate(value['events']):e['ordinal']=i
-    cases.append(('missing-wire-handshake',raw.replace('EXTERNAL_NIC_TX hex='+event['hex']+'\n','',1),value))
+    cases.append(('missing-wire-handshake',changed,value))
     return cases
+
+
+def retransmitted_syn(raw,backend):
+    value=copy.deepcopy(backend)
+    index=next(i for i,e in enumerate(value['events']) if (p:=wire.packet(bytes.fromhex(e['hex']))) and
+        p['protocol']==6 and e['direction']=='TX' and p['first']==54000 and p['flags']==2)
+    event=copy.deepcopy(value['events'][index]);value['events'].insert(index+1,event)
+    for i,e in enumerate(value['events']):e['ordinal']=i
+    line='EXTERNAL_NIC_TX hex='+event['hex']+'\n'
+    assert line in raw
+    return raw.replace(line,line+line,1),value
 
 
 def wire_controls(raw,backend):
@@ -109,9 +127,12 @@ def run(source,out):
     assert source.is_relative_to(ROOT/'target') and out.is_relative_to(ROOT/'target/network-manual-apply') and not out.exists()
     raw=(source/'boot-serial.log').read_text(encoding='utf-8');backend=json.loads((source/'backend.json').read_text(encoding='utf-8'))
     peers=peer_controls(backend['events']);wires=wire_controls(raw,backend)
+    repeated,repeat_peer=retransmitted_syn(raw,backend)
+    assert wire_controls(repeated,repeat_peer)==wires,'controls retain meaning with legitimate SYN retry'
     out.mkdir(parents=True)
     save(out/'controls.json',dict(status='controls_passed',peer_positive=True,identical_retransmission_positive=True,
         wire_positive=True,peer_refusals=peers,wire_refusals=wires,ring3=False,original_boot_reclassified=False,
+        identical_syn_positive=True,repeated_syn_controls=wires,
         source={p.name:digest(p) for p in [source/'boot-serial.log',source/'backend.json']}))
     print('MANUAL_LIVE_CONTROLS_OK peer_positive=2 peer_rejected='+str(len(peers))+' wire_positive=1 wire_rejected='+str(len(wires))+' ring3=false',flush=True)
 

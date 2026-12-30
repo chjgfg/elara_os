@@ -73,7 +73,7 @@ def volume(raw):
     return rows
 
 
-def images(e):
+def images(e, *, live='live',probe='probe',program='net-manual-live',app=APP):
     selected=e.load('selection.json');require(selected['origin'] == contract.ORIGIN and
         selected['selected_only'] is True and selected['complete_original_package'] is False and
         set(selected['files']) == set(contract.SELECTED),'explicit original selection, not full old package')
@@ -91,28 +91,32 @@ def images(e):
         require(sha(before) == h and sha(raw) == frozen[n]['sha256'] and
             raw.replace(b'\r\n',b'\n') == before.replace(b'\r\n',b'\n'),'same actual kernel source '+n)
         if raw != before:line_endings.append(n)
-    reuse=e.load('live/image/reuse.json')
+    reuse=e.load(live+'/image/reuse.json')
     require(reuse['kernel_source'] == build['source'] and reuse['crlf_lf_equivalent'] == line_endings and
         reuse['data_reset_on_copy_only'] is True and reuse['boot_volume_modified_on_copy_only'] is True,'recorded source and copy-only boundaries')
     kernel=e.read('selected-origin/image/'+manifest['kernel'])
     require(sha(kernel) == manifest['kernel_sha256'] == build['artifact']['sha256'] == reuse['kernel_sha256'] and
-        e.read('live/image/kernel') == kernel,'actual reused executed kernel bytes')
-    original_disk=e.read('selected-origin/image/'+manifest['disk']);disk=e.read('live/image/disk.raw')
+        e.read(live+'/image/kernel') == kernel,'actual reused executed kernel bytes')
+    original_disk=e.read('selected-origin/image/'+manifest['disk']);disk=e.read(live+'/image/disk.raw')
     require(len(disk) == len(original_disk) == 16*1048576 and sha(original_disk) == reuse['original_disk_sha256'],'actual original disk identity')
     before=original_disk[1048576:2097152];startup=disk[1048576:2097152]
     require(sha(before) == manifest['boot_volume_sha256'],'original boot volume digest')
     old=volume(before);new=volume(startup)
     require(sorted(old) == manifest['files'] and len(old) == 25 and len(new) == 26 and
-        set(new)-set(old) == {'bin/net-manual-live'} and all(new[n] == v for n,v in old.items()),'only one new executable, all original boot modes/bytes unchanged')
-    raw=e.read('probe/net-manual-live');record=e.load('probe/build.json');audit=loader.elf_audit(raw)
-    require(new['bin/net-manual-live'] == (0o111,raw) and len(raw) <= 16384 and not audit['wx'] and
+        set(new)-set(old) == {'bin/'+program} and all(new[n] == v for n,v in old.items()),'only one new executable, all original boot modes/bytes unchanged')
+    raw=e.read(probe+'/'+program);record=e.load(probe+'/build.json');audit=loader.elf_audit(raw)
+    require(new['bin/'+program] == (0o111,raw) and len(raw) <= 16384 and not audit['wx'] and
         not audit['needed'] and not audit['undefined'] and record['elf'] == audit and
         sha(raw) == record['elf_sha256'] == reuse['probe_sha256'] and
-        sha(e.read('frozen/'+APP)) == record['source_sha256'] == reuse['probe_source_sha256'],'actual executed bounded probe and W^X/source identity')
+        sha(e.read('frozen/'+app)) == record['source_sha256'] == reuse['probe_source_sha256'],'actual executed bounded probe and W^X/source identity')
     sources=record['source_files'];headers={n for n in frozen if n.startswith('src/user_runtime/sdk/') and n.endswith('.h')}
-    require(set(record['actual_sources']) == set(sources)|headers and len(sources) == 10 and APP in sources,'all actual probe C/S and header inputs')
+    # New batches share the unchanged observer helpers. Historical packages
+    # remain self-contained and retain their pre-extraction input roster.
+    support='src/user_runtime/apps/net_manual_live/support.h'
+    if support in frozen:headers.add(support)
+    require(set(record['actual_sources']) == set(sources)|headers and len(sources) == 10 and app in sources,'all actual probe C/S and header inputs')
     for n,h in record['actual_sources'].items():require(sha(e.read('frozen/'+n)) == h == frozen[n]['sha256'],'actual probe input '+n)
-    command=e.load('probe/build-command.json');args=command['command']
+    command=e.load(probe+'/build-command.json');args=command['command']
     require(common.code(command) == 0 and all(flag in args for flag in ['-Werror','-Wall','-Wextra','-ffreestanding',
         '-nostdlib','-Oz','-fno-stack-protector','-mno-red-zone','-shared']) and
         any('--no-undefined' in flag and '-z,now,-z,relro' in flag for flag in args),'strict freestanding command')
@@ -120,23 +124,23 @@ def images(e):
     return manifest,disk
 
 
-def guests(e,manifest,disk):
+def guests(e,manifest,disk, *, live='live',accepted=False):
     previous=bytes(JOURNAL_SIZE)
     execution=e.load('guest-execution.json')['command']
     original=Path(execution[execution.index('--out-dir')+1]).resolve()
     require(original.is_relative_to(ROOT/'target/network-manual-apply'),'bounded originally executed batch')
     for epoch,scenario in enumerate(['same','address','clear'],1):
-        base='live/'+scenario;row=e.load(base+'/boot.json');raw=row['stdout'];default.guest(row,[7,0])
+        base=live+'/'+scenario;row=e.load(base+'/boot.json');raw=row['stdout'];default.guest(row,[7,0])
         require(e.read(base+'/boot-serial.log').decode('utf-8') == raw,'exact complete raw serial capture')
         require('SERVICE_BOOT_EPOCH '+str(epoch)+'\n' in raw,'real same-disk boot epoch')
         require(len(re.findall(r'NETD_MANUAL_GRANT pid=\d+ generation=\d+ inherited=false query=false sockets=false\n',raw)) == 1 and
             'query=denied udp=denied tcp443=denied' in raw,'original supervisor authority/isolation')
-        command=row['command'];require(Path(command[command.index('-kernel')+1]).resolve() == original/'live/image/kernel' and
-            command[command.index('-drive')+1].split(',',1)[0] == 'file='+str(original/'live/image/disk.raw'),'actual executed kernel/disk paths')
+        command=row['command'];require(Path(command[command.index('-kernel')+1]).resolve() == original/live/'image/kernel' and
+            command[command.index('-drive')+1].split(',',1)[0] == 'file='+str(original/live/'image/disk.raw'),'actual executed kernel/disk paths')
         for flag,value in [('-m','20M'),('-smp','2'),('-cpu','max'),('-nic','none')]:require(command[command.index(flag)+1] == value,'original guest limit '+flag)
         require(re.fullmatch(r'socket,id=external,connect=127[.]0[.]0[.]1:[0-9]+',command[command.index('-netdev')+1]) and
             contract.digest(Path(command[0])) == manifest['qemu_sha256'],'exact QEMU and private loopback transport')
-        wire.audit(raw,e.load(base+'/backend.json'),scenario)
+        wire.audit(raw,e.load(base+'/backend.json'),scenario,accepted=accepted)
         before=e.read(base+'/journal-before.bin');after=e.read(base+'/journal-after.bin')
         require(before == previous and len(after) == JOURNAL_SIZE,'same real journal connects every boot')
         banks=common.lease.journal(after);require(len(banks) == 2,'both real snapshot banks readable')
@@ -223,11 +227,13 @@ def tamper(e):
     return refused
 
 
-def run(folder,roundtrip,receipt):
+def run(folder,roundtrip,receipt, *, audit_fn=audit,tamper_fn=tamper,
+        schema='elara.manual-live-acceptance.v1',
+        success='MANUAL_LIVE_EVIDENCE_OK rust_tests=1434 boots=9 private_tcp=6 private_dns=6 roundtrip=true complete_category_3_4=false'):
     folder,roundtrip,receipt=folder.resolve(),roundtrip.resolve(),receipt.resolve()
     require(folder.is_relative_to(ROOT/'target/network-manual-apply') and roundtrip.is_relative_to(ROOT/'target/network-manual-apply')
         and receipt.is_relative_to(ROOT/'docs') and not roundtrip.exists() and not receipt.exists(),'fresh bounded roundtrip and receipt')
-    evidence=Evidence(folder);result=audit(evidence,current=True);refused=tamper(evidence)
+    evidence=Evidence(folder);result=audit_fn(evidence,current=True);refused=tamper_fn(evidence)
     roundtrip.mkdir(parents=True);archive_path=roundtrip/'evidence.tar.gz'
     with tarfile.open(archive_path,'w:gz') as archive:
         for p in sorted(folder.rglob('*')):
@@ -240,11 +246,11 @@ def run(folder,roundtrip,receipt):
                 ':' not in m.name and '\\' not in m.name and target.is_relative_to(imported) and key not in names,'safe unique regular reimport')
             names.add(key);target.parent.mkdir(parents=True,exist_ok=True)
             with archive.extractfile(m) as source,target.open('xb') as destination:shutil.copyfileobj(source,destination,1048576)
-    require(audit(Evidence(imported)) == result,'complete reimported semantic audit without old origin access')
-    contract.save(receipt,dict(schema='elara.manual-live-acceptance.v1',status='milestone_passed',**result,
+    require(audit_fn(Evidence(imported)) == result,'complete reimported semantic audit without old origin access')
+    contract.save(receipt,dict(schema=schema,status='milestone_passed',**result,
         formal=folder.relative_to(ROOT).as_posix(),roundtrip=roundtrip.relative_to(ROOT).as_posix(),
         archive_sha256=contract.digest(archive_path),archive_members=len(names),semantic_refusals=refused,windows_configuration_changes=0))
-    print('MANUAL_LIVE_EVIDENCE_OK rust_tests=1434 boots=9 private_tcp=6 private_dns=6 roundtrip=true complete_category_3_4=false',flush=True)
+    print(success,flush=True)
 
 
 if __name__ == '__main__':

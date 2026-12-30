@@ -1,5 +1,23 @@
 # 网络任务开发与历史接续记录
 
+## 2026-12-30当前入口：真实入站accepted stream正式r3与独立往返通过
+
+权威结果见[网络账本顶部](network.md)、[冻结合同](network-manual-accepted-contract.md)及[正式回执](network-manual-accepted-acceptance-2026-12-30.json)。实际formal/verify均退出0：1434共享/30定向/四no_std，12正向+6拒绝boot；新accepted9TCP流/9DNS，其中3被动流6轮payload，旧live兼容另6TCP/6DNS；完整归档安全重导入全复审。r1/r2失败不改判，不拼批。
+
+本块单中文提交→快进main→[主线核验](../target/network-manual-apply/accepted_verify_main.py)→[main实际重建/三boot](../target/network-manual-apply/accepted_main_tests.py)→[分别push/ls-remote](../target/network-manual-apply/accepted_deliver.py)→[交付回读/归属清理](../target/network-manual-apply/accepted_finish_delivery.py)。是否已交付只读target/network-manual-apply/accepted-main-verification-2026-12-30.json、accepted-main-tests-2026-12-30.json、accepted-delivery-2026-12-30.json及accepted-cleanup-2026-12-30.json，不由正式通过推定当前SHA；基线013de74f447a93c558b368d4e3eef8b1a10fba5f。
+
+AGENTS.md已在b1d4463提交，47保护输入不混入。无对应旧worktree则实际清理0，主仓target/共享缓存/其他四worktree保留。IPv6关联对象Ring3、实际磁盘I/O/断电、真实长运行及其余类别仍按完整计划继续；Windows配置/时钟修改0，complete_network_plan=false。
+
+## 历史开发入口（2026-12-30）：真实入站accepted stream准备正式r3
+
+分支codex/network-manual-accepted-streams，HEAD/main基线013de74f447a93c558b368d4e3eef8b1a10fba5f；前块已双远端交付，不重跑旧功能。当前能力、失败修订及范围只维护在[网络账本顶部](network.md)，正式门见[accepted合同](network-manual-accepted-contract.md)。开发accepted三boot独立wire通过、peer12/wire21拒绝及六个实际Ring3操作变体通过；不抵充新冻结正式结果。
+
+下一条实际命令：python -X utf8 -B -u tools/network/manual_config_live_accept_formal.py --out-dir target/network-manual-apply/accept-formal-r3；预期1434共享/30定向/四no_std、12正向+6拒绝boot。之后manual_config_live_accept_verify.py独立审计/语义破坏/安全重新导入；尚未生成正式回执、未提交合main/双推。AGENTS.md已在b1d4463提交，47外部保护输入及其他4worktree保留，主仓target不删，完整网络计划active。
+
+正式r1已failed，不抵充r2：负例peer拒绝后退出采集导致UART/backend TX不等；回归虽完成六boot，但并发观察器修复触发原源码冻结守卫。另发现回执API重复Windows字段，仅本地复现、未创建回执。已根修为负例专用精确拒绝记账后继续完整采集、不ACK/不计成功stage，新增非空采集控制；见[失败修订](../target/network-manual-apply/accept-formal-r1-review.json)。dev necessity-r3六变体已通过，r2须全新冻结并完整重跑，不拼批。
+
+正式r2已failed：accepted三boot和原6boot回归通过，但删peer末帧对照依赖最后方向，实际RX却固定期望TX门，正确拒绝被判为错门。已改为明确选TX，并摘除全部旧主动重传SYN；新旧两profile均增加合法SYN重传正例及完整拒绝门不变控制。五份真实历史raw已重放验证，见[失败修订](../target/network-manual-apply/accept-formal-r2-review.json)。原件不改判；r3再次完整新冻结，后续不在活跃矩阵中编辑任何冻结源码。
+
 ## 2026-12-30当前入口：真实持有句柄的手工切换正式r2通过
 
 权威结果见[网络账本顶部](network.md)与[冻结合同](network-manual-live-contract.md)，[正式回执](network-manual-live-acceptance-2026-12-30.json)为milestone_passed。实际formal/verify命令分别输出MANUAL_LIVE_RESULTS_OK、MANUAL_LIVE_EVIDENCE_OK：1434共享/30定向/四no_std、9boot、6TCP/6DNS、22指定门语义拒绝，121成员重新导入全复审；公网0，不将私网扩张为HTTPS。r1矩阵通过但审计判据错，拒绝记录保留，r2新冻结完整重跑。

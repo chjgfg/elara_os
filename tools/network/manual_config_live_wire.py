@@ -37,7 +37,7 @@ def packet(raw):
     return dict(protocol=protocol,source=source,target=target,first=first,second=second,payload=body[8:])
 
 
-def flow(rows,port,address,start,end,graceful,payload_end=None):
+def flow(rows,port,address,start,end,graceful,payload_end=None, *, initiator='TX',payloads=None):
     selected=[]
     for r in rows:
         p=r['packet']
@@ -50,8 +50,9 @@ def flow(rows,port,address,start,end,graceful,payload_end=None):
             selected.append(r)
     require(selected,'nonempty TCP exchange')
     state={'TX':{},'RX':{}}; origins={}; fins={}; rst=[]; handshake=[]; maximum={}
-    payloads={'TX':b'manual-live-after' if graceful else b'manual-live-before',
-        'RX':b'peer-live-after' if graceful else b'peer-live-before'}
+    if payloads is None:
+        payloads={'TX':b'manual-live-after' if graceful else b'manual-live-before',
+            'RX':b'peer-live-after' if graceful else b'peer-live-before'}
     for r in selected:
         p=r['packet']; direction=r['direction']; other='RX' if direction == 'TX' else 'TX'
         flags=p['flags']; seq=p['seq']; data=p['payload']
@@ -63,8 +64,8 @@ def flow(rows,port,address,start,end,graceful,payload_end=None):
             require(r['position'] < payload_end,'old handshake/payload completes before HELD')
         require(flags in (2,0x12,0x10,0x18,0x11),'bounded ordinary TCP flags')
         if flags&2:
-            require(not data and ((direction == 'TX' and flags == 2) or
-                (direction == 'RX' and flags == 0x12 and 'TX' in origins and p['ack'] == origins['TX'])),
+            require(not data and ((direction == initiator and flags == 2) or
+                (direction != initiator and flags == 0x12 and initiator in origins and p['ack'] == origins[initiator])),
                 'real ordered SYN/SYN-ACK')
             if direction in origins: require(seq+1 == origins[direction] and not state[direction],'identical SYN retransmission')
             else:
@@ -80,7 +81,7 @@ def flow(rows,port,address,start,end,graceful,payload_end=None):
         if flags&1:
             require(graceful and seq+len(data) == origins[direction]+len(payloads[direction]),'only complete new stream may FIN')
             fins[direction]=seq+len(data);maximum[direction]=fins[direction]+1
-    require(handshake == ['TX','RX'],'one real bidirectional handshake')
+    require(handshake == [initiator,'RX' if initiator == 'TX' else 'TX'],'one real bidirectional handshake')
     for direction in ('TX','RX'):
         require(state[direction] == dict(enumerate(payloads[direction],origins[direction])),
             'exact gap-free independent TCP payload '+direction)
@@ -91,7 +92,7 @@ def flow(rows,port,address,start,end,graceful,payload_end=None):
     return dict(source=address.hex(),port=port,request_hex=payloads['TX'].hex(),response_hex=payloads['RX'].hex())
 
 
-def audit(raw,backend,scenario):
+def audit(raw,backend,scenario, *, accepted=False):
     require(scenario in ('same','address','clear'),'known live scenario')
     events=common.frames(raw)
     require(not backend['errors'],'independent peer error-free')
@@ -100,7 +101,8 @@ def audit(raw,backend,scenario):
             [e['hex'] for e in backend['events'] if e['direction'] == direction],'exact ordered UART/peer '+direction)
     for i,e in enumerate(backend['events']): require(e['ordinal'] == i,'complete peer ordinal roster')
     markers=['@@MANUAL_PREPARE_BEGIN@@','@@MANUAL_PREPARE_END@@','@@MANUAL_LIVE_BEGIN@@',
-        '@@MANUAL_LIVE_HELD@@','@@MANUAL_LIVE_REVOKED@@','MANUAL_LIVE_ACCEPTANCE_OK','@@MANUAL_LIVE_END@@']
+        '@@MANUAL_LIVE_HELD@@','@@MANUAL_LIVE_REVOKED@@',
+        'MANUAL_ACCEPTED_ACCEPTANCE_OK' if accepted else 'MANUAL_LIVE_ACCEPTANCE_OK','@@MANUAL_LIVE_END@@']
     require(all(raw.count(m) == 1 for m in markers),'unique complete live phase/held/revoked/success markers')
     positions=[raw.index(m) for m in markers]
     require(positions == sorted(positions),'ordered live state transitions')
@@ -120,15 +122,27 @@ def audit(raw,backend,scenario):
         if p is not None:
             require(b'stale-must-not-send' not in p['payload'],'no stale marker on wire')
             if p['protocol'] == 6:
-                require((p['first'] if direction == 'TX' else p['second']) in (54000,54002),'no listener-port wire/reuse')
+                require((p['first'] if direction == 'TX' else p['second']) in
+                    ((54000,54001,54002) if accepted else (54000,54002)),'no unauthorized port wire/reuse')
         rows.append(dict(direction=direction,packet=p,position=m.start()))
     # Ring3 receive can complete before the transport's pure ACK is flushed.
     # HELD bounds payload, not that ACK. REVOKED bounds all non-reset old wire.
     expected=[flow(rows,54000,INITIAL,positions[2],positions[4],False,positions[3]),
         flow(rows,54002,address,positions[4],positions[5],True)]
     require(backend['rows'] == expected,'independent real peer exchange roster')
+    if accepted:
+        marker='MANUAL_ACCEPTED_PEER_AND_DUP_OK'
+        require(raw.count(marker) == 1 and positions[2] < raw.index(marker) < positions[3],'accepted peer/dup before HELD')
+        payloads={'TX':b'manual-accepted-beforemanual-accepted-dup','RX':b'peer-accepted-beforepeer-accepted-dup'}
+        flow(rows,54001,INITIAL,positions[2],positions[4],False,positions[3],initiator='RX',payloads=payloads)
+        require(backend['accepted_rows'] == [dict(source=INITIAL.hex(),port=54001,stage=i,
+            request_hex=request.hex(),response_hex=response.hex()) for i,(request,response) in enumerate([
+                (b'manual-accepted-before',b'peer-accepted-before'),(b'manual-accepted-dup',b'peer-accepted-dup')])],
+            'exact independent accepted stage roster')
     question=bytes.fromhex('01000001000000000000')+b'\x07fixture\x05elara\x00\x00\x01\x00\x01'
-    for identifier,ip,start,end in [(1,INITIAL,positions[2],positions[3]),(2,address,positions[4],positions[5])]:
+    transactions=[(1,INITIAL,positions[2],positions[3]),(2,address,positions[4],positions[5])]
+    if accepted:transactions.append((3,INITIAL,positions[2],positions[3]))
+    for identifier,ip,start,end in transactions:
         selected=[]
         for r in rows:
             p=r['packet']; tx=r['direction'] == 'TX'
@@ -143,7 +157,14 @@ def audit(raw,backend,scenario):
         require(selected == ['TX','RX'],'one complete live DNS query/answer')
     dns_rows=[r for r in rows if r['packet'] and r['packet']['protocol'] == 17 and
         (r['packet']['first'] if r['direction'] == 'TX' else r['packet']['second']) == 53000]
-    require(len(dns_rows) == 4,'no extra stale DNS traffic')
+    require(len(dns_rows) == (6 if accepted else 4),'no extra stale DNS traffic')
+    if accepted:
+        trigger=[r['position'] for r in dns_rows if r['packet']['payload'][:2]==b'\x5e\x03']
+        passive=[r['position'] for r in rows if r['packet'] and r['direction']=='RX' and
+            r['packet']['protocol']==6 and r['packet']['second']==54001 and r['packet']['flags']==2]
+        require(len(passive)==1 and trigger[0]<trigger[1]<passive[0],
+            'real inbound SYN follows complete exact DNS trigger')
     if scenario == 'clear': common.fresh_dhcp(common.frames(raw[positions[3]:positions[4]]))
     else: require(not common.dora(common.frames(raw[positions[3]:positions[6]])),'manual replacement suppresses DHCP')
-    return dict(tcp_exchanges=2,dns_exchanges=2,held_listener_only=True,accepted_stream=False,ipv6_sibling=False)
+    return dict(tcp_exchanges=3 if accepted else 2,dns_exchanges=3 if accepted else 2,
+        held_listener_only=not accepted,accepted_stream=accepted,ipv6_sibling=False)

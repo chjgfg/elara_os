@@ -1,5 +1,38 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-30：真实入站accepted stream及dup跨手工配置切换正式通过
+
+本段取代下面开发阶段的当前判断；[冻结合同](network-manual-accepted-contract.md)与[正式回执](network-manual-accepted-acceptance-2026-12-30.json)只验收本增量，不等于类别3.4或[完整网络计划](network-completion-plan.md)完成。
+
+- 实跑python -X utf8 -B -u tools/network/manual_config_live_accept_formal.py --out-dir target/network-manual-apply/accept-formal-r3，退出0，MANUAL_ACCEPT_RESULTS_OK rust_tests=1434 positive_boots=12 refusal_boots=6 accepted_tcp_streams=9 accepted_dns=9 complete_category_3_4=false。1434共享Rust唯一身份、30定向、四no_std、格式/严格Clippy通过；宿主沿用16MiB栈，不宣称默认栈。12正向为新accepted同盘3boot、旧live同盘3boot、原max/qemu64冷暖4boot和network-config冷暖2boot；另6拒绝boot单列，总18boot。
+- [真实Ring3探针](../src/user_runtime/apps/net_manual_accept/README.md)实际ELF16240字节，严格freestanding/W^X/无依赖/无undefined，原16384门不变。共享helper抽取后旧live ELF仍14848字节、SHA逐字不变。生产Rust、SDK、Runtime和授权未改；默认CLI仍54000..54015，54001的lifetime历史关闭后仍Invalid。
+- 私网peer从10.0.2.80:80主动SYN到来宾42:54001，真实SYN/ACK、ACK、Ring3 accept及peer地址/端口/reserved校验；accepted原引用第一轮双向payload，dup先精确TooManyFiles，再释放旧主动TCP一个引用但保留其dup，dup accepted并关闭accepted原引用，由accepted dup第二轮双向传输。每boot被动1流内2轮，不误计成2条连接。
+- same仅metric321→322、address42→43/322、clear后全新DORA/ARP的15/100；每次原CLI实际前后读回。跨切换持有accepted dup、旧主动TCP dup及DNS-bound UDP；新Ready后旧accepted四操作BadHandle、旧listener accept BadHandle、旧ticket Stale、UDP收发Stale及首次Disabled/Closed。两旧描述符仍占原2对缓冲，新54002先TooManyFiles；释放旧主动dup但保持accepted dup后，新TCP/DNS及双向FIN/quiescence恢复，直到新流结束旧accepted仍不复活。新profile共9TCP流/9DNS，其中3被动流6轮payload；旧live兼容另6TCP/6DNS。新增公网/HTTPS为0。
+- 六个严格编译的真实Ring3源码对照分别命中peer身份234、省略主动原引用close242、省略accepted原引用close240、用闭原引用替代dup237、省略旧主动dup释放231、错期望buffer errno243；全部原资源/DMA清退。这是观察器/操作必要性，不冒称内核权限摘除。负例专用RefusalFixture仅对精确tuple/payload拒绝单独记账，继续完整采集且不ACK/不计成功stage；正向peer从未放宽。非空内存控制证明拒绝后继续采集、无ACK且意外错误仍传播。
+- 实跑python -X utf8 -B -u tools/network/manual_config_live_accept_verify.py --out-dir target/network-manual-apply/accept-formal-r3 --roundtrip target/network-manual-apply/accept-roundtrip-r3 --receipt docs/network-manual-accepted-acceptance-2026-12-30.json，退出0，MANUAL_ACCEPT_EVIDENCE_OK。独立核实际ELF/kernel/原25启动文件及两个0555目录、原始UART/peer有序逐帧、IPv4/TCP/UDP校验和、主动/被动握手、seq/ACK/精确无隙payload、FIN、DNS5e01/5e03/5e02、触发先于入站SYN、全部退出、双bank及最终盘。新peer2正例/12拒绝、wire21拒绝；旧peer10/wire13拒绝重跑；两profile均补合法SYN重传正例及相同完整拒绝门。独立verifier另34项语义破坏命中指定门。
+- 完整199成员安全重导入后全部语义复审，归档SHA-256为0cade27f9d839fd3bc877292e974c8bceaa6db893cb2011c616508ccf4817bb5。selected-origin只保留前Apply formal-r4七件必要来源，不冒充旧完整包；源逐件仅记录CRLF/LF等价，重导入不依赖旧来源目录或native缓存。
+- [r1失败修订](../target/network-manual-apply/accept-formal-r1-review.json)及[r2失败修订](../target/network-manual-apply/accept-formal-r2-review.json)保留failed。r1负例parser正确拒绝后退出采集造成见证不齐，期间修复也触发回归冻结守卫；r2的删末帧对照错误依赖随机最后方向。现明确选TX、摘全部旧主动重传SYN并验证对照含义不随合法重传改变；另回执重复Windows字段API错误已在新冻结前修正。没有降低生产阈值、改旧批或拼批。
+
+本块精确20文件（含正式回执），47外部保护输入不混入。AGENTS.md已在b1d4463基线提交，需核main仍含原worktree清理规则，不为无变化重复提交。正式结果不自动证明Git交付：[主线核验助手](../target/network-manual-apply/accepted_verify_main.py)、[main实际重建/三boot助手](../target/network-manual-apply/accepted_main_tests.py)、[双远端交付助手](../target/network-manual-apply/accepted_deliver.py)及[交付回读/归属清理助手](../target/network-manual-apply/accepted_finish_delivery.py)各自对应现场回执才是证据。无本块旧worktree，清理0目录/0字节；主仓target、必要正式/失败证据、共享缓存及其他四worktree保留。
+
+仍无新增Ring3 IPv6 sibling、真实磁盘I/O故障/断电耐久或真实长运行验收；完整计划继续active，Windows配置/时钟修改0。后续按原计划继续补配置关联对象及实际存储故障/长运行，不将本块扩张为整个类别或网络完成。
+
+## 历史开发（2026-12-30）：真实入站与accepted stream跨切换开发通过，准备正式r3
+
+当前分支codex/network-manual-accepted-streams，基线013de74f447a93c558b368d4e3eef8b1a10fba5f。前块真实持有句柄增量已main验证、双远端完整SHA核对，见[交付](../target/network-manual-apply/live-delivery-2026-12-30.json)；不重做旧增量。[新探针](../src/user_runtime/apps/net_manual_accept/README.md)和[冻结合同](network-manual-accepted-contract.md)只定义本块，尚未正式验收/提交。
+
+实际开发命令manual_config_live_accept_ring3.py的accept-ring3-r6退出0，same/address/clear三次真实同盘启动均有实际入站握手、accept、peer字段校验、accepted原引用及dup两轮双向传输，跨配置变更后旧accepted四操作BadHandle，新流完成后仍不复活。独立manual_config_live_wire.audit(...,accepted=True)重核三份原始UART/peer均通过，旧live原三场景亦通过。每boot3TCP流/3DNS，accepted内两轮只计一流；旧runner固定2的统计已修正，正式必须以新冻结重跑，r6不作正式拼接。
+
+原每进程8句柄、实际发行2对TCP缓冲先精确TooManyFiles，再按原引用生命周期释放，未扩大权限/容量、未清54001端口lifetime历史；accepted dup一直持有至新流结束。共享helper提取后旧ELF开发编译14848字节、逐字SHA不变，新ELF16240≤16384。生产Rust、SDK、Runtime未改。
+
+实际命令manual_config_live_accept_controls.py的accept-controls-r2退出0：peer2正例/12拒绝、独立wire1正例/21指定门拒绝。accept-necessity-r2六个严格编译的真实Ring3源码变体分别命中234/242/240/237/231/243；是观察器/操作必要性，不冒称内核权限摘除。r1把“省略close导致stale测试串被peer拒绝”错当意外错误而failed，见[原始修订](../target/network-manual-apply/accept-necessity-r1-review.json)；r2仅该两个负例允许精确payload拒绝且必须有wire原因，正向绝不放宽。
+
+下一条完整正式命令为python -X utf8 -B -u tools/network/manual_config_live_accept_formal.py --out-dir target/network-manual-apply/accept-formal-r3；1434共享/30定向/四no_std/strict、12正向boot+6拒绝boot，随后独立verify及完整安全往返。AGENTS.md已在b1d4463提交，47保护输入不混入；未进入本块main/双推步骤，无对应旧worktree，清理0。类别3.4、Ring3 IPv6 sibling、实盘I/O/断电、真实长运行和完整计划仍未完成，Windows配置/时钟修改0。
+
+正式r1已failed，不抵充r2：负例peer拒绝后退出采集导致UART/backend TX不等；回归虽完成六boot，但并发观察器修复触发原源码冻结守卫。另发现回执API重复Windows字段，仅本地复现、未创建回执。已根修为负例专用精确拒绝记账后继续完整采集、不ACK/不计成功stage，新增非空采集控制；见[失败修订](../target/network-manual-apply/accept-formal-r1-review.json)。dev necessity-r3六变体已通过，r2须全新冻结并完整重跑，不拼批。
+
+正式r2已failed：accepted三boot和原6boot回归通过，但删peer末帧对照依赖最后方向，实际RX却固定期望TX门，正确拒绝被判为错门。已改为明确选TX，并摘除全部旧主动重传SYN；新旧两profile均增加合法SYN重传正例及完整拒绝门不变控制。五份真实历史raw已重放验证，见[失败修订](../target/network-manual-apply/accept-formal-r2-review.json)。原件不改判；r3再次完整新冻结，后续不在活跃矩阵中编辑任何冻结源码。
+
 ## 2026-12-30：真实持有旧TCP/dup、UDP与监听的手工切换正式验收通过
 
 本段取代下面开发阶段的当前状态判断；[冻结合同](network-manual-live-contract.md)与[正式回执](network-manual-live-acceptance-2026-12-30.json)定义本增量，不等于类别3.4或[完整网络计划](network-completion-plan.md)完成。
