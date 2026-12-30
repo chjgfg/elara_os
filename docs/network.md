@@ -1,5 +1,26 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-30：DHCP策略真实块I/O与同盘恢复正式r1通过
+
+基线main为1a7ecd466ff094958f963d618bd60b5a8c128e5e，开发分支codex/network-policy-block-io。本段更新[冻结合同](network-policy-block-io-contract.md)中冻结时尚未验收的历史状态；[正式回执](network-policy-block-acceptance-2026-12-30.json)已为milestone_passed，不等于类别3.3或[完整计划](network-completion-plan.md)完成。
+
+- 实跑python -X utf8 -B -u tools/network/dhcp_policy_block_formal.py --out-dir target/network-manual-apply/policy-block-formal-r1，退出0，POLICY_BLOCK_RESULTS_OK rust_tests=1434 boots=22 private_http=13 private_dns=26 power_loss=false。1549冻结输入、47保护输入结束逐件重核；1434共享Rust唯一身份、30定向、四no_std、fmt/strict Clippy，SDK I/O5286/5反例、reconcile77/7、request CLI2590/5、netd Apply1813/5、DHCP-only daemon4793/37及5监督反例、DHCP SDK1545/3全部当前源码重跑。宿主栈仍16MiB，syscall模型与真实来宾分账，ELF原16384门未扩大。
+- 原默认发行实际重建/strict Clippy；seed加none/payload/payload72/header/flush1/flush2各故障及同盘恢复，共13boot。完整160字节策略OLD=0/4000/4/1000/10000/321、NEW=0/7000/3/2000/20000/322；policy保存/show仅改变next-boot文件，当前手工42/321仍正常NSS/HTTP。五故障set/show均78，不能默认回退；同boot再set仍78且无额外块写/flush，原服务一次20tick退避后新代际Ready前Failed105，原资源/DMA清退。
+- CLI前精确73成功写/3成功flush/0错；六场景CLI窗口成功写/成功flush/失败写/失败flush依次(73,3,0,0)/(0,0,1,0)/(71,0,1,0)/(72,1,1,0)/(72,0,0,1)/(73,1,0,1)。原始QMP回复、实际graph/错误事件/后端身份均独立核验。首payload恢复Committed OLD，末payload/header/首flush恢复Previous OLD并核discarded_bank，末flush恢复Committed NEW；末flush旧CLI仍未确认，不保证未写入，不能事后改判成功。
+- 六场景均用失败后原盘直接重启，kernel/full-disk/非journal身份及journal连续，不复制回seed。恢复实际show选中值、再保存NEW成功，随后Clear手工配置才由原netd全新DORA/ARP、实际15/metric322/NSS/HTTP，最终manual tombstone及本次ACK完整租约匹配。合计13私网HTTP/26 fixture.elara DNS；新增公网/HTTPS0。原NETD_POLICY每代际仅打一次，不假造Clear后的全字段日志；完整记录/next-boot六字段与实际生效route分层，不宣称重试时长、耗尽或所有六字段动态行为均已验收。
+- 实际seed原字节复制、不清journal，原manual_config_apply_ring3默认无后端三boot和原-drive命令通过，无-blockdev/-qmp/-S；原max/qemu64冷暖四boot、network-config冷暖两boot完整回归重新通过。正式合计22boot，不将前块故障矩阵重复加入。
+- 实跑python -X utf8 -B -u tools/network/dhcp_policy_block_verify.py --out-dir target/network-manual-apply/policy-block-formal-r1 --roundtrip target/network-manual-apply/policy-block-roundtrip-r1 --receipt docs/network-policy-block-acceptance-2026-12-30.json，退出0，POLICY_BLOCK_EVIDENCE_OK。独立原UART/QMP/逐帧peer/双bank、15项指定门语义破坏拒绝、完整684成员安全导出再导入全语义复审通过。[归档](../target/network-manual-apply/policy-block-roundtrip-r1/evidence.tar.gz)摘要以正式回执为准。开发r1及历史native仅用于叶审计校准，没有拼批或改旧失败批。
+
+本块精确7文件（合同、network/resume、三个新工具、正式回执），生产Rust/C/SDK/授权未改。AGENTS.md已在b1d4463提交且main包含原worktree清理规则，不制造重复提交。Git交付只认[main核验助手](../target/network-manual-apply/policy_block_verify_main.py)、[main实际重建八boot助手](../target/network-manual-apply/policy_block_main_tests.py)、[分别双推助手](../target/network-manual-apply/policy_block_deliver.py)、[交付回读归属助手](../target/network-manual-apply/policy_block_finish_delivery.py)的现场回执，不由正式通过推定已推送。main出口为30定向、实际重建策略五boot及原默认无后端三boot、正式kernel/volume身份核对。仅用主仓，没有本块独占旧worktree；主仓target、必要证据/共享cache/其他四worktree保留，清理候选0。物理断电、真实长期运行、租约真实I/O失败及其余完整计划继续，Windows配置/时钟修改0。
+
+## 历史开发：手工块I/O已交付，继续DHCP策略真实I/O增量
+
+前块正式22boot及588成员往返已通过，main额外30定向与5次实际重建启动均退出0；[主线核验](../target/network-manual-apply/block-main-verification-2026-12-30.json)、[main实跑](../target/network-manual-apply/block-main-tests-2026-12-30.json)、[双远端交付](../target/network-manual-apply/block-delivery-2026-12-30.json)、[清理归属](../target/network-manual-apply/block-cleanup-2026-12-30.json)均已回读。本地main和最近实跑ls-remote的Gitee/GitHub main均1a7ecd466ff094958f963d618bd60b5a8c128e5e；单中文提交精确10件。AGENTS.md已包含于main历史，worktree清理条款未变；本块没有独占旧worktree，实际删除0目录/0字节，主仓target/共享缓存/其他四worktree保留。
+
+下一块开发分支codex/network-policy-block-io，仍按类别3.3推进，不将手工文件I/O结果直接外推为DHCP策略CLI或租约全部通过。[dhcp_policy_block_ring3.py](../tools/network/dhcp_policy_block_ring3.py)实际开发r1正常/末payload/末flush七boot已退出0；独立policy_block_review.py重读原始UART/QMP/peer/journal后输出POLICY_BLOCK_RAW_REVIEW_OK boots=7 http=7 dns=14 formal=false。末payload恢复Previous OLD、末flush恢复Committed NEW但旧CLI仍78，三恢复均重写NEW并Clear后真实DORA/ARP/NSS/HTTP、路由322及本次ACK租约匹配。开发来源1199输入及47保护逐件核后单独归档，不能抵充当前正式工具闭包。复用原/data/netd.policy、原CLI、Journal/VirtIO及显式后端，不改生产权限。
+
+旧值为0/4000/4/1000/10000/321，新值0/7000/3/2000/20000/322，先以手工42/321保持原联网，故障后同盘恢复和重写，最后Clear手工配置才检验实际新DHCP路由metric322及真实DORA/ARP/NSS/HTTP。show是next-boot文件观察，不冒充已生效策略；错误不得静默回默认。[冻结合同](network-policy-block-io-contract.md)、[formal](../tools/network/dhcp_policy_block_formal.py)与[verifier](../tools/network/dhcp_policy_block_verify.py)现已创建；policy_block_calibrate.py实际七boot/历史native叶审计和route见证摘除拒绝通过，三个工具编译通过。原NETD_POLICY只按代际打印一次，不能冒充Clear后的全字段通知；独立核160字节/六字段及实际生效route。下一步正式22boot、1434共享/30定向/四no_std、当前原生/默认回归及15门拒绝/完整往返，再main实测与双推。当前无正式回执，未提交/合main/双推；物理断电、真实长运行及其余类别继续待办，完整计划active。
+
 ## 2026-12-30：真实块I/O故障与同盘恢复正式r1通过
 
 开发基线cca3848ff94ff292b23924fd6d11ca9548205466；本块开发分支codex/network-manual-block-io。实际运行[正式入口](../tools/network/manual_config_block_formal.py)和[独立入口](../tools/network/manual_config_block_verify.py)均退出0，输出MANUAL_BLOCK_RESULTS_OK及MANUAL_BLOCK_EVIDENCE_OK；[正式回执](network-manual-block-acceptance-2026-12-30.json)为milestone_passed。冻结1545项输入及[合同](network-manual-block-io-contract.md)，1434唯一共享Rust/30定向/四no_std/fmt/strict Clippy通过；共享栈显式16MiB，不声称默认栈通过。原生SDK I/O5286/5对照、reconcile77/7对照、request CLI2590/5对照、netd Apply1813/5对照均当前源码严格编译重跑，保持原ELF容量；syscall模型与实际来宾分开记账。

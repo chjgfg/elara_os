@@ -1,6 +1,22 @@
 # 网络任务开发与历史接续记录
 
-## 2026-12-30当前入口：真实块I/O正式r1与独立往返通过
+## 2026-12-30当前入口：策略块I/O正式r1及完整往返通过，进入main交付
+
+当前codex/network-policy-block-io，基线1a7ecd466ff094958f963d618bd60b5a8c128e5e。本块唯一能力状态见[账本顶部](network.md)、[合同](network-policy-block-io-contract.md)、[正式回执](network-policy-block-acceptance-2026-12-30.json)。formal及verify均实际退出0：1434共享/30定向/四no_std及当前六组native、22boot、13私网HTTP/26DNS、15指定门拒绝、完整684成员安全往返。1549冻结输入和47保护核对通过，无生产/Windows配置修改；不拼开发批，不重跑整批。
+
+下一步精确7文件中文单提交→快进main→target/network-manual-apply/policy_block_verify_main.py核1549冻结及原件/导入件/15门→policy_block_main_tests.py实际重建、30定向、策略五boot+原无后端三boot→policy_block_deliver.py分别push/ls-remote→policy_block_finish_delivery.py回读/归属清单。各自同目录policy-block-main-verification/main-tests/delivery/cleanup-2026-12-30.json才是实际身份/交付证明，不从本段推定已推送。AGENTS.md已在b1d4463，main须含清理规则，不重复提交；本块无独占worktree，主仓target/共享缓存/其他四worktree和必要证据保留，删除候选0。
+
+完整计划仍active；本块真实虚拟块I/O不是物理断电，完整160字节/next-boot六字段不冒充全部动态行为。交付完成后按类别3继续租约真实I/O及长期运行等增量，不重复前块手工I/O/本块正式矩阵。
+
+## 历史开发：策略块I/O七boot开发通过，准备正式冻结
+
+main及双远端已实际核1a7ecd466ff094958f963d618bd60b5a8c128e5e，前块22boot正式/588成员往返、main30定向及5boot重建通过；block-delivery/cleanup-2026-12-30.json均已回读。10件单提交，AGENTS.md已在main历史；47保护输入未动，无本块独占worktree，删除0，主仓target/共享缓存/其他四worktree保留。不要重跑前块。
+
+当前codex/network-policy-block-io，开发r1实际七boot已退出0，POLICY_BLOCK_DEVELOPMENT_OK；target/network-manual-apply/policy_block_review.py重读原UART/QMP/peer/journal后退出0，7HTTP/14DNS。只读policy_block_calibrate.py已实际复用七boot及历史原生schema校准新verifier，输出POLICY_BLOCK_LEAF_CALIBRATION_OK；全部三个新工具Python编译通过。这些是开发/叶审计校准，不是正式回执。两组策略字面值及能力唯一状态见[账本顶部](network.md)。
+
+本块[合同](network-policy-block-io-contract.md)、formal/verifier已创建但正式尚未运行；下一条命令python -X utf8 -B -u tools/network/dhcp_policy_block_formal.py --out-dir target/network-manual-apply/policy-block-formal-r1，冻结期间不得编辑源码。正式22boot=13策略故障/恢复+3默认无后端兼容+6原回归，另1434共享/30定向/四no_std与原生反例；之后独立15指定门破坏及完整往返/main实测/双推/归属清理。原NETD_POLICY只按代际打印一次，不要求不存在的Clear后generation=0日志；完整160字节/next-boot六字段与Clear后实际metric322分层验收。未提交/合main/双推，没有正式回执，不声称物理断电/真实长运行/完整计划完成。
+
+## 已交付：真实块I/O正式r1与独立往返通过
 
 基线cca3848ff94ff292b23924fd6d11ca9548205466，本块开发分支codex/network-manual-block-io。当前能力唯一维护在[账本顶部](network.md)，固定出口读[本块合同](network-manual-block-io-contract.md)，[正式回执](network-manual-block-acceptance-2026-12-30.json)已milestone_passed。实际formal/verify均退出0：1434共享/30定向/四no_std、22boot、19私网HTTP/38fixture DNS、13指定门语义拒绝、588成员完整安全往返。1545冻结输入、所有正式原件及失败批保持不变，不以开发r5拼批。
 
