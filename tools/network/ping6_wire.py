@@ -41,12 +41,12 @@ def ipv6(raw, direction):
     return dict(raw=raw, direction=direction, hop=hop, source=source, target=target, body=body)
 
 
-def echo(packet):
+def echo(packet, *, local=LOCAL):
     raw, body, incoming = packet['raw'], packet['body'], packet['direction'] == 'RX'
     require(len(raw) == 80 and packet['hop'] == 64 and len(body) == 26
         and raw[:12] == (MAC + PEER if incoming else PEER + MAC)
-        and packet['source'] == (TARGET if incoming else LOCAL)
-        and packet['target'] == (LOCAL if incoming else TARGET)
+        and packet['source'] == (TARGET if incoming else local)
+        and packet['target'] == (local if incoming else TARGET)
         and body[0] == (129 if incoming else 128), 'ping6-wire-Echo-tuple')
     identifier, sequence = struct.unpack_from('!HH', body, 4)
     require(identifier > 0 and sequence == 1, 'ping6-wire-kernel-id-and-sequence')

@@ -124,8 +124,13 @@ def business(e, roster=controls.CASES):
     return len(roster)+1
 
 
-def lifecycle(e, *, learning=False, router=False):
-    if router:
+def lifecycle(e, *, learning=False, router=False, slaac=False):
+    require(sum((learning, router, slaac)) <= 1, 'one lifecycle per replay')
+    if slaac:
+        import ipv6_slaac_wire as replay
+        root, modes = 'slaac/', {'acquire', 'reacquire', 'duplicate'}
+        feature, expected_refusals = 'network-ipv6-slaac-probe', 40
+    elif router:
         import ipv6_rs_wire as replay
         root, modes = 'router/', {'first', 'zero', 'expire', 'loss'}
         feature, expected_refusals = 'network-ipv6-rs-probe', 37
@@ -215,6 +220,10 @@ def audit(e, current=False, *, spec=contract):
         routes, additional = lifecycle(e, router=True)
         summaries.update(routes); refusals += additional
         require(len(summaries) == 9 and refusals == 79, 'complete worker wire coverage')
+    if 'slaac' in spec.STEPS:
+        addresses, additional = lifecycle(e, slaac=True)
+        summaries.update(addresses); refusals += additional
+        require(len(summaries) == 12 and refusals == 119, 'complete autonomous wire coverage')
     defaults.regressions(e, {n: item['sha256'] for n, item in frozen.items()})
     foundation.default_kernel(e, frozen)
     manifest = e.load('default-image/image.json')
@@ -259,6 +268,14 @@ def semantic_controls(e, *, spec=contract):
             ('missing-loss', 'router/development.json', lambda d: d['boots'].pop('loss'), 'complete actual boot subset'),
             ('wrong-router-profile', 'router/image/kernel-build.json', lambda d: d.update(features=['network-ipv6-nd-learning-probe']),
              'actual strict NUD kernel and frozen source'),
+        ])
+    if 'slaac' in spec.STEPS:
+        cases.extend([
+            ('missing-duplicate', 'slaac/development.json', lambda d: d['boots'].pop('duplicate'), 'complete actual boot subset'),
+            ('wrong-slaac-profile', 'slaac/image/kernel-build.json', lambda d: d.update(features=['network-ipv6-rs-probe']),
+             'actual strict NUD kernel and frozen source'),
+            ('old-active-epoch', 'slaac/development.json', lambda d: d['boots']['reacquire']['wire'].update(active_generation=1),
+             'independent original-byte NUD replay'),
         ])
     rejected = []
     for label, name, mutate, gate in cases:

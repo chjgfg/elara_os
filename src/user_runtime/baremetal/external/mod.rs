@@ -14,6 +14,8 @@ mod nud;
 mod ping6;
 #[cfg(feature = "network-ipv6-rs-probe")]
 mod router;
+#[cfg(feature = "network-ipv6-slaac-probe")]
+mod slaac;
 #[cfg(all(
     feature = "network-ping6-probe",
     any(
@@ -33,7 +35,7 @@ mod router;
         feature = "network-cli-entropy-denied-control",
     )
 ))]
-core::compile_error!("ping6 requires its independent static IPv6 command profile");
+core::compile_error!("ping6 requires its independent IPv6 command profile");
 #[cfg(all(
     feature = "network-nss-edns-seeded-probe",
     any(
@@ -135,6 +137,8 @@ pub struct Probe {
     nud: nud::Probe,
     #[cfg(feature = "network-ipv6-rs-probe")]
     router: router::Probe,
+    #[cfg(feature = "network-ipv6-slaac-probe")]
+    slaac: slaac::Probe,
     #[cfg(feature = "network-dhcp-dns-probe")]
     dhcp_bound: bool,
     #[cfg(feature = "network-dhcp-dns-probe")]
@@ -299,6 +303,8 @@ impl Probe {
             nud: nud::Probe::new(),
             #[cfg(feature = "network-ipv6-rs-probe")]
             router: router::Probe::new(),
+            #[cfg(feature = "network-ipv6-slaac-probe")]
+            slaac: slaac::Probe::new(),
             #[cfg(feature = "network-ping6-probe")]
             ping6: ping6::Probe::new(),
             #[cfg(feature = "network-dhcp-dns-probe")]
@@ -742,9 +748,20 @@ impl Probe {
             self.interface,
             runtime.now().checked_mul(10).unwrap(),
         );
+        #[cfg(feature = "network-ipv6-slaac-probe")]
+        let discovery_ready =
+            self.slaac
+                .poll(&mut self.service, runtime, owner, self.interface, entropy);
+        #[cfg(all(
+            feature = "network-ipv6-rs-probe",
+            not(feature = "network-ipv6-slaac-probe")
+        ))]
+        let discovery_ready = true;
         #[cfg(feature = "network-ipv6-rs-probe")]
-        self.router
-            .poll(&mut self.service, runtime, owner, self.interface, entropy);
+        if discovery_ready {
+            self.router
+                .poll(&mut self.service, runtime, owner, self.interface, entropy);
+        }
         #[cfg(any(
             feature = "network-netd-tcp-recovery-probe",
             feature = "network-https-lifecycle-probe"
@@ -808,6 +825,8 @@ impl Probe {
                     .transmit_owned(runtime, owner, self.interface, &mut budget, send)
                 {
                     Ok(sent) => {
+                        #[cfg(feature = "network-ipv6-slaac-probe")]
+                        slaac::check_transmit(&sent, owner, runtime.now());
                         #[cfg(feature = "network-ipv6-rs-probe")]
                         if matches!(
                             sent.egress.origin,

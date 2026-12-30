@@ -1,4 +1,4 @@
-//! Echo6 preview repeats original wire/filter/source/local/static-DAD gates.
+//! Echo6 preview repeats original wire/filter/source/local/DAD gates.
 use super::*;
 use crate::network::{
     ingress::{Echo6Ingress, Echo6Preview, Echo6Skip},
@@ -89,13 +89,11 @@ impl Network {
                 }
             }
         }
-        let binding = match self.echo6_binding(interface) {
+        let binding = match self.echo6_wire_binding(interface, ip.destination) {
             Ok(binding) => binding,
+            Err(Error::StaleTransport) => return Ok(Echo6Preview::Worker(Echo6Skip::NotLocal)),
             Err(error) => return Ok(Echo6Preview::Worker(Echo6Skip::Binding(error))),
         };
-        if ip.destination != binding.local() || self.data_address6(at, ip.destination).is_err() {
-            return Ok(Echo6Preview::Worker(Echo6Skip::NotLocal));
-        }
         let message = match echo::parse(&ip) {
             Ok(message) => message,
             Err(error) => return Ok(Echo6Preview::Worker(Echo6Skip::Packet(error))),

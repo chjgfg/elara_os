@@ -50,13 +50,13 @@ def frame(source, target, body, *, source_mac=PEER, target_mac=MAC, hop=64):
         '!IHBB16s16s', 0x60000000, len(body), 58, hop, source, target) + body
 
 
-def parse_request(raw):
+def parse_request(raw, *, local=LOCAL):
     require(len(raw) == 80 and raw[:12] == PEER + MAC
         and raw[12:14] == bytes.fromhex('86dd'), 'ping6-fixture-ethernet')
     first, size, protocol, hop, source, target = struct.unpack_from('!IHBB16s16s', raw, 14)
     body = raw[54:]
     require(first == 0x60000000 and size == 26 and protocol == 58 and hop == 64
-        and source == LOCAL and target == TARGET, 'ping6-fixture-ipv6')
+        and source == local and target == TARGET, 'ping6-fixture-ipv6')
     require(body[:2] == bytes((128, 0)) and checksum(pseudo(source, target, body)) == 0,
         'ping6-fixture-icmp-checksum')
     identifier, sequence = struct.unpack_from('!HH', body, 4)
@@ -65,9 +65,9 @@ def parse_request(raw):
     return identifier, sequence
 
 
-def reply(raw, mode):
+def reply(raw, mode, *, local=LOCAL):
     require(mode in MODES, 'ping6-fixture-known-mode')
-    parse_request(raw)
+    parse_request(raw, local=local)
     require(mode != 'no-echo6-grant', 'ping6-fixture-denied-no-request')
     if mode == 'ND-ok-drop-Echo-Reply':
         return None
@@ -75,11 +75,11 @@ def reply(raw, mode):
     body[:4] = bytes((129, 0, 0, 0))
     if mode == 'valid-checksum-wrong-payload':
         body[-1] ^= 1
-    body[2:4] = checksum(pseudo(TARGET, LOCAL, bytes(body))).to_bytes(2, 'big')
-    return frame(TARGET, LOCAL, bytes(body))
+    body[2:4] = checksum(pseudo(TARGET, local, bytes(body))).to_bytes(2, 'big')
+    return frame(TARGET, local, bytes(body))
 
 
-def neighbor(raw):
+def neighbor(raw, *, dad_target=LOCAL):
     require(len(raw) in (78, 86) and raw[6:12] == MAC
         and raw[12:14] == bytes.fromhex('86dd'), 'ping6-fixture-ND-ethernet')
     first, size, protocol, hop, source, target = struct.unpack_from('!IHBB16s16s', raw, 14)
@@ -92,7 +92,7 @@ def neighbor(raw):
     require(target == multicast and raw[:6] == bytes.fromhex('3333ff') + subject[-3:],
         'ping6-fixture-ND-multicast')
     if source == bytes(16):
-        require(subject == LOCAL and len(body) == 24, 'ping6-fixture-DAD-no-option')
+        require(subject == dad_target and len(body) == 24, 'ping6-fixture-DAD-no-option')
         return 'dad', None
     require(source == LOCAL and subject == TARGET and len(body) == 32
         and body[24:] == bytes((1, 1)) + MAC, 'ping6-fixture-real-peer-NS')

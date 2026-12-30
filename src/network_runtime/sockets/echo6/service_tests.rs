@@ -238,9 +238,9 @@ fn echo6_service_unobserved_epoch_cycle_permanently_retires_old_description() {
     });
 }
 
-struct Actual<'a, 'p> {
-    service: &'a mut Service<'p>,
-    bytes: Vec<u8>,
+pub(super) struct Actual<'a, 'p> {
+    pub(super) service: &'a mut Service<'p>,
+    pub(super) bytes: Vec<u8>,
 }
 impl DeviceIo for Actual<'_, '_> {
     fn sockets(&mut self) -> Option<&mut dyn SocketServices> {
@@ -256,7 +256,7 @@ impl DeviceIo for Actual<'_, '_> {
         panic!("input fixture only")
     }
 }
-fn select(r: &mut TestRuntime, p: Pid) {
+pub(super) fn select(r: &mut TestRuntime, p: Pid) {
     for _ in 0..32 {
         if r.dispatch().unwrap().is_some_and(|b| b.pid == p) {
             return;
@@ -264,7 +264,13 @@ fn select(r: &mut TestRuntime, p: Pid) {
     }
     panic!("expected runnable process");
 }
-fn put(r: &mut TestRuntime, io: &mut Actual<'_, '_>, fixture: u64, address: u64, bytes: Vec<u8>) {
+pub(super) fn put(
+    r: &mut TestRuntime,
+    io: &mut Actual<'_, '_>,
+    fixture: u64,
+    address: u64,
+    bytes: Vec<u8>,
+) {
     io.bytes = bytes;
     let len = io.bytes.len();
     assert_eq!(
@@ -278,7 +284,7 @@ fn put(r: &mut TestRuntime, io: &mut Actual<'_, '_>, fixture: u64, address: u64,
         SysResult::Return(len as i64)
     );
 }
-fn abi(
+pub(super) fn abi(
     r: &mut TestRuntime,
     io: &mut Actual<'_, '_>,
     fixture: u64,

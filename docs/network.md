@@ -1,6 +1,14 @@
 # 网络子系统能力与验收账本
 
-## 2026-12-31 批次：原 worker 主动发现 IPv6 默认路由通过正式验收
+## 2026-12-31 批次：原 worker 的 SLAAC 地址代际通过正式验收
+
+[本块合同](network-ipv6-slaac-worker-contract.md)与[实时状态](../target/network-manual-apply/slaac-worker-status-2026-12-31.json)。静态 Echo6 预览在已激活地址上误报 Worker(NotLocal)，原测试编译成功、退出 101；改为绑定实际地址代际后核心 590 通过。首次共享测试直接创建 Service 描述而无 Runtime 句柄，不能证明创建者付费；改经真实 syscall 49 开启并发送，两类协议均核实创建者。共享 1498、四 no_std 和严格 Clippy 通过。
+
+[正式回执](network-ipv6-slaac-worker-acceptance-2026-12-31.json)记录生成时状态；合入、主线重建、双端核对和清理看实时状态，只有 delivery_closed 表示本块已交付。r1 的 46 组机制对照、19 次启动（SLAAC 3、RS 4、ND 学习 3、NUD 2、原冷暖 6、发行离线 1）通过。1548 个归档成员重导入，原件与重导入件分别通过同一组 119 个报文拒绝和 15 个汇总拒绝。
+
+正式 SLAAC 三场均退出 33，每场原 Ring3 ping6 与私网 IPv4 DNS 各四次。重获场首条 RA 于 35010 ms 入站，38010 ms 弃用、40010 ms 失效、45480 ms 同地址第二代激活。竞争场 37230 ms 收到 NS，第一代未激活，46870 ms 第二代激活。只认领显式私网 profile；首条路由与地址同时失效，未证明默认路由仍有效时主动恢复地址，也不代表完整 IPv6、配置服务 ABI、默认发行启用或公网。下一步见[接续](network-resume.md)。
+
+## 2026-12-31 历史：原 worker 主动发现 IPv6 默认路由已交付 7c9e91a39ec3c3b599e871b6edf8864014911e42
 
 [验收合同](network-ipv6-rs-worker-contract.md)限定类别 2.1 的私网 RS → RA → Ring3 ping6。[正式回执](network-ipv6-rs-worker-acceptance-2026-12-31.json)是生成时快照；实际 main 重建、两端 SHA 和清理看[实时状态](../target/network-manual-apply/rs-worker-status-2026-12-31.json)，只有 delivery_closed 表示本块交付完成。
 

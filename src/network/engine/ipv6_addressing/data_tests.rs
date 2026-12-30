@@ -18,6 +18,102 @@ fn activated() -> (Network, InterfaceId, AddressId6) {
     n.activate_ipv6_slaac(i, address, 2000).unwrap();
     (n, i, address)
 }
+
+#[test]
+fn autonomous_echo_reply_preview_and_ingest_share_the_active_address() {
+    use crate::network::{ingress::Echo6Preview, ipv6::echo};
+    let (mut n, i, id) = activated();
+    let peer = global(2, 18);
+    let reply = echo::packet(peer, id.address(), echo::Kind::Reply, 7, 8, b"slaac").unwrap();
+    let frame = wire::wrap_ethernet(reply, mac(2), mac(1));
+    let preview = n.preview_echo6_ingress(i, frame.as_bytes()).unwrap();
+    let Echo6Preview::Candidate(rx) = preview else {
+        panic!("SLAAC_ECHO_RX_BINDING {preview:?}");
+    };
+    let binding = rx.binding();
+    assert_eq!(binding.local(), id.address());
+    assert_eq!(
+        n.ingest(i, frame.as_bytes(), 2000, &mut credit()),
+        Ok(Receive::EchoReply)
+    );
+    assert_eq!(
+        n.peek_echo6(n.echo6_binding(i).unwrap()),
+        Err(Error::WouldBlock)
+    );
+    let mut payload = [0; 5];
+    assert_eq!(
+        n.receive_echo6(binding, &mut payload).unwrap().identifier,
+        7
+    );
+    assert_eq!(&payload, b"slaac");
+}
+
+#[test]
+fn autonomous_echo_deprecation_expiry_and_equal_bytes_never_revive_old_handles() {
+    use crate::network::{egress::Origin, ipv6::echo};
+    let (mut n, i, id) = activated();
+    let peer = global(2, 18);
+    let old = n.echo6_binding_for(i, peer).unwrap();
+    let control = n.echo6_binding_for(i, local(2)).unwrap();
+    assert_eq!(old.address_id(), id);
+    assert_eq!(control.local(), local(1));
+    n.poll_ipv6_slaac(i, 11_000).unwrap();
+    assert_eq!(n.echo6_binding_for(i, peer), Err(Error::NoRoute));
+    assert!(matches!(
+        n.send_echo6(old, id.address(), 7, 8, b"old", 11_000),
+        Ok(SendOutcome::Queued { .. })
+    ));
+    assert!(
+        matches!(n.peek_egress(i, &credit()).unwrap().origin, Origin::Echo6 { binding, .. } if binding == old)
+    );
+    let ticket = n.egress_candidates(i).unwrap()[0].unwrap();
+    for (target, seq) in [(local(1), 1), (id.address(), 2), (local(1), 3)] {
+        let reply = echo::packet(peer, target, echo::Kind::Reply, 7, seq, b"old").unwrap();
+        assert_eq!(
+            deliver(&mut n, i, reply, mac(2), 11_000),
+            Ok(Receive::EchoReply)
+        );
+    }
+    assert_eq!(n.peek_echo6(old).unwrap().sequence, 2);
+    n.poll_ipv6_slaac(i, 21_000).unwrap();
+    assert_eq!(
+        n.interface(i.slot).echoes6.len(),
+        2,
+        "SLAAC_PURGE_EXPIRED_RX"
+    );
+    assert_eq!(n.receive_echo6(control, &mut [0; 3]).unwrap().sequence, 1);
+    assert_eq!(n.receive_echo6(control, &mut [0; 3]).unwrap().sequence, 3);
+    assert_eq!(n.validate_echo6_binding(old), Err(Error::StaleTransport));
+    advertise(&mut n, i, 1, 20, 10, 21_000);
+    assert_eq!(n.echo6_binding_for(i, peer), Err(Error::NoRoute));
+    ready(&mut n, i, 21_000);
+    n.activate_ipv6_slaac(i, candidate(&n, i).id, 22_000)
+        .unwrap();
+    let fresh = n.echo6_binding_for(i, peer).unwrap();
+    assert_eq!((fresh.epoch(), fresh.local()), (old.epoch(), old.local()));
+    assert_ne!(fresh.address_id(), old.address_id());
+    assert_eq!(
+        n.validate_echo6_binding(old),
+        Err(Error::StaleTransport),
+        "SLAAC_ECHO_EXACT_EPOCH"
+    );
+    assert_eq!(n.peek_echo6(fresh), Err(Error::WouldBlock));
+    n.send_echo6(fresh, fresh.local(), 7, 8, b"fresh", 22_000)
+        .unwrap();
+    n.purge_echo6(old, 7).unwrap();
+    assert_eq!(
+        n.transmit_candidate_recorded_with::<()>(ticket, &mut credit(), 22_000, |_, _| panic!(
+            "expired ticket"
+        )),
+        Err(SelectionError::StaleCandidate)
+    );
+    assert!(n
+        .take_transmit(i, &mut credit())
+        .unwrap()
+        .as_bytes()
+        .ends_with(b"fresh"));
+}
+
 fn target(address: Ipv6) -> Endpoint6 {
     Endpoint6 {
         address,

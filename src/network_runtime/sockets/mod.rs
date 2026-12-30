@@ -16,6 +16,7 @@ pub mod nud_entropy;
 mod policy_set;
 mod query;
 mod retirement;
+pub mod slaac;
 mod tcp6;
 mod tcp_attachment;
 mod tcp_lifecycle;

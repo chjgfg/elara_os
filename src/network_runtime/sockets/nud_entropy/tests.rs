@@ -10,6 +10,9 @@ use crate::user_runtime::{
 };
 use core::matches;
 
+#[path = "../slaac/tests.rs"]
+mod slaac_tests;
+
 struct Words {
     word: seed::WordResult,
 }

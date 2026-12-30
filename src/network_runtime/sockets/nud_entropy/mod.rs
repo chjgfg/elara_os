@@ -32,6 +32,9 @@ pub enum PacketError {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
+    SlaacStarted {
+        initial_delay_ms: u64,
+    },
     Solicitation(RouterSolicitation6),
     ResolutionOnly,
     CallerProvided,
@@ -63,7 +66,7 @@ pub struct Report {
     pub reads: u8,
 }
 impl Report {
-    fn new(outcome: Outcome) -> Self {
+    pub(super) fn new(outcome: Outcome) -> Self {
         Self {
             outcome,
             charged: 0,
@@ -230,7 +233,14 @@ impl Service<'_> {
         }
     }
 
-    fn draw<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize, R>(
+    pub(super) fn draw<
+        B: Backend,
+        const F: usize,
+        const V: usize,
+        const M: usize,
+        const C: usize,
+        R,
+    >(
         runtime: &mut Runtime<B, F, V, M, C>,
         owner: IoOwner,
         mut source: SeedReader<R>,

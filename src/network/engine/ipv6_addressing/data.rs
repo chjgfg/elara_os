@@ -246,6 +246,18 @@ impl Network {
     /// Clock updates may retire capabilities, but must not move queue positions
     /// between an exact candidate lookup and its original commit authority.
     pub(in crate::network::engine) fn purge_address_sockets6(&mut self, at: usize) {
+        // An expired reply must not occupy the shared queue after re-DAD.
+        // Reverse logical positions preserve every surviving binding's FIFO.
+        for pos in (0..self.interface(at).echoes6.len()).rev() {
+            let reply = self
+                .interface(at)
+                .echoes6
+                .get(pos)
+                .expect("bounded Echo6 queue");
+            if self.address_binding6(reply.binding.address_id()).is_err() {
+                self.interface_mut(at).echoes6.remove(pos);
+            }
+        }
         for slot in 0..self.sockets.len() {
             let invalid = self.sockets[slot].as_ref().is_some_and(|s| {
                 s.ipv6_address

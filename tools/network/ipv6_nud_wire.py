@@ -76,12 +76,12 @@ def frames(raw, events):
     return rows
 
 
-def owners(raw, tx, rx):
+def owners(raw, tx, rx, *, local=p.LOCAL):
     sends = re.findall(r'^PING6_TX bytes=(\d+) object=(\d+) owner=(' + p.OWNER + r') worker=(' + p.OWNER + r')$', raw, re.M)
     receives = re.findall(r'^PING6_RX bytes=(\d+) owner=(' + p.OWNER + r') worker=(' + p.OWNER + r') attr=(.*?) result=(.*?)$', raw, re.M)
     require(len(sends) == len(receives) == 4, 'nud-wire-four-owner-callbacks')
     for request, response, send, receive in zip(tx, rx, sends, receives):
-        a, b = p.echo(request['packet']), p.echo(response['packet'])
+        a, b = p.echo(request['packet'], local=local), p.echo(response['packet'], local=local)
         require(a['identifier'] == b['identifier'] and request['ordinal'] < response['ordinal']
                 and send[0] == receive[0] == '80' and int(send[1]) > 0
                 and send[2] == receive[1] and send[7] == receive[6] and send[2] != send[7]
@@ -90,7 +90,7 @@ def owners(raw, tx, rx):
                 and ('identifier: ' + str(a['identifier']) + ', sequence: 1,') in receive[11]
                 and 'owner: ' + send[2] in receive[11] and receive[12].startswith('Processed {')
                 and 'charged: 80' in receive[12], 'nud-wire-original-owner-charge')
-    require(len({p.echo(row['packet'])['identifier'] for row in tx}) == 4
+    require(len({p.echo(row['packet'], local=local)['identifier'] for row in tx}) == 4
             and re.findall(r'^PING6_PROBE_DONE requests=(\d+) replies=(\d+) original_runtime=true$', raw, re.M)
             == [('4', '4')], 'nud-wire-four-independent-completed-requests')
 

@@ -17,11 +17,18 @@ pub(super) fn address(last: u8) -> Ipv6 {
 pub(super) fn configure(network: &mut Network, interface: InterfaceId) {
     // The learning profile has no static route to the authorized Echo peer.
     let discovery = cfg!(feature = "network-ipv6-nd-learning-probe");
-    let prefix = if discovery { 128 } else { 64 };
+    let (control, prefix) = if cfg!(feature = "network-ipv6-slaac-probe") {
+        (
+            Ipv6([0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+            64,
+        )
+    } else {
+        (address(1), if discovery { 128 } else { 64 })
+    };
     network
         .configure_ipv6(
             interface,
-            Ipv6Config::new(address(1), prefix, None).unwrap(),
+            Ipv6Config::new(control, prefix, None).unwrap(),
             0,
             0,
         )
@@ -200,6 +207,24 @@ impl Probe {
                 assert_eq!(*cost, bytes.len() as u64, "RS_RA_WIRE_COST");
                 machine::print(format_args!(
                     "RS_RA now_ms={} charged={} worker={:?}\n",
+                    runtime.now().checked_mul(10).unwrap(),
+                    cost,
+                    worker
+                ));
+            }
+            #[cfg(feature = "network-ipv6-slaac-probe")]
+            Ingest::Processed {
+                result: Ok(crate::network::Receive::DuplicateAddress),
+                charged: cost,
+            } => {
+                assert_eq!(
+                    charged,
+                    Some((worker, bytes.len() as u64)),
+                    "SLAAC_CONFLICT_WORKER"
+                );
+                assert_eq!(*cost, bytes.len() as u64, "SLAAC_CONFLICT_COST");
+                machine::print(format_args!(
+                    "SLAAC_CONFLICT now_ms={} charged={} worker={:?}\n",
                     runtime.now().checked_mul(10).unwrap(),
                     cost,
                     worker

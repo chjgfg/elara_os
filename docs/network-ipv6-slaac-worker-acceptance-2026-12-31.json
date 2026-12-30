@@ -1,0 +1,247 @@
+{
+  "status": "milestone_passed",
+  "schema": "elara.ipv6-slaac-worker-acceptance.v1",
+  "shared": 1498,
+  "no_std": 4,
+  "business_controls": 46,
+  "wire_semantic_refusals": 119,
+  "boots": 19,
+  "summaries": {
+    "confirm": {
+      "mode": "confirm",
+      "sample": {
+        "reachable_ms": 26506,
+        "sampled_at": 24610,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 1,
+      "unicast_NS": 1,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 10,
+      "original_owner": true,
+      "full_nud": false
+    },
+    "fail": {
+      "mode": "fail",
+      "sample": {
+        "reachable_ms": 27989,
+        "sampled_at": 30950,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 2,
+      "unicast_NS": 3,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 17,
+      "original_owner": true,
+      "full_nud": false
+    },
+    "ra": {
+      "mode": "ra",
+      "sample": {
+        "reachable_ms": 27092,
+        "sampled_at": 23830,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 0,
+      "multicast_NS": 0,
+      "unicast_NS": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "ns": {
+      "mode": "ns",
+      "sample": {
+        "reachable_ms": 35933,
+        "sampled_at": 29010,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 1,
+      "multicast_NS": 0,
+      "unicast_NS": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "bare": {
+      "mode": "bare",
+      "sample": {
+        "reachable_ms": 27010,
+        "sampled_at": 25770,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 0,
+      "multicast_NS": 1,
+      "unicast_NS": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "first": {
+      "mode": "first",
+      "RS": 1,
+      "RA": 1,
+      "intervals": [
+        3730
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 18668,
+        "sampled_at": 26130,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "zero": {
+      "mode": "zero",
+      "RS": 2,
+      "RA": 2,
+      "intervals": [
+        4227,
+        8256
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 35469,
+        "sampled_at": 20140,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "expire": {
+      "mode": "expire",
+      "RS": 2,
+      "RA": 2,
+      "intervals": [
+        3761,
+        8398
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 22036,
+        "sampled_at": 20830,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "loss": {
+      "mode": "loss",
+      "RS": 4,
+      "RA": 1,
+      "intervals": [
+        3861,
+        7497,
+        14723,
+        30289
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 23677,
+        "sampled_at": 23900,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "acquire": {
+      "mode": "acquire",
+      "RS": 1,
+      "RA": 1,
+      "DAD": 2,
+      "duplicate": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 44048,
+        "sampled_at": 32220,
+        "reads": 1
+      },
+      "jitter": 149,
+      "active_generation": 1,
+      "original_owner": true
+    },
+    "reacquire": {
+      "mode": "reacquire",
+      "RS": 2,
+      "RA": 2,
+      "DAD": 3,
+      "duplicate": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 26828,
+        "sampled_at": 33040,
+        "reads": 1
+      },
+      "jitter": 571,
+      "active_generation": 2,
+      "original_owner": true
+    },
+    "duplicate": {
+      "mode": "duplicate",
+      "RS": 2,
+      "RA": 2,
+      "DAD": 3,
+      "duplicate": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 23643,
+        "sampled_at": 34820,
+        "reads": 1
+      },
+      "jitter": 467,
+      "active_generation": 2,
+      "original_owner": true
+    }
+  },
+  "full_ipv6": false,
+  "complete_nud": false,
+  "complete_network_plan": false,
+  "formal_origin": "target/network-manual-apply/slaac-worker-formal-r1",
+  "members": 1548,
+  "roundtrip": true,
+  "archive_sha256": "c2ccfd974e82de7fa58e49b1e4410c8928006bd7181ff991c7fb2774f9635931",
+  "protected": 47,
+  "main_merged": false,
+  "pushed": false,
+  "matrix_semantic_refusals": [
+    "declared-scope",
+    "shared-roster",
+    "no-std",
+    "compile-not-business",
+    "missing-business-failure",
+    "worker-fallback-marker",
+    "release-build-flag",
+    "release-linked-library",
+    "missing-bare",
+    "wrong-profile",
+    "missing-loss",
+    "wrong-router-profile",
+    "missing-duplicate",
+    "wrong-slaac-profile",
+    "old-active-epoch"
+  ],
+  "default_nud_enabled": false,
+  "public_connections": 0,
+  "windows_configuration_changes": 0
+}

@@ -94,10 +94,7 @@ impl Network {
                     }
                     58 if ip.data.first() == Some(&128) => {
                         let message = crate::network::ipv6::echo::parse(&ip)?;
-                        let binding = self.echo6_binding(id)?;
-                        if ip.source != binding.local() {
-                            return Err(Error::StaleTransport);
-                        }
+                        let binding = self.echo6_wire_binding(id, ip.source)?;
                         Origin::Echo6 {
                             binding,
                             destination: ip.destination,

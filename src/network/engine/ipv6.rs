@@ -136,6 +136,22 @@ impl Network {
         }
         self.bind_udp_family(interface, port, AddressFamily::Ipv6)
     }
+    /// Keep the original early static bind during DAD. Only a global peer
+    /// behind a link-local control address requires an active SLAAC epoch.
+    pub fn bind_connected_udp6(
+        &mut self,
+        interface: InterfaceId,
+        peer: Ipv6,
+        port: u16,
+    ) -> Result<SocketId, Error> {
+        let i = self.interface(self.interface_index(interface)?);
+        if !peer.link_local() && i.ipv6.is_some_and(|a| a.config.address.link_local()) {
+            let source = self.select_ipv6_source(interface, peer)?;
+            self.bind_udp6_address(interface, source, port)
+        } else {
+            self.bind_udp6(interface, port)
+        }
+    }
     /// Explicit binding to one validated address epoch. Deprecated autonomous
     /// addresses remain usable only by their already established bindings.
     pub fn bind_udp6_address(

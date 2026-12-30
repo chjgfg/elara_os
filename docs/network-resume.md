@@ -1,6 +1,10 @@
 # 网络任务开发与历史接续记录
 
-## 2026-12-31 当前入口：主动 RS 与默认路由恢复
+## 2026-12-31 当前入口：SLAAC 生命周期与原用户数据绑定
+
+已核主动 RS 的 delivery_closed，基线 7c9e91a39ec3c3b599e871b6edf8864014911e42。分支 codex/network-ipv6-slaac-worker。[账本](network.md)、[合同与命令](network-ipv6-slaac-worker-contract.md)、[正式回执](network-ipv6-slaac-worker-acceptance-2026-12-31.json)：r1 1498 共享、46 组机制、19 启动、1548 成员往返通过。开发核心 r1 指定断言失败、r2 通过；native r1 缺真实句柄、r2 通过；guest r1 三启动通过。保留主仓 target、原件、47 件保护输入和非本轮四个工作区。主线重建、两端核验和清理以[实时状态](../target/network-manual-apply/slaac-worker-status-2026-12-31.json)为准。delivery_closed 后继续类别 2.1：分开验证默认路由仍有效但自主地址失效时的恢复，再接入受权配置服务与用户 ABI。
+
+## 2026-12-31 历史：主动 RS 与默认路由恢复已交付
 
 基线 c5fb6023b0796f6d36b3d8af3d8c2c5026afc3eb 已核 delivery_closed，分支 codex/network-ipv6-rs-worker。[账本](network.md)、[冻结合同与命令](network-ipv6-rs-worker-contract.md)、[正式回执](network-ipv6-rs-worker-acceptance-2026-12-31.json)：r1 1493 共享、36 机制、16 启动、1066 成员往返通过。开发 rs-worker-core-r1 先红，r2 588 通过；裸机单独 clippy 缺 ELARA_USER_ELF，原来宾构建器已生成并严格通过。保留主仓 target、47 项保护输入、其他四个工作区和原件。Git 交付与清理只看[实时状态](../target/network-manual-apply/rs-worker-status-2026-12-31.json)。delivery_closed 后继续类别 2.1，在原 Service/worker 接入 SLAAC 候选、DAD、Preferred/Valid 和撤销，不能把静态源 RS 当成自动地址验收。
 

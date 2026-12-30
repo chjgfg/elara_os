@@ -61,7 +61,7 @@ impl Service<'_> {
         }
         let binding = self
             .network
-            .echo6_binding(policy.interface)
+            .echo6_binding_for(policy.interface, Ipv6(request.peer))
             .map_err(errno)?;
         // The interface-scoped Echo6 queue is independent from Echo4.
         if self

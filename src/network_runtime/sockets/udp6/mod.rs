@@ -69,9 +69,10 @@ impl Service<'_> {
         let id = OBJECTS
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .map_err(|_| Errno::Again)?;
+        let peer = Ipv6(request.peer.ipv6);
         let socket = self
             .network
-            .bind_udp6(policy.interface, request.local_port)
+            .bind_connected_udp6(policy.interface, peer, request.local_port)
             .map_err(errno)?;
         self.descriptions[at] = Some(Description {
             id,
@@ -79,7 +80,7 @@ impl Service<'_> {
             socket,
             interface: policy.interface,
             peer: Peer::V6(Endpoint6 {
-                address: Ipv6(request.peer.ipv6),
+                address: peer,
                 port: request.peer.port,
             }),
             references: 1,

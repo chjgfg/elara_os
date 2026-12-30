@@ -38,9 +38,13 @@ def hashes(paths):
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 
 
-def run(out, *, learning=False, router=False):
-    if router:
-        assert not learning
+def run(out, *, learning=False, router=False, slaac=False):
+    assert sum((learning, router, slaac)) <= 1
+    if slaac:
+        import ipv6_slaac_fixture as fixture
+        import ipv6_slaac_wire as replay
+        feature = 'network-ipv6-slaac-probe'
+    elif router:
         import ipv6_rs_fixture as fixture
         import ipv6_rs_wire as replay
         feature = 'network-ipv6-rs-probe'
@@ -82,7 +86,7 @@ def run(out, *, learning=False, router=False):
             disk.write_bytes(initial)
             record = dict(status='running', fixture_errors=[])
             state['boots'][mode] = record; save()
-            app.UART_COMMANDS = (fixture.commands(mode) if learning or router else commands()) + original_commands
+            app.UART_COMMANDS = (fixture.commands(mode) if learning or router or slaac else commands()) + original_commands
             server = fixture.Fixture(mode)
             try:
                 with server:
@@ -117,4 +121,5 @@ if __name__ == '__main__':
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument('--learning', action='store_true')
     profile.add_argument('--router', action='store_true')
-    args = parser.parse_args(); run(args.out_dir, learning=args.learning, router=args.router)
+    profile.add_argument('--slaac', action='store_true')
+    args = parser.parse_args(); run(args.out_dir, learning=args.learning, router=args.router, slaac=args.slaac)
