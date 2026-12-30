@@ -124,8 +124,12 @@ def business(e, roster=controls.CASES):
     return len(roster)+1
 
 
-def lifecycle(e, *, learning=False):
-    if learning:
+def lifecycle(e, *, learning=False, router=False):
+    if router:
+        import ipv6_rs_wire as replay
+        root, modes = 'router/', {'first', 'zero', 'expire', 'loss'}
+        feature, expected_refusals = 'network-ipv6-rs-probe', 37
+    elif learning:
         import ipv6_nd_learning_wire as replay
         root, modes = 'learning/', {'ra', 'ns', 'bare'}
         feature, expected_refusals = 'network-ipv6-nd-learning-probe', 23
@@ -207,6 +211,10 @@ def audit(e, current=False, *, spec=contract):
         learned, additional = lifecycle(e, learning=True)
         summaries.update(learned); refusals += additional
         require(set(scope['files']) == spec.TRACKED-{spec.RECEIPT}, 'exact ND learning scope')
+    if 'router' in spec.STEPS:
+        routes, additional = lifecycle(e, router=True)
+        summaries.update(routes); refusals += additional
+        require(len(summaries) == 9 and refusals == 79, 'complete worker wire coverage')
     defaults.regressions(e, {n: item['sha256'] for n, item in frozen.items()})
     foundation.default_kernel(e, frozen)
     manifest = e.load('default-image/image.json')
@@ -244,6 +252,12 @@ def semantic_controls(e, *, spec=contract):
         cases.extend([
             ('missing-bare', 'learning/development.json', lambda d: d['boots'].pop('bare'), 'complete actual boot subset'),
             ('wrong-profile', 'learning/image/kernel-build.json', lambda d: d.update(features=['network-ipv6-nud-probe']),
+             'actual strict NUD kernel and frozen source'),
+        ])
+    if 'router' in spec.STEPS:
+        cases.extend([
+            ('missing-loss', 'router/development.json', lambda d: d['boots'].pop('loss'), 'complete actual boot subset'),
+            ('wrong-router-profile', 'router/image/kernel-build.json', lambda d: d.update(features=['network-ipv6-nd-learning-probe']),
              'actual strict NUD kernel and frozen source'),
         ])
     rejected = []

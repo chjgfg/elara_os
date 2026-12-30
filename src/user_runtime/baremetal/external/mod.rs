@@ -12,6 +12,8 @@ core::compile_error!("netd supervision requires its independent DHCP service pro
 mod nud;
 #[cfg(feature = "network-ping6-probe")]
 mod ping6;
+#[cfg(feature = "network-ipv6-rs-probe")]
+mod router;
 #[cfg(all(
     feature = "network-ping6-probe",
     any(
@@ -131,6 +133,8 @@ pub struct Probe {
     ping6: ping6::Probe,
     #[cfg(feature = "network-ipv6-nud-probe")]
     nud: nud::Probe,
+    #[cfg(feature = "network-ipv6-rs-probe")]
+    router: router::Probe,
     #[cfg(feature = "network-dhcp-dns-probe")]
     dhcp_bound: bool,
     #[cfg(feature = "network-dhcp-dns-probe")]
@@ -254,6 +258,12 @@ impl Probe {
             .unwrap();
             Box::new(Service::with_tcp_pools(network, [(interface, pool)]).unwrap())
         };
+        #[cfg(feature = "network-ipv6-rs-probe")]
+        let service = {
+            let mut service = service;
+            service.set_ipv6_router_discovery(interface, true).unwrap();
+            service
+        };
         if cfg!(feature = "network-dhcp-dns-probe") {
             machine::print(format_args!(
                 "EXTERNAL_GUEST_CONFIG ipv4=unconfigured dhcp=true nics=1 dma_pages={}\n",
@@ -287,6 +297,8 @@ impl Probe {
             echo6_rx: echo6_rx::Probe::new(),
             #[cfg(feature = "network-ipv6-nud-probe")]
             nud: nud::Probe::new(),
+            #[cfg(feature = "network-ipv6-rs-probe")]
+            router: router::Probe::new(),
             #[cfg(feature = "network-ping6-probe")]
             ping6: ping6::Probe::new(),
             #[cfg(feature = "network-dhcp-dns-probe")]
@@ -730,6 +742,9 @@ impl Probe {
             self.interface,
             runtime.now().checked_mul(10).unwrap(),
         );
+        #[cfg(feature = "network-ipv6-rs-probe")]
+        self.router
+            .poll(&mut self.service, runtime, owner, self.interface, entropy);
         #[cfg(any(
             feature = "network-netd-tcp-recovery-probe",
             feature = "network-https-lifecycle-probe"
@@ -793,6 +808,15 @@ impl Probe {
                     .transmit_owned(runtime, owner, self.interface, &mut budget, send)
                 {
                     Ok(sent) => {
+                        #[cfg(feature = "network-ipv6-rs-probe")]
+                        if matches!(
+                            sent.egress.origin,
+                            crate::network::egress::Origin::Control(
+                                crate::network::egress::ControlOrigin::Icmp6 { kind: 133 }
+                            )
+                        ) {
+                            router::check_transmit(&sent, owner, runtime.now());
+                        }
                         if matches!(
                             sent.egress.origin,
                             crate::network::egress::Origin::Echo { .. }

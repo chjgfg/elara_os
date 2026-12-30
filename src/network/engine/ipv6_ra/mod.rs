@@ -114,9 +114,13 @@ impl Network {
         self.interface_mut(at).addressing = addressing;
         self.interface_mut(at).neighbor_detection6 = neighbor_detection6;
         let state = &mut self.interface_mut(at).router_discovery;
-        state.solicitation = crate::network::ipv6::rs::RouterSolicitation6::RouterReceived {
-            accepted: state.solicitation.accepted(),
-        };
+        // apply() has expired old routers and processed withdrawals. Prefixes
+        // alone are not a default route (RFC 7559 §2.1).
+        if state.has_router() {
+            state.solicitation = crate::network::ipv6::rs::RouterSolicitation6::RouterReceived {
+                accepted: state.solicitation.accepted(),
+            };
+        }
         self.observe_neighbor6(
             at,
             ip.source,

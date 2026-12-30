@@ -66,21 +66,21 @@ def roster(frozen):
     return sorted(nud.roster(frozen) + ADDITIONS)
 
 
-def main():
+def main(spec=sys.modules[__name__]):
     parser = argparse.ArgumentParser()
     parser.add_argument('--out-dir', type=Path, required=True)
     action = parser.add_mutually_exclusive_group()
-    action.add_argument('--worker', choices=sorted(STEPS))
+    action.add_argument('--worker', choices=sorted(spec.STEPS))
     action.add_argument('--verify', type=Path, metavar='REVIEW_DIR')
     action.add_argument('--prepare', action='store_true')
-    action.add_argument('--step', choices=sorted(STEPS))
+    action.add_argument('--step', choices=sorted(spec.STEPS))
     action.add_argument('--finalize', action='store_true')
-    args = parser.parse_args(); out = args.out_dir.resolve(); spec = sys.modules[__name__]
+    args = parser.parse_args(); out = args.out_dir.resolve()
     if args.worker:
         return nud.worker(args.worker, out, spec=spec)
     if args.verify:
         import ipv6_nud_verify as review
-        return review.run(out, args.verify, ROOT/RECEIPT, spec=spec)
+        return review.run(out, args.verify, ROOT/spec.RECEIPT, spec=spec)
     if not args.step and not args.finalize:
         nud.prepare(out, spec=spec)
     if args.prepare:
@@ -94,7 +94,7 @@ def main():
         if not args.finalize:
             lane(['native'])
             with ThreadPoolExecutor(max_workers=2) as pool:
-                list(pool.map(lane, LANES))
+                list(pool.map(lane, spec.LANES))
         nud.finalize(out, spec=spec)
     except BaseException as error:
         state = json.loads((out/'formal.json').read_bytes())

@@ -1,6 +1,10 @@
 # 网络任务开发与历史接续记录
 
-## 2026-12-30 当前入口：RA / NS 被动学习
+## 2026-12-31 当前入口：主动 RS 与默认路由恢复
+
+基线 c5fb6023b0796f6d36b3d8af3d8c2c5026afc3eb 已核 delivery_closed，分支 codex/network-ipv6-rs-worker。[账本](network.md)、[冻结合同与命令](network-ipv6-rs-worker-contract.md)、[正式回执](network-ipv6-rs-worker-acceptance-2026-12-31.json)：r1 1493 共享、36 机制、16 启动、1066 成员往返通过。开发 rs-worker-core-r1 先红，r2 588 通过；裸机单独 clippy 缺 ELARA_USER_ELF，原来宾构建器已生成并严格通过。保留主仓 target、47 项保护输入、其他四个工作区和原件。Git 交付与清理只看[实时状态](../target/network-manual-apply/rs-worker-status-2026-12-31.json)。delivery_closed 后继续类别 2.1，在原 Service/worker 接入 SLAAC 候选、DAD、Preferred/Valid 和撤销，不能把静态源 RS 当成自动地址验收。
+
+## 2026-12-30 历史：RA / NS 被动学习已交付
 
 基线 6c5af90086301449a37325bc61d0e7fcf72f4082 已核 delivery_closed；增量分支 codex/network-ipv6-nd-learning。[账本](network.md)、[合同与命令](network-ipv6-nd-learning-contract.md)、[正式回执](network-ipv6-nd-learning-acceptance-2026-12-30.json)：r3 1487 共享、28 机制、12 启动、847 成员往返通过，r1/r2 失败保留。Git 进度与清理读[实时状态](../target/network-manual-apply/nd-learning-status-2026-12-30.json)。delivery_closed 后继续类别 2.1 原 Service/worker 的 RS → RA 与地址生命周期，不重跑旧批。主仓 target、47 件保护输入、其他四个 worktree 和原件保留。
 

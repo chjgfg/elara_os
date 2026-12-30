@@ -1,6 +1,14 @@
 # 网络子系统能力与验收账本
 
-## 2026-12-30 批次：Detect 下的 RA / NS 邻居学习通过正式验收
+## 2026-12-31 批次：原 worker 主动发现 IPv6 默认路由通过正式验收
+
+[验收合同](network-ipv6-rs-worker-contract.md)限定类别 2.1 的私网 RS → RA → Ring3 ping6。[正式回执](network-ipv6-rs-worker-acceptance-2026-12-31.json)是生成时快照；实际 main 重建、两端 SHA 和清理看[实时状态](../target/network-manual-apply/rs-worker-status-2026-12-31.json)，只有 delivery_closed 表示本块交付完成。
+
+零寿命 RA 误撤排队票据先红后绿。显式 worker 在 DAD 后经原受管熵源抖动发 RS，仅实际交付计数，丢包指数退避，不因零寿命或前缀而停止。最后一条默认路由失效后重新发现，静态网关优先；旧手动三次模式保留。原始来宾第一条一秒路由于 21280 ms 入站，22280 ms 重新计时，25910 ms 第二次 RS 交付；连续丢三次则第四次取得路由。RS/RA 分别由原 worker 支付 70/78 字节，Echo 仍归实际子进程。
+
+r1 十一步通过：1493 共享（含 588 核心）、四 no_std、严格 Clippy 与格式、36 组编译后业务反例、16 次启动（新 RS 4、ND 学习 3、NUD 2、原冷暖 6、发行离线 1）。1066 成员导出后重导入，原件与导入件各通过同一组 79 个报文拒绝和 12 个汇总拒绝。仍为静态 /128 源、无静态网关的显式私网 profile。下一步见[接续](network-resume.md)。完整网络、完整 NUD、自动 SLAAC 地址生命周期接入、服务 ABI、默认发行启用及公网 IPv6 仍未完成。
+
+## 2026-12-30 历史：Detect 下的 RA / NS 邻居学习已交付 c5fb6023b0796f6d36b3d8af3d8c2c5026afc3eb
 
 [本块合同及命令](network-ipv6-nd-learning-contract.md)限定类别 2.1。[正式回执](network-ipv6-nd-learning-acceptance-2026-12-30.json)记录验收时快照；合入、main 重建、两个远端实际 SHA 与清理以[实时交付记录](../target/network-manual-apply/nd-learning-status-2026-12-30.json)为准，只有 delivery_closed 表示交付闭环。
 

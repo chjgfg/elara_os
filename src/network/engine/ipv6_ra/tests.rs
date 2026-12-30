@@ -98,6 +98,102 @@ fn learn(n: &mut Network, i: InterfaceId, last: u8, lifetime: u16, now: u64) {
 }
 
 #[test]
+fn resilient_discovery_rearms_only_after_last_router_expires_or_withdraws() {
+    use crate::network::ipv6::rs::{
+        Poll6::{NeedsSample, Progress},
+        RouterSolicitation6::{Queued, RouterReceived, Waiting},
+    };
+    for withdrawal in [false, true] {
+        let (mut n, i, _) = setup(None);
+        n.set_ipv6_router_discovery(i, true, 1000).unwrap();
+        n.poll_ipv6_resilient_rs(i, 1000, Some(0)).unwrap();
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, 1000, None),
+            Ok(Progress(Queued { accepted: 0 }))
+        );
+        learn(&mut n, i, 2, 1, 1000);
+        learn(&mut n, i, 3, if withdrawal { 10 } else { 2 }, 1000);
+        assert!(n.egress_candidates(i).unwrap().iter().all(Option::is_none));
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, 2999, None),
+            Ok(Progress(RouterReceived { accepted: 0 }))
+        );
+        assert_eq!(
+            n.ipv6_route(i, address(8, 3)),
+            Ok(Route6::LearnedRouter {
+                next_hop: router(3)
+            })
+        );
+        if withdrawal {
+            learn(&mut n, i, 3, 0, 3000);
+        }
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, 3000, None),
+            Ok(NeedsSample),
+            "RS_LOST_LAST_ROUTER"
+        );
+        assert_eq!(n.ipv6_route(i, address(8, 3)), Ok(Route6::Unavailable));
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, 3000, Some(0)),
+            Ok(Progress(Waiting {
+                accepted: 0,
+                retry_at: 6600
+            })),
+            "RS_CHURN_GUARD"
+        );
+        learn(&mut n, i, 2, 0, 6599);
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, 6600, None),
+            Ok(Progress(Queued { accepted: 0 }))
+        );
+    }
+}
+
+#[test]
+fn zero_lifetime_ra_cannot_cancel_queued_or_waiting_router_solicitation() {
+    use crate::network::ipv6::rs::RouterSolicitation6::{Queued, Waiting};
+    let (mut n, i, _) = setup(None);
+    n.set_ipv6_router_discovery(i, true, 1000).unwrap();
+    assert_eq!(
+        n.poll_ipv6_router_solicitation(i, 1000),
+        Ok(Queued { accepted: 0 })
+    );
+    let ticket = n.egress_candidates(i).unwrap()[0].unwrap();
+    let mut ra = advertisement(2, 0);
+    prefix(&mut ra, 7, 10, true);
+    assert_eq!(
+        deliver(&mut n, i, ra, 2, 1001),
+        Ok(Receive::RouterAdvertisement)
+    );
+    assert!(matches!(
+        n.ipv6_route(i, address(7, 3)),
+        Ok(Route6::LearnedOnLink { .. })
+    ));
+    assert_eq!(n.ipv6_route(i, address(8, 3)), Ok(Route6::Unavailable));
+    assert_eq!(
+        n.egress_candidates(i).unwrap()[0],
+        Some(ticket),
+        "RS_ZERO_KEEP_TICKET"
+    );
+    n.take_transmit(i, &mut credit()).unwrap();
+    let wait = Waiting {
+        accepted: 1,
+        retry_at: 5002,
+    };
+    assert_eq!(n.poll_ipv6_router_solicitation(i, 1002), Ok(wait));
+    learn(&mut n, i, 2, 0, 5001);
+    assert_eq!(
+        n.ipv6_router_solicitation(i),
+        Ok(wait),
+        "RS_ZERO_KEEP_DEADLINE"
+    );
+    assert_eq!(
+        n.poll_ipv6_router_solicitation(i, 5002),
+        Ok(Queued { accepted: 1 })
+    );
+}
+
+#[test]
 fn detect_ra_slla_routes_first_udp_as_stale_and_retires_old_mac() {
     use crate::network::ipv6::nud::{Mode, State, Timers};
     use crate::network::NeighborSnapshot6::Cached;

@@ -94,6 +94,132 @@ fn self_data(n: &mut Network, i: InterfaceId, payload: &[u8], now: u64) {
 }
 
 #[test]
+fn resilient_retries_anchor_after_handoff_saturate_and_never_spend_queued_attempts() {
+    use Poll6::{NeedsSample, Progress};
+    use RouterSolicitation6::{Queued, Submitted, Waiting};
+    let (mut n, i) = enabled();
+    assert_eq!(n.poll_ipv6_resilient_rs(i, 1000, None), Ok(NeedsSample));
+    let initial = Waiting {
+        accepted: 0,
+        retry_at: 2000,
+    };
+    assert_eq!(
+        n.poll_ipv6_resilient_rs(i, 1000, Some(u64::MAX)),
+        Ok(Progress(initial)),
+        "RS_INITIAL_DELAY"
+    );
+    assert_eq!(
+        n.poll_ipv6_router_solicitation(i, 1000),
+        Err(Error::TransportInUse)
+    );
+    let mut deadline = 2000;
+    let mut previous = 0;
+    for attempt in 0u16..260 {
+        let accepted = attempt.min(255) as u8;
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, deadline - 1, None),
+            Ok(Progress(Waiting {
+                accepted,
+                retry_at: deadline
+            }))
+        );
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, deadline, None),
+            Ok(Progress(Queued { accepted }))
+        );
+        assert_eq!(
+            n.transmit_with(i, &mut credit(), |_| TransmitStatus::<()>::Backpressured),
+            Ok(TransmitStatus::Backpressured)
+        );
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, deadline + 5000, None),
+            Ok(Progress(Queued { accepted }))
+        );
+        let frame = n.take_transmit(i, &mut credit()).unwrap();
+        assert_eq!(frame.as_bytes()[54], 133);
+        let accepted = accepted.saturating_add(1);
+        assert_eq!(
+            n.ipv6_router_solicitation(i),
+            Ok(Submitted { accepted }),
+            "RS_CONTINUE_LOSS"
+        );
+        let now = deadline + 5010;
+        assert_eq!(n.poll_ipv6_resilient_rs(i, now, None), Ok(NeedsSample));
+        let delay = if attempt == 0 {
+            3600
+        } else if attempt == 1 {
+            7560
+        } else {
+            (previous * 2).min(3_600_000u64)
+        };
+        previous = delay;
+        deadline = now + delay;
+        let word = match attempt {
+            0 => 0,
+            1 => u64::MAX,
+            _ => 1u64 << 63,
+        };
+        assert_eq!(
+            n.poll_ipv6_resilient_rs(i, now, Some(word)),
+            Ok(Progress(Waiting {
+                accepted,
+                retry_at: deadline
+            })),
+            "RS_BACKOFF_MRT"
+        );
+    }
+    assert_eq!(rs::interval(previous, 0), 3_240_000);
+    assert_eq!(rs::interval(previous, u64::MAX), 3_960_000);
+}
+
+#[test]
+fn resilient_discard_requeues_without_resampling_and_link_cycle_restarts_after_dad() {
+    use Poll6::{NeedsSample, Progress};
+    let (mut n, i) = enabled();
+    n.poll_ipv6_resilient_rs(i, 1000, Some(0)).unwrap();
+    let queued = Progress(RouterSolicitation6::Queued { accepted: 0 });
+    assert_eq!(n.poll_ipv6_resilient_rs(i, 1000, None), Ok(queued));
+    assert_eq!(
+        n.set_filter(i, Policy::new(Action::Allow, Action::Drop)),
+        Ok(1)
+    );
+    assert_eq!(
+        n.poll_ipv6_resilient_rs(i, 1001, None),
+        Err(Error::Filtered)
+    );
+    n.set_filter(i, Policy::new(Action::Allow, Action::Allow))
+        .unwrap();
+    assert_eq!(n.poll_ipv6_resilient_rs(i, 1002, None), Ok(queued));
+    n.set_link(i, false).unwrap();
+    assert_eq!(
+        n.poll_ipv6_resilient_rs(i, 1002, None),
+        Err(Error::LinkDown)
+    );
+    n.set_link(i, true).unwrap();
+    assert_eq!(
+        n.poll_ipv6_resilient_rs(i, 1002, None),
+        Ok(Progress(RouterSolicitation6::AwaitingAddress))
+    );
+    preferred(&mut n, i, 1002);
+    assert_eq!(
+        n.poll_ipv6_resilient_rs(i, 2002, None),
+        Ok(NeedsSample),
+        "RS_NEW_LINK_FRESH_DELAY"
+    );
+    assert_eq!(
+        n.poll_ipv6_resilient_rs(i, u64::MAX, Some(u64::MAX)),
+        Ok(Progress(RouterSolicitation6::ClockExhausted {
+            accepted: 0
+        }))
+    );
+    assert_eq!(
+        n.poll_ipv6_resilient_rs(i, 2001, None),
+        Err(Error::ClockReversed)
+    );
+    assert!(n.egress_candidates(i).unwrap().iter().all(Option::is_none));
+}
+
+#[test]
 fn explicit_policy_and_preferred_address_are_required_before_any_rs() {
     let (mut n, i) = raw();
     assert_eq!(

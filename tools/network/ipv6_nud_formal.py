@@ -101,9 +101,9 @@ def worker(kind, out, *, spec=sys.modules[__name__]):
         dep = json.loads((out/'native/native.json').read_bytes())['dependency']
         library = ROOT/dep['path']; assert digest(library) == dep['sha256']
         controls.run(out/'controls', library, part=int(kind[-1]), roster=getattr(spec, 'CASES', controls.CASES))
-    elif kind in ('guest', 'learning'):
+    elif kind in ('guest', 'learning', 'router'):
         import ipv6_nud_guest as guest
-        guest.run(out/kind, learning=kind == 'learning')
+        guest.run(out/kind, learning=kind == 'learning', router=kind == 'router')
     elif kind == 'regressions':
         import netd_supervision_acceptance as regression
         regression.regressions(out/'regressions')

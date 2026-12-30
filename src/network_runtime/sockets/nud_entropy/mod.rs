@@ -4,8 +4,9 @@ use super::*;
 use crate::network::ipv6::nud::{
     Mode, Parameters, SampleResult, SamplingStatus, Timers, RESAMPLE_MS,
 };
+use crate::network::ipv6::rs::{Poll6, RouterSolicitation6};
 use crate::user_runtime::{entropy::seed, IoResult, ServiceIo, ServiceIoError};
-use core::matches;
+use core::{matches, unreachable};
 
 pub const MAX_SAMPLES: u8 = 4;
 pub const SAMPLE_PACKET_BYTES: usize = seed::HEADER_BYTES + 8;
@@ -31,6 +32,7 @@ pub enum PacketError {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
+    Solicitation(RouterSolicitation6),
     ResolutionOnly,
     CallerProvided,
     Current,
@@ -100,7 +102,7 @@ impl Service<'_> {
         owner: IoOwner,
         interface: InterfaceId,
         request: Request,
-        mut source: SeedReader<R>,
+        source: SeedReader<R>,
     ) -> Report
     where
         R: FnMut(u64, &mut [u8]) -> IoResult,
@@ -139,6 +141,104 @@ impl Service<'_> {
         if self.now_ms.checked_add(RESAMPLE_MS).is_none() {
             return Report::new(Outcome::Network(Error::TimeOverflow));
         }
+        let identity = source.identity;
+        let virtualized = source.descriptor.virtualized;
+        Self::draw(runtime, owner, source, |word| {
+            match parameters.sample(word, self.now_ms) {
+                Ok(SampleResult::Retry) => None,
+                Err(error) => Some(Outcome::Network(error)),
+                Ok(SampleResult::Sampled(timers)) => {
+                    let installed = match expected {
+                        None => self.network.set_ipv6_neighbor_detection(
+                            interface,
+                            Mode::Detect(timers),
+                            self.now_ms,
+                        ),
+                        Some(previous) => self.network.refresh_ipv6_neighbor_timers(
+                            interface,
+                            previous,
+                            timers,
+                            self.now_ms,
+                        ),
+                    };
+                    Some(match installed {
+                        Ok(()) => Outcome::Installed {
+                            timers,
+                            identity,
+                            virtualized,
+                        },
+                        Err(error) => Outcome::Network(error),
+                    })
+                }
+            }
+        })
+    }
+
+    /// Kernel configuration only. Disabling also retires existing discovery
+    /// traffic using the core's original egress revocation path.
+    pub fn set_ipv6_router_discovery(
+        &mut self,
+        interface: InterfaceId,
+        enabled: bool,
+    ) -> Result<usize, Error> {
+        self.network
+            .set_ipv6_router_discovery(interface, enabled, self.now_ms)
+    }
+
+    /// Privileged worker poll. No new clock, owner, route or data socket is
+    /// granted here. Only a new jitter interval consumes a fresh seed packet.
+    pub fn poll_ipv6_router_discovery<
+        B: Backend,
+        const F: usize,
+        const V: usize,
+        const M: usize,
+        const C: usize,
+        R,
+    >(
+        &mut self,
+        runtime: &mut Runtime<B, F, V, M, C>,
+        owner: IoOwner,
+        interface: InterfaceId,
+        source: SeedReader<R>,
+    ) -> Report
+    where
+        R: FnMut(u64, &mut [u8]) -> IoResult,
+    {
+        if let Err(error) = runtime.validate_io_owner(owner) {
+            return Report::new(Outcome::Denied(error));
+        }
+        match self
+            .network
+            .poll_ipv6_resilient_rs(interface, self.now_ms, None)
+        {
+            Err(error) => Report::new(Outcome::Network(error)),
+            Ok(Poll6::Progress(state)) => Report::new(Outcome::Solicitation(state)),
+            Ok(Poll6::NeedsSample) => Self::draw(runtime, owner, source, |word| {
+                Some(
+                    match self
+                        .network
+                        .poll_ipv6_resilient_rs(interface, self.now_ms, Some(word))
+                    {
+                        Ok(Poll6::Progress(state)) => Outcome::Solicitation(state),
+                        Err(error) => Outcome::Network(error),
+                        Ok(Poll6::NeedsSample) => {
+                            unreachable!("sample supplied under exclusive ownership")
+                        }
+                    },
+                )
+            }),
+        }
+    }
+
+    fn draw<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize, R>(
+        runtime: &mut Runtime<B, F, V, M, C>,
+        owner: IoOwner,
+        mut source: SeedReader<R>,
+        mut accept: impl FnMut(u64) -> Option<Outcome>,
+    ) -> Report
+    where
+        R: FnMut(u64, &mut [u8]) -> IoResult,
+    {
         if source.identity.instance == 0
             || source.identity.generation == 0
             || source.identity.object & (1 << 62) == 0
@@ -204,33 +304,7 @@ impl Service<'_> {
                 IoResult::Failed { completed, error } => Some(Outcome::Failed { error, completed }),
                 IoResult::Complete(_) => match word(&packet, source.identity, source.descriptor) {
                     Err(error) => Some(Outcome::InvalidPacket(error)),
-                    Ok(word) => match parameters.sample(word, self.now_ms) {
-                        Ok(SampleResult::Retry) => None,
-                        Err(error) => Some(Outcome::Network(error)),
-                        Ok(SampleResult::Sampled(timers)) => {
-                            let installed = match expected {
-                                None => self.network.set_ipv6_neighbor_detection(
-                                    interface,
-                                    Mode::Detect(timers),
-                                    self.now_ms,
-                                ),
-                                Some(previous) => self.network.refresh_ipv6_neighbor_timers(
-                                    interface,
-                                    previous,
-                                    timers,
-                                    self.now_ms,
-                                ),
-                            };
-                            Some(match installed {
-                                Ok(()) => Outcome::Installed {
-                                    timers,
-                                    identity: source.identity,
-                                    virtualized: source.descriptor.virtualized,
-                                },
-                                Err(error) => Outcome::Network(error),
-                            })
-                        }
-                    },
+                    Ok(word) => accept(word),
                 },
             };
             if let Some(outcome) = outcome {

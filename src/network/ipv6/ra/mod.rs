@@ -76,10 +76,14 @@ impl Route6 {
 pub(crate) struct State {
     pub enabled: bool,
     pub solicitation: super::rs::RouterSolicitation6,
+    pub retry: super::rs::Retry,
     routers: [Option<LearnedRouter6>; RA_ROUTERS],
     prefixes: [Option<OnLinkPrefix6>; RA_PREFIXES],
 }
 impl State {
+    pub(crate) fn has_router(&self) -> bool {
+        self.routers.iter().any(Option::is_some)
+    }
     pub(crate) fn is_router(self, target: Ipv6, now: u64) -> bool {
         self.routers
             .iter()
@@ -96,12 +100,14 @@ impl State {
     pub const fn new() -> Self {
         Self {
             enabled: false,
+            retry: super::rs::Retry::Bounded,
             solicitation: super::rs::RouterSolicitation6::Ready { accepted: 0 },
             routers: [None; RA_ROUTERS],
             prefixes: [None; RA_PREFIXES],
         }
     }
     pub fn clear(&mut self) {
+        self.retry = super::rs::Retry::Bounded;
         self.solicitation = super::rs::RouterSolicitation6::Ready { accepted: 0 };
         self.routers.fill(None);
         self.prefixes.fill(None);

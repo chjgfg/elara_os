@@ -93,6 +93,179 @@ fn ready(word: u64) -> seed::WordResult {
     seed::WordResult::Ready(word.to_le_bytes())
 }
 
+fn discover(
+    s: &mut Service<'_>,
+    r: &mut TestRuntime,
+    o: IoOwner,
+    i: InterfaceId,
+    src: &mut seed::Service<Words>,
+) -> Report {
+    s.poll_ipv6_router_discovery(
+        r,
+        o,
+        i,
+        SeedReader {
+            identity: src.identity(),
+            descriptor: src.descriptor(),
+            read: |object, output: &mut [u8]| entropy::read(src, object, output),
+        },
+    )
+}
+
+fn discovery_fixture(burst: u64) -> (Box<Service<'static>>, TestRuntime, IoOwner, InterfaceId) {
+    use crate::network::ipv6::rs::RouterSolicitation6::{AwaitingAddress, Disabled};
+    let (mut s, mut r, o, i) = fixture(burst);
+    let mut src = source(ready(0), true);
+    assert_eq!(
+        discover(&mut s, &mut r, o, i, &mut src).outcome,
+        Outcome::Solicitation(Disabled)
+    );
+    s.set_ipv6_router_discovery(i, true).unwrap();
+    s.poll_ipv6_dad(i).unwrap();
+    let tx = s
+        .transmit_owned(&mut r, o, i, &mut Budget::new(0, 78, 1), |bytes| {
+            assert_eq!(bytes[54], 135);
+            TransmitStatus::<()>::Accepted
+        })
+        .unwrap();
+    assert!(matches!(tx.outcome, Transmit::Accepted { charged: 78, .. }));
+    s.poll_ipv6_dad(i).unwrap();
+    assert_eq!(
+        discover(&mut s, &mut r, o, i, &mut src).outcome,
+        Outcome::Solicitation(AwaitingAddress)
+    );
+    assert_eq!(src.stats().words, 0);
+    s.advance(1000).unwrap();
+    s.poll_ipv6_dad(i).unwrap();
+    (s, r, o, i)
+}
+
+#[test]
+fn router_worker_samples_only_new_intervals_and_charges_original_control_owner() {
+    use crate::network::{
+        egress::ControlOrigin,
+        ipv6::rs::RouterSolicitation6::{Queued, Waiting},
+    };
+    use crate::network_runtime::sockets::{WireCharge, WireControl};
+    let (mut s, mut r, o, i) = discovery_fixture(10000);
+    let (_, _, foreign, other) = fixture(10000);
+    let mut src = source(ready(u64::MAX), true);
+    let report = discover(&mut s, &mut r, o, i, &mut src);
+    assert_eq!(
+        report,
+        Report {
+            outcome: Outcome::Solicitation(Waiting {
+                accepted: 0,
+                retry_at: 2000
+            }),
+            charged: 176,
+            completed: 56,
+            reads: 1
+        },
+        "RS_SERVICE_SAMPLE"
+    );
+    s.advance(2000).unwrap();
+    assert_eq!(
+        discover(&mut s, &mut r, foreign, i, &mut src).outcome,
+        Outcome::Denied(ServiceIoError::StaleOwner),
+        "RS_OWNER_BEFORE_QUEUE"
+    );
+    assert_eq!(
+        discover(&mut s, &mut r, o, other, &mut src).outcome,
+        Outcome::Network(Error::StaleInterface)
+    );
+    let queued = Report {
+        outcome: Outcome::Solicitation(Queued { accepted: 0 }),
+        charged: 0,
+        completed: 0,
+        reads: 0,
+    };
+    assert_eq!(discover(&mut s, &mut r, o, i, &mut src), queued);
+    let mut budget = Budget::new(0, 70, 1);
+    let blocked = s
+        .transmit_owned(&mut r, o, i, &mut budget, |_| {
+            TransmitStatus::<()>::Backpressured
+        })
+        .unwrap();
+    assert!(matches!(blocked.outcome, Transmit::Backpressured { .. }));
+    s.advance(9000).unwrap();
+    assert_eq!(discover(&mut s, &mut r, o, i, &mut src), queued);
+    assert_eq!(src.stats().words, 1);
+    let sent = s
+        .transmit_owned(&mut r, o, i, &mut budget, |bytes| {
+            assert_eq!(bytes[54], 133);
+            TransmitStatus::<()>::Accepted
+        })
+        .unwrap();
+    assert_eq!(
+        sent.attribution,
+        WireCharge::Control {
+            reason: WireControl::Protocol(ControlOrigin::Icmp6 { kind: 133 }),
+            owner: o
+        }
+    );
+    assert!(matches!(
+        sent.outcome,
+        Transmit::Accepted { charged: 70, .. }
+    ));
+    s.advance(9010).unwrap();
+    assert_eq!(
+        discover(&mut s, &mut r, o, i, &mut src).outcome,
+        Outcome::Solicitation(Waiting {
+            accepted: 1,
+            retry_at: 13410
+        }),
+        "RS_SERVICE_ACCEPTED"
+    );
+    assert_eq!(src.stats().words, 2);
+    s.advance(13410).unwrap();
+    assert_eq!(
+        discover(&mut s, &mut r, o, i, &mut src).outcome,
+        Outcome::Solicitation(Queued { accepted: 1 })
+    );
+    assert_eq!(s.set_ipv6_router_discovery(i, false), Ok(1));
+    assert_eq!(s.stats().sockets, 0);
+}
+
+#[test]
+fn router_worker_wait_and_unapproved_source_do_not_invent_a_deadline() {
+    use crate::network::ipv6::rs::RouterSolicitation6::Waiting;
+    for burst in [176, 10000] {
+        let (mut s, mut r, o, i) = discovery_fixture(burst);
+        let mut src = source(ready(0), false);
+        let report = discover(&mut s, &mut r, o, i, &mut src);
+        if burst == 176 {
+            assert!(matches!(report.outcome, Outcome::Wait { .. }));
+            assert_eq!((report.charged, report.reads), (0, 0));
+        } else {
+            assert_eq!(
+                report.outcome,
+                Outcome::Failed {
+                    error: Errno::Permission,
+                    completed: 0
+                }
+            );
+            assert_eq!((report.charged, report.reads), (176, 1));
+            s.advance(8000).unwrap();
+            let mut approved = source(ready(u64::MAX), true);
+            assert_eq!(
+                discover(&mut s, &mut r, o, i, &mut approved).outcome,
+                Outcome::Solicitation(Waiting {
+                    accepted: 0,
+                    retry_at: 9000
+                }),
+                "RS_NO_SOURCE_FALLBACK"
+            );
+        }
+        assert_eq!(src.stats().attempts, 0);
+        s.set_link(i, false).unwrap();
+        assert_eq!(
+            discover(&mut s, &mut r, o, i, &mut src).outcome,
+            Outcome::Network(Error::LinkDown)
+        );
+    }
+}
+
 #[test]
 fn original_seed_packet_zero_and_periodic_refresh_pay_original_runtime_owner() {
     let (mut s, mut r, o, i) = fixture(10_000);

@@ -26,7 +26,7 @@ pub(super) fn configure(network: &mut Network, interface: InterfaceId) {
             0,
         )
         .unwrap();
-    if discovery {
+    if discovery && !cfg!(feature = "network-ipv6-rs-probe") {
         network
             .set_ipv6_router_discovery(interface, true, 0)
             .unwrap();
@@ -189,6 +189,20 @@ impl Probe {
                     worker,
                     attr,
                     result
+                ));
+            }
+            #[cfg(feature = "network-ipv6-rs-probe")]
+            Ingest::Processed {
+                result: Ok(crate::network::Receive::RouterAdvertisement),
+                charged: cost,
+            } => {
+                assert_eq!(charged, Some((worker, bytes.len() as u64)), "RS_RA_WORKER");
+                assert_eq!(*cost, bytes.len() as u64, "RS_RA_WIRE_COST");
+                machine::print(format_args!(
+                    "RS_RA now_ms={} charged={} worker={:?}\n",
+                    runtime.now().checked_mul(10).unwrap(),
+                    cost,
+                    worker
                 ));
             }
             Ingest::Processed { .. } => {}

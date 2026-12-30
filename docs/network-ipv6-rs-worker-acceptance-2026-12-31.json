@@ -1,0 +1,193 @@
+{
+  "status": "milestone_passed",
+  "schema": "elara.ipv6-rs-worker-acceptance.v1",
+  "shared": 1493,
+  "no_std": 4,
+  "business_controls": 36,
+  "wire_semantic_refusals": 79,
+  "boots": 16,
+  "summaries": {
+    "confirm": {
+      "mode": "confirm",
+      "sample": {
+        "reachable_ms": 43957,
+        "sampled_at": 17930,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 1,
+      "unicast_NS": 1,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 10,
+      "original_owner": true,
+      "full_nud": false
+    },
+    "fail": {
+      "mode": "fail",
+      "sample": {
+        "reachable_ms": 42772,
+        "sampled_at": 18140,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 2,
+      "unicast_NS": 3,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 16,
+      "original_owner": true,
+      "full_nud": false
+    },
+    "ra": {
+      "mode": "ra",
+      "sample": {
+        "reachable_ms": 39459,
+        "sampled_at": 14420,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 0,
+      "multicast_NS": 0,
+      "unicast_NS": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "ns": {
+      "mode": "ns",
+      "sample": {
+        "reachable_ms": 26897,
+        "sampled_at": 26050,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 1,
+      "multicast_NS": 0,
+      "unicast_NS": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "bare": {
+      "mode": "bare",
+      "sample": {
+        "reachable_ms": 18951,
+        "sampled_at": 20160,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 0,
+      "multicast_NS": 1,
+      "unicast_NS": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "first": {
+      "mode": "first",
+      "RS": 1,
+      "RA": 1,
+      "intervals": [
+        3687
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 19359,
+        "sampled_at": 16780,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "zero": {
+      "mode": "zero",
+      "RS": 2,
+      "RA": 2,
+      "intervals": [
+        4073,
+        8210
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 26015,
+        "sampled_at": 18240,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "expire": {
+      "mode": "expire",
+      "RS": 2,
+      "RA": 2,
+      "intervals": [
+        4119,
+        7184
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 36572,
+        "sampled_at": 19780,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "loss": {
+      "mode": "loss",
+      "RS": 4,
+      "RA": 1,
+      "intervals": [
+        3681,
+        7706,
+        15260,
+        29596
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 20582,
+        "sampled_at": 20010,
+        "reads": 1
+      },
+      "original_owner": true
+    }
+  },
+  "full_ipv6": false,
+  "complete_nud": false,
+  "complete_network_plan": false,
+  "formal_origin": "target/network-manual-apply/rs-worker-formal-r1",
+  "members": 1066,
+  "roundtrip": true,
+  "archive_sha256": "981e35e78f15afbc3b176df5a3df47a148bc423018e9d6fb3c06ecbb5917d172",
+  "protected": 47,
+  "main_merged": false,
+  "pushed": false,
+  "matrix_semantic_refusals": [
+    "declared-scope",
+    "shared-roster",
+    "no-std",
+    "compile-not-business",
+    "missing-business-failure",
+    "worker-fallback-marker",
+    "release-build-flag",
+    "release-linked-library",
+    "missing-bare",
+    "wrong-profile",
+    "missing-loss",
+    "wrong-router-profile"
+  ],
+  "default_nud_enabled": false,
+  "public_connections": 0,
+  "windows_configuration_changes": 0
+}

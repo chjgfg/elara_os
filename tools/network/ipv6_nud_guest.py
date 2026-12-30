@@ -38,8 +38,13 @@ def hashes(paths):
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 
 
-def run(out, *, learning=False):
-    if learning:
+def run(out, *, learning=False, router=False):
+    if router:
+        assert not learning
+        import ipv6_rs_fixture as fixture
+        import ipv6_rs_wire as replay
+        feature = 'network-ipv6-rs-probe'
+    elif learning:
         import ipv6_nd_learning_fixture as fixture
         import ipv6_nd_learning_wire as replay
         feature = 'network-ipv6-nd-learning-probe'
@@ -77,7 +82,7 @@ def run(out, *, learning=False):
             disk.write_bytes(initial)
             record = dict(status='running', fixture_errors=[])
             state['boots'][mode] = record; save()
-            app.UART_COMMANDS = (fixture.commands(mode) if learning else commands()) + original_commands
+            app.UART_COMMANDS = (fixture.commands(mode) if learning or router else commands()) + original_commands
             server = fixture.Fixture(mode)
             try:
                 with server:
@@ -109,5 +114,7 @@ def run(out, *, learning=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(); parser.add_argument('--out-dir', type=Path, required=True)
-    parser.add_argument('--learning', action='store_true')
-    args = parser.parse_args(); run(args.out_dir, learning=args.learning)
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument('--learning', action='store_true')
+    profile.add_argument('--router', action='store_true')
+    args = parser.parse_args(); run(args.out_dir, learning=args.learning, router=args.router)
