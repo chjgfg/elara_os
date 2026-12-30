@@ -1,6 +1,25 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-30：手工Apply正式r4及独立往返通过）
+## 2026-12-30当前入口：真实持有句柄的手工切换正式r2通过
+
+权威结果见[网络账本顶部](network.md)与[冻结合同](network-manual-live-contract.md)，[正式回执](network-manual-live-acceptance-2026-12-30.json)为milestone_passed。实际formal/verify命令分别输出MANUAL_LIVE_RESULTS_OK、MANUAL_LIVE_EVIDENCE_OK：1434共享/30定向/四no_std、9boot、6TCP/6DNS、22指定门语义拒绝，121成员重新导入全复审；公网0，不将私网扩张为HTTPS。r1矩阵通过但审计判据错，拒绝记录保留，r2新冻结完整重跑。
+
+本块12件归属文件加回执，47保护输入不混入；AGENTS.md已在b1d4463基线。正式通过不是Git交付证明，main核验、main实际3boot、双push/ls-remote与归属清理分别读[主线助手](../target/network-manual-apply/live_verify_main.py)、[main重跑助手](../target/network-manual-apply/live_main_tests.py)、[交付助手](../target/network-manual-apply/live_deliver.py)、[收口助手](../target/network-manual-apply/live_finish_delivery.py)对应现场回执，不从旧批推定当前SHA。主仓target、共享缓存和其他四worktree不删。
+
+下一块仍补真实入站及accepted stream；当前仅持有监听句柄跨变更，没有Ring3 IPv6 sibling新证据，类别3.4/实盘I/O与断电/真实长运行/完整计划全部仍未完成。生产Rust/SDK/授权未改，Windows配置/时钟修改0。
+
+
+## 当前接续（2026-12-30：Apply交付完成，真实持有句柄开发r7通过）
+
+本地main、HEAD及最近核对的Gitee/GitHub main均c0d61bd552345441885fa65dbf48a218f9028ef5；前块53件已单提交/main验证/双push与双ls-remote完整SHA核对。AGENTS.md已在基线b1d4463，本块不重复提交；[交付](../target/network-manual-apply/delivery-2026-12-30.json)、[清理](../target/network-manual-apply/cleanup-2026-12-30.json)均已回读，清理0目录/0字节，无本块旧worktree。正式r4的1434测试/15boot/4公网HTTPS、独立693成员往返全部通过，不要重复整批；main额外默认栈溢出失败独立保留，原16MiB合同下30定向通过。
+
+当前分支codex/network-manual-live-sockets，新增src/user_runtime/apps/net_manual_live/mod.c与README，tools/network/manual_config_live_{build,fixture,ring3}.py；尚未提交、无活跃命令。原Rust/SDK/权限未改。已跑build-r7严格编译/ELF14848<16384，live-ring3-r7同盘3boot（same/address/clear）全部退出33，父工具退出0：[开发回执](../target/network-manual-apply/live-ring3-r7/development.json)。实际命令、完整语义/失败修订和边界仅见[唯一账本顶部](network.md)及[探针README](../src/user_runtime/apps/net_manual_live/README.md)。6TCP/6DNS往返及旧TCP/dup、DNS-bound UDP、监听句柄撤销通过，formal=false，不声称真实入站监听/accepted stream或IPv6 Ring3已验。
+
+关键原门：DNS绑定在PendingManual锁存Unavailable/detail1/Closed，旧身份独立查询仍Stale；TCP历史不重置，旧监听54001关闭后connect必须Invalid，新连接用原默认54000..54015中的54002（不是扩权）。live-ring3-r2/r3/r4均failed；live-build-r6尝试完整op7 SDK后17152越原门失败。r7沿用原ip独立ELF框定读回初始metric321和最终322/100，未删校验或放宽容量。live-ring3-r5较弱开发通过不抵充r7。复用formal-r4实际内核，所有原kernel source核冻结原件仅容许明确记录的CRLF/LF，追加应用和清空/data仅在复制盘；旧正式原件未改。
+
+下一步直接补本增量冻结合同、peer/观察器正反控制、共享/原6boot兼容回归、独立原件/语义破坏审计与导出再导入；现还没有本块formal或独立verifier，不要编造同名入口/回执或提前提交。完成后仍单中文提交→main验收→双推/ls-remote→归属清理，再推进完整计划。47保护输入隔离，主仓target/共享缓存/其他4worktree不删；Windows配置/时钟修改0。
+
+## 历史接续（2026-12-30：手工Apply正式r4及独立往返通过）
 
 正式runner与独立verify均退出0：[正式回执](network-manual-apply-acceptance-2026-12-30.json)为milestone_passed，1434共享Rust/30定向、4no_std、15次真实启动、4公网HTTPS/8私网HTTP、13项语义破坏拒绝、693成员导出再导入全部复审通过。详细命令、边界和证据入口只维护在[唯一账本顶部](network.md)。r1/r2/r3原failed不变，不重跑或拼接。
 

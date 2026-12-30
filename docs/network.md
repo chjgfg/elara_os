@@ -1,5 +1,36 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-30：真实持有旧TCP/dup、UDP与监听的手工切换正式验收通过
+
+本段取代下面开发阶段的当前状态判断；[冻结合同](network-manual-live-contract.md)与[正式回执](network-manual-live-acceptance-2026-12-30.json)定义本增量，不等于类别3.4或[完整网络计划](network-completion-plan.md)完成。
+
+- 实际正式命令：python -X utf8 -B -u tools/network/manual_config_live_formal.py --out-dir target/network-manual-apply/live-formal-r2，退出0，输出 MANUAL_LIVE_RESULTS_OK rust_tests=1434 boots=9 private_tcp=6 private_dns=6 complete_category_3_4=false。1434共享Rust唯一身份、30定向、四no_std、格式/严格Clippy、原max/qemu64冷暖4boot和network-config冷暖2boot均通过；仍使用既有16MiB宿主测试栈，不宣称默认栈通过。
+- [有界Ring3客户端](../src/user_runtime/apps/net_manual_live/README.md)实际ELF14848字节，严格freestanding、原16384门、W^X、无依赖/undefined；只写原期望文件，无op15，原受管netd/Runtime/权限不变。原默认CLI授权54000..54015；关闭监听不回收lifetime端口历史，54001再次connect明确Invalid，新流用原授权54002，未扩门。
+- 本块同一真实磁盘3boot：same仅metric321→322、address42→43/322、clear42→完整新DORA/ARP的15/100；每次由原netcfg/ip前后实际读回地址及路由。每boot同进程先真实DNS与TCP双向，再持有旧TCP/dup、DNS-bound UDP及backlog1监听跨切换；旧ticket Stale，旧TCP原/dup四操作BadHandle，旧UDP收发Stale且首次Disabled原因/Closed，旧listener accept BadHandle。关闭原引用、新建流、关闭新流均不复活旧dup；新ticket DNS和新TCP双向/双向FIN/原quiescence通过，资源与DMA清退完整。共6 TCP双向传输、6 DNS往返，新增公网/HTTPS请求0。
+- 独立命令：python -X utf8 -B -u tools/network/manual_config_live_verify.py --out-dir target/network-manual-apply/live-formal-r2 --roundtrip target/network-manual-apply/live-roundtrip-r2 --receipt docs/network-manual-live-acceptance-2026-12-30.json，退出0，输出 MANUAL_LIVE_EVIDENCE_OK rust_tests=1434 boots=9 private_tcp=6 private_dns=6 roundtrip=true complete_category_3_4=false。直接复核原始UART/peer逐帧、IPv4/TCP/UDP校验和、握手/seq/ACK/精确数据/FIN、DNS事务5e01/5e02、状态序列、全部CLI退出、同盘双bank及最终期望/磁盘。HELD前握手和数据完成；纯延迟ACK仅可在HELD至REVOKED间，REVOKED后无旧非reset报文，不将应用接收完成冒称ACK已flush。
+- Peer内存控制2正例/10拒绝、独立wire1正例/13拒绝；独立verifier另拒绝22种语义破坏并核命中指定门，包括重算校验和的TCP seq/DNS破坏、保留其他绑定后才破坏kernel features及重算TAR校验和的信任目录mode。完整121成员安全重导入后全部语义复审，归档SHA-256为7e2b14adf9d5524997a9acdf877214d0d8c4da4bb98d9feea75827a2c85747aa。
+- 自包含selected-origin只保留前块formal-r4七件必要来源，明确不是完整旧正式包；核原严格kernel/features/源逐件身份，仅记录CRLF/LF等价。原25普通启动文件及mode/内容、etc与etc/tls两个0555目录均保留，仅追加probe到新复制盘，重置/data也仅作用新复制盘。重新导入复审不依赖旧formal-r4目录或旧native依赖缓存。
+- [r1拒绝记录](../target/network-manual-apply/live-formal-r1-audit-failure.json)保留：r1矩阵9boot通过，但旧新审计器把原boot_trust要求的两个只读目录误当普通文件而退出1；判据错，不改生产或阈值。修订后重新冻结并完整跑r2，不拿修改过的审计器回写r1通过。开发对照曾误选status=0x41子串，现只改完整status=0换行并验证指定语义门；开发诊断不作正式批拼接。
+
+本块归属为12文件加正式回执，47保护输入逐件不变。AGENTS.md已在前基线提交b1d4463，含归属worktree清理规则，不重复造提交。正式验收不自动证明Git交付；[主线核验助手](../target/network-manual-apply/live_verify_main.py)、[实际main重建/三boot助手](../target/network-manual-apply/live_main_tests.py)、[分别push/ls-remote助手](../target/network-manual-apply/live_deliver.py)和[交付回读/清理助手](../target/network-manual-apply/live_finish_delivery.py)产生的现场回执才是交付证据。无对应旧worktree时清理0；主仓target、必要正式证据、共享缓存及其他四worktree保留。
+
+范围仍明确不足：只证明持有backlog监听句柄，不是实际入站/accepted stream跨切换；没有新增Ring3 IPv6 sibling存活证据。真实磁盘I/O故障/断电耐久、真实长运行及完整计划其余类别继续推进，Windows配置/时钟修改0。下一可验收增量优先补真实入站及accepted stream，仍按实现/验收→单提交→main→双远端完整SHA→按归属清理闭环。
+
+
+## 2026-12-30：Apply已双远端交付，真实持有句柄切换开发继续
+
+前一增量已单提交并快进main：c0d61bd552345441885fa65dbf48a218f9028ef5，53文件，中文提交“实现手工IPv4期望配置应用与清除并通过1434项测试和15次启动”。[主线核验](../target/network-manual-apply/main-verification-2026-12-30.json)为main_verified；1518冻结输入中1515件与主线语义一致（1085件仅CRLF/LF等价），3件受保护外部输入明确不冒称已提交。47保护摘要不变；AGENTS.md在基线b1d4463中，主线blob保持相同。[交付回执](../target/network-manual-apply/delivery-2026-12-30.json)为delivered，两个远端各push0并各ls-remote核完整SHA一致，原始输出已回读。[清理回执](../target/network-manual-apply/cleanup-2026-12-30.json)无本块旧worktree，0目录/0字节；主仓target/共享缓存和其他4worktree保留。
+
+main补测的[30项定向](../target/network-manual-apply/main-tests-2026-12-30.json)按原16MiB宿主测试栈通过；另一次漏设该合同的直接cargo调用栈溢出，[失败观察](../target/network-manual-apply/main-default-stack-observation-2026-12-30.json)保留，不改判默认栈通过或回写正式批。
+
+当前新分支codex/network-manual-live-sockets，HEAD仍上述已交付提交；新增[Ring3持有句柄探针](../src/user_runtime/apps/net_manual_live/README.md)及build/peer/runner，尚未提交。它没有op15，只保存受保护期望，使用原受管netd和原Runtime/授权。实际命令 `python -X utf8 -B -u tools/network/manual_config_live_build.py --out-dir target/network-manual-apply/live-build-r7` 退出0：ELF14848字节，原16384门/严格编译/W^X/无依赖/无未定义符号通过。随后 `python -X utf8 -B -u tools/network/manual_config_live_ring3.py --source target/network-manual-apply/formal-r4 --binary target/network-manual-apply/live-build-r7/net-manual-live --out-dir target/network-manual-apply/live-ring3-r7` 退出0，输出 `MANUAL_LIVE_RING3_DEVELOPMENT_OK boots=3 formal=false`，[开发回执](../target/network-manual-apply/live-ring3-r7/development.json)不能抵充正式验收。
+
+三次同盘默认20M/smp2：同址仅metric321→322、42→43、Clear→DHCP15；每boot6项原CLI实际地址/路由前后读回、TCP前后双向传输和DNS前后往返。切换时持有旧TCP/dup、DNS-bound UDP、backlog1监听；旧TCP四种操作BadHandle、UDP收发Stale/Closed、旧ticket查询Stale及监听accept BadHandle，新ticket/新TCP恢复、旧dup不复活、最终资源清退均实测。仅证明持有监听句柄，尚未证明该监听收到真实入站或accepted stream跨变更。原生产Rust/SDK/授权未改；复用上块实际kernel并核原冻结源码，只声明记录的CRLF/LF等价，追加探针和重置/data均仅在新复制盘。
+
+开发失败就地留档：live-ring3-r1只在复用源逐字摘要门失败（合main换行变更）；r2/r3是新判据错误，原DNS绑定在PendingManual锁存Unavailable/Disabled/Closed，不应强行改成最终Stale，r3已取到精确原始状态及收发Stale。r4遇原端口lifetime非复用；现先断言监听旧54001即使关闭仍Invalid，再使用原默认54000..54015授权中的54002，未扩大权限。更早本块文档的“有限54000..54001”只准确对应DHCP配置Shell profile，不能当默认发行实际授权；此处按源常量及真实54002传输纠正。r5开发三boot通过但初始metric读回不足；尝试补全op7 SDK的live-build-r6实际17152字节被容量门拒绝。r7不删校验、不扩门，复用原ip独立ELF对PREPARE/LIVE地址和路由读回后完整重跑三boot通过。所有失败不计通过、不覆盖原件。
+
+下一步：给本增量补正式冻结合同、peer/观察器非空正反控制、共享/受影响兼容回归、独立原始UART/peer/TCP/DNS/实际ELF与启动卷审计及证据导出再导入，才按同样单提交/main/双远端/归属清理交付。类别3.4、实盘I/O故障/断电、真实长运行和完整计划仍未完成；Windows配置/时钟修改0，清理范围没有扩张。
+
 ## 2026-12-30：手工期望文件、受管Apply/Clear及真实应用恢复正式通过
 
 本段取代下列开发及失败记录中的当前状态判断，历史失败批不改判。范围和全部必要门见[冻结合同](network-manual-apply-contract.md)，[正式回执](network-manual-apply-acceptance-2026-12-30.json)为milestone_passed；类别3.4和[完整计划](network-completion-plan.md)仍未完成。
