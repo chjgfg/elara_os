@@ -1,6 +1,7 @@
 //! Explicit QEMU guest adapter. No host network configuration or APIs.
 #[cfg(feature = "network-netd-supervision")]
 mod netd;
+mod wire_expectation;
 #[cfg(all(
     feature = "network-netd-supervision",
     any(feature = "network-shell-probe", feature = "network-dhcp-dns-probe"),
@@ -719,10 +720,12 @@ impl Probe {
         if matches!(
             self.service.tcp_pool_attachment(self.interface).unwrap(),
             crate::network::tcp::channels::Attachment::Suspended { epoch: 0 }
-        ) && matches!(
-            self.service.dhcp_status(self.interface).unwrap(),
-            crate::network::dhcp::Status::Active(state) if state.lease.is_some()
-        ) {
+        ) && self
+            .service
+            .initial_tcp_configuration(self.interface)
+            .unwrap()
+            != crate::network_runtime::sockets::TcpInitialConfiguration::Waiting
+        {
             assert_eq!(
                 self.service.resume_tcp_pool(self.interface).unwrap(),
                 crate::network::tcp::channels::Lifecycle::Attached { epoch: 1 }
@@ -965,19 +968,27 @@ impl Probe {
                     feature = "network-https-shell-time-denied-control",
                     feature = "network-https-shell-entropy-denied-control"
                 )));
-        if no_wire_expected {
-            assert_eq!(
-                (self.tx, self.rx, self.dropped),
-                (0, 0, 0),
-                "NO_WIRE_CONTROL"
-            );
-        } else {
-            assert!(self.tx > 240 && self.rx > 240, "EXTERNAL_NETWORK_REAL_WIRE");
+        let expectation = wire_expectation::WireExpectation::for_profile(
+            no_wire_expected,
+            cfg!(feature = "network-default-boot"),
+        );
+        match expectation {
+            wire_expectation::WireExpectation::NoWireControl => {
+                assert_eq!(
+                    (self.tx, self.rx, self.dropped),
+                    (0, 0, 0),
+                    "NO_WIRE_CONTROL"
+                );
+            }
+            wire_expectation::WireExpectation::NetworkProbe => {
+                assert!(self.tx > 240 && self.rx > 240, "EXTERNAL_NETWORK_REAL_WIRE");
+            }
+            wire_expectation::WireExpectation::OfflineConsole => {}
         }
         #[cfg(feature = "network-dhcp-dns-probe")]
         assert!(self.dhcp_bound && self.dhcp_stopped, "DHCP_RING3_LIFECYCLE");
         let irqs = self.stack.interrupt_count(0).unwrap();
-        if !no_wire_expected {
+        if expectation.requires_irq(self.tx, self.rx) {
             assert!(irqs > 0, "EXTERNAL_NETWORK_IRQ");
         }
         machine::print(format_args!("EXTERNAL_NETWORK_LIFECYCLE actors=0 sockets=0 references=0 tx={} rx={} dropped={} irq={}\n",self.tx,self.rx,self.dropped,irqs));

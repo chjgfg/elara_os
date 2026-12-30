@@ -1,6 +1,16 @@
 //! Privileged idle-only lifecycle, retaining every user capability and Runtime.
 use super::*;
 use crate::network::tcp::channels::{Attachment, Lifecycle, LifecycleBusy, LifecycleError};
+use core::matches;
+
+/// Provenance for the original deferred pool's first attach. Waiting includes
+/// pending manual retirement and unbound DHCP; Manual does not require DNS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TcpInitialConfiguration {
+    Waiting,
+    Dhcp,
+    Manual,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TcpLifecycleError {
@@ -18,6 +28,25 @@ impl From<LifecycleError> for TcpLifecycleError {
     }
 }
 impl Service<'_> {
+    /// Trusted observation only: no clock advance, authority or pool transition.
+    /// The caller still requires Suspended { epoch: 0 } and the original resume.
+    pub fn initial_tcp_configuration(
+        &self,
+        interface: InterfaceId,
+    ) -> Result<TcpInitialConfiguration, Error> {
+        if matches!(
+            self.network.manual_config_state(interface)?,
+            crate::network::ManualConfigState::Applied(_)
+        ) {
+            return Ok(TcpInitialConfiguration::Manual);
+        }
+        Ok(match self.network.dhcp_status(interface)? {
+            crate::network::dhcp::Status::Active(state) if state.lease.is_some() => {
+                TcpInitialConfiguration::Dhcp
+            }
+            _ => TcpInitialConfiguration::Waiting,
+        })
+    }
     pub fn tcp_pool_attachment(
         &self,
         interface: InterfaceId,
@@ -81,3 +110,6 @@ impl Service<'_> {
             .resume(&mut self.network, self.now_ms)?)
     }
 }
+
+#[cfg(test)]
+mod initial_config_tests;

@@ -25,6 +25,21 @@ import tls_provider as provider
 ROOT = provider.ROOT
 require = provider.require
 
+def https_command(host,edge):
+    require(host in ('www.baidu.com','ping.chinaz.com') and edge in ('BEGIN','END'),'known HTTPS boundary')
+    return 'echo "@@DEFAULT_HTTPS_'+edge+' '+host+'@@"'
+
+
+def https_section(raw,host):
+    framed='@@DEFAULT_HTTPS_' in raw
+    begin=('@@' if framed else '')+'DEFAULT_HTTPS_BEGIN '+host+('@@' if framed else '\n')
+    end=('@@' if framed else '')+'DEFAULT_HTTPS_END '+host+('@@' if framed else '\n')
+    require(raw.count(begin)==raw.count(end)==1,'unique complete HTTPS window')
+    first,last=raw.index(begin)+len(begin),raw.index(end)
+    require(first<=last and 'DEFAULT_HTTPS_' not in raw[first:last],'ordered nonnested HTTPS window')
+    return raw[first:last]
+
+
 def build(out):
     kernel, disk = authenticated.build(out, default_boot=True)
     app = authenticated.shell.users(authenticated.https.QEMU, provider.ZIG)
@@ -41,6 +56,12 @@ def build(out):
     struct.pack_into('<Q',image,40,0);struct.pack_into('<HHH',image,58,0,0,0)
     require(end <= 16384, 'original diagnostic executable bound')
     (out/'users/diag').write_bytes(image[:end])
+    query_source=ROOT/'src/user_runtime/apps/net_config/mod.c'
+    query_sdk=sdk/'net/config/mod.c'
+    require(query_source.is_file() and query_sdk.is_file(),'existing read-only network query program')
+    query=app.capture([*compiler_memory.flags(provider.ZIG),sdk/'start.S',sdk/'runtime.c',
+        sdk/'threads.c',sdk/'thread.S',query_sdk,query_source,'-o',out/'users/ip'])
+    provider.save(out/'ip-build.json',query)
     old = disk.read_bytes()[1048576:2097152];stream = io.BytesIO()
     files={'bin/shell','bin/init','bin/netd','bin/getent','bin/curl',
            'lib/net-https','lib/net-cli-fixed-https','lib/net-cli-dhcp-https',
@@ -55,6 +76,12 @@ def build(out):
                 after.addfile(member,before.extractfile(member) if member.isfile() else None)
         member=tarfile.TarInfo('bin/diag');member.mode=0o111;member.size=end
         after.addfile(member,io.BytesIO(image[:end]))
+        for executable,name in [('netcfg.elf','bin/netcfg'),('net-manual.so','lib/net-manual.so'),('ip','bin/ip')]:
+            require(name not in {m.name for m in before.getmembers()}, 'one manual release image '+name)
+            payload=(out/'users'/executable).read_bytes()
+            require(len(payload)<=16384,'unchanged manual executable/library bound')
+            member=tarfile.TarInfo(name);member.mode=0o111;member.size=len(payload)
+            after.addfile(member,io.BytesIO(payload));files.add(name)
         for executable,name in authenticated.shell.CLI_HELPERS.items():
             payload=(out/'users'/executable).read_bytes()
             require(len(payload)<=16384,'original CLI executable bound')
@@ -73,19 +100,26 @@ def build(out):
     return kernel,disk
 
 def exercise(out, kernel, disk, *, offline=False, public_https=False, refresh=False,
-             commands=None, observer=None, link_initially_down=False, shell_exits=(7,0)):
+             commands=None, observer=None, link_initially_down=False, shell_exits=(7,0),
+             ethernet_fixture_port=None):
     require(not (offline and public_https), 'public HTTPS requires network access')
     require(not refresh or public_https, 'refresh includes public HTTPS validation')
     app,args=public.command('www.baidu.com',kernel,disk)
+    if ethernet_fixture_port is not None:
+        require(type(ethernet_fixture_port) is int and 0 < ethernet_fixture_port < 65536,
+                'bounded loopback Ethernet fixture port')
+        require(not any([offline,public_https,refresh,link_initially_down]),
+                'private Ethernet fixture is distinct from public/usernet/link profiles')
+        args[args.index('-netdev')+1]='socket,id=external,connect=127.0.0.1:'+str(ethernet_fixture_port)
     if offline: args[args.index('-netdev')+1]+=',restrict=on'
     app.UART_COMMANDS=['echo DEFAULT_CONSOLE_READY','/bin/diag status','status',
                        'cat /home/input']
     if public_https:
         app.UART_COMMANDS+=['sleep 10000']
         for host in ['www.baidu.com','ping.chinaz.com']:
-            app.UART_COMMANDS+=['echo DEFAULT_HTTPS_BEGIN '+host,
+            app.UART_COMMANDS+=[https_command(host,'BEGIN'),
                 'run /bin/curl -i https://'+host+'/robots.txt','status',
-                'echo DEFAULT_HTTPS_END '+host]
+                https_command(host,'END')]
         if refresh:
             app.UART_COMMANDS+=['sleep 31000', 'echo DEFAULT_REFRESH_BEGIN',
                 'run /bin/curl -i https://www.baidu.com/robots.txt','status',
@@ -120,7 +154,7 @@ def exercise(out, kernel, disk, *, offline=False, public_https=False, refresh=Fa
         require(raw.count('NETWORK_BOOT_TIME_READY ') >= (2 if refresh else 1), 'automatic authenticated time')
         require(set(wire.tls_sni_names(raw))=={'www.baidu.com','ping.chinaz.com'}, 'both exact public TLS names')
         for host in ['www.baidu.com','ping.chinaz.com']:
-            section=text.split('DEFAULT_HTTPS_BEGIN '+host+'\n',1)[1].split('DEFAULT_HTTPS_END '+host+'\n',1)[0]
+            section=https_section(text,host)
             require(re.search(r'^HTTP/1[.]1 200(?: |$)',section,re.M) and
                     re.search(r'^0$',section,re.M),'public HTTPS status/body '+host)
             details=re.findall(r'^net: https detail (.*)$',section,re.M)

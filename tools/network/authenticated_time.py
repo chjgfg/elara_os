@@ -76,13 +76,20 @@ def build(out, controls=False, control=None, *, default_boot=False):
         *lifecycle.init_flags(out), sdk/'start.S', sdk/'runtime.c', sdk/'threads.c', sdk/'thread.S',
         *sources, '-o', out/'users/init'])
     provider.save(out/'init-build.json', init)
-    netd = app.capture([*compiler_memory.flags(provider.ZIG),
-        *(['-DEL_NETD_MANUAL_CONFIG=1', '-Wl,--version-script=' + str(ROOT/'src/script/contract/shell-exports.ld')]
-          if default_boot else []), sdk/'start.S', sdk/'runtime.c',
-        sdk/'threads.c', sdk/'thread.S', sdk/'net/dhcp/mod.c',
-        *([sdk/'net/manual_config/mod.c'] if default_boot else []),
-        ROOT/'src/user_runtime/apps/net_service/policy.c', ROOT/'src/user_runtime/apps/net_service/mod.c',
-        '-o', out/'users/netd'])
+    if default_boot:
+        import manual_config_apply_build as manual_build
+        import manual_config_request_cli_acceptance as request_cli
+        netd = manual_build.build(out/'users', provider.ZIG, app.capture)
+        cli_link, cli_audit = request_cli.build(out/'users', provider.ZIG, app.capture)
+        provider.save(out/'manual-cli-build.json', dict(link=cli_link, elf=cli_audit))
+    else:
+        netd = app.capture([*compiler_memory.flags(provider.ZIG),
+            *(['-DEL_NETD_MANUAL_CONFIG=1', '-Wl,--version-script=' + str(ROOT/'src/script/contract/shell-exports.ld')]
+              if default_boot else []), sdk/'start.S', sdk/'runtime.c',
+            sdk/'threads.c', sdk/'thread.S', sdk/'net/dhcp/mod.c',
+            *([sdk/'net/manual_config/mod.c'] if default_boot else []),
+            ROOT/'src/user_runtime/apps/net_service/policy.c', ROOT/'src/user_runtime/apps/net_service/mod.c',
+            '-o', out/'users/netd'])
     provider.save(out/'netd-build.json', netd)
     disk, _ = public.add_https_volume(app, out, public.PRODUCTION_ROOTS.read_bytes())
     lifecycle.lifecycle_volume(app, out, disk)

@@ -4,6 +4,9 @@
 #ifdef EL_NETD_MANUAL_CONFIG
 #include "manual_config/mod.h"
 #endif
+#ifdef EL_NETD_MANUAL_APPLY
+#include "manual_apply/mod.h"
+#endif
 typedef struct {char bytes[192];unsigned size;} netd_record;
 static int text(netd_record *line,const char *s){
     while(*s){if(line->size==sizeof(line->bytes))return 0;line->bytes[line->size++]=*s++;}return 1;
@@ -55,7 +58,18 @@ static int drive(el_u64 output,el_u64 errors,int limited,el_u64 deadline,int hav
         el_u64 now=el_ticks();if(!have_origin){start=now;have_origin=1;}
         netd_decision decision=netd_clock(&state,now,limited,deadline);
         if(decision!=NETD_CONTINUE)break;
-#ifdef EL_NETD_MANUAL_CONFIG
+#ifdef EL_NETD_MANUAL_APPLY
+        if(persistent){
+            netd_apply_decision ownership=netd_manual_apply_step(&state,limited,deadline);
+            if(ownership==NETD_APPLY_FINISH||ownership==NETD_APPLY_FATAL)break;
+            if(ownership==NETD_APPLY_WAIT)goto wait_next;
+            if(ownership==NETD_APPLY_HOLD){
+                /* Driver liveness is not proof of Applied or DHCP readiness. */
+                if(generation){if(sm_call(7,generation,0)!=3)return 77;generation=0;}
+                goto wait_next;
+            }
+        }
+#elif defined(EL_NETD_MANUAL_CONFIG)
         if(persistent){
             el_manual_status manual;
             el_i64 observed=el_manual_control(EL_MANUAL_READ,0,&manual);

@@ -1,0 +1,32 @@
+{
+  "schema": "elara.manual-apply-acceptance.v1",
+  "status": "milestone_passed",
+  "rust_tests": 1434,
+  "focused_tests": 30,
+  "guest_boots": 15,
+  "public_https": 4,
+  "private_http": 8,
+  "manual_apply_ring3": true,
+  "complete_category_3_4": false,
+  "complete_network_plan": false,
+  "formal": "target/network-manual-apply/formal-r4",
+  "roundtrip": "target/network-manual-apply/roundtrip-r4",
+  "archive_sha256": "6ef82dd2eac065672b85d82806b60af30a26c96507277438df59945ff2db0581",
+  "archive_members": 693,
+  "semantic_refusals": [
+    "scope",
+    "identities",
+    "clear-removal",
+    "kernel-clippy",
+    "kernel-features",
+    "kernel-source",
+    "actual-address",
+    "http-body",
+    "public-tls",
+    "pre-ready",
+    "peer-frame",
+    "stale-dns",
+    "journal"
+  ],
+  "windows_configuration_changes": 0
+}

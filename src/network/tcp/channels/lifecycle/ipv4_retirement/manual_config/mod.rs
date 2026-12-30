@@ -1,6 +1,7 @@
 //! Manual changes consume the same IPv4 retirement proof as DHCP recovery.
 use super::*;
 use crate::network::{ManualConfigProgress, ManualNetworkConfig, ManualRoute, ROUTES};
+mod clear;
 
 fn reconfigure(replacement: Ipv4) {
     pair(move |a, b, applied| {

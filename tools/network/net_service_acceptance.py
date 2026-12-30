@@ -167,6 +167,14 @@ def main():
         require("NET_SERVICE_NATIVE_FAIL " + assertion in failed["output"], "designated production gate assertion " + name)
         evidence["controls"].append({"name": name, "build": build, "failed": failed})
     evidence["supervision_controls"] = []
+    # These controls belong to the DHCP-only validated-status Ready branch.
+    # The raw translation unit also contains inactive manual-Apply branches;
+    # never count or mutate those as if they were this profile's authority.
+    ready_anchor = 'if(generation&&result==0){'
+    require(actual.count(ready_anchor) == 1, 'unique authorized DHCP Ready branch')
+    ready_start = actual.index(ready_anchor)
+    ready_end = actual.index('generation=0;', ready_start) + len('generation=0;')
+    ready_scope = actual[ready_start:ready_end]
     for name, old, new, assertion in [
         ('service-identity', 'if(current<=0)return 77;', 'if(current==0)return 77;', 'nonservice invocation cannot enter supervised loop'),
         ('authorized-ready', 'generation&&result==0', 'generation', 'ready follows a validated authorized status'),
@@ -174,12 +182,19 @@ def main():
         ('notify-generation', 'sm_call(7,generation,0)', 'sm_call(7,generation+1,0)', 'ready uses actual service generation'),
         ('notify-result', 'sm_call(7,generation,0)!=3', 'sm_call(7,generation,0)!=3&&0', 'rejected ready exits before starting DHCP'),
     ]:
-        require(actual.count(old) == 1, 'unique supervision gate '+name)
+        scope = ready_scope if name.startswith('notify-') else actual
+        require(scope.count(old) == 1, 'unique active supervision gate '+name)
+        replacement = scope.replace(old, new, 1)
+        mutation = actual[:ready_start] + replacement + actual[ready_end:] if name.startswith('notify-') else replacement
+        (out / (name+'.c')).write_bytes(mutation.encode('utf-8'))
         mutated = out / (name+'.exe')
-        build = run([*flags, '-', '-o', mutated], out, text=actual.replace(old, new, 1))
+        build = run([*flags, '-', '-o', mutated], out, text=mutation)
         failed = run([mutated], out, expected=1)
         require('NET_SERVICE_NATIVE_FAIL '+assertion in failed['output'], 'designated supervision assertion '+name)
-        evidence['supervision_controls'].append(dict(name=name, build=build, failed=failed))
+        evidence['supervision_controls'].append(dict(name=name, build=build, failed=failed,
+            mutation_scope='dhcp-authorized-ready' if name.startswith('notify-') else 'driver',
+            raw_matches=actual.count(old), scoped_matches=scope.count(old),
+            source_sha256=hashlib.sha256(mutation.encode('utf-8')).hexdigest()))
     elf = out / "netd.elf"
     # Use exactly the production netd flags, including the kernel's no-vectorization policy.
     freestanding = compiler_memory.flags(args.zig)

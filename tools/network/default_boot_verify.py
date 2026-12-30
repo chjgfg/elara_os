@@ -92,14 +92,24 @@ def exchanges(raw,minimum=1):
     if minimum>=2:require(accepted[1]['tick']-accepted[0]['tick']>=30000,'automatic refresh interval')
     return accepted
 
+def public_window(raw,host):
+    if '@@DEFAULT_HTTPS_' not in raw:
+        begin='DEFAULT_HTTPS_BEGIN '+host+'\n';end='DEFAULT_HTTPS_END '+host+'\n'
+    else:
+        begin='@@DEFAULT_HTTPS_BEGIN '+host+'@@';end='@@DEFAULT_HTTPS_END '+host+'@@'
+    require(raw.count(begin)==raw.count(end)==1,'complete exact public boundaries')
+    left,right=raw.find(begin)+len(begin),raw.find(end)
+    require(left<=right,'ordered public boundaries')
+    require('DEFAULT_HTTPS_' not in raw[left:right],'no nested or mixed public boundaries')
+    return raw[left:right]
+
+
 def public(raw,refresh=False):
     clean=text(raw);hosts=['www.baidu.com','ping.chinaz.com']
     require(set(timewire.tls_sni_names(wire(raw)))==set(hosts),'exact public ClientHello names')
     sections=[]
     for host in hosts:
-        begin='DEFAULT_HTTPS_BEGIN '+host+'\n';end='DEFAULT_HTTPS_END '+host+'\n'
-        require(clean.count(begin)==clean.count(end)==1,'one public request window '+host)
-        sections.append(clean.split(begin)[1].split(end)[0])
+        sections.append(public_window(clean,host))
     if refresh:sections.append(clean.split('DEFAULT_REFRESH_BEGIN\n')[1].split('DEFAULT_REFRESH_END\n')[0])
     for part in sections:
         require(re.search(r'^HTTP/1[.]1 200(?: |$)',part,re.M) and re.search(r'^0$',part,re.M),'HTTP200 and curl zero')

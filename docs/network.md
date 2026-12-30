@@ -1,5 +1,92 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-30：手工期望文件、受管Apply/Clear及真实应用恢复正式通过
+
+本段取代下列开发及失败记录中的当前状态判断，历史失败批不改判。范围和全部必要门见[冻结合同](network-manual-apply-contract.md)，[正式回执](network-manual-apply-acceptance-2026-12-30.json)为milestone_passed；类别3.4和[完整计划](network-completion-plan.md)仍未完成。
+
+- 真实命令 `python -X utf8 -B -u tools/network/manual_config_apply_formal.py --out-dir target/network-manual-apply/formal-r4` 退出0，输出 `MANUAL_APPLY_RESULTS_OK rust_tests=1434 boots=15 public_https=4 complete_category_3_4=false`。1518输入、16顶层步骤，1434共享Rust/30定向、四no_std、格式、严格Clippy和实际默认发行内核构建均通过。首次手工TCP附着和Clear退休证明分别有编译成功后指定业务断言失败的摘门对照；保留原Runtime、授权、缓冲及IPv6连接。
+- 默认发行CLI仅写受保护192字节期望文件，Saved不冒称Applied；原受管netd通过原op15协调。netcfg15144字节，netd主14768/同进程eager库5688字节，各守原16384门。原生I/O5286、协调77、CLI2590、netd1813检查及各自对照，原CLI1545、只读netd317和DHCP-only4793兼容矩阵重跑通过，不把累计fixture检查重复相加。
+- 同盘私网3boot：42/DNS3→同址DNS5→43/NoDNS→43/DNS5，重启恢复43再Clear回新DORA/ARP的15，第三boot的tombstone不复活43。6个正向NSS阶段、5次HTTP200/body及NoDNS拒绝；实际op7地址/稀疏route7/metric321、两bank、UART与独立peer有序字节相符。另同盘公网2boot，Apply42及重启恢复42各向百度/Chinaz请求/robots.txt，共4次HTTPS200，保留原SNI、生产根与固定公钥认证时间验证。
+- 自有复制盘4boot：checksum、未知版本、长度191均拒绝后重新DHCP/NSS/HTTP；codec有效但拓扑非法为Ready前单实例Failed105，TX/RX/IRQ全0，控制台及资源/DMA清退正常。不是实盘I/O错误或硬件断电试验。原默认max/qemu64冷暖4boot和network-config冷暖2boot通过；合计15boot、8私网HTTP、4公网HTTPS。
+- 独立命令 `python -X utf8 -B -u tools/network/manual_config_apply_verify.py --out-dir target/network-manual-apply/formal-r4 --roundtrip target/network-manual-apply/roundtrip-r4 --receipt docs/network-manual-apply-acceptance-2026-12-30.json` 退出0，输出 `MANUAL_APPLY_EVIDENCE_OK rust_tests=1434 boots=15 public_https=4 roundtrip=true complete_category_3_4=false`。核冻结源码/依赖、实际ELF/kernel/卷、原始串口/逐帧peer/TCP流、双bank及全部回归；13项语义破坏拒绝，693成员安全重新导入后全部复审。归档SHA-256为6ef82dd2eac065672b85d82806b60af30a26c96507277438df59945ff2db0581。
+- 同根因观察通道已统一根修：完整MANUAL/HTTPS单参数框定、完整唯一行末Shell提示符及Ethernet逐帧。正式phase-controls重放3正例/9拒绝、真实capture_vm内存transport的提示符必要性与4拒绝、HTTPS3正例/6拒绝；模型不冒称Ring3。r1/r2/r3仍failed，不拼批或改原件。
+
+交付识别：本增量精确52件归属文件加正式回执，单中文提交后快进main；[main只读核验助手](../target/network-manual-apply/verify_main.py)核提交blob/冻结/保护字节及原件和重导入证据，再由[交付助手](../target/network-manual-apply/deliver.py)分别push与ls-remote。是否已交付只认target/network-manual-apply下main-verification-2026-12-30.json和delivery-2026-12-30.json的实测内容，缺失不得从正式通过推定。AGENTS.md已在基线b1d4463d830585b9ec88ff5507fb60c697e18e0f，不重复提交；47件保护输入不混入。
+
+本增量无对应旧worktree，清理为0目录/0字节；主仓target、共享缓存和其他4个worktree保留。仍缺真实应用持有旧TCP/UDP/监听对象时的配置切换/撤销整链路验收、真实磁盘I/O故障/断电耐久及真实长运行，其余类别继续按完整计划推进。有限源端口、BSP网络业务和16MiB宿主测试栈边界不变；Windows配置及宿主时钟修改0。
+
+## 历史（2026-12-30）：共享UART根修后准备完整正式r4
+
+formal-r3已退出1：16步骤中15退出0，NSS第一boot通过，第二boot的提示符被拼为NETWORK_BOOT_TIME_RETRY reason=shell>，原共享UART只认独占一行而漏发后续命令。411.39秒时按精确disk/kernel命令行身份仅停止自有QEMU（4294967295），不是成功退出或自然超时；[修订](../target/network-manual-apply/formal-r3-scope-review.json)和原串口保留failed。
+
+已读Shell echo原门（参数与换行分别写）和共享capture_vm原门。此次根修覆盖本块所有同类通道：完整MANUAL框定、完整Ethernet逐帧、共享提示符消费、新公网HTTPS单参数框定；DEFAULT_CONSOLE响应本就按完整子串核验，内核status单次写不改。共享UART允许完整唯一行末prompt前的init半行；不接受缺失/截断/重复/非终结prompt。生产Shell和网络未因观察器修复改变。
+
+实际命令python -X utf8 -B -u tools/network/manual_config_phase_controls.py --out-dir target/network-manual-apply/phase-controls-r5退出0：MANUAL_PHASE_CONTROLS_OK positive=3 rejected=9 independent_readers=2 uart_dispatch=1 uart_removed=1 uart_refusals=4 https_positive=3 https_refusals=6 original_boot_reclassified=false。UART调用真实capture_vm配纯内存transport模型；摘回原门必须漏命令并失败，不冒称该模型为Ring3。新formal-r4仍按1434共享/15boot/4公网HTTPS/原合同完整重跑，独立verify与往返随后执行。
+
+本增量未提交/合main/双推；HEAD/main仍b1d4463d830585b9ec88ff5507fb60c697e18e0f，AGENTS.md已在基线提交。47保护文件继续隔离，清理0，主仓target/共享缓存和其他4worktree不删。类别3.4与完整计划active。
+
+## 2026-12-30：正式r2观察器失败，框定阶段标记后准备r3
+
+formal-r2已退出1：15个顶层步骤中14退出0，guest失败，原6boot回归完整通过。第二次NSS启动退出33，但echo参数与换行之间插入init日志，RESTORED标记后没有立即换行，旧观察器拒绝。原始日志、状态和[修订](../target/network-manual-apply/formal-r2-scope-review.json)保留，不拼批、不回写通过。
+
+根修在本块测试协议：smoke/NSS/公网/故障的MANUAL标记统一为单参数完整@@MANUAL_NAME_BEGIN@@/@@MANUAL_NAME_END@@；完整token唯一、有序、匹配、不嵌套，不能恢复截断/拆开token。实际帧、Clear前DHCP和独立复验窗口同步改用同一明确边界语义，不依赖换行、不丢弃init日志。Shell/生产网络源码未因本次修复改变。
+
+命令python -X utf8 -B -u tools/network/manual_config_phase_controls.py --out-dir target/network-manual-apply/phase-controls-r2已退出0，实际输出MANUAL_PHASE_CONTROLS_OK positive=3 rejected=9 independent_readers=2 original_boot_reclassified=false。只读r2的native/volume/原6boot回归叶审计亦通过，不等于正式通过。下一条为全新formal-r3，16步骤；共享1434/15boot/4公网HTTPS等原合同保持，不借r2结果抵充。独立verify/往返仍待执行。
+
+本块仍在codex/network-manual-apply，HEAD/main为b1d4463d830585b9ec88ff5507fb60c697e18e0f；AGENTS.md已在该基线提交。当前未提交/合main/双推，完整计划active。47件保护输入本轮再核不变，主仓target/共享缓存及其他4个worktree保留，清理0。
+
+## 2026-12-30：手工配置首次TCP/Clear根修与公网应用观察（开发，未交付）
+
+实际首个NSS/HTTP来宾暴露：原默认权限已包含TCP80；SDK的error=8是EL_NET_IO，不是EL_NET_PERMISSION（10）。先前会话把8解释成权限拒绝的说法撤回，nss-guest-r1/r2均为失败批；r2的checked.json中旧负例解释不抵充应用通过，见两批的[修订1](../target/network-manual-apply/nss-guest-r1/scope-review.json)、[修订2](../target/network-manual-apply/nss-guest-r2/scope-review.json)。生产授权未扩。
+
+根因是external首次附着原deferred TCP pool只等DHCP lease，冷启动手工Apply不会生成租约，pool一直停在epoch0。新增共享类型TcpInitialConfiguration::{Waiting,Dhcp,Manual}，仅原Service已提交Applied允许Manual；无DNS也可，Retiring仍Waiting。不伪造DHCP、不授新权、不新建池或Runtime；baremetal仍只在原Suspended{epoch:0}门内调用原resume。cargo test --offline --locked --lib initial_tcp_configuration -- --nocapture实测1通过；[必要性对照](../target/network-manual-apply/initial-tcp-control-r1/controls.json)正例严格编译/测试0，只摘Manual就绪返回后严格编译0、指定业务断言101（Waiting≠Manual）。共享正式测试预期从1432变1433，尚未跑本增量正式矩阵。
+
+nss-guest-r3第一启动实际出现42与43源地址的两次HTTP200、独立peer收到GET、原资源清退通过，但整批在逐帧观察器处退出1，第二/第三启动未运行，不认整批通过。只读比对确认：UART行首锚漏掉紧接DEFAULT_CONSOLE_READY的完整ARP，旧提取TX26、peer27；按完整marker提取TX27/27、RX22/22逐字节有序相等。不是生产丢帧。新提取器要求每个marker完整换行、偶数hex和原Ethernet长度，继续精确有序相等；[8项拒绝控制](../target/network-manual-apply/traffic-controls-r1/controls.json)覆盖删/改/重/乱序/截断/奇数hex/超长/非法hex，另有前缀粘接正例。r3仍failed，旧原件不覆盖。
+
+nss-r4第一boot全部通过，但第二boot Clear后DORA/ARP已有线包，op7仍无IPv4，整批failed。[独立复制盘诊断](../target/network-manual-apply/clear-diagnose-r1/boot.json)追加1000tick仍无地址，不是等待不足。根因在原手工核心Clear完成后清掉tcp_ipv4_lost/retired，提前消费了原pool退休证明，后续DHCP提交持续TransportInUse。现仅在真正Apply地址时消费；Clear保留已由原pool证明的退休，等新DORA/ARP后真正DHCP提交才消费。新增真实双栈wire测试，原代码指定业务红、根修后1通过；[摘门控制](../target/network-manual-apply/clear-tcp-control-r1/controls.json)正例严格编译/测试0，单改回提前消费后严格编译0/指定业务101。正例验证原buffer/epoch、旧IPv4 stale、IPv6连接不中断，以及Clear后新DORA/ARP和双向TCP数据，不重建池、不缩短ARP或放宽权限。此前guest-r2在TCP从未附着的路径通过，不能覆盖这条新真实应用路径。r4原件见[失败修订](../target/network-manual-apply/nss-guest-r4/scope-review.json)。共享正式计数现在预期1434。
+
+新同源完整命令 python -X utf8 -B -u tools/network/manual_config_apply_nss_ring3.py --image target/network-manual-apply/nss-image-r5 --out-dir target/network-manual-apply/nss-guest-r5 已退出0：[NSS开发回执](../target/network-manual-apply/nss-guest-r5/development.json)为3次同盘启动、6正向NSS阶段、5次私网HTTP与NoDNS负例通过。恢复43后Clear回15，第三boot保持tombstone重新DHCP；各阶段实际op7、精确UART/peer及原资源门通过，私网不伪造认证时间。
+
+随后 python -X utf8 -B -u tools/network/manual_config_apply_public_ring3.py --image target/network-manual-apply/nss-image-r5 --out-dir target/network-manual-apply/public-guest-r1 已退出0：[公网开发回执](../target/network-manual-apply/public-guest-r1/development.json)为2boot/4次真实百度与Chinaz的robots.txt HTTPS200。实际手工42及同盘恢复42，全部TCP443线包使用42，原SNI、生产根、pinned认证时间和清退门通过。仍formal=false，不将这4次结果冒称当前最终源码冻结或整块正式通过。
+
+failure-guest-r1前三坏记录回退DHCP/NSS/HTTP通过，但有效codec/非法拓扑分支零流量退出时触发旧探针EXTERNAL_NETWORK_REAL_WIRE断言，整批failed，见[原失败修订](../target/network-manual-apply/failure-guest-r1/scope-review.json)。原Manager::released门明确Ready前失败只启动一次后Failed(Launch(Io)=105)，不会用Ready服务的20/40/80重启退避；此前预期撤回，未改服务管理器迎合测试。默认发行声明acceptance_probes=false且允许离线控制台，却错误复用必须联网成功的验收断言。现新增显式WireExpectation::{NoWireControl,NetworkProbe,OfflineConsole}：control仍断言TX/RX/dropped全零；probe保留原流量及IRQ门；仅默认发行允许静默清退，实际有任何TX/RX仍核IRQ。原引用/服务资源/设备shutdown及DMA回收断言不变。[策略正反控制](../target/network-manual-apply/wire-controls-r1/controls.json)实测3测试通过、4摘门均严格编译0/指定101；完整默认内核及新4故障boot尚待新r6矩阵验证。
+
+当前新源码的[nss-r6](../target/network-manual-apply/nss-guest-r6/development.json)完整3boot/5HTTP、[failure-r2](../target/network-manual-apply/failure-guest-r2/development.json)完整4故障boot/3HTTP及零流量拓扑拒绝清退均已退出0。共享[native-r1](../target/network-manual-apply/native-r1/native.json)的1434、四no_std、格式、strict Clippy全部退出0。新增审计器已用真实开发证据检查NSS/HTTP线流、DORA、双bank、默认内核/25文件启动卷及旧公网TLS/认证时间叶函数，不能把叶函数测试称为完整正式审计。
+
+formal-r1已退出1，[状态](../target/network-manual-apply/formal-r1/formal.json)为failed，[修订](../target/network-manual-apply/formal-r1-scope-review.json)记录：已执行14个步骤中13个退出0，其中guest步骤包含9次本块boot/4公网HTTPS；原DHCP-only netd的notify-required定位错误，netd-compat退出1、原六boot回归未启动。原文存在inactive Apply与实际DHCP两处通知门，不能把源码文本重复判为生产通知退化。3项notify摘门已限定到原DHCP授权Ready分支，仍要求唯一门、严格编译与同一指定业务断言；小控制3项、完整兼容预检4793/37普通+5监督均退出0，生产通知逻辑未改。新增C源归档使用原UTF-8字节，避免Windows换行造成记录摘要与保存文件不同。
+
+全新正式命令 python -X utf8 -B -u tools/network/manual_config_apply_formal.py --out-dir target/network-manual-apply/formal-r2 正在运行；[新批目录](../target/network-manual-apply/formal-r2/)1517输入、49件本增量文件、47保护文件、15步骤，完整重跑9次本块启动及原6次回归。新增实际smoltcp rlib归档与独立依赖/编译参数/锁定版本核对。正式矩阵与[独立审计器](../tools/network/manual_config_apply_verify.py)导出再导入仍待终态；见[冻结合同](network-manual-apply-contract.md)。不拼r1成功片段、不预报通过。本增量未提交/合main/双推，类别3.4和完整计划均未完成。主仓target与其他worktree保留，Windows配置/时钟修改0。
+
+## 2026-12-30：基础增量已主线交付，继续真实手工配置应用
+
+手工IPv4基础增量、正式回执和用户追加授权的AGENTS.md共84件，已以单个中文提交 b1d4463d830585b9ec88ff5507fb60c697e18e0f 快进合入main。实际执行main核验通过：1482件blob/工作区/冻结内容仅允许CRLF/LF等价（1028件），47件原保护文件字节不变；正式原件和556成员重新导入证据完整复审通过。Gitee/GitHub分别push退出0、分别ls-remote返回同一完整SHA，已读取[双远端原始输出与汇总](../target/network-manual-config/foundation-delivery-2026-12-30.json)及[main核验](../target/network-manual-config/foundation-main-verification-2026-12-30.json)，status=delivered，不是后台退出码推定。AGENTS.md已提交，其他46件外部文件未混入。
+
+[清理回执](../target/network-manual-config/foundation-cleanup-2026-12-30.json)为not_applicable_no_increment_worktree：本次只使用主仓库，没有对应旧worktree；删除0、释放0字节。主仓target、共享缓存和其他4个旧worktree不在范围内，42个主仓target目录删除申请保持撤回，不执行全局prune/cargo clean。
+
+接下来在codex/network-manual-apply继续CLI→受保护期望记录→受管netd Apply/Clear→真实NSS/应用观察及重启恢复。当前新分支已加入实际SDK文件I/O、期望协调、CLI保存与netd应用profile，并接入默认发行构建；开发验收和完整交付分开，实测见下节。netd现16200字节接近原16384门，新增能力须真实拆职责/复用原有限依赖装载并核实际页预算，不扩容量、不删门或新建Runtime。此前合同中“不提交AGENTS.md”的旧交付条款由用户2026-12-30明确追加授权覆盖；冻结原件不改写。类别3.4与完整网络计划继续active。
+
+## 2026-12-30：真实期望文件与受管Apply链路开发中（尚未提交）
+
+新实现入口：[文件I/O](../src/user_runtime/sdk/net/manual_config/request/io/mod.h)、[期望协调](../src/user_runtime/sdk/net/manual_config/request/reconcile/mod.h)、[CLI保存](../src/user_runtime/apps/net_dhcp/manual_request/mod.h)、[netd应用库](../src/user_runtime/apps/net_service/manual_apply/mod.c)。默认构建安装/bin/netcfg、/lib/net-manual.so和原只读/bin/ip。CLI只用控制台继承的文件写权；op15仍仅受管netd根持有，没有新增Runtime、控制权或放宽装载门。实际netcfg15144字节；netd主14768、独立原eager库5688字节，各自小于16384，同进程执行而非新daemon/exec转接。81920在原服务定义中是I/O字节桶，不是内存预算。
+
+已实跑开发命令（须新输出目录，原件不覆盖）：
+
+- python -X utf8 -B -u tools/network/manual_config_io_acceptance.py --out-dir target/network-manual-apply/io-r3：5286检查、5项指定拒绝、ELF5776字节；文件syscall仍为模型。
+- python -X utf8 -B -u tools/network/manual_config_reconcile_acceptance.py --out-dir target/network-manual-apply/reconcile-r2：先完整重跑I/O正例，再77协调检查、7项指定拒绝、ELF6432字节；io_checks5364包含协调fixture调用，不是5364项独立文件测试。
+- python -X utf8 -B -u tools/network/manual_config_request_cli_acceptance.py --out-dir target/network-manual-apply/cli-r5：2590 CLI检查、5项指定拒绝、实际ELF15144字节。file_checks6734包括原5286和CLI fixture调用，不重复相加当独立业务数量。
+- python -X utf8 -B -u tools/network/manual_config_apply_acceptance.py --out-dir target/network-manual-apply/netd-r5：实际daemon/helper/SDK1813检查、5项指定拒绝，覆盖幂等Clear保留原DHCP排队动作、手工状态禁止DHCP、文件Wait不得降级、Clear后fresh Read、文件I/O后原绝对截止。主/库链接14768/5688字节。
+- 原CLI兼容manual_config_cli_controls.py --out-dir target/network-manual-apply/cli-compat-r1：1545检查、4原摘门；原只读netd兼容manual_config_netd_acceptance.py --out-dir target/network-manual-apply/netd-read-compat-r1：317检查、4原摘门、ELF16200。均退出0。
+
+[CLI回执](../target/network-manual-apply/cli-r5/cli.json)、[netd回执](../target/network-manual-apply/netd-r5/netd.json)明确ring3=false/formal=false。CLI的Saved只确认完整192字节写入、sync和close；sync Again保留同writer/fd/字节，原绝对截止、早醒/倒退/中断不延期。输出失败不重写；未确认明确可能已可见，不宣称回滚。status只显示desired，不伪造live status。
+
+netd每轮原Read→完整期望文件→至多一次原Apply/Clear。Missing/Corrupt不隐式Clear；WAIT不Ready/不DHCP；I/O终止交原监督清退。完成Clear当轮不启动DHCP，下轮重读状态和文件；已inactive的幂等Clear保留原DHCP排队Start/Poll。pending被替代时先以原payload完成原事务，下轮读最新完整文件，不认新期望Applied。REJECTED含SDK对畸形成功回复的EINVAL映射，故fail-closed退出78交原有界监督，绝不拿变更前状态启动DHCP或每tick重复无效记录。
+
+首次真实默认发行manual_config_apply_ring3.py --image target/network-manual-apply/image-r1 --out-dir target/network-manual-apply/guest-r1退出0，3次启动、期望保存/同盘重读、Clear后重新DORA/ARP和资源清退已有日志；但该观察器只查desired文字，ip未安装返回error=2，**不能据此认领实际地址/路由或手工重启恢复验收**。[原观察回执](../target/network-manual-apply/guest-r1/development.json)保持development_observed，不回写正式通过。随后补入原ip并强化实际inet/route/metric和全量生产源码身份。真实命令 python -X utf8 -B -u tools/network/manual_config_apply_ring3.py --image target/network-manual-apply/image-r2 --out-dir target/network-manual-apply/guest-r2 已退出0，[新回执](../target/network-manual-apply/guest-r2/development.json)为development_observed、boots=3/ring3=true/formal=false。实际op7读取：首次Apply和同盘冷启动均为inet 10.0.2.42/24、default via 10.0.2.2 dev net1 metric 321；持久手工启动到Clear前无任何TX报文。保存Clear后重新DORA/原ARP，op7为10.0.2.15/24且原metric321路由消失；第三次同盘启动仍是Clear并重新DHCP，不复活42。3次均20M/smp2默认profile、原生命周期/服务资源清退通过，实际默认内核build/strict Clippy通过。未做NSS/应用观察、坏盘恢复或正式证据往返，因此仍不是完整类别3.4交付。
+
+失败修订：io-r1/r2与reconcile-r1是摘门定位/首断言问题；cli-r1是聚合fixture静态record同名，r2早醒摘门导致模型死循环（按精确进程身份终止），r3把“早醒立即结束”断言前移第二次sleep前通过；netd-r1是无用旧Ready函数严格告警，r2暴露幂等Clear每tick覆盖原DHCP排队动作，生产根因已修且新增摘门；r3仅控制表达式触发严格告警，r4直接摘门通过。后续抽取共享build函数后，cli-r4正例/5对照均成功，但尾部因局部dict变量遮蔽build函数而TypeError；r5改正命名，完整重跑正例、5对照及原ELF审计通过。netd-r5亦完整复跑通过。guest-r2仍绑定修名前的观察工具快照，C生产实现与ELF未变，不宣称所有后续工具与其冻结逐字相同。所有原件保留、不拼批、不降低生产门。
+
+本块无正式冻结、独立语义复验/导出往返、NSS/应用/故障完整矩阵，未提交/未合main/未推送。类别3.4与完整计划未完成，Windows配置/时钟修改0、无子代理、清理0。
+
 ## 2026-12-30：手工IPv4配置基础增量正式通过（类别3.4继续）
 
 正式批次修订：foundation-formal-r1的20个子步骤全部退出0（1432共享/28定向、4 no_std、格式/Clippy、全部指定摘门、默认Read来宾及原六次启动），但父runner最终输入核对退出1，正式状态为failed，不认领本增量验收通过。1483项冻结输入中仅AGENTS.md在运行期间被外部改写（2777→3372字节，2026-12-30 04:56），[差异回执](../target/network-manual-config/foundation-r1-input-drift.json)保留。本会话未写/还原该文件，曾暂停提交等待归属确认；用户随后明确要求“连AGENTS.md这个一块交了”，现按该授权将其原字节纳入本增量提交。新条款明确主仓库target不在清理范围，因此撤回本会话刚提出的42个target目录删除申请，实际删除0；[612件旧批次归档及逐目录清单](../target/network-manual-config/old-batches-2026-12-30-r1.json)保留，不改变其未获删除授权事实。全新foundation-formal-r2已退出0，formal.json=results_passed，不覆盖r1、不拼接其成功片段。AGENTS.md列为第47件受保护文件但仍参加输入冻结；正式runner/独立复验器与合同补齐默认内核自身build/Clippy、精确features、冻结source/实际artifact及原guest门，独立正例和3项指定拒绝通过，见[守卫测试](../target/network-manual-config/foundation-default-kernel-guard-tests-r1.json)。交付范围修订见[用户授权记录](../target/network-manual-config/foundation-delivery-scope-r2.json)：AGENTS.md内容不改，但纳入提交；其余46件外部文件仍不提交。冻结合同与ownership保留当时原文，合同中“不提交AGENTS.md”的交付条款由此次用户明确授权覆盖；测试冻结和摘要检查不变。
@@ -12,7 +99,7 @@
 
 明确边界：默认来宾仅执行Read；CLI直连op15只作宿主/ELF验收。CLI写期望文件、netd读取后Apply/Clear、真实NSS/应用切换、重启应用和实际磁盘故障/断电/长期服务均未交付。类别3.4和整份网络计划仍未完成。下一增量继续CLI→受保护记录→受管netd→原op15，复用原预算与授权，不新增旁路Runtime。
 
-当前增量留在 `codex/network-manual-config`，基线/main 为 `8fc0e980f23ef7286d7c58c47a8f7887d72e78ec`，尚未提交本增量。核心入口见 [manual_config](../src/network/engine/manual_config/mod.rs)：DHCP、已应用手工配置和等待原池退休的请求共用互斥枚举，208字节，不增加原DHCP状态存储；路由内容只在原全局表保存，手工状态仅保存归属槽位与原请求顺序。实测 Network=170904字节、Interface=27320字节；旧未提交原型为172632字节。参数/冲突/容量校验先于时钟推进；只更新本次涉及的路由槽位，不恢复其他接口在本次推进中已到期的路由。
+该基础增量开发时留在 `codex/network-manual-config`，当时基线/main 为 `8fc0e980f23ef7286d7c58c47a8f7887d72e78ec`；现已由顶部所列提交正式交付。核心入口见 [manual_config](../src/network/engine/manual_config/mod.rs)：DHCP、已应用手工配置和等待原池退休的请求共用互斥枚举，208字节，不增加原DHCP状态存储；路由内容只在原全局表保存，手工状态仅保存归属槽位与原请求顺序。实测 Network=170904字节、Interface=27320字节；旧未提交原型为172632字节。参数/冲突/容量校验先于时钟推进；只更新本次涉及的路由槽位，不恢复其他接口在本次推进中已到期的路由。
 
 有活动TCP时返回显式 `ManualConfigProgress::RetiringTcp`：先撤销旧IPv4地址、DHCP/手工自有路由和UDP对象，保留完整待应用请求；重复相同请求不轮换代际，不准DHCP或新共享TCP实例覆盖此状态。原Pool的零工作poll清退旧TCP/监听及暂存帧，消费原私有IPv4退休证明后，重试原请求才同时发布新地址、路由和所保存的DNS参数并返回Applied。已有IPv6连接继续使用原共享TCP epoch、池和缓冲。后续Service增量已将参数接入原DNS publication/只读op9/DNS-bound UDP，详见下段；仍不能称为用户态手工配置或实际NSS解析已验收。
 

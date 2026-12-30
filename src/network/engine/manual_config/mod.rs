@@ -299,14 +299,17 @@ impl Network {
                 dns: config.dns,
                 route_positions,
             });
-        if interface.tcp_active {
+        if interface.tcp_active && requested.is_some() {
             interface.tcp_ipv4_lost = false;
             interface.tcp_ipv4_retired = false;
-        } else if interface.tcp_epoch != 0 {
+        } else if !interface.tcp_active && interface.tcp_epoch != 0 {
             // A previously suspended pool must not silently resume through a
             // forced configuration change, even when the address is identical.
             interface.tcp_ipv4_lost = true;
         }
+        // Clear publishes no IPv4 address. An active pool must retain its
+        // completed family-retirement proof until fresh DHCP installs one;
+        // consuming it here would make apply_dhcp reject TransportInUse forever.
         Ok(ManualConfigProgress::Applied)
     }
 

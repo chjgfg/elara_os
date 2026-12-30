@@ -1,6 +1,70 @@
 # 网络任务开发与历史接续记录
 
-## 当前接续（2026-12-30：手工IPv4基础增量收口，按增量主线交付）
+## 当前接续（2026-12-30：手工Apply正式r4及独立往返通过）
+
+正式runner与独立verify均退出0：[正式回执](network-manual-apply-acceptance-2026-12-30.json)为milestone_passed，1434共享Rust/30定向、4no_std、15次真实启动、4公网HTTPS/8私网HTTP、13项语义破坏拒绝、693成员导出再导入全部复审通过。详细命令、边界和证据入口只维护在[唯一账本顶部](network.md)。r1/r2/r3原failed不变，不重跑或拼接。
+
+交付流程：精确ownership52件加正式回执单中文提交→快进main→运行[只读main核验](../target/network-manual-apply/verify_main.py)→运行[双远端交付助手](../target/network-manual-apply/deliver.py)。以target/network-manual-apply/main-verification-2026-12-30.json及delivery-2026-12-30.json的实际内容识别最终main/双远端完整SHA；不存在就尚未证明交付。AGENTS.md已在基线b1d4463d830585b9ec88ff5507fb60c697e18e0f，本块不重复提交。47保护输入保持隔离；main语义核对须单列冻结superset中的外部文件，不能声称1518件全部已提交。
+
+本块无旧worktree，实际清理0目录/0字节；主仓target、共享缓存和其他4worktree保留。下一块从类别3.4的真实应用持有旧TCP/UDP/监听对象时的切换/撤销整链路验收继续；类别3.3实盘I/O故障/断电耐久、真实长运行及其余类别仍待办，完整计划active。不得把本块短矩阵当长运行，不能扩权限、Runtime、端口或ELF容量求通过。
+
+## 历史接续（2026-12-30：r3提示符丢失失败，新冻结r4）
+
+formal-r3已退出1：16步骤中15退出0，NSS第一boot通过，第二boot的提示符被拼为NETWORK_BOOT_TIME_RETRY reason=shell>，原共享UART只认独占一行而漏发后续命令。411.39秒时按精确disk/kernel命令行身份仅停止自有QEMU（4294967295），不是成功退出或自然超时；[修订](../target/network-manual-apply/formal-r3-scope-review.json)和原串口保留failed。
+
+已读Shell echo原门（参数与换行分别写）和共享capture_vm原门。此次根修覆盖本块所有同类通道：完整MANUAL框定、完整Ethernet逐帧、共享提示符消费、新公网HTTPS单参数框定；DEFAULT_CONSOLE响应本就按完整子串核验，内核status单次写不改。共享UART允许完整唯一行末prompt前的init半行；不接受缺失/截断/重复/非终结prompt。生产Shell和网络未因观察器修复改变。
+
+实际命令python -X utf8 -B -u tools/network/manual_config_phase_controls.py --out-dir target/network-manual-apply/phase-controls-r5退出0：MANUAL_PHASE_CONTROLS_OK positive=3 rejected=9 independent_readers=2 uart_dispatch=1 uart_removed=1 uart_refusals=4 https_positive=3 https_refusals=6 original_boot_reclassified=false。UART调用真实capture_vm配纯内存transport模型；摘回原门必须漏命令并失败，不冒称该模型为Ring3。新formal-r4仍按1434共享/15boot/4公网HTTPS/原合同完整重跑，独立verify与往返随后执行。
+
+本增量未提交/合main/双推；HEAD/main仍b1d4463d830585b9ec88ff5507fb60c697e18e0f，AGENTS.md已在基线提交。47保护文件继续隔离，清理0，主仓target/共享缓存和其他4worktree不删。类别3.4与完整计划active。
+
+## 历史接续（2026-12-30：正式r2失败与r3）
+
+formal-r2已退出1：15个顶层步骤中14退出0，guest失败，原6boot回归完整通过。第二次NSS启动退出33，但echo参数与换行之间插入init日志，RESTORED标记后没有立即换行，旧观察器拒绝。原始日志、状态和[修订](../target/network-manual-apply/formal-r2-scope-review.json)保留，不拼批、不回写通过。
+
+根修在本块测试协议：smoke/NSS/公网/故障的MANUAL标记统一为单参数完整@@MANUAL_NAME_BEGIN@@/@@MANUAL_NAME_END@@；完整token唯一、有序、匹配、不嵌套，不能恢复截断/拆开token。实际帧、Clear前DHCP和独立复验窗口同步改用同一明确边界语义，不依赖换行、不丢弃init日志。Shell/生产网络源码未因本次修复改变。
+
+命令python -X utf8 -B -u tools/network/manual_config_phase_controls.py --out-dir target/network-manual-apply/phase-controls-r2已退出0，实际输出MANUAL_PHASE_CONTROLS_OK positive=3 rejected=9 independent_readers=2 original_boot_reclassified=false。只读r2的native/volume/原6boot回归叶审计亦通过，不等于正式通过。下一条为全新formal-r3，16步骤；共享1434/15boot/4公网HTTPS等原合同保持，不借r2结果抵充。独立verify/往返仍待执行。
+
+本块仍在codex/network-manual-apply，HEAD/main为b1d4463d830585b9ec88ff5507fb60c697e18e0f；AGENTS.md已在该基线提交。当前未提交/合main/双推，完整计划active。47件保护输入本轮再核不变，主仓target/共享缓存及其他4个worktree保留，清理0。
+
+## 历史接续（2026-12-30：r1失败与r2运行）
+
+当前codex/network-manual-apply，HEAD/main仍b1d4463d830585b9ec88ff5507fb60c697e18e0f；AGENTS.md已含上次交付。本增量未提交/合main/双推。先前47件保护输入本轮逐件SHA不变，不纳入其他会话文件、不清理主仓target或其他worktree。
+
+首次NSS/HTTP错误解释已撤回：error8=IO、10=Permission，默认权限本就允许TCP80。生产根因是原首次TCP附着仅等DHCP租约，现共享显式Waiting/Dhcp/Manual类型允许真实Applied手工（含无DNS）使用原epoch0池；Retiring不放行，权限不扩。定向Rust1通过及initial-tcp-control-r1正例/摘门101通过。详见[唯一账本最新段](network.md)。nss-r1/r2的scope-review明确失败，不把旧checked负例解释当通过。
+
+nss-r3第一boot已有42/43两次真实HTTP200，但UART行首提取漏掉前缀粘接的1个ARP导致整批failed；只读比对新提取TX27/27、RX22/22精确有序一致，traffic-controls-r1的8项删改拒绝通过。已修观察器，不改生产门、不拼批。
+
+nss-r4第二boot暴露真实Clear后DORA/ARP完成但op7无地址，failed；独立复制盘加1000tick仍无地址，不调等待过关。原核心Clear提前消费已完成的TCP IPv4退休证明，后续DHCP提交被TransportInUse挡住。根修后Clear留证、真实地址Apply/DHCP提交才消费；新增双栈wire测试原代码业务红、根修后绿，clear-tcp-control-r1正例编译/测试0、摘门编译0/指定101。原buffer/epoch、IPv6双向连接、旧IPv4 stale和全新DORA/ARP/TCP均验证。共享正式计数预期1434，原基础1432不改。
+
+上述nss-guest-r5已退出0：3次同盘启动、6正向NSS阶段、5次私网HTTP和NoDNS负例全部通过，Clear后实际恢复15且第三boot不复活43。随后同源命令manual_config_apply_public_ring3.py --image target/network-manual-apply/nss-image-r5 --out-dir target/network-manual-apply/public-guest-r1亦退出0：2boot/4次百度与Chinaz公网HTTPS200，手工42/重启恢复42、原SNI/生产根/pinned认证时间/清退通过。两者均development_observed，不替代正式矩阵。
+
+failure-guest-r1前三坏记录已正常DHCP/NSS/HTTP，第四有效codec非法拓扑正确拒绝、零流量，但默认发行退出误用原探针EXTERNAL_NETWORK_REAL_WIRE断言而panic35，整批failed。读原Manager::released确认Ready前启动失败应单实例Failed(Launch(Io)=105)，无退避或自动重启；已撤回旧4实例/20,40,80判据，未改Manager。新增WireExpectation三分支：默认发行允许离线；实际有TX或RX仍核IRQ；网络probe保持原流量/IRQ断言；零流量control保持严格零值断言。references/服务资源/DMA门不变。wire-controls-r1实测3测试/4独立摘门：正例编译/测试0，摘门各严格编译0/指定101。
+
+nss-guest-r6已退出0，完整3boot/5HTTP通过；failure-guest-r2亦退出0，完整4boot/3HTTP及非法拓扑单实例Failed105、零流量/IRQ0正常清退通过。native-r1实际1434、四no_std、格式、strict Clippy全部退出0。原r1失败原件不变。独立审计叶函数已用真实r6的NSS/双bank/DORA、7次私网peer/TCP流、旧4公网TLS/签名时间、25文件默认启动卷和严格内核构建记录进行开发预检；这不等于正式矩阵通过。
+
+formal-r1已退出1，formal.json=failed：[修订](../target/network-manual-apply/formal-r1-scope-review.json)记录14个已执行步骤中13个退出0、netd-compat退出1，原regressions未启动。9次本块boot/4公网HTTPS、共享1434/定向/其他正反控制均通过，但不认整批通过。原DHCP-only的notify-required文本定位把未预处理的inactive Apply通知也算进来，unique gate失败；不是生产Ready通知退化。3项notify已限定原generation&&result==0的DHCP授权Ready分支，保留每项唯一门/原业务断言；独立小控制3项及完整兼容预检4793/37+5均已退出0。新归档C源用UTF-8原字节写入，避免Windows换行改变源摘要；不改生产通知逻辑。
+
+当前唯一长命令：python -X utf8 -B -u tools/network/manual_config_apply_formal.py --out-dir target/network-manual-apply/formal-r2，session16666。[新批目录](../target/network-manual-apply/formal-r2/)1517输入、49件本增量文件、47保护文件，15步骤完整重跑；还把实际smoltcp rlib随证据归档，独立核原摘要/编译参数及Cargo.lock 0.14.0。期间不改src/tools或合同，不用r1成功片段拼批。正式退出0后再执行manual_config_apply_verify.py的全新roundtrip/receipt；原始串口、独立peer有序字节、TCP请求/响应、两bank、实际kernel/ELF/命令/原regression和语义拒绝、导出再导入全部复核，才单中文提交→main验收→双推/ls-remote。两个工具help已实跑。双远端最近实际核对仍为b1d4463完整SHA。完整计划active，清理0、Windows修改0、无子代理。
+
+下面是此前开发状态，若与本节冲突，以本节和实际回执为准。
+
+## 历史接续（2026-12-30：基础增量已双远端交付，下一块真实Apply）
+
+当前分支codex/network-manual-apply，HEAD/main与前基础分支均为b1d4463d830585b9ec88ff5507fb60c697e18e0f，提交“实现手工IPv4配置与受管权限基础并通过1432项测试和7次启动”，精确84件包含用户授权AGENTS.md。main实际blob/冻结/正式原件/重导入审核通过，Gitee/GitHub分别push与ls-remote核完整SHA一致；已回读[delivery](../target/network-manual-config/foundation-delivery-2026-12-30.json)、[main核验](../target/network-manual-config/foundation-main-verification-2026-12-30.json)。不要重复提交基础功能或重跑其完整正式矩阵。
+
+[清理](../target/network-manual-config/foundation-cleanup-2026-12-30.json)：本增量无旧worktree可删，实际0目录/0字节，主仓target/共享缓存/4个其他worktree保留。46件外部改动隔离。当前已实现真实SDK I/O、完整期望协调、CLI保存、netd Apply/Clear eager库与默认发行接线，尚未提交；详见[唯一账本](network.md)顶部。
+
+现在能运行且已通过：manual_config_io_acceptance.py的io-r3（5286/5对照）、manual_config_reconcile_acceptance.py的reconcile-r2（77/7对照）、manual_config_request_cli_acceptance.py的cli-r5（2590/5对照，ELF15144）、manual_config_apply_acceptance.py的netd-r5（1813/5对照，主14768+库5688），原CLI1545/4对照和只读netd317/4对照兼容。均为原生syscall模型/实际链接，不是正式来宾验收。
+
+真实默认发行guest-r1未安装ip，仅有desired观察，不认实际配置。现补原ip的命令 python -X utf8 -B -u tools/network/manual_config_apply_ring3.py --image target/network-manual-apply/image-r2 --out-dir target/network-manual-apply/guest-r2 已退出0：3次20M/smp2启动、真实Apply与同盘恢复均有op7的inet 10.0.2.42/24和default via 10.0.2.2 dev net1 metric321，手工冷启动到Clear前无TX；Clear后和第三启动均重新DORA/ARP并恢复10.0.2.15，不复活42；内核严格build/Clippy与资源清退通过。[回执](../target/network-manual-apply/guest-r2/development.json)仍明确development_observed/formal=false。原件与失败批保留。
+
+下一步从真实NSS/应用/失败路径、原回归和正式冻结/独立证据往返继续，不重复基础交付和已读盘点；完成可验收增量才单提交→main→双推/ls-remote。普通Shell无op15，原Runtime/16KiB门不扩，81920是I/O桶非内存预算。当前分支尚未提交；main和双远端本轮再次ls-remote均为b1d4463d830585b9ec88ff5507fb60c697e18e0f。类别3.4及完整计划active，Windows配置/时钟修改0、清理0、无子代理。
+
+最新工具修订：抽取build后cli-r4尾部dict遮蔽函数而失败，r5已完整重跑正例/5对照/ELF通过；netd-r5同步重跑。guest-r2仍使用当时完整工具快照，后续只有CLI验收器局部命名修复及Markdown变动，C生产实现/ELF未变；正式冻结须重新运行，不冒用r2为新工具逐字同源。当前没有活跃命令session。
+
+## 历史接续（2026-12-30：手工IPv4基础增量收口，已由顶部交付状态取代）
 
 当前正式批次为 target/network-manual-config/foundation-formal-r2，工具会话60049已退出0，formal.json=results_passed；1483项输入重新冻结，82件本增量文件、47件受保护文件。AGENTS.md在冻结时列为保护文件，仍参加完整输入检查；用户随后明确要求一并提交，现只将其原字节纳入Git交付，内容不改，其余46件外部文件不提交。见[交付范围修订](../target/network-manual-config/foundation-delivery-scope-r2.json)；冻结合同/ownership保留历史原文，旧“不提交AGENTS.md”条款由本次授权覆盖。r2另补默认内核自身build/Clippy、精确features、冻结source/实际artifact及原guest门，正例和3项指定拒绝已实测；见[守卫测试](../target/network-manual-config/foundation-default-kernel-guard-tests-r1.json)。正式原件和冻结源码/工具保持不变，不覆盖r1、不拼接其成功片段。
 

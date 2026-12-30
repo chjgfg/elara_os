@@ -1,5 +1,9 @@
 # 用户态 DHCP 持续驱动主体
 
+## 默认发行的手工期望协调（2026-12-30开发中）
+
+默认发行用EL_NETD_MANUAL_APPLY和同进程原eager库，入口/错误与预算边界见[manual_apply](manual_apply/README.md)。实际原Read→期望文件→原Apply/Clear已经开发接线；旧EL_NETD_MANUAL_CONFIG只读profile及DHCP-only兼容profile保留。Ready只表示驱动存活，不是Applied或DHCP成功。下面旧profile边界不覆盖本节；正式状态以网络账本为准。
+
 本目录提供 freestanding x86-64 程序 netd。service.h / policy.c 是无系统调用的显式状态策略，mod.c 通过原 SDK DHCP op8、原 Runtime ticks/sleep 驱动；前台模式使用继承的输出句柄，显式 `--supervised` 模式使用原服务管理 ABI。它不创建 Runtime、线程或宿主网络连接。
 
 - 启动先 Status：已有共享状态直接 Poll；只有 Disabled 才 Start。竞争 Start 返回 Busy 时重新 Status，不 stop/start 重置 XID。

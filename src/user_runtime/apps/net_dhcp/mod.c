@@ -100,14 +100,7 @@ static int manual_parse(el_u64 argc,char **argv,el_manual_config *config){
         }else return 0;
     }return 1;
 }
-static int manual_show(const el_manual_status *status){
-    const unsigned char *b=status->bytes;el_u64 state=el_manual_word(b,32);
-    static const char *states[]={"inactive","applied","retiring-apply","retiring-clear"};
-    if(!emit(output,"net")||!number(output,el_manual_word(b,16))||!emit(output," manual ")||!emit(output,states[state])
-       ||!emit(output," now_ms=")||!number(output,el_manual_word(b,24))||!emit(output," generation=")||!number(output,el_manual_word(b,48))||!emit(output,"\n"))return 0;
-    if(state>=2&&!emit(output,"    pending: original TCP worker must retire; retry identical request\n"))return 0;
-    if(state!=1&&state!=2)return 1;
-    const unsigned char *c=b+96;const char *kind=state==1?"    active ":"    requested ",*tag=state==1?"    ":"    requested-";
+static int manual_lines(const unsigned char *c,const char *kind,const char *tag){
     if(!emit(output,kind)||!ipv4(c+16)||!emit(output,"/")||!number(output,c[20])||!emit(output,"\n"))return 0;
     if(!c[21]&&(!emit(output,tag)||!emit(output,"dns none (no DHCP fallback)\n")))return 0;
     for(unsigned i=0;i<2;i++)if(c[21]&(1U<<i)){
@@ -118,6 +111,17 @@ static int manual_show(const el_manual_status *status){
         if(r[5]&2){if(!ipv4(r+8))return 0;}else if(!emit(output,"-"))return 0;
         if(!emit(output," metric=")||!number(output,(unsigned)r[6]+((unsigned)r[7]<<8))||!emit(output,"\n"))return 0;
     }return 1;
+}
+#ifndef EL_MANUAL_REQUEST_CLI
+static int manual_show(const el_manual_status *status){
+    const unsigned char *b=status->bytes;el_u64 state=el_manual_word(b,32);
+    static const char *states[]={"inactive","applied","retiring-apply","retiring-clear"};
+    if(!emit(output,"net")||!number(output,el_manual_word(b,16))||!emit(output," manual ")||!emit(output,states[state])
+       ||!emit(output," now_ms=")||!number(output,el_manual_word(b,24))||!emit(output," generation=")||!number(output,el_manual_word(b,48))||!emit(output,"\n"))return 0;
+    if(state>=2&&!emit(output,"    pending: original TCP worker must retire; retry identical request\n"))return 0;
+    if(state!=1&&state!=2)return 1;
+    const unsigned char *c=b+96;const char *kind=state==1?"    active ":"    requested ",*tag=state==1?"    ":"    requested-";
+    return manual_lines(c,kind,tag);
 }
 static int manual_command(el_u64 argc,char **argv){
     unsigned action;el_manual_config config;el_manual_status status;
@@ -130,11 +134,21 @@ static int manual_command(el_u64 argc,char **argv){
     if(!manual_show(&status))return 23;
     return el_manual_word(status.bytes,32)>=2?75:0;
 }
+#endif
+#ifdef EL_MANUAL_REQUEST_CLI
+#include "manual_request/mod.h"
+#endif
 static int command_main(el_u64 argc,char **argv,char **env){
     output=error_output=0;int got_out=0,got_err=0;
     for(;env&&*env;env++){if(prefix(*env,"ELARA_STDOUT=")){if(got_out++)return 1;output=decimal(*env+13);}if(prefix(*env,"ELARA_STDERR=")){if(got_err++)return 1;error_output=decimal(*env+13);}}
     if(!output||(got_err&&!error_output))return 1;if(!error_output)error_output=output;
-    if(argc>=2&&el_equal(argv[1],"manual"))return manual_command(argc,argv);
+    if(argc>=2&&el_equal(argv[1],"manual")){
+#ifdef EL_MANUAL_REQUEST_CLI
+        return manual_request_command(argc,argv);
+#else
+        return manual_command(argc,argv);
+#endif
+    }
     if(argc<3||argc>4||!el_equal(argv[1],"dhcp")){emit(error_output,"usage: netcfg dhcp status|start|stop|poll|acquire [timeout_ticks]\n");return 2;}
     int action=el_equal(argv[2],"status")?EL_DHCP_STATUS:el_equal(argv[2],"start")?EL_DHCP_START:el_equal(argv[2],"stop")?EL_DHCP_STOP:el_equal(argv[2],"poll")?EL_DHCP_POLL:-1;
     if(el_equal(argv[2],"acquire")){el_u64 timeout=argc==4?decimal(argv[3]):6000;if(!timeout||timeout>30000){emit(error_output,"netcfg: timeout_ticks must be 1..30000\n");return 2;}return acquire(timeout);}

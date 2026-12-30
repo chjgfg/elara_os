@@ -1,5 +1,9 @@
 # 受权网络配置客户端
 
+## 默认发行的期望文件profile（2026-12-30开发中）
+
+默认构建现在用EL_MANUAL_REQUEST_CLI，manual命令保存独立受保护/data/netd.manual并只显示desired；不向普通Shell授op15。入口和错误边界见[manual_request](manual_request/README.md)。原直连profile仍保留，下节描述该旧profile，不代表默认发行直接获得控制权限。实际地址/路由和重启恢复已有开发来宾结果，但正式状态以网络账本为准。
+
 ## 手工 IPv4 控制（2026-12-30开发增量）
 
 复用同一个netcfg、原Runtime/Service及独立syscall49 op15，字节合同见[手工ABI](../../sockets/manual_config/README.md)。C SDK和CLI已通过原生模型与实际freestanding ELF构建，但真实发行仍未为普通Shell/netcfg授予手工配置能力；没有此独立精确Pid授权就会拒绝。下列是程序语法，不是普通Shell现已能配置网络的交付声明。

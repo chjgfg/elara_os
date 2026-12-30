@@ -26,8 +26,10 @@ static netd_manual_decision netd_manual_observe(netd_state *state,el_i64 code,co
     state->action=EL_DHCP_STATUS;
     return NETD_MANUAL_HOLD;
 }
+#ifndef EL_NETD_MANUAL_APPLY
 static int netd_manual_ready(el_u64 *generation){
     if(*generation){if(sm_call(7,*generation,0)!=3)return 77;*generation=0;}
     return 0;
 }
+#endif
 #endif

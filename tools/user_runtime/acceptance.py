@@ -166,6 +166,13 @@ def uart_control_ready(event, observed, line):
     observed.update(marker for marker in markers if marker in line)
     return bool(markers) and all(marker in observed for marker in markers)
 
+def uart_shell_prompt(line):
+    # The Shell emits its complete prompt in one write. A concurrent init may
+    # already have emitted a partial line; that prefix does not consume prompt.
+    # Do not act on incomplete, repeated or nonterminal prompt-like substrings.
+    return line.endswith("shell>\n") and line.count("shell>")==1
+
+
 def capture_vm(args,expected,on_line=None,timeout=180,*,shell_responses=None):
     args=list(map(str,args))
     listener=socket.socket();listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(30)
@@ -194,7 +201,7 @@ def capture_vm(args,expected,on_line=None,timeout=180,*,shell_responses=None):
                     observed=control_observed.setdefault(index,set())
                     if uart_control_ready(event,observed,line):
                         connection.sendall(event[2]);controls.append(index)
-            if line.strip()=="shell>" and len(sent)<len(commands):
+            if uart_shell_prompt(line) and len(sent)<len(commands):
                 command=commands[len(sent)];control_observed.clear()
                 connection.sendall((command+"\n").encode());sent.append(command)
         code=child.wait()
