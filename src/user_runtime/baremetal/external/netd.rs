@@ -22,6 +22,8 @@ pub(super) struct Supervision {
     binding: Binding,
     observed: Option<(Phase, u64)>,
     lease: Option<u64>,
+    #[cfg(feature = "network-netd-ipv6-probe")]
+    observed_obtained: Option<u64>,
     policy: Option<u64>,
 }
 impl Probe {
@@ -75,19 +77,31 @@ impl Probe {
             let result = if cfg!(feature = "network-netd-supervision-denied-control") {
                 Err(Errno::Permission)
             } else {
-                self.service
+                let result = self
+                    .service
                     .authorize_dhcp(runtime, pid, self.interface, Config::bounded(0x454c_0001))
-                    .and_then(|()| self.service.authorize_dhcp_policy(runtime, pid))
-                    .and_then(|()| {
-                        #[cfg(feature = "network-default-boot")]
-                        return self.service.authorize_supervised_manual_config(
-                            runtime,
-                            manager,
-                            self.interface,
-                        );
-                        #[cfg(not(feature = "network-default-boot"))]
-                        Ok(())
-                    })
+                    .and_then(|()| self.service.authorize_dhcp_policy(runtime, pid));
+                #[cfg(all(
+                    feature = "network-netd-ipv6-probe",
+                    not(feature = "network-netd-ipv6-denied-control")
+                ))]
+                let result = result.and_then(|()| {
+                    self.service.authorize_supervised_ipv6(
+                        runtime,
+                        manager,
+                        self.interface,
+                        17u64.to_be_bytes(),
+                    )
+                });
+                #[cfg(feature = "network-default-boot")]
+                let result = result.and_then(|()| {
+                    self.service.authorize_supervised_manual_config(
+                        runtime,
+                        manager,
+                        self.interface,
+                    )
+                });
+                result
             };
             if let Err(error) = result {
                 machine::print(format_args!(
@@ -149,7 +163,10 @@ impl Probe {
             self.owner = Some(runtime.io_owner(owner).expect("init worker budget"));
             machine::print(format_args!("NETD_GRANT pid={} slot={} task_generation={} runtime={} generation={} dhcp_only={}\n",
                 instance.pid, instance.task.slot(), instance.task.generation(), instance.task.namespace(), instance.domain.generation,
-                !cfg!(feature = "network-default-boot")));
+                !cfg!(feature = "network-default-boot") && !cfg!(all(feature = "network-netd-ipv6-probe", not(feature = "network-netd-ipv6-denied-control")))));
+            #[cfg(feature = "network-netd-ipv6-probe")]
+            self.managed
+                .bound(&mut self.service, self.interface, pid, row.generation);
             #[cfg(feature = "network-default-boot")]
             machine::print(format_args!("NETD_MANUAL_GRANT pid={} generation={} inherited=false query=false sockets=false\n",
                 instance.pid, instance.domain.generation));
@@ -174,7 +191,8 @@ impl Probe {
             self.supervision.policy = Some(row.generation);
         }
         if row.phase == Phase::Ready
-            && self.supervision.lease != Some(row.generation)
+            && (self.supervision.lease != Some(row.generation)
+                || cfg!(feature = "network-netd-ipv6-probe"))
             && self
                 .service
                 .control_dhcp(pid, DhcpAction::Status, &mut bytes)
@@ -182,6 +200,17 @@ impl Probe {
         {
             let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
             if word(96) == 1 {
+                #[cfg(feature = "network-netd-ipv6-probe")]
+                {
+                    // XID changes before the ACK. Only an applied lease has a
+                    // new obtained_at; also report the first lease per root.
+                    if self.supervision.lease == Some(row.generation)
+                        && self.supervision.observed_obtained == Some(word(128))
+                    {
+                        return;
+                    }
+                    self.supervision.observed_obtained = Some(word(128));
+                }
                 machine::print(format_args!("NETD_LEASE generation={} pid={} xid={} obtained={} address={}.{}.{}.{} tick={}\n",
                     row.generation, instance.pid, word(48), word(128), bytes[104], bytes[105], bytes[106], bytes[107], runtime.now()));
                 #[cfg(feature = "network-default-boot")]
@@ -216,6 +245,8 @@ impl Probe {
         }
     }
     pub fn supervision_done(&mut self, runtime: &mut Processes) {
+        #[cfg(feature = "network-netd-ipv6-probe")]
+        self.managed.finished(&mut self.service, self.interface);
         // Original process exit/forget has already removed all grants.
         let stats = self.service.stats();
         assert_eq!((stats.actors, stats.sockets, stats.references), (0, 0, 0));

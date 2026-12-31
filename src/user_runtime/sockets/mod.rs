@@ -34,6 +34,13 @@ pub use udp6::{SocketAddress6, Udp6Open};
 pub const DATAGRAM_BYTES: usize = 1472;
 pub const QUERY_BYTES: usize = 1024;
 pub const DHCP_CONTROL_BYTES: usize = 256;
+/// op17 controls autonomous IPv6 only, never the static control address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManagedIpv6Action {
+    Status,
+    Start,
+    Stop,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DhcpAction {
     Status,
@@ -97,6 +104,14 @@ pub enum TcpQuiescence {
 /// Failed receive MUST preserve the authorized datagram, including short buffers.
 pub trait SocketServices {
     fn key(&self) -> &ServiceKey;
+    fn control_managed_ipv6(
+        &mut self,
+        _caller: Pid,
+        _action: ManagedIpv6Action,
+        _output: &mut [u8; DHCP_CONTROL_BYTES],
+    ) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
     /// Independent exact-process configuration authority; query/DHCP is insufficient.
     fn control_manual_config(
         &mut self,
@@ -333,6 +348,9 @@ impl<B: Backend, const F: usize, const V: usize, const M: usize, const C: usize>
 /// Returns an owned stream handle, or AddressNotAvailable for port exhaustion.
 /// Preflight, admission and final occupation use the same Service; no reuse or
 /// fallback grant is implicit. Admitted final failures retain metadata cost.
+/// Managed IPv6(17): [1,status0/start1/stop2,output_ptr,256,0,0,0,0].
+/// Explicit supervised root only. Status observes; Start requests worker
+/// maintenance; Stop and exit withdraw autonomous bindings and RA/RS.
 pub(super) fn execute<
     B: Backend,
     const F: usize,
@@ -363,7 +381,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     block: bool,
 ) -> SysResult {
     let mut header = [0; 64];
-    if call.args[0] > 16 || call.args[2] != 64 {
+    if call.args[0] > 17 || call.args[2] != 64 {
         return SysResult::Error(Errno::Invalid);
     }
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
@@ -386,6 +404,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
         6 => listeners::accept(r, pid, &header, io, listeners::PeerFormat::V6),
         7 => query::execute(r, pid, &header, io, query::View::Static),
         16 => query::execute(r, pid, &header, io, query::View::Ipv6),
+        17 => dhcp_control::execute_managed_ipv6(r, pid, &header, io),
         8 => dhcp_control::execute(r, pid, &header, io),
         14 => dhcp_control::execute_policy(r, pid, &header, io),
         15 => dhcp_control::execute_manual(r, pid, &header, io),

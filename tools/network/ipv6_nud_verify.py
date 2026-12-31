@@ -281,6 +281,11 @@ def audit(e, current=False, *, spec=contract):
         queries, additional = lifecycle(e, query6=True)
         summaries['query6'] = queries['prefix']; refusals += additional
         require((len(summaries), refusals) == (14, 174), 'complete IPv6 query coverage')
+    if 'managed6' in spec.STEPS:
+        import ipv6_managed_verify as managed
+        profiles, additional = managed.audit(e)
+        summaries.update(profiles); refusals += additional
+        require((len(summaries), refusals) == (16, 201), 'complete managed IPv6 coverage')
     defaults.regressions(e, {n: item['sha256'] for n, item in frozen.items()})
     foundation.default_kernel(e, frozen)
     manifest = e.load('default-image/image.json')
@@ -349,6 +354,18 @@ def semantic_controls(e, *, spec=contract):
              'compiled SDK business rejection'),
             ('status-ip-build', 'query6/development.json', lambda d: d['ip_build'].update(exit_code=1),
              'actual ip compiler and inputs'),
+        ])
+    if 'managed6' in spec.STEPS:
+        cases.extend([
+            ('managed-native', 'managed-native/managed-native.json', lambda d: d['controls'][0]['build'].update(exit=1),
+             'managed compiled native business result'),
+            ('managed-disk', 'managed6/guest.json', lambda d: d.update(disk_before='0'*64), 'managed actual fresh disk'),
+            ('managed-linked', 'managed6/guest.json', lambda d: d.update(netd='0'*64), 'managed matched native and guest netd'),
+            ('managed-kernel', 'denied6/image/kernel-build.json', lambda d: d.update(features=['network-netd-ipv6-probe']),
+             'managed strict kernel and profile'),
+            ('managed-command', 'denied6/guest.json', lambda d: d['run']['command'].append('-no-shutdown'),
+             'managed private two CPU VM identity'),
+            ('managed-exit', 'managed6/guest.json', lambda d: d['run'].update(exit=1), 'managed original pre-init roster and exit'),
         ])
     rejected = []
     for label, name, mutate, gate in cases:

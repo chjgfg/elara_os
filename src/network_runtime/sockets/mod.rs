@@ -3,6 +3,7 @@
 use super::{Ingest, OpenError, Session, Transmit};
 mod dhcp;
 mod dhcp_control;
+pub use dhcp_control::managed_ipv6::{ManagedIpv6Phase, ManagedIpv6Step};
 mod diagnostic;
 mod dns_binding;
 mod dns_publication;
@@ -564,6 +565,9 @@ impl<'a> Service<'a> {
     /// refreshed.
     pub fn set_link(&mut self, interface: InterfaceId, up: bool) -> Result<(), Errno> {
         self.network.set_link(interface, up).map_err(errno)?;
+        if !up {
+            self.reset_managed_link(interface).map_err(errno)?;
+        }
         self.refresh_dns_publications();
         Ok(())
     }
@@ -1082,6 +1086,14 @@ impl SocketServices for Service<'_> {
     ) -> Result<(), Errno> {
         self.dhcp_policy(caller, action, output)
     }
+    fn control_managed_ipv6(
+        &mut self,
+        caller: Pid,
+        action: crate::user_runtime::sockets::ManagedIpv6Action,
+        output: &mut [u8; crate::user_runtime::sockets::DHCP_CONTROL_BYTES],
+    ) -> Result<(), Errno> {
+        self.managed_ipv6_control(caller, action, output)
+    }
     fn control_manual_config(
         &mut self,
         caller: Pid,
@@ -1469,6 +1481,7 @@ impl SocketServices for Service<'_> {
         Ok(())
     }
     fn forget(&mut self, pid: Pid) {
+        self.forget_managed_ipv6(pid);
         for controller in self.dhcp_controls.iter_mut().flatten() {
             controller.forget_policy_owner(pid);
         }

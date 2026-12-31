@@ -95,7 +95,10 @@ impl Platform {
     pub fn identity(&self) -> Identity {
         self.service.identity()
     }
-    #[cfg(feature = "network-ipv6-nud-probe")]
+    #[cfg(any(
+        feature = "network-ipv6-nud-probe",
+        feature = "network-netd-ipv6-probe"
+    ))]
     pub fn descriptor(&self) -> Descriptor {
         self.service.descriptor()
     }

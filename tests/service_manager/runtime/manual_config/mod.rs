@@ -9,12 +9,22 @@ use core::{assert, assert_eq};
 const CONFIG: &[u8] =
     b"netd|/bin/netd|daemon|notify|never|10|5|2|8|3|100|64|10|81920|/home|-|-|netd,--supervised|-";
 fn network_files(owner: Pid) -> (NetworkFiles, crate::network::InterfaceId) {
+    configured_files(owner, false)
+}
+fn configured_files(owner: Pid, ipv6: bool) -> (NetworkFiles, crate::network::InterfaceId) {
     let mut network = Network::new().unwrap();
     let interface = network
         .add_interface(
             InterfaceConfig::ethernet_unconfigured(Mac([2, 0, 0, 0, 0, 42]), 1500).unwrap(),
         )
         .unwrap();
+    if ipv6 {
+        use crate::network::{Ipv6, Ipv6Config};
+        let link = Ipv6([0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        network
+            .configure_ipv6(interface, Ipv6Config::new(link, 64, None).unwrap(), 0, 0)
+            .unwrap();
+    }
     let mut files = Files::new(owner, 0);
     files.path = "/bin/netd";
     (
@@ -38,6 +48,88 @@ fn launch(r: &mut TestRuntime, owner: Boot, io: &mut NetworkFiles) -> Manager {
     manager.records[0].generation = 1;
     manager.records[0].instance = Some(instance);
     manager
+}
+#[test]
+fn managed_ipv6_grant_checks_actual_manager_generation_root_and_program() {
+    use crate::network::dhcp::Config as Dhcp;
+    use crate::user_runtime::sockets::ManagedIpv6Action as Action;
+    let mut r = runtime();
+    let owner = controller(&mut r);
+    let (mut io, interface) = configured_files(owner.pid, true);
+    let mut manager = launch(&mut r, owner, &mut io);
+    let pid = r.supervised_process(&manager, 0).unwrap();
+    let iid = 17u64.to_be_bytes();
+    let service = &mut io.sockets;
+    service
+        .authorize_dhcp(&mut r, pid, interface, Dhcp::bounded(1))
+        .unwrap();
+    service.authorize_dhcp_policy(&mut r, pid).unwrap();
+    manager.records[0].generation = 2;
+    assert_eq!(
+        service.authorize_supervised_ipv6(&r, &manager, interface, iid),
+        Err(Errno::Permission),
+        "IPV6_MANAGER_GENERATION"
+    );
+    manager.records[0].generation = 1;
+    manager.config = Config::parse(b"netd|/bin/other|daemon|notify|never|10|5|2|8|3|100|64|10|81920|/home|-|-|netd,--supervised|-").unwrap();
+    assert_eq!(
+        service.authorize_supervised_ipv6(&r, &manager, interface, iid),
+        Err(Errno::Permission),
+        "IPV6_MANAGER_PATH"
+    );
+    manager.config = Config::parse(CONFIG).unwrap();
+    manager.records[0].phase = Phase::Stopping;
+    assert_eq!(
+        service.authorize_supervised_ipv6(&r, &manager, interface, iid),
+        Err(Errno::Permission)
+    );
+    manager.records[0].phase = Phase::Ready;
+    let mut out = [0xa5; 256];
+    assert_eq!(
+        service.control_managed_ipv6(pid, Action::Start, &mut out),
+        Err(Errno::Permission)
+    );
+    assert_eq!(out, [0xa5; 256]);
+    service
+        .authorize_supervised_ipv6(&r, &manager, interface, iid)
+        .unwrap();
+    service
+        .control_managed_ipv6(pid, Action::Start, &mut out)
+        .unwrap();
+    assert_eq!(u64::from_le_bytes(out[32..40].try_into().unwrap()), 2);
+    assert_eq!(
+        service.control_managed_ipv6(owner.pid, Action::Stop, &mut out),
+        Err(Errno::Permission)
+    );
+    assert_eq!(
+        service.query_ipv6(pid, 1, &mut [0; 1024]),
+        Err(Errno::Permission)
+    );
+    assert_eq!(
+        service.control_manual_config(pid, ManualConfigAction::Read, &mut out),
+        Err(Errno::Permission)
+    );
+    let child = r
+        .spawn_path(
+            pid,
+            "/bin/netd",
+            &[b"netd", b"--supervised"],
+            &[],
+            &[],
+            &mut io,
+        )
+        .unwrap();
+    assert_eq!(
+        io.sockets
+            .control_managed_ipv6(child.pid, Action::Stop, &mut out),
+        Err(Errno::Permission)
+    );
+    io.sockets.forget(pid);
+    assert_eq!(
+        io.sockets
+            .control_managed_ipv6(pid, Action::Start, &mut out),
+        Err(Errno::Permission)
+    );
 }
 #[test]
 fn manual_config_supervised_grant_uses_actual_root_without_controller_or_descendant_authority() {

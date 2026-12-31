@@ -98,6 +98,62 @@ fn learn(n: &mut Network, i: InterfaceId, last: u8, lifetime: u16, now: u64) {
 }
 
 #[test]
+fn managed_withdrawal_retires_only_unsubmitted_dad_without_reordering_ipv4() {
+    use crate::network::AddressState6;
+    let mut n = Network::new().unwrap();
+    let local = Ipv4([10, 0, 0, 1]);
+    let i = n
+        .add_interface(InterfaceConfig::ethernet(mac(1), local, 24, 1500).unwrap())
+        .unwrap();
+    let ipv4 = n.bind_udp(i, 4000).unwrap();
+    let dst = Endpoint {
+        address: local,
+        port: 4000,
+    };
+    n.configure_ipv6(i, Ipv6Config::new(router(1), 64, None).unwrap(), 0, 0)
+        .unwrap();
+    n.send_udp(ipv4, dst, b"before", 0).unwrap();
+    assert_eq!(
+        n.poll_ipv6_dad(i, 0).unwrap().state,
+        AddressState6::ProbeQueued
+    );
+    n.send_udp(ipv4, dst, b"after", 0).unwrap();
+    let [Some(before), Some(dad), Some(after), None] = n.egress_candidates(i).unwrap() else {
+        panic!("expected DAD between two live IPv4 frames");
+    };
+    n.withdraw_ipv6_autoconfiguration(i).unwrap();
+    assert_eq!(
+        n.egress_candidates(i).unwrap(),
+        [Some(before), Some(after), None, None],
+        "IPV6_MANAGER_DAD_FIFO"
+    );
+    assert_eq!(n.stats(i).unwrap().tx_discarded, 1);
+    assert_eq!(
+        n.transmit_candidate_recorded_with::<()>(dad, &mut credit(), 0, |_, _| panic!(
+            "retired DAD reached NIC"
+        )),
+        Err(SelectionError::StaleCandidate)
+    );
+    assert_eq!(
+        n.ipv6_address(i).unwrap().state,
+        AddressState6::ProbeNeeded { not_before: 0 }
+    );
+    n.take_transmit(i, &mut credit()).unwrap();
+    n.take_transmit(i, &mut credit()).unwrap();
+    n.poll_ipv6_dad(i, 0).unwrap();
+    n.take_transmit(i, &mut credit()).unwrap();
+    n.withdraw_ipv6_autoconfiguration(i).unwrap();
+    assert_eq!(
+        n.ipv6_address(i).unwrap().state,
+        AddressState6::ProbeSubmitted
+    );
+    assert_eq!(
+        n.poll_ipv6_dad(i, 20).unwrap().state,
+        AddressState6::Waiting { until: 1020 }
+    );
+}
+
+#[test]
 fn resilient_discovery_rearms_only_after_last_router_expires_or_withdraws() {
     use crate::network::ipv6::rs::{
         Poll6::{NeedsSample, Progress},

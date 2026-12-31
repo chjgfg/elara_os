@@ -1,6 +1,9 @@
 #include "service.h"
 #include "../../../service_manager/abi.h"
 #include "config.h"
+#ifdef EL_NETD_MANAGED_IPV6
+#include "../../sdk/net/managed_ipv6/control.h"
+#endif
 #ifdef EL_NETD_MANUAL_CONFIG
 #include "manual_config/mod.h"
 #endif
@@ -51,6 +54,9 @@ static int policy_cli(el_u64 argc,char **argv,el_u64 output){
 static int drive(el_u64 output,el_u64 errors,int limited,el_u64 deadline,int have_start,el_u64 start,el_u64 generation){
     netd_state state;netd_init(&state);el_dhcp_status snapshot;
     netd_saved saved={0};unsigned persistent=generation!=0,policy_done=0;
+#ifdef EL_NETD_MANAGED_IPV6
+    unsigned ipv6_started=0;
+#endif
     if(have_start){state.have_tick=1;state.tick=start;}
     int have_origin=have_start;
     unsigned reported=0;netd_mode last_mode=NETD_DISABLED;el_u64 xid=0,last_xid=0,obtained=0,last_obtained=0,loss=0,last_loss=0;
@@ -58,6 +64,20 @@ static int drive(el_u64 output,el_u64 errors,int limited,el_u64 deadline,int hav
         el_u64 now=el_ticks();if(!have_origin){start=now;have_origin=1;}
         netd_decision decision=netd_clock(&state,now,limited,deadline);
         if(decision!=NETD_CONTINUE)break;
+#ifdef EL_NETD_MANAGED_IPV6
+        /* The managed profile starts both families independently. Retry only
+         * an unadmitted start; never consume a second DHCP permit to retry it.
+         * The original worker maintains the binding through link changes. */
+        if(persistent&&!ipv6_started){
+            el_v6_status status;
+            el_i64 started=el_managed_ipv6(EL_V6_START,&status);
+            decision=netd_clock(&state,el_ticks(),limited,deadline);
+            if(decision!=NETD_CONTINUE)break;
+            if(started==-EL_AGAIN)goto wait_next;
+            if(started)return started==-EL_INTR?130:79;
+            ipv6_started=1;
+        }
+#endif
 #ifdef EL_NETD_MANUAL_APPLY
         if(persistent){
             netd_apply_decision ownership=netd_manual_apply_step(&state,limited,deadline);
@@ -143,6 +163,14 @@ wait_next:;
         if(decision!=NETD_CONTINUE)break;
     }
     /* Leaving the driver never stops or restarts the shared interface lease. */
+#ifdef EL_NETD_MANAGED_IPV6
+    /* Explicit graceful withdrawal. Exit cleanup is unconditional, including
+     * abrupt termination and an unadmitted Stop. Preserve the first error. */
+    if(ipv6_started){
+        el_v6_status stopped;
+        if(el_managed_ipv6(EL_V6_STOP,&stopped)&&!state.exit_code)return 79;
+    }
+#endif
     if(!report(state.exit_code?errors:output,&state,xid,start))return 23;
     return state.exit_code;
 }

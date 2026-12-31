@@ -8,6 +8,49 @@ use crate::user_runtime::{Boot, Spawn, USER_BASE};
 use std::{collections::BTreeMap, vec, vec::Vec};
 
 #[test]
+fn managed_controller_cannot_follow_a_reused_interface_slot() {
+    use crate::network::Ipv6Config;
+    use crate::user_runtime::sockets::ManagedIpv6Action as Action;
+    on_stack(|| {
+        let mut r = runtime(100_000);
+        let pid = spawn(&mut r, 100_000).pid;
+        let mut n = Network::new().unwrap();
+        let id = unconfigured(&mut n);
+        let link = Ipv6([0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        let config = Ipv6Config::new(link, 64, None).unwrap();
+        n.configure_ipv6(id, config, 0, 0).unwrap();
+        let mut service = Service::new(n).unwrap();
+        service
+            .authorize_dhcp(&mut r, pid, id, Config::bounded(1))
+            .unwrap();
+        service.authorize_dhcp_policy(&mut r, pid).unwrap();
+        service
+            .grant_ipv6_for_test(pid, r.io_owner(pid).unwrap(), id, 17u64.to_be_bytes())
+            .unwrap();
+        service
+            .control_managed_ipv6(pid, Action::Start, &mut [0; 256])
+            .unwrap();
+        service.network.remove_interface(id).unwrap();
+        let next = unconfigured(&mut service.network);
+        assert_eq!(next.slot, id.slot);
+        assert_ne!(next, id);
+        service.network.configure_ipv6(next, config, 0, 0).unwrap();
+        service.set_ipv6_router_discovery(next, true).unwrap();
+        let mut b = [0xa5; 256];
+        assert_eq!(
+            service.control_managed_ipv6(pid, Action::Stop, &mut b),
+            Err(Errno::Io)
+        );
+        assert_eq!(b, [0xa5; 256]);
+        service.forget(pid);
+        assert_ne!(
+            service.ipv6_router_discovery(next).unwrap(),
+            crate::network::ipv6::ra::RouterDiscovery6::Disabled
+        );
+    });
+}
+
+#[test]
 fn policy_owner_is_exact_not_inherited_and_restart_keeps_active_configuration() {
     use crate::user_runtime::sockets::{DhcpPolicy, DhcpPolicyAction};
     on_stack(|| {

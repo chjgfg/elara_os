@@ -8,6 +8,33 @@ use crate::network::ipv6::{
 use core::matches;
 
 impl Network {
+    /// Owner exit is not allowed to wait for link-up, a timer or another
+    /// admission. Link-down already drains the queue but preserves policies.
+    /// Withdraw both policies at the last processed instant, retaining the
+    /// static link-local address, NUD mode and address generation counter.
+    pub fn withdraw_ipv6_autoconfiguration(&mut self, id: InterfaceId) -> Result<(), Error> {
+        use crate::network::ipv6::addressing::{SlaacPolicy6, SlaacRetirement6};
+        let at = self.interface_index(id)?;
+        let i = self.interface_mut(at);
+        let control = i.ipv6.as_mut().ok_or(Error::InvalidConfig)?;
+        if !control.config.address().link_local() || control.config.gateway().is_some() {
+            return Err(Error::InvalidConfig);
+        }
+        // A queued probe has not been accepted. Do not leave that frame
+        // eligible for transmission after the driving service disappears.
+        if control.state == crate::network::AddressState6::ProbeQueued {
+            control.state = crate::network::AddressState6::ProbeNeeded { not_before: 0 };
+        }
+        i.addressing.retire(SlaacRetirement6::PolicyChanged);
+        i.addressing.policy = SlaacPolicy6::Disabled;
+        i.router_discovery.enabled = false;
+        i.router_discovery.clear();
+        // Only the autonomous slot could use learned global routes here.
+        // Keep unrelated link-local traffic and the original FIFO positions.
+        self.purge_slaac_transmit(at);
+        Ok(())
+    }
+
     /// Explicit kernel policy on an existing static Ethernet address. Disabling
     /// removes learned routes and conservatively retires queued IPv6 data.
     pub fn set_ipv6_router_discovery(

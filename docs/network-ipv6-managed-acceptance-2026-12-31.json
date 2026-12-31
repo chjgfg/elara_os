@@ -1,0 +1,346 @@
+{
+  "status": "milestone_passed",
+  "schema": "elara.ipv6-managed-acceptance.v1",
+  "shared": 1515,
+  "no_std": 4,
+  "business_controls": 77,
+  "wire_semantic_refusals": 201,
+  "boots": 23,
+  "summaries": {
+    "confirm": {
+      "mode": "confirm",
+      "sample": {
+        "reachable_ms": 19725,
+        "sampled_at": 27130,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 1,
+      "unicast_NS": 1,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 10,
+      "original_owner": true,
+      "full_nud": false
+    },
+    "fail": {
+      "mode": "fail",
+      "sample": {
+        "reachable_ms": 27785,
+        "sampled_at": 23950,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 2,
+      "unicast_NS": 3,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 17,
+      "original_owner": true,
+      "full_nud": false
+    },
+    "ra": {
+      "mode": "ra",
+      "sample": {
+        "reachable_ms": 41651,
+        "sampled_at": 26930,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 0,
+      "multicast_NS": 0,
+      "unicast_NS": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "ns": {
+      "mode": "ns",
+      "sample": {
+        "reachable_ms": 37551,
+        "sampled_at": 33500,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 1,
+      "multicast_NS": 0,
+      "unicast_NS": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "bare": {
+      "mode": "bare",
+      "sample": {
+        "reachable_ms": 36402,
+        "sampled_at": 26020,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 0,
+      "multicast_NS": 1,
+      "unicast_NS": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "first": {
+      "mode": "first",
+      "RS": 1,
+      "RA": 1,
+      "intervals": [
+        4125
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 18941,
+        "sampled_at": 28100,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "zero": {
+      "mode": "zero",
+      "RS": 2,
+      "RA": 2,
+      "intervals": [
+        3909,
+        7709
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 29654,
+        "sampled_at": 25710,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "expire": {
+      "mode": "expire",
+      "RS": 2,
+      "RA": 2,
+      "intervals": [
+        3645,
+        8648
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 37398,
+        "sampled_at": 22280,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "loss": {
+      "mode": "loss",
+      "RS": 4,
+      "RA": 1,
+      "intervals": [
+        3622,
+        7002,
+        13320,
+        25433
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 24963,
+        "sampled_at": 27340,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "acquire": {
+      "mode": "acquire",
+      "RS": 1,
+      "RA": 1,
+      "DAD": 2,
+      "duplicate": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 18461,
+        "sampled_at": 26480,
+        "reads": 1
+      },
+      "jitter": 263,
+      "active_generation": 1,
+      "original_owner": true
+    },
+    "reacquire": {
+      "mode": "reacquire",
+      "RS": 2,
+      "RA": 2,
+      "DAD": 3,
+      "duplicate": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 41275,
+        "sampled_at": 31890,
+        "reads": 1
+      },
+      "jitter": 405,
+      "active_generation": 2,
+      "original_owner": true
+    },
+    "duplicate": {
+      "mode": "duplicate",
+      "RS": 2,
+      "RA": 2,
+      "DAD": 3,
+      "duplicate": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 24772,
+        "sampled_at": 24580,
+        "reads": 1
+      },
+      "jitter": 871,
+      "active_generation": 2,
+      "original_owner": true
+    },
+    "prefix": {
+      "mode": "prefix",
+      "RS": 2,
+      "RA": 2,
+      "DAD": 3,
+      "duplicate": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 41566,
+        "sampled_at": 22800,
+        "reads": 1
+      },
+      "jitter": 99,
+      "active_generation": 2,
+      "original_owner": true,
+      "router_until": 324350,
+      "refresh_accepted": 33520
+    },
+    "query6": {
+      "mode": "prefix",
+      "RS": 2,
+      "RA": 2,
+      "DAD": 3,
+      "duplicate": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 36228,
+        "sampled_at": 33570,
+        "reads": 1
+      },
+      "jitter": 431,
+      "active_generation": 2,
+      "original_owner": true,
+      "router_until": 334710,
+      "refresh_accepted": 44100,
+      "query_ms": [
+        50480,
+        63750
+      ],
+      "query_pids": [
+        59,
+        72,
+        80
+      ],
+      "denied_errno": 13,
+      "reachable_until": 97538,
+      "preferred_until": 224180,
+      "valid_until": 344180
+    },
+    "managed6": {
+      "grants": 2,
+      "denials": 0,
+      "wire_frames": 19,
+      "backoff_ticks": [
+        20
+      ],
+      "netd_pids": [
+        4294967297,
+        4294967298
+      ],
+      "op17_charged": 512,
+      "op17_completed": 512,
+      "activated_ms": [
+        33510,
+        42200,
+        49920
+      ],
+      "lease_obtained_ms": 31290,
+      "renewed_ms": 56400,
+      "xid": 1162608641,
+      "dad": 4,
+      "rs": 3,
+      "ra": 3
+    },
+    "denied6": {
+      "grants": 0,
+      "denials": 1,
+      "wire_frames": 0,
+      "backoff_ticks": [],
+      "netd_pids": [
+        4294967297
+      ],
+      "op17_charged": 256,
+      "op17_completed": 0
+    }
+  },
+  "full_ipv6": false,
+  "complete_nud": false,
+  "complete_network_plan": false,
+  "formal_origin": "target/network-manual-apply/managed6-formal-r3",
+  "members": 3782,
+  "roundtrip": true,
+  "archive_sha256": "ecc956f9aa38a6f30e9ae475af05cb39f0390f26bcc4c464be70e83ba2242ba0",
+  "protected": 47,
+  "main_merged": false,
+  "pushed": false,
+  "matrix_semantic_refusals": [
+    "declared-scope",
+    "shared-roster",
+    "no-std",
+    "compile-not-business",
+    "missing-business-failure",
+    "worker-fallback-marker",
+    "release-build-flag",
+    "release-linked-library",
+    "missing-bare",
+    "wrong-profile",
+    "missing-loss",
+    "wrong-router-profile",
+    "missing-duplicate",
+    "wrong-slaac-profile",
+    "old-active-epoch",
+    "missing-prefix",
+    "expired-default",
+    "missing-status",
+    "status-authority",
+    "status-sdk-gate",
+    "status-ip-build",
+    "managed-native",
+    "managed-disk",
+    "managed-linked",
+    "managed-kernel",
+    "managed-command",
+    "managed-exit"
+  ],
+  "default_nud_enabled": false,
+  "public_connections": 0,
+  "windows_configuration_changes": 0
+}

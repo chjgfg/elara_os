@@ -14,6 +14,20 @@ impl Service<'_> {
         manager: &Manager,
         interface: InterfaceId,
     ) -> Result<(), Errno> {
+        let pid = Self::supervised_netd(runtime, manager)?;
+        self.authorize_manual_config(runtime, pid, interface)
+    }
+
+    pub(in crate::network_runtime::sockets) fn supervised_netd<
+        B: Backend,
+        const F: usize,
+        const V: usize,
+        const M: usize,
+        const C: usize,
+    >(
+        runtime: &Runtime<B, F, V, M, C>,
+        manager: &Manager,
+    ) -> Result<Pid, Errno> {
         let index = manager
             .config
             .index("netd")
@@ -32,7 +46,6 @@ impl Service<'_> {
         {
             return Err(Errno::Permission);
         }
-        let pid = runtime.supervised_process(manager, index)?;
-        self.authorize_manual_config(runtime, pid, interface)
+        runtime.supervised_process(manager, index)
     }
 }

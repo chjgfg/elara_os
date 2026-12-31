@@ -11,6 +11,8 @@ network-authenticated-time = ["authenticated-time", "network-https-lifecycle-pro
 network-default-boot = ["network-authenticated-time"]
 network-authenticated-time-short-lease-control = ["network-authenticated-time"]
 network-netd-supervision = ["service-manager", "network-external-probe"]
+network-netd-ipv6-probe = ["network-netd-supervision"]
+network-netd-ipv6-denied-control = ["network-netd-ipv6-probe"]
 # Necessity image: same service/boot/wire, without the DHCP grant.
 network-netd-supervision-denied-control = ["network-netd-supervision"]
 diagnostics-panic-probe = []

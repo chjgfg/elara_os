@@ -153,7 +153,12 @@ def verify(raw, events, mode):
     else:
         absent = [m for m in state if m[2] == 'Absent' and m.start() > waiting[-1].start()]
         require(len(absent) == 1 and int(absent[0][1]) >= previous_retry
-                and unicast[0]['ordinal'] < tx[2]['ordinal'] < unicast[-1]['ordinal']
+                # Data remains usable throughout PROBE, including the final
+                # accepted probe's full wait. Shell scheduling need not place
+                # the send before that last NS. Prove its actual live state.
+                and unicast[0]['ordinal'] < tx[2]['ordinal']
+                and delay[0].start() < tx[2]['position'] < absent[0].start()
+                and 'state: Probe {' in [m for m in state if m.start() < tx[2]['position']][-1][2]
                 and waiting[-1].start() < absent[0].start() < multicast[1]['position']
                 and unicast[-1]['ordinal'] < multicast[1]['ordinal'] < na[1]['ordinal'] < tx[3]['ordinal'],
                 'nud-wire-data-survives-PROBE-final-wait-new-resolution')

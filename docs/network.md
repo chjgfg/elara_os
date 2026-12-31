@@ -1,5 +1,15 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-31 批次：受管 netd IPv6 自动配置控制（正式验收）
+
+r3 全量新冻结已退出 0：[正式回执](network-ipv6-managed-acceptance-2026-12-31.json)为 milestone_passed，共享 1515、四 no_std、格式/严格 Clippy、77 机制、23 次启动全部通过。原件与 3782 成员归档落盘重导入均完成全语义复审，分别核同一组 201 个报文及 27 个汇总指定拒绝；两个层次不重复相加。合入 main、主线重建、双端核对及清理以实时状态为准，只有 delivery_closed 表示交付闭环。
+
+失败修订保留：[r1](../target/network-manual-apply/managed6-formal-r1-failure-review.json)因证据二次独占创建失败；捕获器改最外层 finally 单次保存，旧门红及成功/两类异常保留证据均实测。[r2](../target/network-manual-apply/managed6-formal-r2-failure-review.json)因旧观察器将最终 PROBE 等待内合法数据误拒；按真实状态修正，最终 1000 ms 等待不变，补撤销后拒绝和历史回归。r3 不复用失败批的通过项，不修改生产计时。
+
+[合同](network-ipv6-managed-contract.md)、[实时状态](../target/network-manual-apply/managed6-status-2026-12-31.json)。仅专场新增 op17，Start 表达意图，不等同 Ready 或地址可用。原控制器绑定精确 netd 根进程和 Manager worker，退出后在下一次网络维护前撤销，断链保留意图、恢复重做 DAD。发行默认和既有 op7/op16 不扩权。
+
+正式 r3 正场两代 netd、退避 20 tick、19 帧、四次 DAD/三次 RS/RA；三代激活为 33510、42200、49920 ms，原租约 31290 ms、56400 ms 实际应用 T1 更新。负场保留 DHCP 权但不给 IPv6，为 256/0、退出 79、零帧/无 Ready。原生 SDK 565+356 项和四个反例、netd 兼容 4793/受管 5110 项及五个 C 摘门通过，实际 ELF 15520 字节。不宣称完整 2.1、发行默认启用、双栈应用、物理或公网 IPv6。AGENTS.md 已随 b1d4463d830585b9ec88ff5507fb60c697e18e0f 进入 main，本块无重复差异；47 件外部改动保持独立。
+
 ## 2026-12-31 批次：按接口授权的 IPv6 状态查询（正式验收）
 
 [合同](network-ipv6-query-contract.md)、[实时状态](../target/network-manual-apply/config6-status-2026-12-31.json)。原 op7 不扩权；在原接口授权上显式增加 op16 后，/bin/ip -6 status net1 只读原表和原时钟，显示 DAD、激活、地址代际及期限、RS、RA 和 NUD。私网场第二代自主地址激活后，邻居由 stale 经真实 NS/NA 变为 reachable，net2 拒绝且没有回退。只在专用 profile 授权，不等于生命周期控制、netd 自动管理、发行启用或完整类别 2.1。

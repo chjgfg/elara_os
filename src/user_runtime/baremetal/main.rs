@@ -17,7 +17,11 @@ mod entropy_probe;
 #[cfg(feature = "network-tls-provider-probe")]
 #[path = "tls_provider_probe.rs"]
 mod entropy_probe;
-#[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+#[cfg(any(
+    feature = "entropy-probe",
+    feature = "network-shell-probe",
+    feature = "network-netd-ipv6-probe"
+))]
 mod platform_entropy;
 #[cfg(any(
     feature = "network-tls-time-probe",
@@ -38,7 +42,11 @@ use device::rtc as rtc_device;
 #[cfg(not(feature = "network-authenticated-time"))]
 #[path = "../../device/baremetal/rtc.rs"]
 mod rtc_hardware;
-#[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+#[cfg(any(
+    feature = "entropy-probe",
+    feature = "network-shell-probe",
+    feature = "network-netd-ipv6-probe"
+))]
 pub use user_runtime::entropy::seed as entropy;
 #[cfg(feature = "device-model")]
 #[path = "../../device/mod.rs"]
@@ -216,7 +224,11 @@ struct Io {
         feature = "network-https-shell-probe"
     ))]
     time: platform_time::Platform,
-    #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+    #[cfg(any(
+        feature = "entropy-probe",
+        feature = "network-shell-probe",
+        feature = "network-netd-ipv6-probe"
+    ))]
     entropy: platform_entropy::Platform,
     #[cfg(feature = "network-irq-probe")]
     network: network_probe::Probe,
@@ -1055,7 +1067,7 @@ extern "C" fn kernel_main(magic: u32, information: u32) -> ! {
         io: Io {
             #[cfg(any(feature = "network-tls-time-probe", feature = "network-https-shell-probe"))]
             time: platform_time::Platform::new(),
-            #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe"))]
+            #[cfg(any(feature = "entropy-probe", feature = "network-shell-probe", feature = "network-netd-ipv6-probe"))]
             entropy: platform_entropy::Platform::new(),
             #[cfg(feature = "network-irq-probe")]
             network,
@@ -1327,6 +1339,8 @@ fn process_user_interrupt(
             number: context.frame[14],
             args: [context.frame[8], context.frame[9], context.frame[12]],
         };
+        #[cfg(feature = "network-netd-ipv6-probe")]
+        let before = k.runtime.io_totals();
         #[cfg(feature = "service-manager")]
         let result = service_kernel::syscall(k, call);
         #[cfg(not(feature = "service-manager"))]
@@ -1334,6 +1348,18 @@ fn process_user_interrupt(
         let syscall_end =
             k.io.diagnostics_service_stamp()
                 .sample(k.runtime.current_cpu(), k.runtime.now());
+        #[cfg(feature = "network-netd-ipv6-probe")]
+        if call.number == 49 && call.args[0] == 17 {
+            let after = k.runtime.io_totals();
+            machine::print(format_args!(
+                "NETD_IPV6_ABI pid={} tick={} result={} charged={} completed={}\n",
+                pid.raw(),
+                k.runtime.now(),
+                result.abi(),
+                after.0 - before.0,
+                after.1 - before.1
+            ));
+        }
         let _ = diagnostics::SYSCALLS.record_service(
             syscall_cpu,
             syscall_start,
@@ -1463,7 +1489,10 @@ fn process_user_interrupt(
     #[cfg(feature = "network-socket-probe")]
     k.io.network.service(
         &mut k.runtime,
-        #[cfg(feature = "network-ipv6-nud-probe")]
+        #[cfg(any(
+            feature = "network-ipv6-nud-probe",
+            feature = "network-netd-ipv6-probe"
+        ))]
         &mut k.io.entropy,
     );
     k.runtime.poll_io(&mut k.io).unwrap();
@@ -2467,7 +2496,10 @@ extern "C" fn process_idle_loop() -> ! {
             #[cfg(feature = "network-socket-probe")]
             k.io.network.service(
                 &mut k.runtime,
-                #[cfg(feature = "network-ipv6-nud-probe")]
+                #[cfg(any(
+                    feature = "network-ipv6-nud-probe",
+                    feature = "network-netd-ipv6-probe"
+                ))]
                 &mut k.io.entropy,
             );
             k.runtime.poll_io(&mut k.io).unwrap();

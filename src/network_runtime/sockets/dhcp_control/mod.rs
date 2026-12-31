@@ -3,6 +3,7 @@ use super::*;
 use crate::network::dhcp::{Config, Failure, Lease, Loss, Phase, Progress, Status};
 use crate::network::Link;
 use crate::user_runtime::sockets::{DhcpAction, DHCP_CONTROL_BYTES};
+pub(super) mod managed_ipv6;
 mod policy;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,7 @@ pub(super) struct Controller {
     grant_config: Config,
     identity: Identity,
     policy_owner: Option<Pid>,
+    managed_ipv6: Option<managed_ipv6::Grant>,
 }
 impl Controller {
     pub(super) fn forget_policy_owner(&mut self, pid: Pid) {
@@ -106,6 +108,7 @@ impl Service<'_> {
                 grant_config: config,
                 identity: Identity::Next(config.transaction_id),
                 policy_owner: None,
+                managed_ipv6: None,
             };
             controller.observe(
                 self.network

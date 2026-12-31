@@ -100,11 +100,17 @@ def worker(kind, out, *, spec=sys.modules[__name__]):
             subprocess.run([sys.executable, '-X', 'utf8', '-B', '-u', ROOT/'tools/network/config_acceptance.py',
                             '--native-only', '--out-dir', out/'sdk', '--zig', toolchain()['zig']['path']],
                            cwd=ROOT, check=True)
+        if 'managed6' in spec.STEPS:
+            subprocess.run([sys.executable, '-X', 'utf8', '-B', '-u', ROOT/'tools/network/ipv6_managed_native.py',
+                            '--out-dir', out/'managed-native'], cwd=ROOT, check=True)
+    elif kind in ('managed6', 'denied6'):
+        import ipv6_managed_guest as managed
+        managed.run(out/kind, denied=kind == 'denied6')
     elif kind.startswith('controls'):
         import ipv6_nud_controls as controls
         dep = json.loads((out/'native/native.json').read_bytes())['dependency']
         library = ROOT/dep['path']; assert digest(library) == dep['sha256']
-        controls.run(out/'controls', library, part=int(kind[-1]), roster=getattr(spec, 'CASES', controls.CASES))
+        controls.run(out/'controls', library, part=int(kind.removeprefix('controls')), roster=getattr(spec, 'CASES', controls.CASES))
     elif kind in ('guest', 'learning', 'router', 'slaac', 'query6'):
         import ipv6_nud_guest as guest
         prefix = kind == 'slaac' and getattr(spec, 'PREFIX_RECOVERY', False)

@@ -13,6 +13,8 @@ use crate::network_runtime::sockets::{
 };
 use crate::user_runtime::{Echo6Open, SocketAddress6, Udp6Open};
 use core::matches;
+#[path = "managed_tests/mod.rs"]
+mod managed_tests;
 
 const LINK: Ipv6 = Ipv6([0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
 const GLOBAL: Ipv6 = Ipv6([0x20, 1, 0xd, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 17]);
@@ -44,6 +46,7 @@ struct Host {
     owner: IoOwner,
     i: InterfaceId,
     caller: Pid,
+    observer: Pid,
 }
 impl Host {
     fn new() -> Self {
@@ -79,6 +82,7 @@ impl Host {
             owner,
             i,
             caller,
+            observer: caller,
         }
     }
     fn start(&mut self, src: &mut seed::Service<Words>) -> Report {

@@ -1,6 +1,16 @@
 //! Explicit QEMU guest adapter. No host network configuration or APIs.
+#[cfg(feature = "network-netd-ipv6-probe")]
+mod managed_ipv6;
 #[cfg(feature = "network-netd-supervision")]
 mod netd;
+#[cfg(all(
+    feature = "network-netd-ipv6-probe",
+    any(
+        feature = "network-shell-probe",
+        feature = "network-netd-supervision-denied-control"
+    )
+))]
+core::compile_error!("managed IPv6 uses its independent netd supervision profile");
 mod wire_expectation;
 #[cfg(all(
     feature = "network-netd-supervision",
@@ -122,6 +132,8 @@ pub struct Probe {
     owner: Option<IoOwner>,
     #[cfg(feature = "network-netd-supervision")]
     supervision: netd::Supervision,
+    #[cfg(feature = "network-netd-ipv6-probe")]
+    managed: managed_ipv6::Driver,
     started: u64,
     tx: u64,
     rx: u64,
@@ -175,6 +187,8 @@ impl Probe {
                 .unwrap()
         };
         let interface = network.add_interface(config).unwrap();
+        #[cfg(feature = "network-netd-ipv6-probe")]
+        managed_ipv6::configure(&mut network, interface);
         #[cfg(feature = "network-echo-rx-probe")]
         {
             use crate::network::{Action, Direction, Matcher, Policy, Prefix, Rule};
@@ -290,6 +304,8 @@ impl Probe {
             owner: None,
             #[cfg(feature = "network-netd-supervision")]
             supervision: netd::Supervision::default(),
+            #[cfg(feature = "network-netd-ipv6-probe")]
+            managed: managed_ipv6::Driver::default(),
             started: 0,
             tx: 0,
             rx: 0,
@@ -665,7 +681,11 @@ impl Probe {
     pub fn service(
         &mut self,
         runtime: &mut Processes,
-        #[cfg(feature = "network-ipv6-nud-probe")] entropy: &mut super::platform_entropy::Platform,
+        #[cfg(any(
+            feature = "network-ipv6-nud-probe",
+            feature = "network-netd-ipv6-probe"
+        ))]
+        entropy: &mut super::platform_entropy::Platform,
     ) {
         #[cfg(feature = "network-echo-rx-probe")]
         self.echo_rx.reap(runtime);
@@ -675,6 +695,14 @@ impl Probe {
             return;
         };
         if runtime.validate_io_owner(owner).is_err() {
+            return;
+        }
+        #[cfg(feature = "network-netd-ipv6-probe")]
+        if self
+            .service
+            .prepare_managed_ipv6(runtime, owner, self.interface)
+            .is_err()
+        {
             return;
         }
         // Interactive shell lifetime is unbounded; each user NET operation
@@ -745,6 +773,9 @@ impl Probe {
         if self.link_state == Some(false) {
             return;
         }
+        #[cfg(feature = "network-netd-ipv6-probe")]
+        self.managed
+            .poll(&mut self.service, runtime, owner, self.interface, entropy);
         #[cfg(feature = "network-echo6-rx-probe")]
         echo6_rx::poll_dad(
             &mut self.service,
@@ -825,6 +856,7 @@ impl Probe {
                 }
             };
             let outcome = if cfg!(any(
+                feature = "network-netd-ipv6-probe",
                 feature = "network-ping-probe",
                 feature = "network-echo6-rx-probe",
                 feature = "network-ping6-probe"
@@ -834,6 +866,8 @@ impl Probe {
                     .transmit_owned(runtime, owner, self.interface, &mut budget, send)
                 {
                     Ok(sent) => {
+                        #[cfg(feature = "network-netd-ipv6-probe")]
+                        managed_ipv6::check_tx(&sent, owner, runtime.now());
                         #[cfg(feature = "network-ipv6-slaac-probe")]
                         slaac::check_transmit(
                             &sent,
@@ -1037,6 +1071,7 @@ impl Probe {
             "EXTERNAL_NETWORK_REFERENCES"
         );
         let no_wire_expected = cfg!(feature = "network-diagnostic-only-control")
+            || cfg!(feature = "network-netd-ipv6-denied-control")
             || (!cfg!(feature = "network-https-lifecycle-probe")
                 && cfg!(any(
                     feature = "network-https-shell-denied-control",

@@ -93,18 +93,25 @@ impl Service<'_> {
             return Report::new(Outcome::Network(error));
         }
         Self::draw(runtime, owner, source, |word| {
-            let initial_delay_ms = rs::scale(word, DAD_WAIT_MS);
-            let policy = SlaacPolicy6::CandidateOnly {
-                identifier,
-                initial_delay_ms,
-            };
-            Some(
-                match self.network.set_ipv6_slaac(interface, policy, self.now_ms) {
-                    Ok(_) => Outcome::SlaacStarted { initial_delay_ms },
-                    Err(error) => Outcome::Network(error),
-                },
-            )
+            Some(self.install_slaac_sample(interface, identifier, word))
         })
+    }
+
+    pub(super) fn install_slaac_sample(
+        &mut self,
+        interface: InterfaceId,
+        identifier: [u8; 8],
+        word: u64,
+    ) -> Outcome {
+        let initial_delay_ms = rs::scale(word, DAD_WAIT_MS);
+        let policy = SlaacPolicy6::CandidateOnly {
+            identifier,
+            initial_delay_ms,
+        };
+        match self.network.set_ipv6_slaac(interface, policy, self.now_ms) {
+            Ok(_) => Outcome::SlaacStarted { initial_delay_ms },
+            Err(error) => Outcome::Network(error),
+        }
     }
 
     /// Never make activation follow a replacement without explicit intent.

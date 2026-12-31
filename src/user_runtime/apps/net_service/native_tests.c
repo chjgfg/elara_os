@@ -18,6 +18,10 @@ static unsigned preferred_starts;
 static unsigned char policy_disk[160];
 static unsigned policy_size,policy_commits,policy_closes,policy_applies,policy_reads,policy_fault,policy_wait;
 static el_dhcp_policy effective;
+#ifdef EL_NETD_MANAGED_IPV6
+static unsigned v6_calls,v6_active,v6_again,v6_stops,v6_bad_word,v6_phase;
+static el_i64 v6_result;
+#endif
 static void check(int yes,const char *why);
 el_i64 el_open(const char *path,el_u64 n,el_u64 flags){
     if(el_equal(path,NETD_POLICY_PATH)){
@@ -44,6 +48,9 @@ static void lease(unsigned at,int renewed){
 }
 static void bound(void){active(4);lease(96,0);}
 static void reset(void){
+#ifdef EL_NETD_MANAGED_IPV6
+    v6_calls=v6_active=v6_again=v6_stops=0;v6_bad_word=32;v6_phase=EL_V6_CONTROL_DAD;v6_result=256;
+#endif
     policy_size=policy_commits=policy_closes=policy_applies=policy_reads=policy_fault=policy_wait=0;
     effective=policy_default();memset(policy_disk,0,sizeof(policy_disk));
     memset(saved_disk,0,sizeof(saved_disk));saved_size=saved_opens=saved_commits=saved_syncs=saved_closes=0;saved_position=0;
@@ -54,6 +61,24 @@ static void reset(void){
     service_generation=0x100000001LL;notify_result=3;generation_calls=notifications=last_control_valid=0;
 }
 static el_i64 mock_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){
+#ifdef EL_NETD_MANAGED_IPV6
+    if(n==49&&a==17){
+        const el_u64 *r=(const el_u64 *)b;
+        check(c==64&&r[0]==1&&r[1]<=2&&r[2]&&r[3]==256&&!(r[4]|r[5]|r[6]|r[7]),"exact op17 header");
+        ++v6_calls;
+        if(v6_again){--v6_again;return -EL_AGAIN;}
+        if(v6_result<0)return v6_result;
+        if(r[1]==EL_V6_START){v6_active=1;}
+        if(r[1]==EL_V6_STOP){v6_active=0;v6_stops++;}
+        el_u64 *reply=(el_u64 *)r[2];memset(reply,0,256);
+        reply[0]=1;reply[1]=256;reply[2]=1;reply[3]=1000+tick*10;
+        reply[4]=r[1]==EL_V6_STOP?0:v6_phase;
+        if(v6_bad_word<32)reply[v6_bad_word]=~(el_u64)0;
+        /* Short copy of an otherwise valid record: only the return-length
+         * check distinguishes it from a full reply with zero padding. */
+        return v6_result;
+    }
+#endif
     if(a==28&&(n==0||n==1||n==8||n==13||n==14||n==15)){
         if(n==8){policy_closes++;return policy_fault==5?-5:0;}
         if(n==13)return policy_fault==2?-5:(el_i64)policy_size;
@@ -95,6 +120,9 @@ static el_i64 mock_call(el_u64 n,el_u64 a,el_u64 b,el_u64 c){
         check(!c,"service ABI reserved length is zero");
         if(a==8){check(!b,"service generation has no user identity argument");generation_calls++;return service_generation;}
         check(a==7&&b==(el_u64)service_generation,"ready uses actual service generation");
+#ifdef EL_NETD_MANAGED_IPV6
+        check(v6_active,"ready requires IPv6 start intent");
+#endif
         check(calls&&actions[calls-1]==EL_DHCP_STATUS&&last_control_valid,"ready follows a validated authorized status");
         notifications++;return notify_result;
     }
@@ -215,6 +243,31 @@ int main(void){
     check(el_main(1,argv,duplicate)==2&&!calls&&el_main(1,argv,missing)==2&&!calls,"inherited output capabilities must be explicit and unique");
     reset();netd_init(&state);check(netd_clock(&state,~(el_u64)0,0,0)==NETD_CONTINUE&&netd_wake(&state,0,0,&wake)==NETD_ABORT,"pure scheduling policy checks overflow");
     char *supervised[]={"netd","--supervised"};
+#ifdef EL_NETD_MANAGED_IPV6
+    check(!v6_calls,"ordinary driver never requests managed IPv6");
+    reset();v6_again=2;scenario=ACQUIRE;
+    check(el_main(2,supervised,missing)==130&&notifications==1&&v6_calls==4&&v6_stops==1&&!v6_active&&starts==1,
+          "retry IPv6 budget then one start and graceful stop");
+    reset();v6_result=-13;
+    check(el_main(2,supervised,missing)==79&&v6_calls==1&&!notifications&&!calls,"denied IPv6 fails before ready");
+    reset();v6_phase=EL_V6_STOPPED;
+    check(el_main(2,supervised,missing)==79&&!notifications&&!calls,"start cannot accept stopped reply");
+    reset();v6_phase=EL_V6_LINK_DOWN;bound();
+    check(el_main(2,supervised,missing)==130&&notifications==1&&v6_calls==2&&v6_stops==1&&!starts,"link down keeps original DHCP lease");
+    reset();el_v6_status decoded={42,91,EL_V6_PREFERRED};
+    check(el_managed_ipv6(3,&decoded)==-EL_INVALID&&el_managed_ipv6(0,0)==-EL_INVALID&&!v6_calls,"invalid op17 no call");
+    for(unsigned i=0;i<32;i++)if(i!=3){
+        v6_bad_word=i;
+        check(el_managed_ipv6(EL_V6_STATUS,&decoded)==-EL_INVALID&&decoded.index==42&&decoded.service_ms==91&&decoded.phase==EL_V6_PREFERRED,"invalid op17 reply unchanged");
+    }
+    v6_bad_word=32;v6_result=255;
+    check(el_managed_ipv6(EL_V6_STATUS,&decoded)==-EL_INVALID&&decoded.index==42,"short op17 reply unchanged");
+    v6_result=256;
+    for(unsigned i=0;i<=EL_V6_AWAIT_ACTIVATION;++i){
+        v6_phase=i;
+        check(!el_managed_ipv6(EL_V6_STATUS,&decoded)&&decoded.index==1&&decoded.service_ms==1000&&decoded.phase==i,"all live op17 phases");
+    }
+#endif
     reset();scenario=ACQUIRE;check(el_main(2,supervised,missing)==130&&generation_calls==1&&notifications==1&&!writes&&starts==1&&polls>0,"supervised silent driver readies exactly once before acquisition");
     reset();again_left=2;check(el_main(2,supervised,missing)==130&&notifications==1&&!again_left,"supervised budget retry waits for an authorized status");
     reset();bound();check(el_main(2,supervised,missing)==130&&notifications==1&&!starts&&!writes,"supervised restart retains a bound shared lease");

@@ -25,7 +25,7 @@ impl Service<'_> {
         control.policy_owner = Some(pid);
         Ok(())
     }
-    fn policy_controller(&self, caller: Pid) -> Result<usize, Errno> {
+    pub(super) fn policy_controller(&self, caller: Pid) -> Result<usize, Errno> {
         let interface = self
             .domains
             .iter()

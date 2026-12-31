@@ -1,6 +1,26 @@
 # 网络任务开发与历史接续记录
 
-## 2026-12-31 当前入口：IPv6 受权状态查询
+## 2026-12-31 当前入口：受管 netd IPv6 生命周期
+
+当前 r3 正式与独立复验均已实际退出 0：[正式回执](network-ipv6-managed-acceptance-2026-12-31.json)记录 1515 共享、四 no_std、77 机制、23 次启动、3782 成员往返、201 报文及 27 汇总指定拒绝通过。正式原件 managed6-formal-r3、导入件 managed6-review-r3，均在 target/network-manual-apply 下。冻结输入 1608，提交范围 39 件含回执，47 件外部输入已核同；尚未提交、合入或推送，后续进度只读实时状态。
+
+下一条实际命令：python -X utf8 -B -u target/network-manual-apply/managed6_precommit.py 。该命令点名暂存 39 件，先核正式回执/归档/冻结、引用及外部归属。随后单中文提交，快进 main，执行[主线身份复核](../target/network-manual-apply/managed6_verify_main.py)及[主线重建](../target/network-manual-apply/managed6_main_tests.py)全 23 场；通过才分别双 push、逐端 ls-remote 及按归属核清理。本块仅使用主仓，无独占旧 worktree；主仓 target、失败/正式/导入证据、共享缓存及其他四个 worktree 保留。
+
+以下 r1/r2 与开发样本为历史修订，不能抵充 r3；已结束的旧会话不再续跑。
+
+r2 后续 NUD fail 场因旧观察器假定第三个 Echo 必须早于第三次 NS 而失败，不能计正式通过。原始记录表明第三次 NS 于 90040 ms 交付、retry_at=91040，第三个 Echo 在该 Probe Waiting 记录之后、Absent 91040 之前；生产 for_send 对未失败 PROBE 允许数据。修订严格要求数据处于真实 PROBE 且在撤销前、末次完整 1000 ms 后才 Absent；[边界开发重放](../target/network-manual-apply/managed6-probe-boundary-development-r1.json) 已核旧判据假红、最终等待内合法数据、撤销后数据拒绝及历史两场/19 反例。旧会话 17550 已实际退出 1，原件保留；r3 重新冻结全部矩阵，不改生产等待、不拼批。
+
+r2 正场 managed6 已实际退出 0，来宾退出 33、guest.json 单次落盘成功。独立检查原 ELF、初盘和双核命令，并重放 19 帧/18 个指定拒绝通过；三代激活为 33740、42480、47950 ms，原租约 30160 ms、T1 更新 55250 ms，故障退避 20 tick。拒权场、旧回归和完整 77 机制矩阵尚在执行，不能认领正式汇总通过。
+
+r2 的 native 步骤曾实际退出 0：1515 共享、四 no_std、格式/Clippy、SDK 565+356、netd 4793/5110、五个 C 反例，ELF 15520 字节。整批最终失败，以上仅保留历史，r3 已独立重跑；不得以旧局部通过替代[提交前审计](../target/network-manual-apply/managed6_precommit.py)和主线验收。
+
+正式 r1 的共享 1515 项通过；新增正场来宾退出 33、完成 T1 和回收，但工具二次独占创建 guest.json，FileExistsError，不能计正式通过。已修为最外层 finally 单次保存；[捕获回归](../target/network-manual-apply/managed6-capture-regression-r1/regression.json) 实测旧门红、新成功及运行/验证两种失败证据保留。r1 原件保留，r2 必须全矩阵新冻结。
+
+core-r8 新增混合 IPv4/DAD 队列测试后 1515 项通过。开发 controls-r1 的 managed-clear 误把 Runtime 测试交给纯协议编译入口，实跑 0 项，不计通过；改用协议层 FIFO 测试，controls-r2 确认移除撤销时命中 IPV6_MANAGER_DAD_FIFO。正式矩阵须从头重跑全部机制。
+
+前块 5c2ea91450ed13fa14470896a739f8c85c7bb111 已完成双端核对。分支 codex/network-ipv6-managed-lifecycle，见[账本](network.md)、[合同与命令](network-ipv6-managed-contract.md)、[实时状态](../target/network-manual-apply/managed6-status-2026-12-31.json)。开发 core-r6 实证延迟 forget 窗口旧 DAD 仍可出队、旁观任务可代扣，r7 修复后 1514 项通过。拒权 r1 在 pre-init 超时，r2 成功。正场 r3 在 stop 时跨过 T1，修订为主动等到续租并验证新 ACK 确实应用；r4 同时证实 DAD 等待起点为提交后首次轮询。开发样本不得充正式回执。本块交付后继续计划 2.1 剩余项，再推进 2.2–2.4 和其余类别。
+
+## 2026-12-31 历史入口：IPv6 受权状态查询
 
 基线 ad92c4a18b486a8e0d69d2c2dbb1a52faef223c9 已核 delivery_closed。分支 codex/network-ipv6-config-query，[账本](network.md)、[合同与命令](network-ipv6-query-contract.md)、[实时状态](../target/network-manual-apply/config6-status-2026-12-31.json)。开发 runtime r1 在未实现 op16 时触发 IPV6_QUERY_EXPLICIT_GRANT；r2 的测试归属、r3 的熵采样输入修正后 r4 通过 1506 项。ip r1 超出原 ELF 上限，改用紧凑枚举文本及共用字段输出；r3 的坏样本只把有效期限 500 改到仍有效的 256，改测非法期限类型，r4 通过原 565 和新增 356 项。guest r1 仅作开发重放。[正式回执](network-ipv6-query-acceptance-2026-12-31.json)：config6-formal-r1 和 config6-review-r1 通过 1506 项共享、65 组机制、21 次启动、2618 成员往返，174 个报文及 21 个汇总反例均按指定原因拒绝。合入、主线重建、双端和清理看实时状态。交付后继续类别 2.1 原服务的生命周期授权控制与管理，再按完整计划推进。
 

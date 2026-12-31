@@ -6,6 +6,36 @@ enum Request {
     Lease(DhcpAction),
     Policy(DhcpPolicyAction),
     Manual(ManualConfigAction),
+    ManagedIpv6(ManagedIpv6Action),
+}
+
+/// op17: [1,status0/start1/stop2,out,256,0,0,0,0]. No user-selected
+/// interface, IID, entropy, timers, activation target or worker identity.
+pub(super) fn execute_managed_ipv6<
+    B: Backend,
+    const F: usize,
+    const V: usize,
+    const M: usize,
+    const C: usize,
+>(
+    r: &mut Runtime<B, F, V, M, C>,
+    pid: Pid,
+    header: &[u8; 64],
+    io: &mut impl DeviceIo,
+) -> SysResult {
+    if word(header, 0) != 1
+        || word(header, 3) != DHCP_CONTROL_BYTES as u64
+        || header[32..] != [0; 32]
+    {
+        return SysResult::Error(Errno::Invalid);
+    }
+    let action = match word(header, 1) {
+        0 => ManagedIpv6Action::Status,
+        1 => ManagedIpv6Action::Start,
+        2 => ManagedIpv6Action::Stop,
+        _ => return SysResult::Error(Errno::Invalid),
+    };
+    execute_request(r, pid, header, io, Request::ManagedIpv6(action))
 }
 
 /// op15: [1,read0/apply1/clear2,out,256,input160,input_bytes,0,0].
@@ -177,6 +207,7 @@ fn execute_request<B: Backend, const F: usize, const V: usize, const M: usize, c
             Request::Lease(action) => sockets.control_dhcp(pid, action, &mut bytes),
             Request::Policy(action) => sockets.control_dhcp_policy(pid, action, &mut bytes),
             Request::Manual(action) => sockets.control_manual_config(pid, action, &mut bytes),
+            Request::ManagedIpv6(action) => sockets.control_managed_ipv6(pid, action, &mut bytes),
         };
         r.io.complete(
             permit,

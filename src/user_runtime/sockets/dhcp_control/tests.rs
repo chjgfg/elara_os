@@ -1,5 +1,7 @@
 //! Actual Runtime, Service, DHCP state machine and original backend admission.
 use super::*;
+#[path = "tests/managed_ipv6/mod.rs"]
+mod managed_ipv6;
 #[path = "tests/manual_config/mod.rs"]
 mod manual_config;
 use crate::network::{

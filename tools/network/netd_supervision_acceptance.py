@@ -148,11 +148,12 @@ def build(out, denied):
     save(destination / 'build.json', dict(source=manifest['source'], kernel=sha(destination / 'kernel32.elf'), images=images, manifest=manifest, prog=sha(destination / 'prog')))
     print('NETD_BUILD_OK', feature, flush=True)
 
-def disk(out, denied, untrusted=False, cpu='max'):
+def disk(out, denied, untrusted=False, cpu='max', *, init_commands=None):
     prepare = 'prepare|/bin/service-a|task|completed|never|100|15|20|80|3|10000|64|10|81920|/home|-|-|service,task|SERVICE_ENV=explicit'
     definitions = [prepare, definition(supervised=not untrusted), definition('outsider')]
+    script = commands(denied or untrusted) if init_commands is None else init_commands
     entries = [('etc/services', ('\n'.join(definitions)+'\n').encode(), 0o444),
-               ('etc/init.commands', commands(denied or untrusted).encode(), 0o444), ('home/input', b'disk-input!\n', 0o444)]
+               ('etc/init.commands', script.encode(), 0o444), ('home/input', b'disk-input!\n', 0o444)]
     manifest = json.loads((out / 'build.json').read_text(encoding='utf-8'))
     for name in [*manifest['images'], 'prog']:
         entries.append((('lib/' if name.endswith('.so') else 'bin/')+name, (out / name).read_bytes(), 0o111))
