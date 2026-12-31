@@ -100,6 +100,7 @@ network-ipv6-nud-probe = ["network-ping6-probe"]
 network-ipv6-nd-learning-probe = ["network-ipv6-nud-probe"]
 network-ipv6-rs-probe = ["network-ipv6-nd-learning-probe"]
 network-ipv6-slaac-probe = ["network-ipv6-rs-probe"]
+network-ipv6-query-probe = ["network-ipv6-slaac-probe"]
 network-ping6-denied-control = ["network-ping6-probe"]
 # Independent read-only socket diagnostics, with the original static TCP pool.
 network-diagnostic-probe = ["network-shell-probe"]

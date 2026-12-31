@@ -839,3 +839,29 @@ fn revoked_autonomous_sibling_preserves_actual_ipv4_and_static6_binary_transfer(
         });
     });
 }
+
+#[test]
+fn ipv6_status_revalidates_granted_interface_generation_after_slot_reuse() {
+    with_service(|service, runtime, id, _, pid| {
+        service.authorize_query(runtime, pid, [id]).unwrap();
+        service.authorize_ipv6_query(runtime, pid, id).unwrap();
+        service.network.remove_interface(id).unwrap();
+        let other = service
+            .network
+            .add_interface(InterfaceConfig::loopback())
+            .unwrap();
+        assert_eq!(other.slot, id.slot);
+        assert_ne!(other.generation, id.generation);
+        let mut b = [0xa5; 1024];
+        assert_eq!(
+            service.query_ipv6(pid, 1, &mut b),
+            Err(Errno::Io),
+            "IPV6_QUERY_STALE"
+        );
+        assert_eq!(b, [0xa5; 1024]);
+        assert_eq!(
+            service.authorize_ipv6_query(runtime, pid, other),
+            Err(Errno::Permission)
+        );
+    });
+}

@@ -67,6 +67,138 @@ fn query(r: &mut TestRuntime, p: Boot, io: &mut impl DeviceIo, address: u64) -> 
     request(r, p, io, 7, [1, address, QUERY_BYTES as u64, 0, 0, 0, 0, 0])
 }
 
+#[test]
+fn ipv6_status_requires_explicit_extension_even_with_static_query_rights() {
+    on_stack(|| {
+        let (mut r, p, _) = setup();
+        let (n, ids) = make_network();
+        let mut io = QueryIo(Service::new(n).unwrap());
+        io.0.authorize_query(&mut r, p.pid, [ids[0]]).unwrap();
+        let out = STACK_BASE + PAGE_SIZE - 512;
+        r.memory.write(p.space, out, &[0xa5; QUERY_BYTES]).unwrap();
+        let words = [1, out, QUERY_BYTES as u64, 1, 0, 0, 0, 0];
+        assert_eq!(
+            request(&mut r, p, &mut io, 16, words),
+            SysResult::Error(Errno::Permission),
+            "IPV6_QUERY_EXPLICIT_GRANT"
+        );
+        assert_eq!(r.io_totals(), (1024, 0));
+        assert_eq!(r.stats().physical.pinned, 0);
+        let mut bytes = [0; QUERY_BYTES];
+        r.memory.read(p.space, out, &mut bytes).unwrap();
+        assert_eq!(bytes, [0xa5; QUERY_BYTES]);
+        assert_eq!(query(&mut r, p, &mut io, out), SysResult::Return(1024));
+    });
+}
+
+#[test]
+fn ipv6_status_exact_index_pins_admission_and_process_lifetime() {
+    on_stack(|| {
+        let (mut r, p, _) = setup();
+        let (mut n, ids) = make_network();
+        n.expire_fragments(321).unwrap();
+        let mut io = QueryIo(Service::new(n).unwrap());
+        assert_eq!(
+            io.0.authorize_ipv6_query(&mut r, p.pid, ids[0]),
+            Err(Errno::Permission)
+        );
+        io.0.authorize_query(&mut r, p.pid, [ids[1], ids[0]])
+            .unwrap();
+        io.0.authorize_ipv6_query(&mut r, p.pid, ids[0]).unwrap();
+        assert_eq!(
+            io.0.authorize_ipv6_query(&mut r, p.pid, ids[0]),
+            Err(Errno::Busy)
+        );
+        let out = STACK_BASE + PAGE_SIZE - 512;
+        let words = [1, out, QUERY_BYTES as u64, 1, 0, 0, 0, 0];
+        r.memory.write(p.space, out, &[0xa5; QUERY_BYTES]).unwrap();
+        for (at, value) in [
+            (0, 2),
+            (2, 1023),
+            (2, 1025),
+            (3, 0),
+            (3, 5),
+            (4, 1),
+            (5, 1),
+            (6, 1),
+            (7, 1),
+        ] {
+            let mut bad = words;
+            bad[at] = value;
+            assert_eq!(
+                request(&mut r, p, &mut io, 16, bad),
+                SysResult::Error(Errno::Invalid),
+                "IPV6_QUERY_LAYOUT"
+            );
+        }
+        let second = STACK_BASE + PAGE_SIZE;
+        r.memory.pin_access(p.space, second, Access::Write).unwrap();
+        assert_eq!(
+            request(&mut r, p, &mut io, 16, words),
+            SysResult::Error(Errno::Fault)
+        );
+        assert_eq!(r.stats().physical.pinned, 1);
+        r.memory.unpin(p.space, second).unwrap();
+        assert_eq!(r.io_totals(), (0, 0));
+        let mut denied = words;
+        denied[3] = 2;
+        assert_eq!(
+            request(&mut r, p, &mut io, 16, denied),
+            SysResult::Error(Errno::Permission),
+            "IPV6_QUERY_SCOPE"
+        );
+        assert_eq!(r.io_totals(), (1024, 0));
+        let mut b = [0; QUERY_BYTES];
+        r.memory.read(p.space, out, &mut b).unwrap();
+        assert_eq!(b, [0xa5; QUERY_BYTES]);
+        assert_eq!(
+            request(&mut r, p, &mut io, 16, words),
+            SysResult::Return(1024),
+            "IPV6_QUERY_RETURN"
+        );
+        assert_eq!(r.io_totals(), (2048, 1024));
+        assert_eq!(r.stats().physical.pinned, 0);
+        r.memory.read(p.space, out, &mut b).unwrap();
+        assert_eq!(
+            [0, 8, 16, 24].map(|at| u64_at(&b, at)),
+            [1, 1024, 1, 321],
+            "IPV6_QUERY_CLOCK"
+        );
+        assert_eq!(&b[42..44], &[64, 1]);
+        assert_eq!(
+            &b[80..96],
+            &[0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+        );
+        assert_eq!(
+            &b[96..112],
+            &[0xfd, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3]
+        );
+        assert_eq!(&b[144..148], &[1, 1, 2, 2]);
+        assert_eq!(b[160..], [0; QUERY_BYTES - 160]);
+        let child = match invoke(&mut r, &mut io, 19, [0, 0, 0]) {
+            SysResult::Forked(child) => child,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(invoke(&mut r, &mut io, 2, [0, 0, 0]), SysResult::Exited);
+        let mut again = [0; QUERY_BYTES];
+        assert_eq!(
+            io.0.query_ipv6(p.pid, 1, &mut again),
+            Err(Errno::Permission)
+        );
+        io.0.query_ipv6(child.pid, 1, &mut again).unwrap();
+        assert_eq!(again, b);
+        assert_eq!(
+            io.0.query_ipv6(child.pid, 2, &mut again),
+            Err(Errno::Permission)
+        );
+        io.0.forget(child.pid);
+        assert_eq!(
+            io.0.query_ipv6(child.pid, 1, &mut again),
+            Err(Errno::Permission)
+        );
+    });
+}
+
 // Observe entry to the actual provider, including denied calls. A final Fault
 // or Permission alone cannot prove that no provider call/charge occurred.
 struct ObservedQuery {

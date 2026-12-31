@@ -1,5 +1,5 @@
 #include "../../sdk/net/config/config.h"
-/* /bin/ip reads the existing network provider through syscall49 op7.
+/* /bin/ip reads the existing network provider through syscall49 op7/op16.
  * No host sockets, configuration setters or fallback fixtures exist here. */
 static el_net_config snapshot;
 static el_u64 output,error_output;
@@ -71,13 +71,75 @@ static int routes6(el_u64 count){
         if(p[66]){if(!emit(output,"default via ")||!ipv6(p+72)||!dev(el_net_config_word(p,0)))return 0;if(p[65]!=2&&!emit(output," inactive"))return 0;if(!emit(output,"\n"))return 0;}
     }return 1;
 }
+static el_net_status6 status6;
+/* Validated dense enums, without pointers or fixed-width string padding. */
+static int label6(const char *names,unsigned ordinal){
+    while(ordinal--){while(*names++){} }
+    return emit(output,names);
+}
+static int field6(const char *key,el_u64 value){return emit(output,key)&&number(output,value);}
+static int until6(unsigned kind,const unsigned char *p,unsigned at){
+    return kind==2?emit(output,"forever"):number(output,el_net_config_word(p,at));
+}
+static int show_status6(el_u64 index){
+    static const char states[]="disabled\0awaiting-discovery\0awaiting-control\0awaiting-prefix\0tentative\0preferred\0deprecated\0duplicate\0clock-exhausted\0retired";
+    static const char reasons[]="none\0valid-expired\0withdrawn\0policy-change\0discovery-disabled\0link-cycle";
+    static const char dad[]="absent\0needed\0queued\0submitted\0waiting\0passed\0duplicate\0clock-exhausted";
+    static const char rs[]="disabled\0awaiting-address\0static-gateway\0ready\0queued\0submitted\0waiting\0exhausted\0router-received\0clock-exhausted";
+    static const char nud[]="absent\0incomplete\0reachable\0stale\0delay\0probe\0failed";
+    static const char phase[]="none\0ready\0queued\0submitted\0waiting";
+    el_i64 result=el_net_status6_read(&status6,index);
+    if(result<0){
+        emit(error_output,"ip: IPv6 query error=");number(error_output,0-(el_u64)result);emit(error_output,"\n");return 1;
+    }
+    const unsigned char *b=status6.bytes;
+    if(!name(index)||!emit(output,b[32]?" up now_ms=":" down now_ms=")||!number(output,el_net_config_word(b,24))||
+       !emit(output,b[33]?" ra=on":" ra=off")||!emit(output,b[34]?" nud=on":" nud=resolution-only")||
+       !emit(output," slaac=")||!label6(states,b[35])||!emit(output," rs=")||!label6(rs,b[37])||
+       !field6(" accepted=",b[38]))return 23;
+    if(b[37]==6&&(!field6(" retry_ms=",el_net_config_word(b,48))))return 23;
+    if(!emit(output,"\n"))return 23;
+    if(b[35]==9&&(!emit(output,"retired ")||!ipv6(b+64)||!emit(output," generation=")||
+       !number(output,el_net_config_word(b,56))||!emit(output," reason=")||!label6(reasons,b[36])||!emit(output,"\n")))return 23;
+    for(unsigned i=0;i<2;i++){
+        const unsigned char *p=b+96+64*i;
+        if(!p[48])continue;
+        if(!emit(output,i?"autonomous ":"static ")||!ipv6(p)||!emit(output,"/")||!number(output,i?128:b[42])||
+           !emit(output," dad=")||!label6(dad,p[48]))return 23;
+        if((p[48]==1||p[48]==4)&&(!field6(" dad_ms=",el_net_config_word(p,24))))return 23;
+        if(i&&(!field6(" generation=",el_net_config_word(p,16))||!field6(" activated=",p[49])||
+               !emit(output," preferred_until_ms=")||!until6(p[50],p,32)||!emit(output," valid_until_ms=")||!until6(p[51],p,40)))return 23;
+        if(!emit(output,"\n"))return 23;
+    }
+    if(b[43]&&(!emit(output,"static default via ")||!ipv6(b+80)||!emit(output,"\n")))return 23;
+    for(unsigned i=0;i<6;i++){
+        const unsigned char *p=b+224+32*i;
+        if(i<2?i>=b[39]:i-2>=b[40])continue;
+        if(!emit(output,i<2?"ra default via ":"ra on-link ")||!ipv6(p))return 23;
+        if(i>=2&&(!emit(output,"/")||!number(output,p[25])))return 23;
+        if(!emit(output," valid_until_ms=")||!until6(p[24],p,16)||!emit(output,"\n"))return 23;
+    }
+    for(unsigned i=0;i<b[41];i++){
+        const unsigned char *p=b+416+48*i;
+        if(!emit(output,"neighbor ")||!ipv6(p)||!emit(output," state=")||!label6(nud,p[16])||
+           !field6(" router=",p[17]))return 23;
+        if(p[18]&&(!emit(output," phase=")||!label6(phase,p[18])||!field6(" accepted=",p[19])))return 23;
+        if((p[16]==2||p[16]==4||p[18]==4)&&(!field6(" deadline_ms=",el_net_config_word(p,24))))return 23;
+        if(!emit(output,"\n"))return 23;
+    }
+    return 0;
+}
 static int command_main(el_u64 argc,char **argv,char **env){
     output=error_output=0;int got_out=0,got_err=0;
     for(;env&&*env;env++){if(prefix(*env,"ELARA_STDOUT=")){if(got_out++)return 1;output=descriptor(*env+13);}if(prefix(*env,"ELARA_STDERR=")){if(got_err++)return 1;error_output=descriptor(*env+13);}}
     if(!output||(got_err&&!error_output))return 1;if(!error_output)error_output=output;
     int at=1,family=0;if(argc>1&&el_equal(argv[1],"-4")){family=4;at++;}else if(argc>1&&el_equal(argv[1],"-6")){family=6;at++;}
+    if(family==6&&argc==4&&el_equal(argv[2],"status")&&prefix(argv[3],"net")){
+        const char *s=argv[3]+3;
+        if(s[0]>='1'&&s[0]<='4'&&!s[1])return show_status6((el_u64)(s[0]-'0'));
+    }
     int command=at<(int)argc?(el_equal(argv[at],"link")?1:el_equal(argv[at],"addr")||el_equal(argv[at],"address")?2:el_equal(argv[at],"route")?3:0):0;
-    if(!command||argc>(el_u64)(at+2)||(argc==(el_u64)(at+2)&&!el_equal(argv[at+1],"show"))||(command==1&&family)){emit(error_output,"usage: ip [-4|-6] link|addr|route [show]\n");return 2;}
+    if(!command||argc>(el_u64)(at+2)||(argc==(el_u64)(at+2)&&!el_equal(argv[at+1],"show"))||(command==1&&family)){emit(error_output,"usage: ip link | ip [-4|-6] addr|route [show] | ip -6 status netN\n");return 2;}
     el_i64 result=el_net_config_read(&snapshot);if(result<0){emit(error_output,"ip: query error=");number(error_output,0-(el_u64)result);emit(error_output,"\n");return 1;}
     el_u64 count=el_net_config_word(snapshot.bytes,8),routes=el_net_config_word(snapshot.bytes,16);int ok=1;
     if(command==3)ok=family==6?routes6(count):routes4(count,routes);

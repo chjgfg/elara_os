@@ -36,23 +36,30 @@ def inspect(volume):
     assert volume[boundary:]==bytes(len(volume)-boundary)
     return rows,boundary,regular
 
-def prepare(h,app,output):
+def prepare(h,app,output,*,ip=None):
     disk,fixture=h.shell.disk(app,output)
     original=disk.read_bytes(); window=original[BLOCK:2*BLOCK]
     h.shell.u.boot_trust.audit(window)
     before,boundary,regular=inspect(window)
-    assert regular<32 and all(r['name']!='bin/ping6' for r in before)
+    added=['bin/ping6'] if ip is None else ['bin/ping6','bin/ip']
+    assert regular+len(added)<=32 and all(r['name'] not in added for r in before)
     data=(output/'users/net_ping6').read_bytes()
     h.config.elf.elf_audit(data); assert 0<len(data)<=16384
     stream=io.BytesIO()
     with tarfile.open(fileobj=stream,mode='w',format=tarfile.USTAR_FORMAT) as archive:
         m=tarfile.TarInfo('bin/ping6'); m.mode=0o111; m.size=len(data); m.mtime=0
         archive.addfile(m,io.BytesIO(data))
+        if ip is not None:
+            payload=ip.read_bytes()
+            h.config.elf.elf_audit(payload); assert 0<len(payload)<=16384
+            m=tarfile.TarInfo('bin/ip'); m.mode=0o111; m.size=len(payload); m.mtime=0
+            archive.addfile(m,io.BytesIO(payload))
     extended=window[:boundary]+stream.getvalue()
     assert len(extended)<=BLOCK
     extended+=bytes(BLOCK-len(extended))
     after,_,count=inspect(extended)
-    assert after[:-1]==before and count==regular+1 and after[-1]['name']=='bin/ping6'
+    assert after[:len(before)]==before and count==regular+len(added)
+    assert [r['name'] for r in after[len(before):]]==added
     assert extended[:boundary]==window[:boundary]
     h.shell.u.boot_trust.audit(extended)
     payload=original[:BLOCK]+extended+original[2*BLOCK:]

@@ -46,11 +46,18 @@ def save(path, value):
 
 
 def runtime_overlay(folder, *, mutation=None, worker=None):
-    overlay = folder/'network_runtime'
-    for p in (ROOT/'src/network_runtime').rglob('*.rs'):
-        target = overlay/p.relative_to(ROOT/'src/network_runtime')
+    module = mutation[0].split('/')[0] if mutation else 'network_runtime'
+    assert module in ('network_runtime', 'user_runtime')
+    overlay = folder/module
+    for p in (ROOT/'src'/module).rglob('*.rs'):
+        target = overlay/p.relative_to(ROOT/'src'/module)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(p.read_bytes())
+        data = p.read_bytes()
+        if module == 'user_runtime':
+            # External entropy, service policy and shared tests stay at their original roots.
+            data = re.sub(rb'#\[path = "(\.\./[^"]+)"\]', lambda m: b'#[path = '+
+                          json.dumps((p.parent/m[1].decode()).resolve().as_posix()).encode()+b']', data)
+        target.write_bytes(data)
     if mutation:
         file, old, new = mutation
         target = folder/file
@@ -66,7 +73,8 @@ def runtime_overlay(folder, *, mutation=None, worker=None):
                          encoding='utf-8', newline='\n')
     harness = (ROOT/'src/network_runtime/harness.rs').read_text('utf-8')
     def rewrite(match):
-        p = overlay/'mod.rs' if match[1] == 'mod.rs' else (ROOT/'src/network_runtime'/match[1]).resolve()
+        p = (ROOT/'src/network_runtime'/match[1]).resolve()
+        if p == ROOT/'src'/module/'mod.rs': p = overlay/'mod.rs'
         assert p.is_file()
         return '#[path = '+json.dumps(p.as_posix())+']'
     return re.sub(r'#\[path = "([^"]+)"\]', rewrite, harness)

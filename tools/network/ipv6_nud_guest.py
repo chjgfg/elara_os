@@ -38,13 +38,16 @@ def hashes(paths):
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 
 
-def run(out, *, learning=False, router=False, slaac=False, prefix=False):
-    assert sum((learning, router, slaac, prefix)) <= 1
-    slaac = slaac or prefix
+def run(out, *, learning=False, router=False, slaac=False, prefix=False, query6=False):
+    assert sum((learning, router, slaac, prefix, query6)) <= 1
+    slaac = slaac or prefix or query6
     if slaac:
         import ipv6_slaac_fixture as fixture
-        import ipv6_slaac_wire as replay
-        feature = 'network-ipv6-slaac-probe'
+        if query6:
+            import ipv6_query_wire as replay
+        else:
+            import ipv6_slaac_wire as replay
+        feature = 'network-ipv6-query-probe' if query6 else 'network-ipv6-slaac-probe'
     elif router:
         import ipv6_rs_fixture as fixture
         import ipv6_rs_wire as replay
@@ -80,15 +83,28 @@ def run(out, *, learning=False, router=False, slaac=False, prefix=False):
         image = out/'image'; image.mkdir()
         kernel = app.build_kernel(output=image, features=[feature])
         state['build'] = json.loads((image/'kernel-build.json').read_bytes()); save()
-        state['volume'] = volume.prepare(h, app, image); save()
+        ip = None
+        if query6:
+            sdk = ROOT/'src/user_runtime/sdk'
+            ip = image/'users/ip'
+            state['ip_build'] = app.capture([*h.compiler_memory.flags(args.zig), sdk/'start.S', sdk/'runtime.c',
+                sdk/'threads.c', sdk/'thread.S', sdk/'net/config/mod.c', ROOT/'src/user_runtime/apps/net_config/mod.c', '-o', ip])
+            assert state['ip_build']['exit_code'] == 0
+        state['volume'] = volume.prepare(h, app, image, ip=ip); save()
         initial = zlib.decompress(h.product(state['volume']['initial']).read_bytes())
         disk = ROOT/state['volume']['disk']
-        modes = fixture.RECOVERY_MODES if prefix else fixture.MODES
+        modes = ('prefix',) if query6 else fixture.RECOVERY_MODES if prefix else fixture.MODES
         for mode in modes:
             disk.write_bytes(initial)
             record = dict(status='running', fixture_errors=[])
             state['boots'][mode] = record; save()
             app.UART_COMMANDS = (fixture.commands(mode) if learning or router or slaac else commands()) + original_commands
+            if query6:
+                for after, label, index in [('SLAAC_WAIT_END','ACTIVE',1), ('SLAAC_NUD_END','CONFIRMED',1),
+                                            ('PING6_COMMAND_3_END','DENIED',2)]:
+                    at = app.UART_COMMANDS.index('echo '+after)+1
+                    app.UART_COMMANDS[at:at] = ['echo QUERY6_'+label+'_BEGIN','/bin/ip -6 status net'+str(index),
+                                               'status','echo QUERY6_'+label+'_END']
             server = fixture.Fixture(mode)
             try:
                 with server:
@@ -107,6 +123,8 @@ def run(out, *, learning=False, router=False, slaac=False, prefix=False):
                 save()
             assert not server.errors, server.errors
             h.kernel_guard(record['run'], 'allowed', 'intx', 'max', 'cold')
+            if query6:
+                replay.commands(record['run'])
             record['wire'] = replay.verify(record['run']['stdout'], server.events, mode)
             record['status'] = 'development_boot_passed'; save()
             assert sources == hashes(paths), 'frozen inputs changed'
@@ -125,4 +143,5 @@ if __name__ == '__main__':
     profile.add_argument('--router', action='store_true')
     profile.add_argument('--slaac', action='store_true')
     profile.add_argument('--prefix', action='store_true')
-    args = parser.parse_args(); run(args.out_dir, learning=args.learning, router=args.router, slaac=args.slaac, prefix=args.prefix)
+    profile.add_argument('--query6', action='store_true')
+    args = parser.parse_args(); run(args.out_dir, learning=args.learning, router=args.router, slaac=args.slaac, prefix=args.prefix, query6=args.query6)

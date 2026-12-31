@@ -1,5 +1,11 @@
 # 网络子系统能力与验收账本
 
+## 2026-12-31 批次：按接口授权的 IPv6 状态查询（正式验收）
+
+[合同](network-ipv6-query-contract.md)、[实时状态](../target/network-manual-apply/config6-status-2026-12-31.json)。原 op7 不扩权；在原接口授权上显式增加 op16 后，/bin/ip -6 status net1 只读原表和原时钟，显示 DAD、激活、地址代际及期限、RS、RA 和 NUD。私网场第二代自主地址激活后，邻居由 stale 经真实 NS/NA 变为 reachable，net2 拒绝且没有回退。只在专用 profile 授权，不等于生命周期控制、netd 自动管理、发行启用或完整类别 2.1。
+
+[正式回执](network-ipv6-query-acceptance-2026-12-31.json)：共享 1506、四 no_std、65 组机制、21 次启动、174 项报文及 21 项汇总拒绝，2618 个成员落盘重导入。原生 SDK/命令 565+356 项检查、4 个负对照；实际 ip 为 16016 字节。专场第二条 RA 于 43410 ms 入站，两个进程在 49050、57860 ms 均读到 Preferred/Valid 截止 223410/343410 ms；后者读到邻居确认截至 95030 ms。第三个进程返回错误 13、退出 1。回执为合并前冻结，交付身份另见实时状态。
+
 ## 2026-12-31 批次：有效默认路由下的自主地址恢复（正式验收）
 
 [本块合同](network-ipv6-prefix-recovery-contract.md)、[实时状态](../target/network-manual-apply/prefix-recovery-status-2026-12-31.json)。原 worker 在已激活地址失效后仍停在 RouterReceived，指定测试先退出 101。现在仅该代 Valid 失效才触发一次有界刷新；最多三次实际交付，丢失最后默认路由则由原持续发现接管。仅路由公告不能吞掉首个未交付请求，新候选或停用策略会撤销不再需要的请求。收到有效默认路由应答但无新前缀时结束本轮，不保证地址一定重获。

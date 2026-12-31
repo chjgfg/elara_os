@@ -1,6 +1,10 @@
 # 网络任务开发与历史接续记录
 
-## 2026-12-31 当前入口：默认路由有效时的自主地址恢复
+## 2026-12-31 当前入口：IPv6 受权状态查询
+
+基线 ad92c4a18b486a8e0d69d2c2dbb1a52faef223c9 已核 delivery_closed。分支 codex/network-ipv6-config-query，[账本](network.md)、[合同与命令](network-ipv6-query-contract.md)、[实时状态](../target/network-manual-apply/config6-status-2026-12-31.json)。开发 runtime r1 在未实现 op16 时触发 IPV6_QUERY_EXPLICIT_GRANT；r2 的测试归属、r3 的熵采样输入修正后 r4 通过 1506 项。ip r1 超出原 ELF 上限，改用紧凑枚举文本及共用字段输出；r3 的坏样本只把有效期限 500 改到仍有效的 256，改测非法期限类型，r4 通过原 565 和新增 356 项。guest r1 仅作开发重放。[正式回执](network-ipv6-query-acceptance-2026-12-31.json)：config6-formal-r1 和 config6-review-r1 通过 1506 项共享、65 组机制、21 次启动、2618 成员往返，174 个报文及 21 个汇总反例均按指定原因拒绝。合入、主线重建、双端和清理看实时状态。交付后继续类别 2.1 原服务的生命周期授权控制与管理，再按完整计划推进。
+
+## 2026-12-31 历史入口：默认路由有效时的自主地址恢复
 
 基线 207f2b7c2634d4a27f410a0ed03be6ef6d0d8aee 已核 delivery_closed，分支 codex/network-ipv6-prefix-recovery。[账本](network.md)、[合同与命令](network-ipv6-prefix-recovery-contract.md)、[实时状态](../target/network-manual-apply/prefix-recovery-status-2026-12-31.json)。开发核心 r1 复现 PREFIX_REFRESH_DUE，r2 观察器误把已到期的 L 前缀也要求保留，改为同时核路由不变且 L 前缀消失，r3 通过。native r1、guest --prefix r1 通过，四场 59 项报文拒绝。[正式回执](network-ipv6-prefix-recovery-acceptance-2026-12-31.json)：r1 共享 1502、54 组机制、20 次启动、1560 成员往返、138 项报文和 17 项汇总拒绝通过。合入、主线重建、双端核对和清理看实时状态。delivery_closed 后继续类别 2.1：在原受权配置服务与用户 ABI 接入 IPv6 状态、有效期与生命周期控制，用真实 Ring3 路径验证。保留 47 件保护输入、主仓 target、失败原件与其他四个工作区。
 

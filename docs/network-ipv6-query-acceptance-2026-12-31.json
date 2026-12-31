@@ -1,0 +1,304 @@
+{
+  "status": "milestone_passed",
+  "schema": "elara.ipv6-query-acceptance.v1",
+  "shared": 1506,
+  "no_std": 4,
+  "business_controls": 65,
+  "wire_semantic_refusals": 174,
+  "boots": 21,
+  "summaries": {
+    "confirm": {
+      "mode": "confirm",
+      "sample": {
+        "reachable_ms": 17508,
+        "sampled_at": 17970,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 1,
+      "unicast_NS": 1,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 10,
+      "original_owner": true,
+      "full_nud": false
+    },
+    "fail": {
+      "mode": "fail",
+      "sample": {
+        "reachable_ms": 36412,
+        "sampled_at": 20660,
+        "reads": 1
+      },
+      "DAD": 1,
+      "multicast_NS": 2,
+      "unicast_NS": 3,
+      "NA": 2,
+      "Echo": 4,
+      "DNS": 4,
+      "lifecycle_observations": 16,
+      "original_owner": true,
+      "full_nud": false
+    },
+    "ra": {
+      "mode": "ra",
+      "sample": {
+        "reachable_ms": 44547,
+        "sampled_at": 17790,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 0,
+      "multicast_NS": 0,
+      "unicast_NS": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "ns": {
+      "mode": "ns",
+      "sample": {
+        "reachable_ms": 33633,
+        "sampled_at": 19020,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 1,
+      "multicast_NS": 0,
+      "unicast_NS": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "bare": {
+      "mode": "bare",
+      "sample": {
+        "reachable_ms": 30985,
+        "sampled_at": 27260,
+        "reads": 1
+      },
+      "DAD": 1,
+      "RA": 1,
+      "ingress_NS": 0,
+      "multicast_NS": 1,
+      "unicast_NS": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "original_owner": true
+    },
+    "first": {
+      "mode": "first",
+      "RS": 1,
+      "RA": 1,
+      "intervals": [
+        3910
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 36286,
+        "sampled_at": 18500,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "zero": {
+      "mode": "zero",
+      "RS": 2,
+      "RA": 2,
+      "intervals": [
+        4123,
+        8400
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 38766,
+        "sampled_at": 27380,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "expire": {
+      "mode": "expire",
+      "RS": 2,
+      "RA": 2,
+      "intervals": [
+        4156,
+        8813
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 36138,
+        "sampled_at": 16670,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "loss": {
+      "mode": "loss",
+      "RS": 4,
+      "RA": 1,
+      "intervals": [
+        3786,
+        7912,
+        15532,
+        29920
+      ],
+      "DAD": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 19378,
+        "sampled_at": 15900,
+        "reads": 1
+      },
+      "original_owner": true
+    },
+    "acquire": {
+      "mode": "acquire",
+      "RS": 1,
+      "RA": 1,
+      "DAD": 2,
+      "duplicate": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 27222,
+        "sampled_at": 13480,
+        "reads": 1
+      },
+      "jitter": 574,
+      "active_generation": 1,
+      "original_owner": true
+    },
+    "reacquire": {
+      "mode": "reacquire",
+      "RS": 2,
+      "RA": 2,
+      "DAD": 3,
+      "duplicate": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 27047,
+        "sampled_at": 23740,
+        "reads": 1
+      },
+      "jitter": 446,
+      "active_generation": 2,
+      "original_owner": true
+    },
+    "duplicate": {
+      "mode": "duplicate",
+      "RS": 2,
+      "RA": 2,
+      "DAD": 3,
+      "duplicate": 1,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 36013,
+        "sampled_at": 24070,
+        "reads": 1
+      },
+      "jitter": 758,
+      "active_generation": 2,
+      "original_owner": true
+    },
+    "prefix": {
+      "mode": "prefix",
+      "RS": 2,
+      "RA": 2,
+      "DAD": 3,
+      "duplicate": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 24160,
+        "sampled_at": 14580,
+        "reads": 1
+      },
+      "jitter": 791,
+      "active_generation": 2,
+      "original_owner": true,
+      "router_until": 315790,
+      "refresh_accepted": 24540
+    },
+    "query6": {
+      "mode": "prefix",
+      "RS": 2,
+      "RA": 2,
+      "DAD": 3,
+      "duplicate": 0,
+      "Echo": 4,
+      "DNS": 4,
+      "sample": {
+        "reachable_ms": 38450,
+        "sampled_at": 32290,
+        "reads": 1
+      },
+      "jitter": 716,
+      "active_generation": 2,
+      "original_owner": true,
+      "router_until": 334160,
+      "refresh_accepted": 43370,
+      "query_ms": [
+        49050,
+        57860
+      ],
+      "query_pids": [
+        59,
+        72,
+        80
+      ],
+      "denied_errno": 13,
+      "reachable_until": 95030,
+      "preferred_until": 223410,
+      "valid_until": 343410
+    }
+  },
+  "full_ipv6": false,
+  "complete_nud": false,
+  "complete_network_plan": false,
+  "formal_origin": "target/network-manual-apply/config6-formal-r1",
+  "members": 2618,
+  "roundtrip": true,
+  "archive_sha256": "feb546926954c1917056199eefadf5eabe8814d439045c1a3b1cebd99edb8a3e",
+  "protected": 47,
+  "main_merged": false,
+  "pushed": false,
+  "matrix_semantic_refusals": [
+    "declared-scope",
+    "shared-roster",
+    "no-std",
+    "compile-not-business",
+    "missing-business-failure",
+    "worker-fallback-marker",
+    "release-build-flag",
+    "release-linked-library",
+    "missing-bare",
+    "wrong-profile",
+    "missing-loss",
+    "wrong-router-profile",
+    "missing-duplicate",
+    "wrong-slaac-profile",
+    "old-active-epoch",
+    "missing-prefix",
+    "expired-default",
+    "missing-status",
+    "status-authority",
+    "status-sdk-gate",
+    "status-ip-build"
+  ],
+  "default_nud_enabled": false,
+  "public_connections": 0,
+  "windows_configuration_changes": 0
+}

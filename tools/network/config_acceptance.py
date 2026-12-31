@@ -111,7 +111,7 @@ def harness(target=None, changed=None):
 
 
 def source_hashes():
-    paths = sorted([*ROOT.glob("src/network/engine/query/*.rs"), *ROOT.glob("src/network_runtime/sockets/query/*.rs"),
+    paths = sorted([*ROOT.glob("src/network/engine/query/*.rs"), *ROOT.glob("src/network_runtime/sockets/query/**/*.rs"),
                     *ROOT.glob("src/user_runtime/sockets/query/*.rs"), *ROOT.glob("src/user_runtime/sdk/net/config/*"),
                     *ROOT.glob("src/user_runtime/apps/net_config/*"),
                     *(ROOT / relative for relative in ["src/network/engine.rs", "src/network/mod.rs", "src/network_runtime/sockets/mod.rs",
@@ -229,6 +229,7 @@ def main():
                 "native_build": run([args.zig, "cc", "-x", "c", "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-", "-o", native_exe], source=native_source())}
     evidence["native"] = run([native_exe])
     require("NET_CONFIG_NATIVE_OK" in evidence["native"]["output"], "all actual formatter assertions")
+    require("NET_CONFIG6_NATIVE_OK" in evidence["native"]["output"], "IPv6 status SDK and command")
     sdk = ROOT / "src/user_runtime/sdk"
     elf = OUT / "ip.elf"
     elf_flags = [args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-ffreestanding",
@@ -245,7 +246,10 @@ def main():
     evidence["elf"] = {"bytes": elf.stat().st_size, "sha256": hashlib.sha256(elf.read_bytes()).hexdigest(),
                        "executed": False}
     evidence["native_controls"] = []
+    evidence["native6_controls"] = []
     for name, old, new, assertion in [
+        ("status6-op", "el_call(49,16,(el_u64)request,sizeof(request))", "el_call(49,7,(el_u64)request,sizeof(request))", "only IPv6 status syscall is permitted"),
+        ("status6-validation", "result==EL_NET_CONFIG_BYTES&&el_net_status6_valid(out,index)", "result==EL_NET_CONFIG_BYTES", "invalid status never rendered"),
         ("query-op", "el_call(49,7,(el_u64)request,sizeof(request))", "el_call(49,0,(el_u64)request,sizeof(request))", "only actual query syscall is permitted"),
         ("snapshot-validation", "result==EL_NET_CONFIG_BYTES&&el_net_config_valid(out)", "result==EL_NET_CONFIG_BYTES", "malformed kernel bytes are not rendered"),
     ]:
@@ -255,12 +259,14 @@ def main():
         build = run([args.zig, "cc", "-x", "c", "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-", "-o", binary], source=source.replace(old, new, 1))
         failed = run([binary], expected=1)
         require("NET_CONFIG_NATIVE_FAIL " + assertion in failed["output"], "specific native gate " + name)
-        evidence["native_controls"].append({"name": name, "build": build, "failed": failed})
+        evidence["native6_controls" if name.startswith("status6-") else "native_controls"].append({"name": name, "build": build, "failed": failed})
     if not args.native_only:
         evidence["dependency"], flags = protocol_dependency(args.cargo_target_dir, args.smoltcp_rlib)
         binary = OUT / "query.exe"
         evidence["rust_build"] = run(["rustc", "--edition=2021", "--test", "-D", "warnings", *flags, "-", "-o", binary], source=harness())
-        evidence["rust_query"] = run([binary, "socket_tests::query_tests::", "--test-threads=1", "--nocapture"])
+        evidence["rust_query"] = run([binary, "socket_tests::query_tests::query_", "--test-threads=1", "--nocapture"])
+        evidence["rust_query6"] = run([binary, "::ipv6_status_", "--test-threads=1", "--nocapture"])
+        require("4 passed; 0 failed" in evidence["rust_query6"]["output"], "IPv6 observation and authority gates")
         require("14 passed; 0 failed" in evidence["rust_query"]["output"], "all fourteen exact op7 tests, without unrelated DNS name matches")
         evidence["rust_network_query"] = run([binary, "network::engine::query::tests::", "--test-threads=1", "--nocapture"])
         require("2 passed; 0 failed" in evidence["rust_network_query"]["output"], "both exact Network query tests")

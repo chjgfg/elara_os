@@ -611,6 +611,15 @@ impl Probe {
         self.service
             .authorize_policies(runtime, pid, policies)
             .unwrap();
+        #[cfg(feature = "network-ipv6-query-probe")]
+        {
+            self.service
+                .authorize_query(runtime, pid, [self.interface])
+                .unwrap();
+            self.service
+                .authorize_ipv6_query(runtime, pid, self.interface)
+                .unwrap();
+        }
         #[cfg(feature = "network-https-shell-probe")]
         self.service
             .authorize_diagnostic(runtime, pid, [self.interface])

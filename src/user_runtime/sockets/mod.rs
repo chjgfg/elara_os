@@ -159,6 +159,15 @@ pub trait SocketServices {
     ) -> Result<(), Errno> {
         Err(Errno::NotImplemented)
     }
+    /// Extended IPv6 status requires an explicit grant for this interface.
+    fn query_ipv6(
+        &mut self,
+        _caller: Pid,
+        _index: u64,
+        _output: &mut [u8; QUERY_BYTES],
+    ) -> Result<(), Errno> {
+        Err(Errno::NotImplemented)
+    }
     /// Independent privileged interface-scoped diagnostics. Query/socket grants
     /// confer no authority; implementations must only observe original state.
     fn diagnostic_sockets(
@@ -354,7 +363,7 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
     block: bool,
 ) -> SysResult {
     let mut header = [0; 64];
-    if call.args[0] > 15 || call.args[2] != 64 {
+    if call.args[0] > 16 || call.args[2] != 64 {
         return SysResult::Error(Errno::Invalid);
     }
     if let Err(error) = r.copy_from(pid, call.args[1], &mut header) {
@@ -375,7 +384,8 @@ fn perform<B: Backend, const F: usize, const V: usize, const M: usize, const C: 
         4 => listeners::accept(r, pid, &header, io, listeners::PeerFormat::V4),
         5 => shutdown_write(r, pid, &header, io, true),
         6 => listeners::accept(r, pid, &header, io, listeners::PeerFormat::V6),
-        7 => query::execute(r, pid, &header, io),
+        7 => query::execute(r, pid, &header, io, query::View::Static),
+        16 => query::execute(r, pid, &header, io, query::View::Ipv6),
         8 => dhcp_control::execute(r, pid, &header, io),
         14 => dhcp_control::execute_policy(r, pid, &header, io),
         15 => dhcp_control::execute_manual(r, pid, &header, io),

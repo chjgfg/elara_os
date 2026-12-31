@@ -1,5 +1,10 @@
-//! Read-only syscall49 op7: original process, exact provider and I/O bucket.
+//! Read-only syscall49 op7 and op16: same process, pins, provider and I/O bucket.
 use super::*;
+
+pub(super) enum View {
+    Static,
+    Ipv6,
+}
 
 pub(super) fn execute<
     B: Backend,
@@ -12,10 +17,17 @@ pub(super) fn execute<
     pid: Pid,
     header: &[u8; 64],
     io: &mut impl DeviceIo,
+    view: View,
 ) -> SysResult {
+    // op16 v1: [1, output_ptr, 1024, display_index, 0, 0, 0, 0].
+    let index = word(header, 3);
     if word(header, 0) != 1
         || word(header, 2) != QUERY_BYTES as u64
-        || header[24..].iter().any(|b| *b != 0)
+        || header[32..].iter().any(|b| *b != 0)
+        || match view {
+            View::Static => index != 0,
+            View::Ipv6 => !(1..=4).contains(&index),
+        }
     {
         return SysResult::Error(Errno::Invalid);
     }
@@ -62,7 +74,10 @@ pub(super) fn execute<
             _ => return Err(Errno::Permission),
         };
         let mut bytes = [0; QUERY_BYTES];
-        let queried = sockets.query_network(pid, &mut bytes);
+        let queried = match view {
+            View::Static => sockets.query_network(pid, &mut bytes),
+            View::Ipv6 => sockets.query_ipv6(pid, index, &mut bytes),
+        };
         r.io.complete(
             permit,
             if queried.is_ok() {

@@ -173,6 +173,91 @@ impl Host {
 }
 
 #[test]
+fn ipv6_status_observes_dad_lifetimes_router_prefix_and_nud_without_polling() {
+    let mut h = Host::new();
+    h.service
+        .authorize_query(&mut h.r, h.caller, [h.i])
+        .unwrap();
+    h.service
+        .authorize_ipv6_query(&mut h.r, h.caller, h.i)
+        .unwrap();
+    // A full 30001-bin width clears the NUD rejection remainder while
+    // scaling to zero for the independent DAD delay draw.
+    let mut src = source(ready(30_001), true);
+    let installed = sample(
+        &mut h.service,
+        &mut h.r,
+        h.owner,
+        h.i,
+        Request::Enable(Parameters::new(30_000, 1000).unwrap()),
+        &mut src,
+    );
+    assert!(
+        matches!(installed.outcome, Outcome::Installed { .. }),
+        "{installed:?}"
+    );
+    h.control();
+    assert!(matches!(
+        h.start(&mut src).outcome,
+        Outcome::SlaacStarted { .. }
+    ));
+    h.advertise();
+    let read = |h: &mut Host| {
+        let mut b = [0xa5; 1024];
+        let before = h.r.io_totals();
+        h.service.query_ipv6(h.caller, 1, &mut b).unwrap();
+        assert_eq!(h.r.io_totals(), before);
+        b
+    };
+    let word = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+    let b = read(&mut h);
+    assert_eq!(&b[32..36], &[1, 1, 1, 4]);
+    assert_eq!(&b[37..42], &[8, 0, 1, 1, 1], "IPV6_QUERY_TABLES");
+    assert_eq!(&b[160..176], &GLOBAL.0);
+    assert_eq!(word(&b, 176), 1);
+    assert_eq!(&b[208..212], &[1, 0, 1, 1], "IPV6_QUERY_DAD");
+    assert_eq!(read(&mut h), b);
+    h.poll(1000);
+    assert_eq!(read(&mut h)[208], 2);
+    h.accept(GLOBAL);
+    h.poll(1000);
+    assert_eq!(word(&read(&mut h), 184), 2000);
+    h.poll(2000);
+    let b = read(&mut h);
+    assert_eq!(b[35], 5);
+    assert_eq!(&b[208..212], &[5, 1, 1, 1], "IPV6_QUERY_ACTIVE");
+    assert_eq!(
+        [192, 200, 240, 304].map(|at| word(&b, at)),
+        [9000, 13000, 61000, 13000],
+        "IPV6_QUERY_LIFETIMES"
+    );
+    let mut router = LINK;
+    router.0[15] = 99;
+    assert_eq!(&b[224..240], &router.0);
+    assert_eq!(&b[288..296], &GLOBAL.0[..8]);
+    assert_eq!(b[313], 64);
+    assert_eq!(&b[416..432], &router.0);
+    assert_eq!(&b[432..434], &[3, 1], "IPV6_QUERY_NUD");
+    assert_eq!(&b[448..454], &ROUTER.0);
+    h.service.advance(9000).unwrap();
+    let b = read(&mut h);
+    assert_eq!((b[35], b[209]), (6, 1));
+    h.service.advance(13000).unwrap();
+    let b = read(&mut h);
+    assert_eq!(
+        (b[35], b[36], word(&b, 56)),
+        (9, 1, 1),
+        "IPV6_QUERY_RETIRED"
+    );
+    assert_eq!(&b[64..80], &GLOBAL.0);
+    assert_eq!(&b[160..224], &[0; 64]);
+    assert_eq!(&b[39..41], &[1, 0], "IPV6_QUERY_ROUTE_SURVIVES");
+    assert_eq!(&b[288..416], &[0; 128]);
+    h.service.advance(61000).unwrap();
+    assert_eq!(read(&mut h)[39], 0);
+}
+
+#[test]
 fn worker_jitter_owner_and_handoff_gate_activation() {
     let mut h = Host::new();
     let mut src = source(ready(u64::MAX), true);

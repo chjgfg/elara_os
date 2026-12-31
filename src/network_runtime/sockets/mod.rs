@@ -1051,6 +1051,14 @@ impl SocketServices for Service<'_> {
     ) -> Result<(), Errno> {
         self.query_snapshot(caller, output)
     }
+    fn query_ipv6(
+        &mut self,
+        caller: Pid,
+        index: u64,
+        output: &mut [u8; crate::user_runtime::sockets::QUERY_BYTES],
+    ) -> Result<(), Errno> {
+        self.query_ipv6_snapshot(caller, index, output)
+    }
     fn diagnostic_sockets(
         &mut self,
         caller: Pid,

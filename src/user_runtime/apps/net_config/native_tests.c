@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 static el_net_config fixture;
+static unsigned status_index;
 static unsigned query_calls,checks;
 static el_i64 syscall_result=1024;
 static unsigned short_output,write_calls,fail_after;
@@ -30,6 +31,14 @@ static el_i64 mock_call(el_u64 n,el_u64 op,el_u64 ptr,el_u64 size){
         check(size<sizeof(captured)-captured_size,"bounded rendered output");
         memcpy(captured+captured_size,bytes,(size_t)size);captured_size+=(unsigned)size;captured[captured_size]=0;return (el_i64)size;
     }
+    if(status_index){
+        check(n==49&&op==16&&size==64,"only IPv6 status syscall is permitted");
+        const el_u64 *r=(const el_u64 *)ptr;
+        check(r[0]==1&&r[1]&&r[2]==1024&&r[3]==status_index&&!r[4]&&!r[5]&&!r[6]&&!r[7],"exact status request");
+        query_calls++;
+        if(syscall_result>=0)memcpy((void *)r[1],fixture.bytes,sizeof(fixture));
+        return syscall_result;
+    }
     check(n==49&&op==7&&size==64,"only actual query syscall is permitted");
     const el_u64 *request=(const el_u64 *)ptr;check(request[0]==1&&request[2]==1024,"version and exact fixed snapshot size");
     for(unsigned i=3;i<8;i++)check(request[i]==0,"reserved request words remain zero");query_calls++;
@@ -37,6 +46,50 @@ static el_i64 mock_call(el_u64 n,el_u64 op,el_u64 ptr,el_u64 size){
 }
 el_i64 el_write_all(el_u64 fd,const void *bytes,el_u64 size){return el_write_wait(fd,bytes,size);}
 static int run(unsigned argc,char **argv){char *env[]={"X","ELARA_STDOUT=11","ELARA_STDERR=12",0};captured_size=query_calls=write_calls=0;captured[0]=0;return el_main(argc,argv,env);}
+static void status_tests(void){
+    char *args[]={"ip","-6","status","net4","show"};
+    status_index=4;checks=0;reset_fixture();
+    unsigned char *b=fixture.bytes,*s=b+96,*a=b+160,*n=b+416;
+    memset(b,0,1024);set_word(b,0,1);set_word(b,8,1024);set_word(b,16,4);set_word(b,24,100);
+    b[32]=b[33]=b[34]=1;b[35]=5;b[37]=6;b[38]=1;b[39]=2;b[40]=b[41]=1;b[42]=64;set_word(b,48,300);
+    s[0]=0xfe;s[1]=0x80;s[15]=1;s[48]=5;s[49]=1;s[50]=s[51]=2;
+    a[0]=0xfd;a[15]=17;set_word(a,16,13);set_word(a,32,200);a[48]=5;a[49]=a[50]=1;a[51]=2;
+    for(unsigned i=0;i<2;i++){
+        unsigned char *r=b+224+32*i;r[0]=0xfe;r[1]=0x80;r[15]=(unsigned char)(2+i);r[24]=1;set_word(r,16,500+i);
+    }
+    b[288]=0xfd;b[312]=2;b[313]=64;
+    memcpy(n,b+224,16);n[16]=5;n[17]=1;n[18]=4;n[19]=2;set_word(n,24,400);n[32]=2;
+    check(run(4,args)==0&&query_calls==1&&write_calls==7&&!strcmp(captured,
+        "net4 up now_ms=100 ra=on nud=on slaac=preferred rs=waiting accepted=1 retry_ms=300\n"
+        "static fe80:0:0:0:0:0:0:1/64 dad=passed\n"
+        "autonomous fd00:0:0:0:0:0:0:11/128 dad=passed generation=13 activated=1 preferred_until_ms=200 valid_until_ms=forever\n"
+        "ra default via fe80:0:0:0:0:0:0:2 valid_until_ms=500\nra default via fe80:0:0:0:0:0:0:3 valid_until_ms=501\n"
+        "ra on-link fd00:0:0:0:0:0:0:0/64 valid_until_ms=forever\n"
+        "neighbor fe80:0:0:0:0:0:0:2 state=probe router=1 phase=waiting accepted=2 deadline_ms=400\n"),"actual status fields");
+    const unsigned bad[][2]={{0,2},{8,1},{16,3},{35,6},{36,1},{37,10},{39,3},{40,5},{41,9},{44,1},{144,6},
+        {176,0},{208,8},{209,2},{210,0},{211,1},{224,0},{248,0},{303,1},{313,129},{432,7},{434,0},{464,1},{1023,1}};
+    for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++){
+        unsigned char *p=b+bad[i][0],old=*p;*p=(unsigned char)bad[i][1];
+        check(run(4,args)==1&&query_calls==1&&write_calls==1&&!strcmp(captured,"ip: IPv6 query error=22\n"),"invalid status never rendered");*p=old;
+    }
+    set_word(a,32,100);b[35]=6;
+    check(run(4,args)==0&&strstr(captured,"slaac=deprecated"),"preferred boundary");
+    b[35]=4;a[48]=4;a[49]=0;set_word(a,24,150);
+    check(run(4,args)==0&&strstr(captured,"dad=waiting dad_ms=150 generation=13 activated=0"),"tentative is not active");
+    memcpy(b+64,a,16);set_word(b,56,13);memset(a,0,64);b[35]=9;b[36]=1;
+    check(run(4,args)==0&&strstr(captured,"retired fd00:0:0:0:0:0:0:11 generation=13 reason=valid-expired\n")&&!strstr(captured,"autonomous "),"retired epoch");
+    short_output=1;fail_after=2;check(run(4,args)==23&&write_calls==3,"partial status stops");short_output=0;
+    syscall_result=1023;check(run(4,args)==1&&write_calls==1&&!strstr(captured,"net4"),"short status denied");
+    syscall_result=-13;check(run(4,args)==1&&query_calls==1&&!strcmp(captured,"ip: IPv6 query error=13\n"),"no fallback on denial");
+    check(run(5,args)==2&&!query_calls,"extra status argument");
+    char *invalid[]={"net0","net5","net01","net","net1x","eth1"};
+    for(unsigned i=0;i<sizeof(invalid)/sizeof(invalid[0]);i++){
+        args[3]=invalid[i];check(run(4,args)==2&&!query_calls,"invalid status index");
+    }
+    check(el_net_status6_read(0,1)==-EL_INVALID&&el_net_status6_read(&status6,0)==-EL_INVALID&&
+          el_net_status6_read(&status6,5)==-EL_INVALID&&!query_calls,"invalid status arguments");
+    printf("NET_CONFIG6_NATIVE_OK checks=%u network_operations=0 boundary=modeled_only\n",checks);
+}
 int main(void){
     reset_fixture();check(el_net_config_valid(&fixture),"valid ABI fixture");
     char *link_args[]={"/bin/ip","link"},*addr_args[]={"ip","addr"},*route_args[]={"ip","route","show"},*six_args[]={"ip","-6","route"},*four_args[]={"ip","-4","address","show"};
@@ -73,5 +126,6 @@ int main(void){
     reset_fixture();set_word(fixture.bytes,8,2);memcpy(fixture.bytes+128,fixture.bytes+32,96);check(!el_net_config_valid(&fixture),"duplicate interface indices");
     reset_fixture();fixture.bytes[800]=1;check(run(2,addr_args)==1&&!strstr(captured,"inet "),"malformed kernel bytes are not rendered");
     query_calls=0;check(el_net_config_read(0)==-EL_INVALID&&!query_calls,"null SDK destination");
-    printf("NET_CONFIG_NATIVE_OK checks=%u network_operations=0 boundary=modeled_only\n",checks);return 0;
+    printf("NET_CONFIG_NATIVE_OK checks=%u network_operations=0 boundary=modeled_only\n",checks);
+    status_tests();return 0;
 }

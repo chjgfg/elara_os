@@ -2,19 +2,24 @@
 use super::*;
 use crate::network::{AddressState6, Link, INTERFACES, ROUTES};
 use crate::user_runtime::sockets::QUERY_BYTES;
+mod ipv6;
 
 #[derive(Clone, Copy)]
 pub(super) struct Grant {
     interfaces: [Option<InterfaceId>; INTERFACES],
+    ipv6_details: u8,
 }
 impl Service<'_> {
     pub(super) fn query_interface(&self, caller: Pid, index: u64) -> Result<InterfaceId, Errno> {
+        self.query_target(caller, index).map(|(id, _)| id)
+    }
+    fn query_target(&self, caller: Pid, index: u64) -> Result<(InterfaceId, &Grant), Errno> {
         let grant = self
             .domains
             .iter()
             .flatten()
             .find(|d| d.pid == caller)
-            .and_then(|d| d.query)
+            .and_then(|d| d.query.as_ref())
             .ok_or(Errno::Permission)?;
         let interface = grant
             .interfaces
@@ -24,7 +29,7 @@ impl Service<'_> {
             .find(|id| (id.slot + 1) as u64 == index)
             .ok_or(Errno::Permission)?;
         self.network.config(interface).map_err(errno)?;
-        Ok(interface)
+        Ok((interface, grant))
     }
     /// Privileged assignment, independent of UDP/TCP rights. Adding this grant
     /// cannot open a socket, replace an existing grant, or mutate configuration.
@@ -48,6 +53,7 @@ impl Service<'_> {
         }
         let mut grant = Grant {
             interfaces: [None; INTERFACES],
+            ipv6_details: 0,
         };
         for (at, id) in interfaces.into_iter().enumerate() {
             self.network.config(id).map_err(errno)?;

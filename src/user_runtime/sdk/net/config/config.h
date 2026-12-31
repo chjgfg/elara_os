@@ -18,4 +18,31 @@ el_u64 el_net_config_word(const unsigned char *, unsigned);
 int el_net_config_valid(const el_net_config *);
 /* 0=success; negative Elara errno. Output must not be used after failure. */
 el_i64 el_net_config_read(el_net_config *);
+
+/* syscall49 op16 v1 [1,ptr,1024,index,0,0,0,0]. Separate per-interface
+ * opt-in above op7. No implicit rights to observe other links or mutate.
+ * LE64 version/size/index/network clock (ms). Octets at 32: up, RA, NUD,
+ * SLAAC state, retirement reason, RS state, RS accepted, router/prefix/NUD
+ * counts, static prefix, gateway present. RS retry at 48, retired generation
+ * at 56 and retired address at 64; static gateway at 80.
+ * Lifetime kind 1 = absolute ms, 2 = infinite (time field zero).
+ * Two 64-byte addresses at 96: static, autonomous. IPv6, generation, DAD
+ * deadline, preferred/valid deadlines, then DAD/activated/preferred kind/
+ * valid kind at 48. Activation alone does not imply DAD or preference.
+ * Two 32-byte default routers at 224, four 32-byte on-link prefixes at 288:
+ * address, deadline, kind at 24, prefix length at 25 (prefix rows only).
+ * Eight 48-byte NUD records at 416: target, state/router/phase/accepted,
+ * deadline at 24, MAC at 32. Unused bytes and unused rows must be zero.
+ * Ordinals (each list starts at 0):
+ * SLAAC: disabled, awaiting discovery/control/prefix, tentative, preferred,
+ *   deprecated, duplicate, clock exhausted, retired.
+ * Retirement: none, expired, withdrawn, policy, discovery disabled, link cycle.
+ * RS: disabled, awaiting address, static gateway, ready, queued, submitted,
+ *   waiting, exhausted, router received, clock exhausted.
+ * DAD: absent, needed, queued, submitted, waiting, passed, duplicate, clock exhausted.
+ * NUD: absent, incomplete, reachable, stale, delay, probe, failed.
+ * Phase: none, ready, queued, submitted, waiting. */
+typedef struct { unsigned char bytes[EL_NET_CONFIG_BYTES]; } el_net_status6;
+int el_net_status6_valid(const el_net_status6 *,el_u64 index);
+el_i64 el_net_status6_read(el_net_status6 *,el_u64 index);
 #endif

@@ -61,23 +61,32 @@ class Evidence:
 
 
 def runtime_source(e, prefix, original, *, mutation=None, worker=None):
-    relative = {n.removeprefix('src/network_runtime/'): d for n, d in e.frozen.items()
-                if n.startswith('src/network_runtime/') and n.endswith('.rs')}
+    module = 'user_runtime' if mutation and mutation[0].startswith('user_runtime/') else 'network_runtime'
+    root = 'src/'+module+'/'
+    relative = {n.removeprefix(root): d for n, d in e.frozen.items() if n.startswith(root) and n.endswith('.rs')}
+    if module == 'user_runtime':
+        for name, data in relative.items():
+            for ref in re.findall(rb'#\[path = "(\.\./[^"]+)"\]', data):
+                resolved = ((ROOT/root/name).parent/ref.decode()).resolve()
+                require(resolved.relative_to(ROOT).as_posix() in e.frozen, 'frozen external user module')
+                data = data.replace(b'#[path = "'+ref+b'"]', b'#[path = '+json.dumps(resolved.as_posix()).encode()+b']')
+            relative[name] = data
     require(relative, 'complete Runtime overlay originals')
     if mutation:
-        file, old, new = mutation; key = file.removeprefix('network_runtime/')
+        file, old, new = mutation; key = file.removeprefix(module+'/')
         value = text(relative[key]); require(value.count(old) == 1, 'unique Runtime mutation')
         relative[key] = value.replace(old, new, 1).encode()
     if worker:
         template = text(e.frozen['tools/network/ipv6_nud_worker_harness.rs'])
         relative['tests.rs'] = (text(relative['tests.rs'])+'\n#[cfg(test)] mod worker_profile {\n'+
             template.replace('__WORKER_SOURCE__', worker.as_posix())+'\n}\n').encode()
-    actual = {n.removeprefix(prefix+'/network_runtime/'): d for n, d in e.blobs.items()
-              if n.startswith(prefix+'/network_runtime/') and n.endswith('.rs')}
+    base = prefix+'/'+module+'/'
+    actual = {n.removeprefix(base): d for n, d in e.blobs.items() if n.startswith(base) and n.endswith('.rs')}
     require(actual == relative, 'exact original Runtime overlay except named mutation')
     harness = text(e.frozen['src/network_runtime/harness.rs'])
     def rewrite(match):
-        p = original/'network_runtime/mod.rs' if match[1] == 'mod.rs' else (ROOT/'src/network_runtime'/match[1]).resolve()
+        selected = 'mod.rs' if module == 'network_runtime' else '../user_runtime/mod.rs'
+        p = original/module/'mod.rs' if match[1] == selected else (ROOT/'src/network_runtime'/match[1]).resolve()
         return '#[path = '+json.dumps(p.as_posix())+']'
     return re.sub(r'#\[path = "([^"]+)"\]', rewrite, harness)
 
@@ -124,10 +133,35 @@ def business(e, roster=controls.CASES):
     return len(roster)+1
 
 
-def lifecycle(e, *, learning=False, router=False, slaac=False, prefix=False):
-    require(sum((learning, router, slaac)) <= 1, 'one lifecycle per replay')
+def query_sdk(e):
+    sdk = e.load('sdk/config-acceptance.json')
+    elf = e.read('sdk/ip.elf')
+    require(0 < len(elf) <= 16384 and sha(elf) == sdk['elf']['sha256'] and
+            sdk['freestanding_build']['exit'] == sdk['native_build']['exit'] == sdk['native']['exit'] == 0 and
+            'NET_CONFIG_NATIVE_OK checks=565 ' in sdk['native']['output'] and
+            'NET_CONFIG6_NATIVE_OK checks=356 ' in sdk['native']['output'], 'static and IPv6 native SDK checks')
+    require(all(sha(e.frozen[n]) == h for n,h in sdk['sources'].items()) and
+            {'src/user_runtime/sdk/net/config/mod.c', 'src/user_runtime/apps/net_config/mod.c',
+             'src/user_runtime/apps/net_config/native_tests.c'} <= set(sdk['sources']), 'frozen SDK and command')
+    for group, gates in [('native_controls', {'query-op':'only actual query syscall is permitted',
+                                             'snapshot-validation':'malformed kernel bytes are not rendered'}),
+                         ('native6_controls', {'status6-op':'only IPv6 status syscall is permitted',
+                                              'status6-validation':'invalid status never rendered'})]:
+        require([row['name'] for row in sdk[group]] == list(gates), 'exact SDK controls')
+        for row in sdk[group]:
+            require(row['build']['exit'] == 0 and '-Werror' in row['build']['command'] and
+                    row['failed']['exit'] == 1 and 'NET_CONFIG_NATIVE_FAIL '+gates[row['name']] in row['failed']['output'],
+                    'compiled SDK business rejection')
+
+
+def lifecycle(e, *, learning=False, router=False, slaac=False, prefix=False, query6=False):
+    require(sum((learning, router, slaac, query6)) <= 1, 'one lifecycle per replay')
     require(not prefix or slaac, 'prefix requires SLAAC')
-    if slaac:
+    if query6:
+        import ipv6_query_wire as replay
+        root, modes = 'query6/', {'prefix'}
+        feature, expected_refusals = 'network-ipv6-query-probe', 36
+    elif slaac:
         import ipv6_slaac_wire as replay
         root, modes = 'slaac/', {'acquire', 'reacquire', 'duplicate'}
         feature, expected_refusals = 'network-ipv6-slaac-probe', 40
@@ -160,11 +194,23 @@ def lifecycle(e, *, learning=False, router=False, slaac=False, prefix=False):
     require(sha(compressed) == reference['sha256'] and len(compressed) == reference['bytes'], 'actual initial guest volume')
     initial = zlib.decompress(compressed); window = initial[volume.BLOCK:2*volume.BLOCK]
     members, boundary, regular = volume.inspect(window)
-    require(members == state['volume']['members'] and regular == state['volume']['regular_count'] == 31 and
-            len(members) == state['volume']['member_count'] == 33 and members[:-1] == state['volume']['original_members'] and
-            members[-1]['name'] == 'bin/ping6' and
+    extra = ['bin/ping6', 'bin/ip'] if query6 else ['bin/ping6']
+    require(members == state['volume']['members'] and regular == state['volume']['regular_count'] == 30+len(extra) and
+            len(members) == state['volume']['member_count'] == 32+len(extra) and
+            members[:-len(extra)] == state['volume']['original_members'] and
+            [item['name'] for item in members[-len(extra):]] == extra and
             sha(window[:state['volume']['original_prefix_bytes']]) == state['volume']['original_prefix_sha256'],
             'original unchanged archive prefix and 32 regular slot bound')
+    if query6:
+        build = state['ip_build']
+        require(build['exit_code'] == 0 and Path(build['command'][0]).resolve() == Path(e.load('toolchain.json')['zig']['path']) and
+                all(str(ROOT/p) in build['command'] for p in ('src/user_runtime/sdk/net/config/mod.c',
+                    'src/user_runtime/apps/net_config/mod.c')), 'actual ip compiler and inputs')
+        for item, path in zip(members[-2:], ['net_ping6', 'ip']):
+            data = e.read(root+'image/users/'+path)
+            require(0 < len(data) <= 16384 and item['mode'] == 0o111 and item['sha256'] == sha(data),
+                    'exact executable in boot volume')
+            guest.h.config.elf.elf_audit(data)
     summaries = {}; refusals = 0
     for mode, boot in state['boots'].items():
         require(boot['status'] == 'development_boot_passed' and not boot['fixture_errors'], 'actual error-free NUD boot')
@@ -176,6 +222,7 @@ def lifecycle(e, *, learning=False, router=False, slaac=False, prefix=False):
         command = boot['run']['command']
         require(Path(command[command.index('-kernel')+1]).resolve() == e.folder/root/'image/kernel.bin', 'actual executed NUD kernel')
         require(Path(command[0]).resolve() == Path(e.load('toolchain.json')['qemu']['path']), 'actual frozen NUD emulator')
+        if query6: replay.commands(boot['run'])
         result = replay.verify(boot['run']['stdout'], boot['backend_events'], mode)
         require(result == boot['wire'], 'independent original-byte NUD replay')
         rejected = replay.controls(boot['run']['stdout'], boot['backend_events'], mode)
@@ -229,6 +276,11 @@ def audit(e, current=False, *, spec=contract):
         addresses, additional = lifecycle(e, slaac=True, prefix=prefix)
         summaries.update(addresses); refusals += additional
         require((len(summaries), refusals) == ((13, 138) if prefix else (12, 119)), 'complete autonomous wire coverage')
+    if 'query6' in spec.STEPS:
+        query_sdk(e)
+        queries, additional = lifecycle(e, query6=True)
+        summaries['query6'] = queries['prefix']; refusals += additional
+        require((len(summaries), refusals) == (14, 174), 'complete IPv6 query coverage')
     defaults.regressions(e, {n: item['sha256'] for n, item in frozen.items()})
     foundation.default_kernel(e, frozen)
     manifest = e.load('default-image/image.json')
@@ -287,6 +339,16 @@ def semantic_controls(e, *, spec=contract):
             ('missing-prefix', 'slaac/development.json', lambda d: d['boots'].pop('prefix'), 'complete actual boot subset'),
             ('expired-default', 'slaac/development.json', lambda d: d['boots']['prefix']['wire'].update(router_until=0),
              'independent original-byte NUD replay'),
+        ])
+    if 'query6' in spec.STEPS:
+        cases.extend([
+            ('missing-status', 'query6/development.json', lambda d: d['boots'].pop('prefix'), 'complete actual boot subset'),
+            ('status-authority', 'query6/development.json', lambda d: d['boots']['prefix']['wire'].update(denied_errno=0),
+             'independent original-byte NUD replay'),
+            ('status-sdk-gate', 'sdk/config-acceptance.json', lambda d: d['native6_controls'][1]['failed'].update(exit=0),
+             'compiled SDK business rejection'),
+            ('status-ip-build', 'query6/development.json', lambda d: d['ip_build'].update(exit_code=1),
+             'actual ip compiler and inputs'),
         ])
     rejected = []
     for label, name, mutate, gate in cases:
